@@ -1459,8 +1459,15 @@ void ChunkLoader::queueWater(const glm::ivec3& p) {
 void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
     const bool singleLayer = layer != std::numeric_limits<int>::min();
     std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
-    if (chunk.getResolution() != 1 || !chunk.hasBlockData()) return;
     auto cp = chunk.getPosition();
+    // Diagonal surface samples must refresh when formerly missing data arrives.
+    // LOD columns skip the liquids below but still need this, or they never mesh.
+    auto markDirty = [&] {
+        if (singleLayer) markLayerDirty(cp,layer);
+        else for (int dx = -1; dx <= 1; ++dx)
+            for (int dz = -1; dz <= 1; ++dz) markChunkDirty({cp.x+dx,cp.y+dz});
+    };
+    if (chunk.getResolution() != 1 || !chunk.hasBlockData()) return markDirty();
     for (auto it=_lavaBlocks.begin();it!=_lavaBlocks.end();) {
         if (floor_div((*it)[0],CHUNK_SIZE)==cp.x && floor_div((*it)[2],CHUNK_SIZE)==cp.y &&
             (!singleLayer || floor_div((*it)[1],CHUNK_SIZE)==layer)) it=_lavaBlocks.erase(it);
@@ -1532,10 +1539,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
             }
         }
     }
-    // Diagonal surface samples must refresh when formerly missing data arrives.
-    if (singleLayer) markLayerDirty(cp,layer);
-    else for (int dx = -1; dx <= 1; ++dx)
-        for (int dz = -1; dz <= 1; ++dz) markChunkDirty({cp.x+dx,cp.y+dz});
+    markDirty();
 }
 
 void ChunkLoader::stepWater(bool deferWhenBusy) {

@@ -59,6 +59,30 @@ struct MeshOnceTest {
 		std::cout << "Planned neighbors hold a layer back; releasing them meshes it\n";
 	}
 
+	// An installed layer of a reduced-resolution (LOD) column must be meshed too:
+	// skipping its dirty mark left far columns hidden for good.
+	static void lodInstall() {
+		Camera camera;
+		ThreadPool pool(2);
+		Chrono chrono;
+		std::atomic_bool running{false};
+		std::mutex drawMutex;
+		std::queue<DisplayData*> solids, transparent;
+		ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent);
+		Chunk* chunk = loader.prepareStreamingChunk({0, 0}, 2);
+		const int layer = 2;
+		loader.flushDirtyChunks(); // start from a clean dirty set
+		{
+			std::lock_guard<std::recursive_mutex> lock(loader._blockEditMutex);
+			chunk->installLayer(layer, chunk->generateLayer(layer));
+		}
+		loader.waterChunkLoaded(*chunk, layer); // what the loading pass does after an install
+		assert(dirty(loader, {0, 0}, layer));
+		loader.flushDirtyChunks(true);
+		assert(chunk->getSubChunk(layer)->hasMesh());
+		std::cout << "An installed LOD layer is meshed\n";
+	}
+
 	// Real pass cancelled by movement: no layer may stay waiting afterwards.
 	static void cancelledPass() {
 		Camera camera;
@@ -112,6 +136,7 @@ struct MeshOnceTest {
 
 int main() {
 	MeshOnceTest::deferral();
+	MeshOnceTest::lodInstall();
 	MeshOnceTest::cancelledPass();
 	std::cout << "Mesh-once deferral checks passed" << std::endl;
 	std::_Exit(0); // skip loader teardown
