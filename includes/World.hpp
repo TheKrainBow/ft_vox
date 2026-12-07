@@ -61,6 +61,10 @@ public:
 	Player player;
 
 	std::atomic_int timeValue{52000};
+	// Server rules of this world (Settings > Server for the host; never saved).
+	static constexpr int MIN_TICK_RATE = 1, MAX_TICK_RATE = 100;
+	bool pauseTime = false;
+	int tickRate = int(TICK_RATE); // game ticks per second: water, lava, day cycle
 	// Set by a render distance change: the chunk thread reruns the loading pass.
 	std::atomic_bool passRequested{false};
 	std::atomic_bool generationEnabled{ENABLE_WORLD_GENERATION};

@@ -985,6 +985,7 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 void StoneEngine::openSettings()
 {
 	_pendingSettings = _settings;
+	_pendingServer = {_world->pauseTime, gravity, _world->generationEnabled, _world->tickRate};
 	_settingsReturn = _screen;
 	_settingsTab = TAB_VIDEO;
 	setScreen(SCREEN_SETTINGS);
@@ -1000,17 +1001,16 @@ void StoneEngine::drawSettings()
 	ClientSettings &p = _pendingSettings;
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
-	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders"};
+	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Server"};
+	const int tabCount = serverTabVisible() ? TAB_COUNT : TAB_SERVER; // Server: host of a played world only
 	const float tabW = 240.0f * s, tabGap = 20.0f * s, tabH = 60.0f * s;
-	const float tabsX = cx - (TAB_COUNT * tabW + (TAB_COUNT - 1) * tabGap) * 0.5f + tabW * 0.5f;
-	for (int i = 0; i < TAB_COUNT; ++i)
-	{
-		const float tx = tabsX + i * (tabW + tabGap);
-		if (_ui.button(std::string("settings.tab.") + TAB_NAMES[i], TAB_NAMES[i], tx, y(290.0f), tabW, tabH))
+	const float tabsX = cx - (tabCount * tabW + (tabCount - 1) * tabGap) * 0.5f + tabW * 0.5f;
+	for (int i = 0; i < tabCount; ++i)
+		if (_ui.button(std::string("settings.tab.") + TAB_NAMES[i], TAB_NAMES[i], tabsX + i * (tabW + tabGap), y(290.0f), tabW, tabH))
 			_settingsTab = i;
-		if (i == _settingsTab)
-			_ui.rect(tx - tabW * 0.5f, y(290.0f) + tabH * 0.5f + 6.0f * s, tabW, std::max(2.0f, 4.0f * s), glm::vec4(1.0f));
-	}
+	_settingsTab = std::min(_settingsTab, tabCount - 1);
+	const float underlineX = tabsX + _settingsTab * (tabW + tabGap) - tabW * 0.5f;
+	_ui.rect(underlineX, y(290.0f) + tabH * 0.5f + 6.0f * s, tabW, std::max(2.0f, 4.0f * s), glm::vec4(1.0f));
 
 	const float rowW = 640.0f * s, rowH = 70.0f * s;
 	auto row = [&](int i) { return y(420.0f + 95.0f * i); };
@@ -1069,10 +1069,37 @@ void StoneEngine::drawSettings()
 		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, cx, row(3), colW * 2 + colGap, rowH))
 			p.msaa = samples[selected];
 	}
+	else if (_settingsTab == TAB_SERVER)
+	{
+		ServerSettings &server = _pendingServer;
+		const float colW = 420.0f * s, colGap = 20.0f * s;
+		const float left = cx - (colW + colGap) * 0.5f, right = cx + (colW + colGap) * 0.5f;
+		if (_ui.button("settings.pausetime", "Pause time: " + onoff(server.pauseTime), left, row(0), colW, rowH))
+			server.pauseTime = !server.pauseTime;
+		if (_ui.button("settings.gravity", "Gravity: " + onoff(server.gravity), right, row(0), colW, rowH))
+			server.gravity = !server.gravity;
+		if (_ui.button("settings.generation", "Generation: " + onoff(server.generation), left, row(1), colW, rowH))
+			server.generation = !server.generation;
+		float rate = float(server.tickRate);
+		_ui.slider("settings.tickrate", rate, float(World::MIN_TICK_RATE), float(World::MAX_TICK_RATE), 1.0f,
+			[](float v) { return "Tick rate: " + std::to_string(int(std::lround(v))) + " ticks/s"; },
+			cx, row(2), colW * 2 + colGap, rowH);
+		server.tickRate = int(std::lround(rate));
+		_ui.text("Rules of this world for its host. Not saved: a new world starts from the defaults.",
+			cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
+	}
 
 	const float bw = 320.0f * s, bh = 70.0f * s;
 	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
 	{
+		if (serverTabVisible())
+		{
+			_world->pauseTime = _pendingServer.pauseTime;
+			_world->generationEnabled = _pendingServer.generation;
+			_world->tickRate = _pendingServer.tickRate;
+			gravity = _pendingServer.gravity;
+			_world->player.setGravity(gravity);
+		}
 		applySettings(_pendingSettings);
 		setScreen(_settingsReturn);
 	}
@@ -2949,7 +2976,7 @@ void StoneEngine::updateMovement()
 void StoneEngine::updateGameTick()
 {
 	_world->chunkMgr.updateWaterTick();
-	if (!pauseTime)
+	if (!_world->pauseTime)
 		_world->timeValue += 6; // Increment time value per game tick
 	// std::cout << "timeValue: " << _world->timeValue << std::endl;
 	// _world->chunkMgr.printSizes(); Debug container sizes
@@ -3017,7 +3044,7 @@ void StoneEngine::update()
 	// Fixed world ticks (day/night and water), catching up after slow frames.
 	auto &tickPrev = _world->tickPrev;
 	double &tickAcc = _world->tickAcc;
-	const double tickStep = 1.0 / TICK_RATE;
+	const double tickStep = 1.0 / _world->tickRate;
 	if (_resetTickClock)
 	{
 		tickPrev = end;
@@ -3343,7 +3370,7 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		applyMouseCapture();
 	}
 	if (action == GLFW_PRESS && (key == GLFW_KEY_F5)) _world->camera.invert();
-	if (action == GLFW_PRESS && (key == GLFW_KEY_P)) pauseTime = !pauseTime;
+	if (action == GLFW_PRESS && (key == GLFW_KEY_P)) _world->pauseTime = !_world->pauseTime;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F6) {
 		_gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
 	}

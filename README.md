@@ -70,6 +70,12 @@ Toggles & Tools
 - P: Pause day/night time update 
 - Numpad + / −: Accelerate or rewind time 
 - Esc: Pause menu (Resume, Settings, Back to menu, Quit Game) 
+
+Settings (main menu or pause menu; Apply saves to settings.cfg, Cancel or Esc drops the changes) 
+- Video: render distance (5-63 chunks), FOV, fullscreen, vsync 
+- Controls: mouse sensitivity 
+- Shaders: shadows, god rays, fog, water waves & reflection, foliage sway, chunk rise animation, MSAA 
+- Server (pause menu of a played world): pause time, gravity, generation, tick rate (1-100 ticks/s); reset with each new world 
  
 Notes 
 - The project links against OpenGL, GLU, GLEW and GLFW (see Makefile:4). GLM is header‑only. 
