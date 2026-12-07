@@ -3,14 +3,14 @@
 #include "Frustum.hpp"
 #include <tuple>
 
-// Load the player's view first, progressing outward along the look direction.
-// Distance is measured relative to that direction, rather than world Y, so
-// looking down/up prioritizes the ground/ceiling just like looking to the sides.
+// Load outward from the player, ring by ring, so terrain grows as one connected
+// area and never floats: a far chunk in view never beats a nearer one off-screen.
+// Inside a ring the view comes first, nearest along the look direction.
 // Generation and meshing share this key to preserve the visible loading order.
 // The ground under the player comes first: the eye's column, from its layer down.
 struct GenerationPriority {
     bool awayFromEye;
-    int shell;
+    int ring; // horizontal distance from the eye to the column center, in chunks
     bool outsideView;
     int heightDistance;
     float distanceSquared;
@@ -18,9 +18,9 @@ struct GenerationPriority {
     glm::ivec3 cell;
 
     bool operator<(const GenerationPriority& other) const {
-        return std::tie(awayFromEye, outsideView, shell, distanceSquared, heightDistance, negativeAlignment,
+        return std::tie(awayFromEye, ring, outsideView, distanceSquared, heightDistance, negativeAlignment,
                         cell.x, cell.y, cell.z) <
-               std::tie(other.awayFromEye, other.outsideView, other.shell, other.distanceSquared, other.heightDistance,
+               std::tie(other.awayFromEye, other.ring, other.outsideView, other.distanceSquared, other.heightDistance,
                         other.negativeAlignment, other.cell.x, other.cell.y, other.cell.z);
     }
 };
@@ -63,9 +63,9 @@ inline GenerationPriority generationPriority(glm::ivec3 cell, glm::vec3 eye,
         float lateralSquared = std::max(0.0f, glm::dot(nearest, nearest) - depth * depth);
         viewDistanceSquared = depth * depth + 16.0f * lateralSquared;
     }
-    int shell = int(std::floor(std::sqrt(viewDistanceSquared) / CHUNK_SIZE));
+    int ring = int(std::floor(std::hypot(offset.x, offset.z) / CHUNK_SIZE));
     bool underEye = cell.x == int(std::floor(eye.x / CHUNK_SIZE)) &&
                     cell.z == int(std::floor(eye.z / CHUNK_SIZE)) && cell.y <= playerLayer;
-    return {!underEye, shell, !visible, std::abs(cell.y - playerLayer),
+    return {!underEye, ring, !visible, std::abs(cell.y - playerLayer),
             viewDistanceSquared, -alignment, cell};
 }

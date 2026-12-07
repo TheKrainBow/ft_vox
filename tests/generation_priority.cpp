@@ -17,8 +17,9 @@ static void priorities() {
         auto view=viewAt(eye,forward);
         auto rank=[&](glm::ivec3 cell) { return generationPriority(cell,eye,forward,&view); };
         assert(rank({0,layer,1}) < rank({0,layer,3}));
-        // Visible terrain wins over nearer terrain behind the player.
-        assert(rank({0,layer,3}) < rank({0,layer,-1}));
+        // Nearer terrain behind the player wins over farther visible terrain,
+        // so nothing floats; at the same distance the view comes first.
+        assert(rank({0,layer,-1}) < rank({0,layer,3}));
         assert(rank({0,layer,1}) < rank({0,layer,-1}));
         assert(rank({0,layer,2}) < rank({0,layer+1,2}));
         // Height bias must not postpone a nearby floor until distant terrain.
@@ -34,16 +35,12 @@ static void priorities() {
         for (int z=-3;z<=3;++z) for (int x=-3;x<=3;++x)
             order.push_back(generationPriority({x,2,z},eye,heading,&view));
         std::sort(order.begin(),order.end());
-        int lastShell=-1;
-        bool outside=false;
-        for (const auto& item:order) {
-            if (item.outsideView!=outside) {
-                assert(!outside); // Finish the view before the background.
-                outside=true;
-                lastShell=-1;
-            }
-            assert(item.shell>=lastShell);
-            lastShell=item.shell;
+        // Ring by ring outward; inside a ring, the view before the background.
+        for (size_t i=1;i<order.size();++i) {
+            const auto& a=order[i-1]; const auto& b=order[i];
+            if (!a.awayFromEye || !b.awayFromEye) continue;
+            assert(a.ring<=b.ring);
+            if (a.ring==b.ring) assert(!a.outsideView || b.outsideView);
         }
     }
     glm::vec3 eye(16,80,16);
@@ -70,8 +67,8 @@ static void priorities() {
                generationPriority({3,2,0},lowEye,up,useFrustum ? &upFrustum : nullptr));
         glm::vec3 side(1,0,0);
         auto sideFrustum=viewAt(lowEye,side);
-        assert(generationPriority({8,2,0},lowEye,side,useFrustum ? &sideFrustum : nullptr) <
-               generationPriority({0,3,0},lowEye,side,useFrustum ? &sideFrustum : nullptr));
+        assert(generationPriority({0,3,0},lowEye,side,useFrustum ? &sideFrustum : nullptr) <
+               generationPriority({8,2,0},lowEye,side,useFrustum ? &sideFrustum : nullptr));
     }
     // Re-ranking the same candidates follows changes of elevation and heading.
     assert(generationPriority({0,2,2},{16,80,16},forward,nullptr) <
