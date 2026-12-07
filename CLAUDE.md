@@ -25,6 +25,7 @@
 
 ## Commands
 - Build: `make` (optimized, `./ft_vox`), `make debug` (`./ft_voxDebug`). Ubuntu deps: `build-essential libgl1-mesa-dev libglu1-mesa-dev libglew-dev libglfw3-dev libglm-dev` (README).
+- Windows: `make windows` cross-compiles with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) into `ft_vox.exe` (no console), `ft_voxDebug.exe` (same build with a console) and `ft_vox-windows.zip` (both exes, `shaders/`, `textures/`, `windows/README.txt`). It fetches prebuilt GLFW 3.4 and GLEW 2.2.0 sources into `third_party/`. Smoke-test it on a real Windows PC.
 - Run: `./ft_vox [seed]`, from the repo root.
 - Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`.
 - Lint and format: none. The build uses `-Wall -Wextra -Werror`.
@@ -36,4 +37,5 @@
 - New source files must be added to `SRC_NAME` in the `Makefile`.
 - Test binaries are written to `/tmp/ft_vox-*`.
 - The `test` target is spread across the Makefile (`test: test-...` lines are appended after each new target).
-- OpenGL 4.6 is required, so macOS (capped at 4.1) cannot run it.
+- OpenGL 4.6 is required, so macOS (capped at 4.1) cannot run it. Supported platforms: Linux and Windows.
+- Windows build: POSIX-only calls are guarded with `#ifdef _WIN32` where they are used (`setenv` in `main.cpp`; X11 confinement in `MouseCapture.cpp` is `__linux__`). Use standard C++ instead of POSIX (`std::memset`, not `bzero`). If the guards pile up, move them into a small platform header.

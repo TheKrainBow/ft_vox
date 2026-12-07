@@ -12,3 +12,8 @@ glm/
 third_party/
 lib64/
 includes/GL/
+# Windows build output
+obj_win/
+dist_win/
+*.exe
+ft_vox-windows.zip

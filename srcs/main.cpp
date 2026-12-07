@@ -16,7 +16,9 @@ int main(int argc, char **argv)
 	// Under sanitizers, Mesa's driver threads can trigger benign data race
 	// reports. Disabling Mesa's multi-threaded GL dispatch reduces noise.
 	// This environment hint is harmless if unsupported.
+#ifndef _WIN32 // Mesa-only hint; Windows has no setenv
 	setenv("MESA_GLTHREAD", "0", 1);
+#endif
 	if (!glfwInit())
 	{
 		std::cerr << "Failed to initialize GLFW" << std::endl;
