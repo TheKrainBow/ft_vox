@@ -111,8 +111,15 @@ StoneEngine::StoneEngine(int seed, ThreadPool &pool) : camera(),
 													   _player(camera, _chunkMgr)
 {
 	initData();
-	initGLFW();
-	initGLEW();
+	if (!initGLFW() || !initGLEW())
+		return;
+
+	// OpenGL queries are only valid after a context exists and GLEW has loaded
+	// the entry points.
+	glGetIntegerv(GL_MAX_SAMPLES, &_maxSamples);
+	if (SCHOOL_SAMPLES)
+		_maxSamples = std::min(_maxSamples, 8);
+
 	initTextures();
 	initRenderShaders();
 	initShadowMapping();
@@ -121,6 +128,7 @@ StoneEngine::StoneEngine(int seed, ThreadPool &pool) : camera(),
 	initFboShaders();
 	reshapeAction(windowWidth, windowHeight);
 	_chunkMgr.initGLBuffer();
+	_glReady = true;
 
 	// Show a splash while the first mesh arrives
 	_splashDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LOADING_SPLASH_MS);
@@ -130,9 +138,23 @@ StoneEngine::~StoneEngine()
 {
 	// Stop world reads before destroying the chunk manager.
 	_lavaLightWorker.reset();
-	if (_window) _mouseCapture.release(_window);
+	// A failed context/GLEW initialization owns no GL objects.  In particular,
+	// never call a GLEW entry point after glewInit() failed: it may be null.
+	if (!_glReady)
+	{
+		if (_window)
+		{
+			_mouseCapture.release(_window);
+			glfwDestroyWindow(_window);
+			_window = nullptr;
+		}
+		glfwTerminate();
+		return;
+	}
+
+	_mouseCapture.release(_window);
 	// Ensure the GL context is current during teardown
-	if (_window) glfwMakeContextCurrent(_window);
+	glfwMakeContextCurrent(_window);
 	// Drain any in-flight GPU work before deleting GL objects
 	glFinish();
 	// Ensure _chunkMgr GL resources are freed before destroying the context
@@ -231,9 +253,15 @@ StoneEngine::~StoneEngine()
 	glfwTerminate();
 }
 
+bool StoneEngine::isInitialized() const
+{
+	return _glReady;
+}
+
 void StoneEngine::run()
 {
 	_isRunning = true;
+	bool hasPresentedFrame = false;
 
 	// Set spawn point chunk and player pos
 	_chunkMgr.initSpawn();
@@ -246,14 +274,27 @@ void StoneEngine::run()
 		glfwPollEvents();
 		if (glfwWindowShouldClose(_window))
 			break;
-		if (!glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-			|| glfwGetWindowAttrib(_window, GLFW_ICONIFIED))
+		// A native Wayland window cannot receive focus until its first rendered
+		// buffer has been committed.  Always present that first frame before
+		// throttling an unfocused or iconified window.
+		if (hasPresentedFrame
+			&& (!glfwGetWindowAttrib(_window, GLFW_FOCUSED)
+				|| glfwGetWindowAttrib(_window, GLFW_ICONIFIED)))
 		{
 			glfwWaitEventsTimeout(0.05);
 			continue;
 		}
 		glClear(GL_COLOR_BUFFER_BIT);
 		update();
+		// Wayland cannot position a top-level window.  Let the compositor map and
+		// place one windowed frame before entering fullscreen so it has a normal
+		// position to restore when F11 later leaves fullscreen.
+		if (_deferInitialFullscreen)
+		{
+			_deferInitialFullscreen = false;
+			setFullscreen(true);
+		}
+		hasPresentedFrame = true;
 	}
 	{
 		std::lock_guard<std::mutex> g(_isRunningMutex);
@@ -286,12 +327,8 @@ void StoneEngine::initData()
 	_shadowUpdateDivider = 20;
 	_shadowUpdateCounter = 0;
 
-	// Gets the max MSAA (anti aliasing) samples
+	// Queried after context/GLEW initialization in the constructor.
 	_maxSamples = 0;
-	glGetIntegerv(GL_MAX_SAMPLES, &_maxSamples);
-
-	if (SCHOOL_SAMPLES)
-		_maxSamples = 8;
 
 	// Window size
 	windowHeight = W_HEIGHT;
@@ -361,11 +398,6 @@ void StoneEngine::initTextures()
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-}
-
-glm::vec3 StoneEngine::computeSunPosition(int timeValue, const glm::vec3 &cameraPos)
-{
-	return cameraPos + computeSunDirection(timeValue)*6000.0f;
 }
 
 glm::vec3 StoneEngine::computeSunDirection(int timeValue)
@@ -2828,15 +2860,6 @@ void StoneEngine::reshapeAction(int width, int height)
 
 	windowHeight = height;
 	windowWidth = width;
-	if (!_isFullscreen)
-	{
-		_windowedW = width;
-		_windowedH = height;
-		int px, py;
-		glfwGetWindowPos(_window, &px, &py);
-		_windowedX = px;
-		_windowedY = py;
-	}
 	resetFrameBuffers();
 	// On actual window resize, previous-frame depth is invalid for occlusion
 	_occlDisableFrames = std::max(_occlDisableFrames, 3);
@@ -3053,24 +3076,47 @@ void StoneEngine::scrollCallback(GLFWwindow *window, double xoffset, double yoff
 		engine->scrollAction(yoffset);
 }
 
-int StoneEngine::initGLFW()
+bool StoneEngine::initGLFW()
 {
+	// Every shader in this project declares GLSL 4.60 and the renderer uses
+	// OpenGL 4.6 entry points (for example indirect-count drawing).  Requesting
+	// that version makes an unsuitable fallback device fail at window creation
+	// instead of much later through a missing function pointer.
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
+	// Textbox still renders through the fixed-function pipeline (glBegin,
+	// glMatrixMode, glOrtho), which is unavailable in a core profile.
+	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
 	glfwWindowHint(GLFW_DEPTH_BITS, 32); // Request 32-bit depth buffer
 	// glfwWindowHint(GLFW_SAMPLES, 4);
 
-	// Always start in true fullscreen on the primary monitor
+	// On Wayland, a surface created directly in fullscreen has no previous
+	// windowed placement for the compositor to restore.  Create it windowed and
+	// enter fullscreen after its first mapped frame instead.
 	GLFWmonitor *monitor = glfwGetPrimaryMonitor();
 	const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+	const bool deferFullscreen = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
 	if (mode)
 	{
-		windowWidth = mode->width;
-		windowHeight = mode->height;
-		// Match the monitor's color depth and refresh rate for smooth fullscreen
-		glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-		glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-		glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-		glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
-		_window = glfwCreateWindow(windowWidth, windowHeight, "Not_ft_minecraft | FPS: 0", monitor, NULL);
+		if (deferFullscreen)
+		{
+			windowWidth = std::min(WINDOWED_FIXED_W, mode->width);
+			windowHeight = std::min(WINDOWED_FIXED_H, mode->height);
+			_window = glfwCreateWindow(windowWidth, windowHeight,
+				"Not_ft_minecraft | FPS: 0", nullptr, nullptr);
+		}
+		else
+		{
+			windowWidth = mode->width;
+			windowHeight = mode->height;
+			// Match the monitor's color depth and refresh rate for smooth fullscreen
+			glfwWindowHint(GLFW_RED_BITS, mode->redBits);
+			glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
+			glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
+			glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
+			_window = glfwCreateWindow(windowWidth, windowHeight,
+				"Not_ft_minecraft | FPS: 0", monitor, nullptr);
+		}
 	}
 	else
 	{
@@ -3080,9 +3126,8 @@ int StoneEngine::initGLFW()
 
 	if (!_window)
 	{
-		std::cerr << "Failed to create GLFW window" << std::endl;
-		glfwTerminate();
-		return 0;
+		std::cerr << "Failed to create an OpenGL 4.6 GLFW window" << std::endl;
+		return false;
 	}
 
 	// Set window icon (fun): load PNG and pass to GLFW
@@ -3090,7 +3135,8 @@ int StoneEngine::initGLFW()
 	{
 		int iw = 0, ih = 0, ic = 0;
 		stbi_uc* pixels = stbi_load("textures/mcicon.png", &iw, &ih, &ic, 4);
-		if (pixels && iw > 0 && ih > 0)
+		if (pixels && iw > 0 && ih > 0
+			&& glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
 		{
 			GLFWimage img;
 			img.width = iw;
@@ -3127,22 +3173,44 @@ int StoneEngine::initGLFW()
 		_mouseCapture.apply(_window, mouseCaptureToggle);
 	}
 	_isFullscreen = (glfwGetWindowMonitor(_window) != nullptr);
-	return 1;
+	_deferInitialFullscreen = deferFullscreen && !_isFullscreen;
+	return true;
 }
 
-void StoneEngine::initGLEW()
+bool StoneEngine::initGLEW()
 {
+	glewExperimental = GL_TRUE;
 	GLenum err = glewInit();
-	if (err != GLEW_OK)
+	// GLEW reports NO_GLX_DISPLAY when GLFW uses an EGL/Wayland context.  Its
+	// OpenGL entry points are still initialized in that case; only GLX support
+	// is unavailable, which this program does not use.
+	if (err != GLEW_OK && err != GLEW_ERROR_NO_GLX_DISPLAY)
 	{
-		std::cerr << "GLEW initialization failed: " << glewGetErrorString(err) << std::endl;
-		return;
+		std::cerr << "GLEW initialization failed (" << err << "): "
+			<< glewGetErrorString(err) << std::endl;
+		return false;
 	}
+
+	const GLubyte *version = glGetString(GL_VERSION);
+	const GLubyte *vendor = glGetString(GL_VENDOR);
+	const GLubyte *renderer = glGetString(GL_RENDERER);
+	if (!version || !vendor || !renderer || !GLEW_VERSION_4_6)
+	{
+		std::cerr << "OpenGL 4.6 initialization failed; context reports "
+			<< (version ? reinterpret_cast<const char *>(version) : "no version")
+			<< std::endl;
+		return false;
+	}
+
+	std::cout << "OpenGL vendor: " << vendor << std::endl;
+	std::cout << "OpenGL renderer: " << renderer << std::endl;
+	std::cout << "OpenGL version: " << version << std::endl;
 	// Reduce seams when sampling across cube faces, especially with mipmaps
 	if (GLEW_ARB_seamless_cube_map || GLEW_VERSION_3_2)
 	{
 		glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 	}
+	return true;
 }
 
 void StoneEngine::setFullscreen(bool enable)
@@ -3154,34 +3222,37 @@ void StoneEngine::setFullscreen(bool enable)
 	const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
 	if (enable && monitor && mode)
 	{
-		// Going fullscreen: remember current windowed placement
-		int x, y, w, h;
-		glfwGetWindowPos(_window, &x, &y);
-		glfwGetWindowSize(_window, &w, &h);
-		_windowedX = x;
-		_windowedY = y;
-		_windowedW = w;
-		_windowedH = h;
-
 		glfwSetWindowMonitor(_window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
 		_isFullscreen = true;
 	}
 	else
 	{
-		// Going windowed: use fixed size
+		// Center the fixed-size window in the monitor's usable area.  Using the
+		// work area also keeps the title bar clear of desktop panels.
 		int w = WINDOWED_FIXED_W;
 		int h = WINDOWED_FIXED_H;
-		int x = _windowedX, y = _windowedY;
+		int x = 0;
+		int y = 0;
 		if (mode && monitor)
 		{
-			// Center if unknown position
-			if (x <= 0 && y <= 0)
+			int workX = 0;
+			int workY = 0;
+			int workW = 0;
+			int workH = 0;
+
+			glfwGetMonitorWorkarea(monitor, &workX, &workY, &workW, &workH);
+			if (workW <= 0 || workH <= 0)
 			{
-				x = (mode->width - w) / 2;
-				y = (mode->height - h) / 2;
+				glfwGetMonitorPos(monitor, &workX, &workY);
+				workW = mode->width;
+				workH = mode->height;
 			}
+			w = std::min(w, workW);
+			h = std::min(h, workH);
+			x = workX + (workW - w) / 2;
+			y = workY + (workH - h) / 2;
 		}
-		// Ensure window decorations and non-maximized state when leaving fullscreen
+
 		glfwSetWindowMonitor(_window, nullptr, x, y, w, h, 0);
 		glfwSetWindowAttrib(_window, GLFW_DECORATED, GLFW_TRUE);
 		glfwRestoreWindow(_window);

@@ -42,15 +42,16 @@ class StoneEngine {
 		} ShaderType;
 	private:
 		// Display
-		GLFWwindow* _window;
-		GLint _maxSamples;
-		GLuint shaderProgram;
-		GLuint sunProgram;
+		GLFWwindow* _window = nullptr;
+		bool _glReady = false;
+		GLint _maxSamples = 0;
+		GLuint shaderProgram = 0;
+		GLuint sunProgram = 0;
 		Camera camera;
 
-		GLuint sunShaderProgram;
-		GLuint sunVAO;
-		GLuint sunVBO;
+		GLuint sunShaderProgram = 0;
+		GLuint sunVAO = 0;
+		GLuint sunVBO = 0;
 
 		// Shadow mapping (single shadow map)
 		GLuint shadowShaderProgram = 0;	// depth-only terrain pass
@@ -63,8 +64,8 @@ class StoneEngine {
 		float _shadowNear = 1.0f;
 		float _shadowFar  = 500.0f;
 
-		GLuint waterShaderProgram;
-		GLuint waterNormalMap;
+		GLuint waterShaderProgram = 0;
+		GLuint waterNormalMap = 0;
 		GLuint _lavaLightCellsBuffer=0, _lavaEmittersBuffer=0;
 		int _lavaLightMask=0;
 		std::unique_ptr<LavaLightWorker> _lavaLightWorker;
@@ -94,18 +95,15 @@ class StoneEngine {
 
 		std::map<ShaderType, PostProcessShader> postProcessShaders;
 		
-		FBODatas msaaFBO;
-		FBODatas readFBO;
-		FBODatas writeFBO;
-		FBODatas tmpFBO;
+		FBODatas msaaFBO{};
+		FBODatas readFBO{};
+		FBODatas writeFBO{};
+		FBODatas tmpFBO{};
 
 		int windowHeight;
 		int windowWidth;
 		bool _isFullscreen = true;
-		int  _windowedX = 100;
-		int  _windowedY = 100;
-		int  _windowedW = W_WIDTH;
-		int  _windowedH = W_HEIGHT;
+		bool _deferInitialFullscreen = false;
 
 		// Loading screen
 		Textbox _loadingBox;
@@ -234,6 +232,7 @@ class StoneEngine {
 	public:
 		StoneEngine(int seed, ThreadPool &pool);
 		~StoneEngine();
+		bool isInitialized() const;
 		void run();
 	private:
 		// Event hook actions
@@ -259,8 +258,8 @@ class StoneEngine {
 
 		// Init methods
 		void	initData();
-		void	initGLEW();
-		int		initGLFW();
+		bool	initGLEW();
+		bool	initGLFW();
 		void	initTextures();
 		void	initRenderShaders();
 		void	initShadowMapping();
@@ -323,7 +322,6 @@ class StoneEngine {
 	
 		PostProcessShader createPostProcessShader(PostProcessShader &shader, const std::string& vertPath, const std::string& fragPath);
 
-		vec3 computeSunPosition(int timeValue, const glm::vec3& cameraPos);
 		// Camera-invariant sun direction in world-space
 		glm::vec3 computeSunDirection(int timeValue);
 
