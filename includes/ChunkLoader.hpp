@@ -33,6 +33,7 @@ class ChunkLoader
 {
 	friend struct WaterIntegrationTest;
 	friend struct SpawnFloraTest;
+	friend struct GenerationBenchmark;
 private:
 	std::set<WaterPos> _lavaBlocks;
 	std::atomic_uint64_t _lavaLightRevision{1};
