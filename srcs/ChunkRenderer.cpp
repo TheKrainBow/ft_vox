@@ -223,23 +223,6 @@ int ChunkRenderer::renderSolidBlocks()
 	glBindVertexArray(_vao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _indirectBuffer);
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _solidParamsBuf); // contains uint drawCount
-	// removed dump diagnostics for solid
-	// Defensive sanity: if the first few compacted commands are zero but a draw count exists,
-	// previously we fell back to using template commands (draw-all). That causes visible flashes.
-	// Only attempt a fallback when we have a non-zero last good count; otherwise, skip.
-	if (_solidDrawCount > 0 && _lastGoodSolidCount > 0) {
-		const size_t probe = std::min<size_t>(8, (size_t)_solidDrawCount);
-		std::vector<DrawArraysIndirectCommand> head(probe);
-		glGetNamedBufferSubData(_indirectBuffer, 0, probe * sizeof(DrawArraysIndirectCommand), head.data());
-		bool allZero = true;
-		for (size_t i = 0; i < probe; ++i) {
-			if (head[i].instanceCount != 0u) { allZero = false; break; }
-		}
-		if (allZero) {
-			// Skip copying full template to avoid draw-all; rely on last good count instead.
-			// No action here; the safety block below will use _lastGoodSolidCount.
-		}
-	}
 
 	glMultiDrawArraysIndirectCount(GL_TRIANGLE_STRIP, /*indirect*/ nullptr,
 								   /*drawcount*/ 0, /*maxcount*/ _solidDrawCount,
@@ -303,17 +286,12 @@ int ChunkRenderer::renderSolidBlocks()
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 
-	// When requested (e.g., during shadow-cascade rendering), insert a GPU fence
-	// so subsequent compute passes won’t overwrite shared buffers while this draw
-	// is still in flight. This avoids rare “scrambled subchunk” flashes.
-	if (_syncAfterDraw) {
-		GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-		if (fence) {
-			// Wait until the GPU reaches the fence; flush if needed.
-			(void)glClientWaitSync(fence, GL_SYNC_FLUSH_COMMANDS_BIT, GLuint64(1000000000)); // 1s cap
-			glDeleteSync(fence);
-		}
-	}
+	// When requested (shadow rendering), the next culling pass must not overwrite
+	// the shared command/instance buffers while this draw is still in flight
+	// (rare "scrambled subchunk" flashes). Order it on the GPU: a CPU fence wait
+	// here stalled the frame for the whole GPU queue (10-24 ms per shadow update).
+	if (_syncAfterDraw)
+		glMemoryBarrier(GL_ALL_BARRIER_BITS);
 
 	// Always set an upload guard after finishing a draw using these buffers.
 	// On the next upload, wait on this to avoid races.
