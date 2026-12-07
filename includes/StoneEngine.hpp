@@ -108,6 +108,10 @@ class StoneEngine {
 		TextureManager _textureManager;
 		ThreadPool &_pool;
 		float _fov = 80.0f; // current projection; _settings.fov at rest
+		// Spyglass zoom while Z is held: 0 at rest, 1 at a quarter of the FOV.
+		bool _zoomHeld = false;
+		float _zoom = 0.0f;
+		double _zoomTime = 0.0;
 		fvec2 _mouseGlide = fvec2(0.0f);
 		double _mouseLookTime = 0.0;
 		double _mouseGlideEnd = 0.0;
@@ -231,7 +235,7 @@ class StoneEngine {
 		void updateBlockBreaking();
 		void breakTargetedBlock();
 		void reshapeAction(int width, int height);
-		void scrollAction(double yoffset);
+		void updateZoom();
 		void mouseButtonAction(int button, int action, int mods);
 		void postProcessCrosshair();
 		
@@ -242,7 +246,6 @@ class StoneEngine {
 		static void mouseCallback(GLFWwindow* window, double x, double y);
 		static void focusCallback(GLFWwindow* window, int focused);
 		static void iconifyCallback(GLFWwindow* window, int iconified);
-		static void scrollCallback(GLFWwindow* window, double xoffset, double yoffset);
 		static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
 		static void charCallback(GLFWwindow* window, unsigned int codepoint);
 

@@ -194,6 +194,7 @@ void StoneEngine::setScreen(Screen screen)
 	if (_world)
 		_world->player.releaseKeys();
 	accelPlus = accelMinus = false;
+	_zoomHeld = false; // its release would arrive while menus take no game keys
 	applyMouseCapture();
 }
 
@@ -908,7 +909,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		"Mouse Left:  Hold to break blocks",
 		"Mouse Right: Place block",
 		"Mouse Middle: Pick block",
-		"Mouse Wheel: Zoom (Z: Reset)",
+		"Z (hold):    Zoom",
 	};
 }
 
@@ -2936,6 +2937,7 @@ void StoneEngine::updateBiomeData()
 
 void StoneEngine::update()
 {
+	updateZoom();
 	updateMouseLook();
 	perf::mark("mouse");
 	// Time acceleration (numeric keypad + / -)
@@ -3252,11 +3254,8 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		playerLightEnabled = !playerLightEnabled;
 	if (action == GLFW_PRESS && key == GLFW_KEY_C)
 		_world->generationEnabled = !_world->generationEnabled;
-	if (action == GLFW_PRESS && key == GLFW_KEY_Z)
-	{
-		_fov = _settings.fov;
-		scrollAction(0.0);
-	}
+	if (key == GLFW_KEY_Z && action != GLFW_REPEAT)
+		_zoomHeld = action == GLFW_PRESS;
 	if (action == GLFW_PRESS && key == GLFW_KEY_G)
 	{
 		gravity = !gravity;
@@ -3403,10 +3402,18 @@ void StoneEngine::iconifyCallback(GLFWwindow* window, int iconified)
 	focusCallback(window, !iconified && glfwGetWindowAttrib(window, GLFW_FOCUSED));
 }
 
-void StoneEngine::scrollAction(double yoffset)
+// Eases the FOV to a quarter of the setting over 150 ms while Z is held, and back.
+void StoneEngine::updateZoom()
 {
-	_fov -= (float)yoffset;
-	_fov = std::clamp(_fov, 1.0f, _settings.fov);
+	const double now = glfwGetTime();
+	const float step = float(std::clamp(now - _zoomTime, 0.0, 0.1) / 0.15);
+	_zoomTime = now;
+	_zoom = std::clamp(_zoom + (_zoomHeld ? step : -step), 0.0f, 1.0f);
+	const float eased = _zoom * _zoom * (3.0f - 2.0f * _zoom);
+	const float fov = _settings.fov * (1.0f - 0.75f * eased);
+	if (fov == _fov)
+		return;
+	_fov = fov;
 	if (_fov >= _settings.fov)
 		_mouseGlide = fvec2(0.0f);
 	updateProjection();
@@ -3418,14 +3425,6 @@ void StoneEngine::updateProjection()
 	projectionMatrix = perspective(radians(_fov), float(windowWidth) / float(windowHeight), NEAR_PLANE, FAR_PLANE);
 }
 
-void StoneEngine::scrollCallback(GLFWwindow *window, double xoffset, double yoffset)
-{
-	(void)xoffset;
-	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
-
-	if (engine)
-		engine->scrollAction(yoffset);
-}
 
 bool StoneEngine::initGLFW()
 {
@@ -3501,7 +3500,6 @@ bool StoneEngine::initGLFW()
 	glfwSetWindowUserPointer(_window, this);
 	glfwSetFramebufferSizeCallback(_window, reshape);
 	glfwSetKeyCallback(_window, keyPress);
-	glfwSetScrollCallback(_window, scrollCallback);
 	glfwSetMouseButtonCallback(_window, mouseButtonCallback);
 	glfwSetCharCallback(_window, charCallback);
 	glfwSetWindowFocusCallback(_window, focusCallback);
