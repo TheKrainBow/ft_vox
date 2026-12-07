@@ -62,6 +62,7 @@ _transparentStagedDataQueue(transparentStagedDataQueue)
 
 ChunkLoader::~ChunkLoader()
 {
+	_tearingDown = true; // the display worker drops its meshing batch
 	{
 		std::lock_guard<std::mutex> lock(_displayWakeMutex);
 		_displayStop = true;
@@ -370,6 +371,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 			if (_perlinGenerator.hasPerlinMap(pos)) continue;
 			int resolution = ringResolution(std::max(std::abs(dx), std::abs(dz)));
 			built.push_back(_threadPool.enqueue([this, pos, resolution, seed] {
+				if (!getIsRunning()) return; // world torn down: drop queued work
 				NoiseGenerator noise(seed);
 				_perlinGenerator.insertPerlinMap(noise.buildPerlinMap(pos, CHUNK_SIZE, resolution));
 			}));
@@ -431,7 +433,10 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 				[&](const Candidate& a, const Candidate& b) { return priority(a) < priority(b); });
 			for (size_t i = 0; i < count; ++i) {
 				auto task = pending[i];
-				inFlight.push_back({task, _threadPool.enqueue([task] { return task.chunk->generateLayer(task.layer); })});
+				inFlight.push_back({task, _threadPool.enqueue([this, task] {
+					// World torn down: skip the layer, the install loop discards it anyway.
+					return getIsRunning() ? task.chunk->generateLayer(task.layer) : std::unique_ptr<SubChunk>();
+				})});
 			}
 			pending.erase(pending.begin(), pending.begin() + count);
 		}
@@ -902,13 +907,16 @@ bool ChunkLoader::flushDirtyChunks(bool incremental) {
 	// worker) never delays publishing a player edit. A helper that starts late
 	// finds no work and exits without touching the loader.
 	struct MeshWork {
+		ChunkLoader* loader;
 		std::vector<std::pair<ivec2, Chunk*>> jobs;
 		std::vector<std::set<int>> layers, excluded;
 		std::atomic_size_t next{0}, done{0};
 		void run() {
 			for (size_t i; (i = next.fetch_add(1)) < jobs.size(); ++done) {
 				Chunk* chunk = jobs[i].second;
-				if (!chunk) continue;
+				// Holding a job keeps the loader alive (its thread waits for done);
+				// once the loader is being destroyed, the rest of the batch is skipped.
+				if (!chunk || loader->_tearingDown) continue;
 				if (layers[i].empty() && !excluded[i].empty()) {
 					// "All layers but the waiting ones", resolved at mesh time.
 					std::vector<int> all;
@@ -922,6 +930,7 @@ bool ChunkLoader::flushDirtyChunks(bool incremental) {
 		}
 	};
 	auto work = std::make_shared<MeshWork>();
+	work->loader = this;
 	for (size_t i = 0; i < jobs.size(); ++i) {
 		work->jobs.emplace_back(jobs[i].first, getChunk(jobs[i].first));
 		work->layers.push_back(std::move(jobs[i].second));

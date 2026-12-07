@@ -130,6 +130,7 @@ private:
 	std::atomic_bool _riseAnimation{true};
 	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> _lastRevealMs; // under _sharedDrawDataMutex
 	std::thread _displayWorker;
+	std::atomic_bool _tearingDown{false}; // set first in the destructor
 	std::atomic_bool	*_isRunning;
 
 	// Terrain generation heavy lifters
