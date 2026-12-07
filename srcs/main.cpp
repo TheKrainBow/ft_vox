@@ -9,6 +9,51 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <filesystem>
+#include <mutex>
+
+// Copies a stream to a log file next to the exe, so ft_voxDebug.exe output survives its console.
+class TeeBuf : public std::streambuf
+{
+	std::streambuf *_console;
+	std::ofstream _file;
+	std::mutex _mutex; // worker threads log too
+public:
+	TeeBuf(std::streambuf *console, const std::filesystem::path &path)
+		: _console(console), _file(path, std::ios::trunc) {}
+protected:
+	int overflow(int c) override
+	{
+		if (c == EOF)
+			return 0;
+		std::lock_guard<std::mutex> lock(_mutex);
+		_file.put(char(c)).flush(); // flush every write: a crash must not lose the last lines
+		return _console->sputc(char(c));
+	}
+	std::streamsize xsputn(const char *s, std::streamsize n) override
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		_file.write(s, n).flush();
+		return _console->sputn(s, n);
+	}
+	int sync() override
+	{
+		return _console->pubsync();
+	}
+};
+
+static void logToFilesIfConsole()
+{
+	if (!GetConsoleWindow()) // ft_vox.exe (no console) does not log
+		return;
+	wchar_t exePath[MAX_PATH];
+	if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH))
+		return;
+	const std::filesystem::path dir = std::filesystem::path(exePath).parent_path();
+	// Never deleted: the streams are used until the process ends.
+	std::cout.rdbuf(new TeeBuf(std::cout.rdbuf(), dir / "console.log"));
+	std::cerr.rdbuf(new TeeBuf(std::cerr.rdbuf(), dir / "error.log"));
+}
 
 // A double-clicked console exe owns its console, which closes on exit: wait so errors stay readable.
 static void waitIfOwnConsole()
@@ -16,7 +61,7 @@ static void waitIfOwnConsole()
 	DWORD pid;
 	if (GetConsoleProcessList(&pid, 1) == 1)
 	{
-		std::cerr << "\nPress Enter to close..." << std::flush;
+		std::fputs("\nPress Enter to close...", stderr); // stdio: kept out of error.log
 		std::getchar();
 	}
 }
@@ -37,6 +82,7 @@ bool isWSL() {
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
+	logToFilesIfConsole();
 	std::atexit(waitIfOwnConsole);
 	SetUnhandledExceptionFilter(onCrash);
 #endif
