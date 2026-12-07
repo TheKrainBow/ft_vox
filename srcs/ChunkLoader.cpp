@@ -341,49 +341,70 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		}
 		if (hasMoved(chunkPos)) return;
 	}
-	// Queue only one small batch. Camera height/direction changes can reorder
-	// everything remaining before the next batch, without stale FIFO world jobs.
-	const size_t batchSize = std::max(size_t(1), std::min(size_t(4), _threadPool.workerCount()));
-	while (!pending.empty() && getIsRunning()) {
-		glm::vec3 eye = _camera.getWorldPosition();
-		glm::vec3 forward = _camera.getDirection();
-		Frustum frustum;
-		bool hasFrustum;
-		{
-			std::lock_guard<std::mutex> lock(_frustumMutex);
-			hasFrustum = _hasCachedFrustum;
-			frustum = _cachedFrustum;
+	// Keep every worker busy without a batch barrier: about two jobs per worker
+	// stay queued, each layer installs as soon as it is ready, and priorities are
+	// re-sorted at each refill so camera moves reorder the remaining work.
+	const size_t inFlightTarget = std::max(size_t(1), _threadPool.workerCount() * 2);
+	struct Job { Candidate candidate; std::future<std::unique_ptr<SubChunk>> result; };
+	std::vector<Job> inFlight;
+	bool moved = false;
+	while ((!pending.empty() && !moved) || !inFlight.empty()) {
+		size_t count = moved || !getIsRunning() ? 0 :
+			std::min(inFlightTarget - inFlight.size(), pending.size());
+		if (count) {
+			glm::vec3 eye = _camera.getWorldPosition();
+			glm::vec3 forward = _camera.getDirection();
+			Frustum frustum;
+			bool hasFrustum;
+			{
+				std::lock_guard<std::mutex> lock(_frustumMutex);
+				hasFrustum = _hasCachedFrustum;
+				frustum = _cachedFrustum;
+			}
+			auto priority = [&](const Candidate& candidate) {
+				auto pos = candidate.chunk->getPosition();
+				return generationPriority({pos.x, candidate.layer, pos.y}, eye, forward,
+				                          hasFrustum ? &frustum : nullptr);
+			};
+			std::partial_sort(pending.begin(), pending.begin() + count, pending.end(),
+				[&](const Candidate& a, const Candidate& b) { return priority(a) < priority(b); });
+			for (size_t i = 0; i < count; ++i) {
+				auto task = pending[i];
+				inFlight.push_back({task, _threadPool.enqueue([task] { return task.chunk->generateLayer(task.layer); })});
+			}
+			pending.erase(pending.begin(), pending.begin() + count);
 		}
-		auto priority = [&](const Candidate& candidate) {
-			auto pos = candidate.chunk->getPosition();
-			return generationPriority({pos.x, candidate.layer, pos.y}, eye, forward,
-			                          hasFrustum ? &frustum : nullptr);
-		};
-		size_t count = std::min(batchSize, pending.size());
-		std::partial_sort(pending.begin(), pending.begin() + count, pending.end(),
-			[&](const Candidate& a, const Candidate& b) { return priority(a) < priority(b); });
-		std::vector<std::future<std::unique_ptr<SubChunk>>> futures;
-		for (size_t i = 0; i < count; ++i) {
-			auto task = pending[i];
-			futures.emplace_back(_threadPool.enqueue([task] { return task.chunk->generateLayer(task.layer); }));
+		if (inFlight.empty()) break; // shutting down with nothing queued
+		// Install whatever is ready; if nothing is, block on the oldest job.
+		// Every job is joined before returning: tasks hold raw Chunk pointers.
+		bool installed = false;
+		for (size_t i = 0; i < inFlight.size();) {
+			auto& job = inFlight[i];
+			if (i > 0 || installed) {
+				if (job.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++i; continue; }
+			} else {
+				job.result.wait();
+			}
+			if (getIsRunning()) {
+				auto generated = job.result.get();
+				auto task = job.candidate;
+				// No _displayBuildMutex: the display worker holds it for whole passes and
+				// starved installs. Block data swaps under SubChunk::_dataMutex; a column
+				// meshed mid-install is remeshed, since install marks it dirty.
+				std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+				size_t before = task.chunk->getMemorySize();
+				task.chunk->installLayer(task.layer, std::move(generated));
+				_chunksMemoryUsage.fetch_add(task.chunk->getMemorySize() - before);
+				waterChunkLoaded(*task.chunk, task.layer);
+				applyPendingFor(task.chunk->getPosition());
+			}
+			// On shutdown the pool may drop queued tasks: wait() returns on the
+			// broken promise and the result is discarded.
+			inFlight.erase(inFlight.begin() + i);
+			installed = true;
 		}
-		// Always join the active batch before movement cancellation/shutdown.
-		for (size_t i = 0; i < count; ++i) {
-			auto generated = futures[i].get();
-			auto task = pending[i];
-			// No _displayBuildMutex: the display worker holds it for whole passes and
-			// starved installs. Block data swaps under SubChunk::_dataMutex; a column
-			// meshed mid-install is remeshed, since install marks it dirty.
-			std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
-			size_t before = task.chunk->getMemorySize();
-			task.chunk->installLayer(task.layer, std::move(generated));
-			_chunksMemoryUsage.fetch_add(task.chunk->getMemorySize() - before);
-			waterChunkLoaded(*task.chunk, task.layer);
-			applyPendingFor(task.chunk->getPosition());
-		}
-		pending.erase(pending.begin(), pending.begin() + count);
 		scheduleDisplayUpdate();
-		if (hasMoved(chunkPos)) break;
+		moved = moved || hasMoved(chunkPos);
 	}
 	_currentRender = renderDistance;
 	enforceCountBudget();
