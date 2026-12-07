@@ -3,7 +3,7 @@
 ## Project
 `ft_vox` is a real-time voxel world renderer (42 project): procedural terrain, caves, water and lava, chunk streaming on worker threads, with OpenGL 4.6 rendering at steady frame times.
 
-**Stack**: C++17 (`g++`), OpenGL 4.3/4.6 (compute shader culling, `glMultiDrawArraysIndirectCount`), GLFW, GLEW, GLM, stb_image/stb_truetype. Built with a GNU `Makefile`. Tests are standalone C++ programs compiled by `make test-*` targets. No CI.
+**Stack**: C++17 (`g++`), OpenGL 4.3/4.6 (compute shader culling, `glMultiDrawArraysIndirectCount`), GLFW 3.4+ (`glfwGetPlatform`), GLEW, GLM, stb_image/stb_truetype. Built with a GNU `Makefile`. Tests are standalone C++ programs compiled by `make test-*` targets. No CI.
 
 ## Architecture
 - `srcs/main.cpp`: entry point. It takes an optional seed (`./ft_vox [seed]`, default 42), creates the `ThreadPool` and runs `StoneEngine`.
@@ -24,7 +24,7 @@
 - Deployed: not deployed. It is a desktop binary.
 
 ## Commands
-- Build: `make` (optimized, `./ft_vox`), `make debug` (`./ft_voxDebug`). Ubuntu deps: `build-essential libgl1-mesa-dev libglu1-mesa-dev libglew-dev libglfw3-dev libglm-dev` (README).
+- Build: `make` (optimized, `./ft_vox`), `make debug` (`./ft_voxDebug`). Ubuntu deps: `build-essential libgl1-mesa-dev libglu1-mesa-dev libglew-dev libglfw3-dev libglm-dev` (README). GLFW must be 3.4+: older distros (Debian 12: 3.3.8) build it from source into `/usr/local` (README).
 - Windows: `make windows` cross-compiles with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) into `ft_vox.exe` (no console), `ft_voxDebug.exe` (same build with a console) and `ft_vox-windows.zip` (both exes, `shaders/`, `textures/`, `windows/README.txt`). It fetches prebuilt GLFW 3.4 and GLEW 2.2.0 sources into `third_party/`. Smoke-test it on a real Windows PC.
 - Run: `./ft_vox [seed]`, from the repo root.
 - Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`.

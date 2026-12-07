@@ -25,12 +25,18 @@ checks that distance and validates the fog shader.
 Dependencies 
 - OpenGL + GLU 
 - GLEW 
-- GLFW 
+- GLFW 3.4 or newer (check with `pkg-config --modversion glfw3`) 
 - GLM (headers) 
  
 On Ubuntu/WSL 
 - sudo apt update 
 - sudo apt install build-essential libgl1-mesa-dev libglu1-mesa-dev libglew-dev libglfw3-dev libglm-dev 
+ 
+If your distribution's libglfw3-dev is older than 3.4 (Debian 12 ships 3.3.8), build GLFW 3.4 from source into /usr/local; pkg-config picks it before the system copy: 
+- sudo apt install cmake libwayland-dev libxkbcommon-dev wayland-protocols libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev 
+- curl -L -o glfw-3.4.tar.gz https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz && tar xzf glfw-3.4.tar.gz 
+- cmake -S glfw-3.4 -B glfw-build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGLFW_BUILD_EXAMPLES=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_DOCS=OFF 
+- cmake --build glfw-build -j && sudo cmake --install glfw-build && sudo ldconfig 
  
 Build 
 - make          # optimized build → ft_vox 
