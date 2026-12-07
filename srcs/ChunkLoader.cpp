@@ -1188,6 +1188,29 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
     std::sort(subs.begin(), subs.end());
     for (int sy : subs) {
         auto* sc = chunk.getSubChunk(sy);
+        if (singleLayer && sc->liquidsScanned) {
+            // Scanned on the generation worker; only the layer below is read here.
+            for (auto i : sc->lavaCells)
+                _lavaBlocks.insert({cp.x*32+i%32, sy*32+i/1024, cp.y*32+i/32%32});
+            for (auto cell : sc->liquidCells) {
+                int x = cell.index%32, y = cell.index/1024, z = cell.index/32%32;
+                glm::ivec3 p(cp.x*CHUNK_SIZE+x, sy*CHUNK_SIZE+y, cp.y*CHUNK_SIZE+z);
+                char b = sc->getBlock({x,y,z});
+                bool active = cell.active;
+                if (!active) {
+                    char below = getBlock(cp, p - glm::ivec3(0,1,0));
+                    active = waterReplaceable(below) && !isWater(below);
+                }
+                if (active) {
+                    std::lock_guard<std::mutex> lock(_waterMutex);
+                    _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+                }
+            }
+            sc->liquidCells = {};
+            sc->lavaCells = {};
+            sc->liquidsScanned = false;
+            continue;
+        }
         for (int y = 0; y < CHUNK_SIZE; ++y)
         for (int z = 0; z < CHUNK_SIZE; ++z)
         for (int x = 0; x < CHUNK_SIZE; ++x) {

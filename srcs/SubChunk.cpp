@@ -1,3 +1,4 @@
+#include "Lava.hpp"
 #include "SubChunk.hpp"
 #include <unordered_map>
 
@@ -111,6 +112,33 @@ void SubChunk::loadHeight(int prevResolution)
 void SubChunk::setBlockInLayer(int x, int y, int z, char block)
 {
 	if (y >= 0 && y < CHUNK_SIZE) setBlock(x, y, z, block);
+}
+
+void SubChunk::scanLiquids()
+{
+	if (_resolution != 1) return;
+	auto at = [&](int x, int y, int z) {
+		return char(_blocks[x + z*CHUNK_SIZE + y*CHUNK_SIZE*CHUNK_SIZE]);
+	};
+	for (int y = 0; y < CHUNK_SIZE; ++y)
+	for (int z = 0; z < CHUNK_SIZE; ++z)
+	for (int x = 0; x < CHUNK_SIZE; ++x) {
+		char b = at(x, y, z);
+		uint16_t index = uint16_t(x + z*CHUNK_SIZE + y*CHUNK_SIZE*CHUNK_SIZE);
+		if (isLava(b)) lavaCells.push_back(index);
+		if (!isLiquid(b)) continue;
+		bool active = b != (isLava(b) ? LAVA : WATER) || x == 0 || z == 0 ||
+			x == CHUNK_SIZE-1 || z == CHUNK_SIZE-1;
+		auto open = [&](char n) { return waterReplaceable(n) && !isWater(n); };
+		// Neighbors outside the column are skipped, as in the install-time scan.
+		if (x+1 < CHUNK_SIZE) active = active || open(at(x+1, y, z));
+		if (x > 0) active = active || open(at(x-1, y, z));
+		if (z+1 < CHUNK_SIZE) active = active || open(at(x, y, z+1));
+		if (z > 0) active = active || open(at(x, y, z-1));
+		if (y > 0) active = active || open(at(x, y-1, z));
+		if (active || y == 0) liquidCells.push_back({index, active});
+	}
+	liquidsScanned = true;
 }
 
 void SubChunk::loadOcean(int x, int z, size_t ground, size_t adjustOceanHeight)

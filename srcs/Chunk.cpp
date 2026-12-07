@@ -32,6 +32,7 @@ std::unique_ptr<SubChunk> Chunk::generateLayer(int layer) {
 		_perlinMap, _caveGen, *this, _chunkLoader, _resolution.load());
 	sub->loadHeight(0);
 	sub->loadBiome(0);
+	sub->scanLiquids();
 	return sub;
 }
 
