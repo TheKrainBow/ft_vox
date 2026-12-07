@@ -404,3 +404,10 @@ test-perlin-parallel: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 60s /tmp/ft_vox-perlin-parallel-test
 
 test: test-perlin-parallel
+
+.PHONY: test-mesh-once
+test-mesh-once: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/mesh_once.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-mesh-once-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-mesh-once-test
+
+test: test-mesh-once

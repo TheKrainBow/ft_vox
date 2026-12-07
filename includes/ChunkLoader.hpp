@@ -36,6 +36,7 @@ class ChunkLoader
 	friend struct GenerationBenchmark;
 	friend struct ConcurrentInstallMeshingTest;
 	friend struct LiquidScanTest;
+	friend struct MeshOnceTest;
 private:
 	std::set<WaterPos> _lavaBlocks;
 	std::atomic_uint64_t _lavaLightRevision{1};
@@ -118,6 +119,12 @@ private:
 	// A missing layer entry means the entire dirty column needs rebuilding.
 	std::unordered_map<ivec2, std::set<int>, ivec2_hash> _dirtyLayers;
 	std::unordered_map<ivec2, std::set<int>, ivec2_hash> _urgentLayers;
+	// Layers the running loadChunks pass will install soon. A dirty layer waits for
+	// these face neighbors so it is meshed once, not again when each one arrives.
+	// Cleared when the pass ends, completed or cancelled, so nothing waits forever.
+	std::mutex _plannedMutex;
+	std::set<std::array<int, 3>> _plannedLayers;
+	bool waitsForNeighbors(ivec2 pos, int layer);
 
 	// Frustum loading data
 	Frustum	_cachedFrustum;

@@ -363,6 +363,13 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		}
 		if (hasMoved(chunkPos)) return;
 	}
+	{
+		std::lock_guard<std::mutex> lock(_plannedMutex);
+		for (const auto& candidate : pending) {
+			auto pos = candidate.chunk->getPosition();
+			_plannedLayers.insert({pos.x, candidate.layer, pos.y});
+		}
+	}
 	// Keep every worker busy without a batch barrier: about two jobs per worker
 	// stay queued, each layer installs as soon as it is ready, and priorities are
 	// re-sorted at each refill so camera moves reorder the remaining work.
@@ -416,6 +423,11 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 				std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 				size_t before = task.chunk->getMemorySize();
 				task.chunk->installLayer(task.layer, std::move(generated));
+				{
+					std::lock_guard<std::mutex> lock(_plannedMutex);
+					auto pos = task.chunk->getPosition();
+					_plannedLayers.erase({pos.x, task.layer, pos.y});
+				}
 				_chunksMemoryUsage.fetch_add(task.chunk->getMemorySize() - before);
 				waterChunkLoaded(*task.chunk, task.layer);
 				applyPendingFor(task.chunk->getPosition());
@@ -428,8 +440,24 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		scheduleDisplayUpdate();
 		moved = moved || hasMoved(chunkPos);
 	}
+	{
+		// Release every layer still waiting on this pass (cancelled jobs included).
+		std::lock_guard<std::mutex> lock(_plannedMutex);
+		_plannedLayers.clear();
+	}
+	scheduleDisplayUpdate();
 	_currentRender = renderDistance;
 	enforceCountBudget();
+}
+
+bool ChunkLoader::waitsForNeighbors(ivec2 pos, int layer) {
+	std::lock_guard<std::mutex> lock(_plannedMutex);
+	if (_plannedLayers.empty()) return false;
+	for (auto n : {std::array<int, 3>{pos.x + 1, layer, pos.y}, {pos.x - 1, layer, pos.y},
+	               {pos.x, layer, pos.y + 1}, {pos.x, layer, pos.y - 1},
+	               {pos.x, layer + 1, pos.y}, {pos.x, layer - 1, pos.y}})
+		if (_plannedLayers.count(n)) return true;
+	return false;
 }
 
 void ChunkLoader::unloadChunks(ivec2 newCamChunk)
@@ -643,6 +671,9 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 	}
 	// Best priority of each displayable dirty column; the top ones mesh in parallel.
 	std::vector<std::pair<GenerationPriority, ivec2>> ranked;
+	// Layers waiting for planned neighbors, and columns with nothing but such layers.
+	std::unordered_map<ivec2, std::set<int>, ivec2_hash> deferred;
+	std::unordered_set<ivec2, ivec2_hash> waiting;
 	if (!candidates.empty()) {
 		auto eye = _camera.getWorldPosition();
 		auto forward = _camera.getDirection();
@@ -665,6 +696,10 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 				// Dirty neighboring layers may not have arrived yet. They must
 				// not promote a distant column using geometry it cannot display.
 				if (chunk->needsGeneration(layer)) continue;
+				if (waitsForNeighbors(candidate.first, layer)) {
+					deferred[candidate.first].insert(layer);
+					continue;
+				}
 				auto priority = generationPriority({candidate.first.x, layer, candidate.first.y},
 				                                   eye, forward, hasFrustum ? &frustum : nullptr);
 				if (!haveBest || priority < best) {
@@ -673,6 +708,7 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 				}
 			}
 			if (haveBest) ranked.emplace_back(best, candidate.first);
+			else if (deferred.count(candidate.first)) waiting.insert(candidate.first);
 		}
 		size_t keep = std::min(ranked.size(), std::max(size_t(1), _threadPool.workerCount()));
 		std::partial_sort(ranked.begin(), ranked.begin() + keep, ranked.end(),
@@ -681,6 +717,8 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 	}
 
 	std::vector<std::pair<ivec2, std::set<int>>> jobs;
+	// Per job: layers left out of an "all layers" job because they wait.
+	std::vector<std::set<int>> excluded;
 	bool more = false;
 	{
 		std::lock_guard<std::mutex> lk(_dirtyMutex);
@@ -697,19 +735,32 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 				// Keep a queued full rebuild: it may contain generation changes
 				// outside the edited layers.
 				jobs.emplace_back(entry.first, std::move(layers));
+				excluded.emplace_back();
 			}
 			_urgentLayers.clear();
 		} else {
 			auto take = [&](ivec2 pos) {
 				std::set<int> layers;
 				auto dirty = _dirtyLayers.find(pos);
-				if (dirty != _dirtyLayers.end()) {
+				bool all = dirty == _dirtyLayers.end();
+				if (!all) {
 					layers = std::move(dirty->second);
 					_dirtyLayers.erase(dirty);
 				}
-				jobs.emplace_back(pos, std::move(layers));
 				_dirtyChunks.erase(pos);
 				_urgentLayers.erase(pos);
+				std::set<int> skip;
+				auto wait = deferred.find(pos);
+				if (wait != deferred.end()) {
+					// Waiting layers stay dirty; the rest of the column meshes now.
+					skip = wait->second;
+					for (int layer : skip) layers.erase(layer);
+					_dirtyChunks.insert(pos);
+					_dirtyLayers[pos].insert(skip.begin(), skip.end());
+					if (!all && layers.empty()) return; // an empty set would mean "all"
+				}
+				jobs.emplace_back(pos, std::move(layers));
+				excluded.push_back(all ? std::move(skip) : std::set<int>{});
 			};
 			// Bound background work so an edit never waits for a whole world batch:
 			// an incremental pass takes only the best columns, one per worker.
@@ -717,12 +768,18 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 				for (const auto& entry : ranked)
 					if (_dirtyChunks.count(entry.second)) take(entry.second);
 			} else if (incremental) {
-				if (!_dirtyChunks.empty()) take(*_dirtyChunks.begin());
+				// Columns without data drain one per pass; waiting ones wait.
+				for (auto pos : _dirtyChunks)
+					if (!waiting.count(pos)) { take(pos); break; }
 			} else {
 				while (!_dirtyChunks.empty()) take(*_dirtyChunks.begin());
 			}
 		}
-		more = !_dirtyChunks.empty() || !_urgentLayers.empty();
+		// Columns only waiting for neighbors need no new pass: the install of a
+		// neighbor or the end of the loading pass schedules one.
+		more = !_urgentLayers.empty();
+		for (auto pos : _dirtyChunks)
+			if (!waiting.count(pos)) { more = true; break; }
 	}
 	// One job per column: two threads never mesh the same chunk, which could
 	// publish a mesh missing a just-installed layer. This thread works through the
@@ -731,18 +788,29 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 	// finds no work and exits without touching the loader.
 	struct MeshWork {
 		std::vector<std::pair<ivec2, Chunk*>> jobs;
-		std::vector<std::set<int>> layers;
+		std::vector<std::set<int>> layers, excluded;
 		std::atomic_size_t next{0}, done{0};
 		void run() {
-			for (size_t i; (i = next.fetch_add(1)) < jobs.size(); ++done)
-				if (jobs[i].second)
-					jobs[i].second->sendFacesToDisplay(layers[i].empty() ? nullptr : &layers[i]);
+			for (size_t i; (i = next.fetch_add(1)) < jobs.size(); ++done) {
+				Chunk* chunk = jobs[i].second;
+				if (!chunk) continue;
+				if (layers[i].empty() && !excluded[i].empty()) {
+					// "All layers but the waiting ones", resolved at mesh time.
+					std::vector<int> all;
+					chunk->getSubIndices(all);
+					for (int layer : all)
+						if (!excluded[i].count(layer)) layers[i].insert(layer);
+					if (layers[i].empty()) continue;
+				}
+				chunk->sendFacesToDisplay(layers[i].empty() ? nullptr : &layers[i]);
+			}
 		}
 	};
 	auto work = std::make_shared<MeshWork>();
-	for (auto& job : jobs) {
-		work->jobs.emplace_back(job.first, getChunk(job.first));
-		work->layers.push_back(std::move(job.second));
+	for (size_t i = 0; i < jobs.size(); ++i) {
+		work->jobs.emplace_back(jobs[i].first, getChunk(jobs[i].first));
+		work->layers.push_back(std::move(jobs[i].second));
+		work->excluded.push_back(std::move(excluded[i]));
 	}
 	for (size_t i = 1; i < work->jobs.size() && i < _threadPool.workerCount(); ++i)
 		_threadPool.enqueue([work] { work->run(); });

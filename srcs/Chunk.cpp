@@ -305,7 +305,9 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 	size_t badDirSum  = 0;
 	for (SubChunk* sc : subs) {
 		if (!sc) continue;
-		if (!layers || !_facesSent || layers->count(sc->getPosition().y))
+		// Explicit layers mesh only those, even the first time: a layer waiting for its
+		// neighbors stays unmeshed (empty) until its own dirty mark is flushed.
+		if (!layers || layers->count(sc->getPosition().y))
 			sc->sendFacesToDisplay();
 		totalSolid += sc->getVertices().size();
 		totalTrans += sc->getTransparentVertices().size();
