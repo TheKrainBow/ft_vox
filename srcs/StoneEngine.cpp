@@ -1952,7 +1952,7 @@ void StoneEngine::display()
 	{
 		// Only until the world first shows: the check takes every displayed
 		// chunk's mesh lock, and meshing threads hold those while loading.
-		if (!_world->shown)
+		if (!_world->shown && _world->coverStart < 0.0)
 		{
 			const auto now = std::chrono::steady_clock::now();
 			bool ready = _world->chunkMgr.hasRenderableChunks();
@@ -1965,8 +1965,15 @@ void StoneEngine::display()
 				renderLoadingScreen();
 				return;
 			}
-			_world->shown = true;
-			applyMouseCapture();
+			// The menu world shows at once; a played world renders under the
+			// loading cover until its shadows are drawn (see drawLoadingCover).
+			if (_menuWorld)
+			{
+				_world->shown = true;
+				applyMouseCapture();
+			}
+			else
+				_world->coverStart = glfwGetTime();
 		}
 	}
 
@@ -2715,8 +2722,37 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(helpLines(), 20.0f);
 	else if (showDebugInfo)
 		drawTextLines(debugLines(), 20.0f);
+	drawLoadingCover();
 	drawMenus();
 	_ui.endFrame();
+}
+
+// Covers the played world for LOADING_HOLD_S after it loads and until the shadow
+// map holds every drawn column, then fades out; the player gets control at the fade.
+void StoneEngine::drawLoadingCover()
+{
+	constexpr double LOADING_HOLD_S = 0.5, LOADING_FADE_S = 0.3;
+	if (_menuWorld || _world->coverStart < 0.0)
+		return;
+	const double now = glfwGetTime();
+	if (_world->fadeStart < 0.0)
+	{
+		const World::ShadowCache &shadow = _world->shadowCache;
+		if (now - _world->coverStart >= LOADING_HOLD_S && shadow.inited
+			&& shadow.shadowedReveal == _world->chunkMgr.drawnRevealRevision())
+		{
+			_world->fadeStart = now;
+			_world->shown = true;
+			applyMouseCapture();
+		}
+	}
+	const float alpha = _world->fadeStart < 0.0 ? 1.0f : float(1.0 - (now - _world->fadeStart) / LOADING_FADE_S);
+	if (alpha <= 0.0f)
+		return;
+	_ui.setAlpha(alpha);
+	_ui.rect(0.0f, 0.0f, float(windowWidth), float(windowHeight), glm::vec4(0.07f, 0.09f, 0.12f, 1.0f));
+	_ui.text("Generating world...", windowWidth * 0.5f, windowHeight * 0.5f, UI::MONO, 36.0f, glm::vec4(1.0f), UI::CENTER);
+	_ui.setAlpha(1.0f);
 }
 
 void StoneEngine::finalizeFrame()

@@ -490,7 +490,6 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 	}
 	scheduleDisplayUpdate();
 	_currentRender = renderDistance;
-	_animateReveals = true; // columns of the first load appear behind the splash
 	enforceCountBudget();
 }
 
@@ -623,6 +622,7 @@ void ChunkLoader::updateFillData(bool incremental)
 		std::lock_guard<std::mutex> lock(_dirtyMutex);
 		_firstPassPending = false;
 		_firstPassPublished = true;
+		_animateReveals = true; // the first load appears behind the loading screen, unanimated
 	}
 	if (perf::enabled()) {
 		std::lock_guard<std::mutex> lock(_dirtyMutex);

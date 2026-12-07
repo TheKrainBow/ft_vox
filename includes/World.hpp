@@ -75,7 +75,11 @@ public:
 	std::chrono::steady_clock::time_point tickPrev = std::chrono::steady_clock::now();
 	double tickAcc = 0.0;
 	// Loading screen until the first meshes arrive
+	// Played world: rendered under the loading cover from coverStart, playable
+	// (shown) once the cover starts fading at fadeStart. glfwGetTime seconds, -1 = not yet.
 	bool shown = false;
+	double coverStart = -1.0;
+	double fadeStart = -1.0;
 	std::chrono::steady_clock::time_point splashDeadline;
 
 private:
