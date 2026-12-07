@@ -51,6 +51,9 @@ _transparentStagedDataQueue(transparentStagedDataQueue)
 				if (_displayStop) return;
 				_displayRequested = false;
 			}
+			// Let a waiting loader take _displayBuildMutex first (see lockDisplayBuild).
+			while (_loaderWaitsForBuild.load() && getIsRunning())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			updateFillData(true);
 		}
 	});
@@ -299,7 +302,8 @@ Chunk* ChunkLoader::prepareStreamingChunk(ivec2 pos, int resolution) {
 		}
 		chunk->getNeighbors(false);
 	} else if (chunk->getResolution() > resolution) {
-		std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
+		++_perfUpgrades;
+		auto buildLock = lockDisplayBuild();
 		std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 		size_t before = chunk->getMemorySize();
 		chunk->updateResolution(resolution);
@@ -327,6 +331,18 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 	if (renderDistance <= 0) return;
 	const auto perfStart = perf::Clock::now();
 	size_t perfLayers = 0;
+	double perfMapsMs = 0, perfPrepareMs = 0;
+	_perfUpgrades = 0;
+	auto perfMs = [](perf::Clock::time_point since) {
+		return std::chrono::duration<double, std::milli>(perf::Clock::now() - since).count();
+	};
+	// Steps of a pass, to locate stalls: height maps, column preparation
+	// (resolution upgrades wait for a display pass), then generation.
+	auto perfSteps = [&](const char* end) {
+		std::printf("[perf] %6.1fs loading pass: %zu layers generated in %.0f ms (maps %.0f, prepare %.0f with %d upgrades)%s\n",
+			perf::secondsSinceStart(), perfLayers, perfMs(perfStart), perfMapsMs, perfPrepareMs, _perfUpgrades.load(), end);
+		std::fflush(stdout);
+	};
 	_threshold = std::numeric_limits<int>::max();
 	_currentRender = 0;
 	const int radius = std::max(0, (renderDistance - 1) / 2);
@@ -358,7 +374,9 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		}
 		// wait(), not get(): on shutdown the pool drops queued tasks.
 		for (auto& result : built) result.wait();
+		perfMapsMs = perfMs(perfStart);
 	}
+	const auto perfPrepareStart = perf::Clock::now();
 	// Prepare nearer columns first so metadata work remains local as well.
 	for (int ring = 0; ring <= radius && getIsRunning(); ++ring) {
 		for (int dz = -ring; dz <= ring; ++dz) for (int dx = -ring; dx <= ring; ++dx) {
@@ -368,8 +386,13 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 			for (int layer = 0; layer <= chunk->maxGenerationLayer(); ++layer)
 				if (chunk->needsGeneration(layer)) pending.push_back({chunk, layer});
 		}
-		if (hasMoved(chunkPos)) return;
+		if (hasMoved(chunkPos)) {
+			perfPrepareMs = perfMs(perfPrepareStart);
+			if (perf::enabled() && perfMs(perfStart) > 100) perfSteps(" (cancelled while preparing: player moved)");
+			return;
+		}
 	}
+	perfPrepareMs = perfMs(perfPrepareStart);
 	{
 		std::lock_guard<std::mutex> lock(_plannedMutex);
 		for (const auto& candidate : pending) {
@@ -453,11 +476,8 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		std::lock_guard<std::mutex> lock(_plannedMutex);
 		_plannedLayers.clear();
 	}
-	if (perf::enabled() && perfLayers) {
-		std::printf("[perf] %6.1fs loading pass: %zu layers generated in %.0f ms%s\n", perf::secondsSinceStart(),
-			perfLayers, std::chrono::duration<double, std::milli>(perf::Clock::now() - perfStart).count(),
-			moved ? " (cancelled: player moved)" : "");
-		std::fflush(stdout);
+	if (perf::enabled() && (perfLayers || perfMs(perfStart) > 100)) {
+		perfSteps(moved ? " (cancelled: player moved)" : "");
 		std::lock_guard<std::mutex> lock(_dirtyMutex);
 		_perfPassStart = perfStart;
 		_perfPassPending = true;
@@ -529,7 +549,9 @@ bool ChunkLoader::hasMoved(const ivec2 &oldPos)
 // Update data to be rendered
 void ChunkLoader::updateFillData(bool incremental)
 {
-	std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
+	// Other callers (rebuildDisplayDataNow, startup) would starve behind the worker too.
+	auto buildLock = std::this_thread::get_id() == _displayWorker.get_id()
+		? std::unique_lock<std::mutex>(_displayBuildMutex) : lockDisplayBuild();
 	// If the engine is shutting down, skip any deferred heavy work
 	if (!getIsRunning()) {
 		return;
@@ -1127,15 +1149,43 @@ void ChunkLoader::enforceCountBudget() {
 	// Evict farthest first
 	std::sort(candidates.begin(), candidates.end(), [](auto &a, auto &b){ return a.second > b.second; });
 
-	for (auto &cand : candidates) {
-		if (_chunksCount <= requiredBudget) break;
-		evictChunkAt(cand.first);
+	const auto perfStart = perf::Clock::now();
+	int evicted = 0;
+	{
+		// One lock acquisition for the whole batch: each one waits for a display pass.
+		auto buildLock = lockDisplayBuild();
+		std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+		for (auto &cand : candidates) {
+			if (_chunksCount <= requiredBudget) break;
+			evicted += evictChunkAtLocked(cand.first);
+		}
+	}
+	if (perf::enabled() && evicted) {
+		std::printf("[perf] %6.1fs evicted %d chunks in %.0f ms\n", perf::secondsSinceStart(), evicted,
+			std::chrono::duration<double, std::milli>(perf::Clock::now() - perfStart).count());
+		std::fflush(stdout);
 	}
 }
 
+// The display worker takes _displayBuildMutex back to back while work keeps
+// coming (water flowing into a cave), and std::mutex is not fair: the loader
+// starved for seconds (14 s seen). The worker stands back while any other
+// thread waits here.
+std::unique_lock<std::mutex> ChunkLoader::lockDisplayBuild() {
+	++_loaderWaitsForBuild;
+	std::unique_lock<std::mutex> lock(_displayBuildMutex);
+	--_loaderWaitsForBuild;
+	return lock;
+}
+
 bool ChunkLoader::evictChunkAt(const ivec2& candidate) {
-	std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
-    std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+	auto buildLock = lockDisplayBuild();
+	std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+	return evictChunkAtLocked(candidate);
+}
+
+// Caller holds _displayBuildMutex and _blockEditMutex.
+bool ChunkLoader::evictChunkAtLocked(const ivec2& candidate) {
 	// Lookup the chunk
 	Chunk* chunk = nullptr;
 	{

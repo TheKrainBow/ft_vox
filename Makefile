@@ -418,3 +418,17 @@ test-publish-throttle: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 60s /tmp/ft_vox-publish-throttle-test
 
 test: test-publish-throttle
+
+.PHONY: test-build-lock-fairness
+test-build-lock-fairness: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/build_lock_fairness.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-build-lock-fairness-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-build-lock-fairness-test
+
+test: test-build-lock-fairness
+
+.PHONY: test-build-lock-concurrency
+test-build-lock-concurrency: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/build_lock_concurrency.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-build-lock-concurrency-test $(LDFLAGS)
+	timeout 120s /tmp/ft_vox-build-lock-concurrency-test
+
+test: test-build-lock-concurrency

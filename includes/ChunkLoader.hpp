@@ -39,6 +39,8 @@ class ChunkLoader
 	friend struct LiquidScanTest;
 	friend struct MeshOnceTest;
 	friend struct PublishThrottleTest;
+	friend struct BuildLockFairnessTest;
+	friend struct BuildLockConcurrencyTest;
 private:
 	std::set<WaterPos> _lavaBlocks;
 	std::atomic_uint64_t _lavaLightRevision{1};
@@ -117,6 +119,7 @@ private:
 	// Guarded by _dirtyMutex: _displayBuildMutex would stall loadChunks for a whole display pass.
 	std::chrono::steady_clock::time_point _perfPassStart{};
 	bool _perfPassPending = false;
+	std::atomic_int _perfUpgrades{0}; // resolution upgrades in the current pass
 	std::thread _displayWorker;
 	std::atomic_bool	*_isRunning;
 
@@ -191,6 +194,9 @@ private:
 	void touchLRU(const ivec2& pos);
 	void enforceCountBudget();
 	bool evictChunkAt(const ivec2& pos);
+	bool evictChunkAtLocked(const ivec2& pos);
+	std::unique_lock<std::mutex> lockDisplayBuild(); // any thread but the display worker: never starved by it
+	std::atomic_int _loaderWaitsForBuild{0};
 public:
 	ChunkLoader(
 		int seed,
