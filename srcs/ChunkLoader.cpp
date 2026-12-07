@@ -457,7 +457,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 			perfLayers, std::chrono::duration<double, std::milli>(perf::Clock::now() - perfStart).count(),
 			moved ? " (cancelled: player moved)" : "");
 		std::fflush(stdout);
-		std::lock_guard<std::mutex> lock(_displayBuildMutex);
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
 		_perfPassStart = perfStart;
 		_perfPassPending = true;
 	}
@@ -547,8 +547,8 @@ void ChunkLoader::updateFillData(bool incremental)
 	}
 	bool urgent = flushDirtyChunks(incremental);
 	// Background meshing runs every pass, but the world buffer is rebuilt and
-	// re-uploaded whole: publish it at most once per frame interval while
-	// loading. Player edits and full rebuilds publish at once.
+	// re-uploaded whole: publish it at most once per PUBLISH_INTERVAL while
+	// loading or while water flows. Player edits and full rebuilds publish at once.
 	auto now = std::chrono::steady_clock::now();
 	if (incremental && !urgent && now - _lastPublish < PUBLISH_INTERVAL) {
 		_publishOwed = true;
@@ -580,13 +580,9 @@ void ChunkLoader::updateFillData(bool incremental)
 		_solidStagedDataQueue.emplace(fillData);
 		_transparentStagedDataQueue.emplace(transparentData);
 	}
-	if (_perfPassPending) {
-		bool caughtUp;
-		{
-			std::lock_guard<std::mutex> lock(_dirtyMutex);
-			caughtUp = _dirtyChunks.empty() && _urgentLayers.empty();
-		}
-		if (caughtUp) {
+	if (perf::enabled()) {
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		if (_perfPassPending && _dirtyChunks.empty() && _urgentLayers.empty()) {
 			_perfPassPending = false;
 			std::printf("[perf] %6.1fs loading pass meshed and published %.0f ms after it started\n", perf::secondsSinceStart(),
 				std::chrono::duration<double, std::milli>(perf::Clock::now() - _perfPassStart).count());

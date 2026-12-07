@@ -107,14 +107,16 @@ private:
 	std::mutex _displayBuildMutex, _displayWakeMutex;
 	std::condition_variable _displayWake;
 	bool _displayRequested = false, _displayStop = false;
-	// Background passes publish at most once per frame interval; a skipped pass
+	// Background passes publish at most once per game tick (water moves at most
+	// once per tick, so it shows no lag; idle water flow halves uploads); a skipped pass
 	// owes a publish, and the display worker wakes up on its own to pay it.
-	static constexpr std::chrono::milliseconds PUBLISH_INTERVAL{16};
+	static constexpr std::chrono::milliseconds PUBLISH_INTERVAL{50};
 	std::chrono::steady_clock::time_point _lastPublish{};
 	std::atomic_bool _publishOwed{false};
 	// Perf log: start of the last loading pass, until it is meshed and published.
+	// Guarded by _dirtyMutex: _displayBuildMutex would stall loadChunks for a whole display pass.
 	std::chrono::steady_clock::time_point _perfPassStart{};
-	std::atomic_bool _perfPassPending{false};
+	bool _perfPassPending = false;
 	std::thread _displayWorker;
 	std::atomic_bool	*_isRunning;
 

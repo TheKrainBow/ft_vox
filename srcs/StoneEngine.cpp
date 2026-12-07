@@ -2651,12 +2651,14 @@ void StoneEngine::update()
 	tickAcc += std::chrono::duration<double>(end - tickPrev).count();
 	tickPrev = end;
 	int safety = 0;
+	const auto ticksStart = perf::Clock::now();
 	while (tickAcc >= tickStep && safety < 20)
 	{
 		updateGameTick();
 		tickAcc -= tickStep;
 		++safety;
 	}
+	perf::ticks(ticksStart);
 
 	// Update player states
 	_player.updatePlayerStates();
