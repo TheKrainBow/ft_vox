@@ -1,6 +1,7 @@
 #include "ChunkLoader.hpp"
 #include "GenerationPriority.hpp"
 #include "PerfLog.hpp"
+#include "Reveal.hpp"
 
 static inline int mod_floor(int a, int b) {
 	int r = a % b;
@@ -484,6 +485,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 	}
 	scheduleDisplayUpdate();
 	_currentRender = renderDistance;
+	_animateReveals = true; // columns of the first load appear behind the splash
 	enforceCountBudget();
 }
 
@@ -522,6 +524,7 @@ void ChunkLoader::unloadChunks(ivec2 newCamChunk)
 				break ;
 			auto it2 = _displayedChunks.find(key);
 			if (it2 != _displayedChunks.end()) {
+				if (it2->second) it2->second->revealed = false; // rises again when back in range
 				_displayedChunks.erase(it2);
 				--_displayedCount;
 			}
@@ -653,10 +656,35 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 
 	// Build a fresh visible subchunk snapshot locally, then swap it in atomically
 	std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash> nextDisplayedSubY;
+	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> nextRevealMs;
+
+	// A column is revealed once every layer from its lowest surface point upward
+	// has its first mesh; until then it is not drawn at all, so plants and
+	// partial layers cannot show before it (Reveal.hpp). Later remeshes (flowing
+	// water) never hide it again.
+	auto readyToReveal = [](Chunk* c) {
+		for (int layer = c->lowestSurfaceLayer(); layer <= c->maxGenerationLayer(); ++layer)
+			if (!c->layerMeshed(layer)) return false;
+		return true;
+	};
+	const uint32_t now = revealClockMs();
+	bool revealedAny = false;
 
 	for (const auto& c : snapshot) {
 		if (!getIsRunning())
 			return ;
+
+		if (!c->revealed) {
+			if (!readyToReveal(c)) continue;
+			// The first load happens behind the splash screen: no animation.
+			c->revealMs = _animateReveals ? std::max(1u, (now + REVEAL_DELAY_MS) & REVEAL_CLOCK_MASK) : 0u;
+			c->revealed = true;
+			revealedAny = true;
+		}
+		uint32_t reveal = c->revealMs;
+		if (reveal && revealClockDiff(now, reveal) >= int32_t(REVEAL_RISE_MS))
+			c->revealMs = reveal = 0; // risen: later remeshes never replay it
+		nextRevealMs[c->getPosition()] = reveal;
 
 		// Take a coherent snapshot of this chunk's display data under its internal lock
 		std::vector<int> sVerts, tVerts;
@@ -664,6 +692,8 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 		std::vector<vec4> ssboS, ssboT;
 		std::vector<uint32_t> metaS, metaT;
 		c->snapshotDisplayData(sVerts, sCmds, ssboS, tVerts, tCmds, ssboT, metaS, metaT);
+		for (auto& meta : metaS) meta = (meta & 0xFu) | (reveal << 4);
+		for (auto& meta : metaT) meta = (meta & 0xFu) | (reveal << 4);
 
 		// SOLID
 		size_t vSizeBefore = fillData->vertexData.size();
@@ -706,10 +736,14 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 			transparentFillData->drawMeta.insert(transparentFillData->drawMeta.end(), metaT.begin(), metaT.end());
 	}
 
+	if (revealedAny) ++_revealRevision;
+	fillData->revealRevision = transparentFillData->revealRevision = _revealRevision;
+
 	// Publish the freshly built visible subchunk snapshot atomically
 	{
 		std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
 		_lastDisplayedSubY.swap(nextDisplayedSubY);
+		_lastRevealMs.swap(nextRevealMs);
 	}
 }
 
@@ -1334,6 +1368,12 @@ void ChunkLoader::getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, s
 {
 	std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
 	out = _lastDisplayedSubY;
+}
+
+void ChunkLoader::getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out)
+{
+	std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
+	out = _lastRevealMs;
 }
 
 void ChunkLoader::clearFlowerScanMarksFor(const glm::ivec2& cpos)

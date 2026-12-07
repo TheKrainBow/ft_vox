@@ -1,5 +1,6 @@
 #include "StoneEngine.hpp"
 #include "PerfLog.hpp"
+#include "Reveal.hpp"
 #include "stb_image.h"
 
 #include <fstream>
@@ -1021,12 +1022,22 @@ void StoneEngine::renderShadowMap()
 	float degDelta   = glm::degrees(std::acos(cosDelta));
 	const float SUN_ANGLE_EPS = 0.25f;  // update only if sun rotated > 0.25°
 
-	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS) {
+	// New columns: redraw (unanimated) during their hidden delay, so they never pop in unshadowed.
+	static uint64_t shadowedReveal = 0;
+	static uint32_t lastRevealShadowMs = 0;
+	const uint64_t drawnReveal = _chunkMgr.drawnRevealRevision();
+	const uint32_t nowMs = revealClockMs();
+	bool newColumns = drawnReveal != shadowedReveal
+		&& revealClockDiff(nowMs, lastRevealShadowMs) >= int32_t(REVEAL_SHADOW_INTERVAL_MS);
+
+	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !newColumns) {
 		// Reuse previous shadow map contents without rebuilding this frame.
 		return;
 	}
 
 	// Commit stabilized parameters
+	shadowedReveal     = drawnReveal;
+	lastRevealShadowMs = nowMs;
 	inited             = true;
 	cachedCenter       = center;
 	prevSunDir         = sunDir;
@@ -1594,6 +1605,9 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 	_chunkMgr.getDisplayedChunksSnapshot(chunks);
 	std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash> visibleSub;
 	_chunkMgr.getDisplayedSubchunksSnapshot(visibleSub);
+	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> reveals;
+	_chunkMgr.getRevealSnapshot(reveals);
+	const uint32_t nowMs = revealClockMs();
 
 	// Prune cached flower instances for chunks that are no longer displayed
 	// to avoid unbounded memory growth when roaming far.
@@ -1620,6 +1634,13 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 		// flowers appearing before terrain meshes.
 		if (visIt == visibleSub.end() || visIt->second.empty())
 			continue;
+		// Flowers rise with their column (same curve as the terrain shaders).
+		auto revIt = reveals.find(c);
+		bool hidden = false;
+		const float rise = revIt == reveals.end() ? 0.0f : revealOffset(revIt->second, nowMs, hidden);
+		if (hidden)
+			continue;
+		const size_t firstOfColumn = _visibleFlowers.size();
 		const auto &allowed = visIt->second;
 		for (auto &kv : it->second)
 		{
@@ -1629,6 +1650,8 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 			auto &vec = kv.second;
 			_visibleFlowers.insert(_visibleFlowers.end(), vec.begin(), vec.end());
 		}
+		for (size_t i = firstOfColumn; i < _visibleFlowers.size(); ++i)
+			_visibleFlowers[i].pos.y -= rise;
 	}
 	flowerInstanceCount = (GLsizei)_visibleFlowers.size();
 	std::vector<unsigned char> buffer;
@@ -1776,6 +1799,11 @@ void StoneEngine::display()
 	// Pass 0: shadow map
 	renderShadowMap();
 	perf::mark("shadow");
+
+	// Rise clock for newly displayed columns (Reveal.hpp); the shadow pass stays unanimated.
+	const GLuint revealNow = revealClockMs();
+	for (GLuint program : {shaderProgram, waterShaderProgram, alphaShaderProgram})
+		glProgramUniform1ui(program, glGetUniformLocation(program, "revealNowMs"), revealNow);
 
 	// Refresh immersion after movement so the filter follows this frame’s camera.
 	_player.updateWaterImmersion();

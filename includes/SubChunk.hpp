@@ -42,7 +42,7 @@ class SubChunk
 		Chunk						&_chunk;
 
 		bool						_loaded = false;
-		bool						_hasSentFaces = false;
+		std::atomic_bool			_hasSentFaces{false}; // meshed since its blocks last arrived
 		std::atomic_bool			_isFullyLoaded{false};
 		bool						_hasBufferInitialized = false;
 
@@ -69,6 +69,7 @@ class SubChunk
 		~SubChunk();
 		void markLoaded(bool loaded = true);
 		void adoptGeneratedBlocks(SubChunk& generated);
+		bool hasMesh() const { return _hasSentFaces; }
 		void addTextureVertex(Face face, std::vector<int> *_vertexData);
 		void addFace(ivec3 position, Direction dir, TextureType texture, bool isTransparent);
 		void loadHeight(int prevResolution);

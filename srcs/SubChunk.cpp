@@ -892,6 +892,7 @@ void SubChunk::adoptGeneratedBlocks(SubChunk& generated)
 	_blocks = std::move(generated._blocks);
 	_surfaceLavaColumns = generated._surfaceLavaColumns;
 	_isFullyLoaded = true;
+	_hasSentFaces = false; // a placeholder's mesh does not show the generated terrain
 }
 
 void SubChunk::setBlockLocal(int x, int y, int z, char block)
@@ -1224,6 +1225,7 @@ void SubChunk::sendFacesToDisplay()
 	}
 	processFaces(false);
 	processFaces(true);
+	_hasSentFaces = true;
 }
 
 void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)

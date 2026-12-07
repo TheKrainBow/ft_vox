@@ -124,6 +124,7 @@ void ChunkRenderer::updateDrawData()
 	{
 		DisplayData *stagedData = _solidStagedDataQueue.front();
 		std::swap(stagedData, _solidDrawData);
+		_drawnRevealRevision = _solidDrawData->revealRevision;
 		delete stagedData;
 		stagedData = nullptr;
 		_solidStagedDataQueue.pop();

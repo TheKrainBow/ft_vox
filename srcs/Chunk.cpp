@@ -21,6 +21,16 @@ int Chunk::maxGenerationLayer() const {
 	return std::max(int(_perlinMap->heighest), OCEAN_HEIGHT) / CHUNK_SIZE + 1;
 }
 
+int Chunk::lowestSurfaceLayer() const {
+	return std::max(0, int(std::floor(_perlinMap->lowest / CHUNK_SIZE)));
+}
+
+bool Chunk::layerMeshed(int layer) {
+	if (needsGeneration(layer)) return false;
+	SubChunk* sc = getSubChunk(layer);
+	return !sc || sc->hasMesh();
+}
+
 bool Chunk::needsGeneration(int layer) {
 	if (layer < 0 || layer > maxGenerationLayer()) return false;
 	std::lock_guard<std::mutex> lock(_subChunksMutex);

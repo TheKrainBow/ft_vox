@@ -120,6 +120,10 @@ private:
 	std::chrono::steady_clock::time_point _perfPassStart{};
 	bool _perfPassPending = false;
 	std::atomic_int _perfUpgrades{0}; // resolution upgrades in the current pass
+	// Rise animation (Reveal.hpp): bumped when a build reveals columns; first load not animated.
+	std::atomic<uint64_t> _revealRevision{0};
+	std::atomic_bool _animateReveals{false};
+	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> _lastRevealMs; // under _sharedDrawDataMutex
 	std::thread _displayWorker;
 	std::atomic_bool	*_isRunning;
 
@@ -259,6 +263,7 @@ public:
 
 	// Visible subchunks snapshot for external culling (e.g., flower instances)
 	void getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out);
+	void getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out);
 
 	// Debug shared data getters and prints
 	size_t	*getMemorySizePtr();

@@ -89,7 +89,14 @@ class Chunk
 		const CaveGenerator::Column& caveColumn(int x, int z);
 		bool surfaceCave(int x, int z);
 		int maxGenerationLayer() const;
+		int lowestSurfaceLayer() const; // layer holding the column's lowest surface point
+		bool layerMeshed(int layer); // generated and meshed at least once (no subchunk: nothing to show)
 		bool needsGeneration(int layer);
+		// Rise animation (Reveal.hpp): set when the display build first shows
+		// this column, cleared when it leaves the displayed set. revealMs is the
+		// rise start on revealClockMs(), 0 for no animation.
+		std::atomic_bool revealed{false};
+		std::atomic<uint32_t> revealMs{0};
 		std::unique_ptr<SubChunk> generateLayer(int layer);
 		void installLayer(int layer, std::unique_ptr<SubChunk> generated);
 		void unloadNeighbor(Direction dir);

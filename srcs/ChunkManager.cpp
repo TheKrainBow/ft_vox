@@ -221,6 +221,16 @@ void ChunkManager::getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, 
 	_chunkLoader.getDisplayedSubchunksSnapshot(out);
 }
 
+void ChunkManager::getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out)
+{
+	_chunkLoader.getRevealSnapshot(out);
+}
+
+uint64_t ChunkManager::drawnRevealRevision() const
+{
+	return _chunkRenderer.drawnRevealRevision();
+}
+
 void ChunkManager::updateWaterTick()
 {
 	_chunkLoader.updateWaterTick();

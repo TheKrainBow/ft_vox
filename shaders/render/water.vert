@@ -13,6 +13,18 @@ layout(std430, binding = 3) readonly buffer ssbo1 { vec4 ssbo[]; };
 layout(std430, binding = 4) readonly buffer instBuf { int inst[]; };
 layout(std430, binding = 7) readonly buffer drawMetaBuf { uint drawMeta[]; };
 
+uniform uint revealNowMs; // revealClockMs(); constants match Reveal.hpp
+// Rise of a newly displayed column: x = downward offset (blocks), y = 1 while still hidden.
+vec2 revealRise(uint meta) {
+	uint reveal = meta >> 4;
+	if (reveal == 0u) return vec2(0.0);
+	uint age = (revealNowMs - reveal) & 0x0FFFFFFFu;
+	if (age > 0x07FFFFFFu) return vec2(0.0, 1.0); // negative on the wrapped clock: not started
+	if (age >= 500u) return vec2(0.0);
+	float t = 1.0 - float(age) / 500.0;
+	return vec2(12.0 * t * t * t, 0.0); // ease-out cubic
+}
+
 out vec2 TexCoord;
 flat out int TextureID;
 out vec3 Normal;
@@ -100,7 +112,10 @@ void main()
 
 	// Camera-relative to avoid precision seams
 	vec3 relPos = worldPosition - cameraPos;
-	gl_Position = projection * view * model * vec4(relPos, 1.0);
+	// FragPos stays unanimated: lighting and shadows match the final place, no flash when the rise ends.
+	vec2 rise = revealRise(drawMeta[gl_DrawID]);
+	relPos.y -= rise.x;
+	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * view * model * vec4(relPos, 1.0);
 	TexCoord = finalUV;
 	TextureID = textureID;
 	Normal = mat3(transpose(inverse(model))) * normal;

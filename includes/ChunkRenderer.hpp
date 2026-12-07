@@ -141,6 +141,7 @@ private:
 
 	// Optional GPU sync after each solid draw (used for shadow cascades)
 	bool    _syncAfterDraw = false;
+	uint64_t _drawnRevealRevision = 0; // render thread only
 	// Fence to ensure previous frame finished before CPU uploads to shared buffers
 	GLsync  _uploadGuard = 0;
 public:
@@ -173,6 +174,8 @@ public:
 
 	// Swap current rendering data with new one sent from ChunkLoader
 	void updateDrawData();
+	// Reveal revision of the solid data being drawn: changes when new columns appear.
+	uint64_t drawnRevealRevision() const { return _drawnRevealRevision; }
 	float furthestLoadedDistance(const glm::vec3& eye) const;
 
 	// Control optional GPU sync after draw (avoid buffer races across passes)
