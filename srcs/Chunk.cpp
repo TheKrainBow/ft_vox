@@ -453,7 +453,7 @@ void Chunk::freeSubChunks() {
 	_subChunks.clear();
 }
 
-void Chunk::updateResolution(int newResolution) {
+void Chunk::updateResolution(int newResolution, std::vector<std::future<void>>& jobs) {
 	// No work if the resolution is already up-to-date.
 	const int current = _resolution.load();
 	if (newResolution == current)
@@ -472,15 +472,9 @@ void Chunk::updateResolution(int newResolution) {
 		subs.reserve(_subChunks.size());
 		for (auto& kv : _subChunks) subs.push_back(kv.second);
 	}
-	for (auto* sc : subs) sc->updateResolution(newResolution, _perlinMap);
-
+	for (auto* sc : subs)
+		jobs.push_back(_pool.enqueue([this, sc, newResolution] { sc->updateResolution(newResolution, _perlinMap); }));
 	_facesSent = false;
-	sendFacesToDisplay();
-
-	if (_north) _north->sendFacesToDisplay();
-	if (_south) _south->sendFacesToDisplay();
-	if (_east ) _east->sendFacesToDisplay();
-	if (_west ) _west->sendFacesToDisplay();
 }
 
 void Chunk::getAABB(glm::vec3& minp, glm::vec3& maxp) {

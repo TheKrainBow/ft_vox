@@ -14,12 +14,15 @@ struct ClientSettings {
 	static constexpr int MIN_RENDER_DISTANCE = 5, MAX_RENDER_DISTANCE = 63;
 	static constexpr float MIN_FOV = 30.0f, MAX_FOV = 110.0f;
 	static constexpr float MIN_SENSITIVITY = 0.1f, MAX_SENSITIVITY = 3.0f;
+	static constexpr int MIN_LOD_DISTANCE = 4, MAX_LOD_DISTANCE = 32;
 
 	// Video
 	int renderDistance = 15; // chunks across, odd
 	float fov = 80.0f;
 	bool fullscreen = true;
 	bool vsync = false;
+	bool lod = true; // far columns use bigger blocks
+	int lodDistance = 16; // full-detail rings; blocks double here, again at 2x, 4x...
 	// Controls
 	float mouseSensitivity = 1.0f;
 	// Shaders
@@ -33,7 +36,7 @@ struct ClientSettings {
 
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
-			&& vsync == o.vsync && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
+			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa;
 	}
@@ -55,6 +58,8 @@ struct ClientSettings {
 			else if (key == "fov") readFloat(value, fov, MIN_FOV, MAX_FOV);
 			else if (key == "fullscreen") readBool(value, fullscreen);
 			else if (key == "vsync") readBool(value, vsync);
+			else if (key == "lod") readBool(value, lod);
+			else if (key == "lodDistance") readInt(value, lodDistance, MIN_LOD_DISTANCE, MAX_LOD_DISTANCE);
 			else if (key == "mouseSensitivity") readFloat(value, mouseSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
 			else if (key == "shadows") readBool(value, shadows);
 			else if (key == "godRays") readBool(value, godRays);
@@ -76,6 +81,8 @@ struct ClientSettings {
 			<< "fov=" << fov << "\n"
 			<< "fullscreen=" << fullscreen << "\n"
 			<< "vsync=" << vsync << "\n"
+			<< "lod=" << lod << "\n"
+			<< "lodDistance=" << lodDistance << "\n"
 			<< "mouseSensitivity=" << mouseSensitivity << "\n"
 			<< "shadows=" << shadows << "\n"
 			<< "godRays=" << godRays << "\n"

@@ -72,7 +72,7 @@ Toggles & Tools
 - Esc: Pause menu (Resume, Settings, Back to menu, Quit Game) 
 
 Settings (main menu or pause menu; Apply saves to settings.cfg, Cancel or Esc drops the changes) 
-- Video: render distance (5-63 chunks), FOV, fullscreen, vsync 
+- Video: render distance (5-63 chunks), FOV, fullscreen, vsync, level of detail on/off and the distance (4-32 chunks) at which far blocks start doubling in size
 - Controls: mouse sensitivity 
 - Shaders: shadows, god rays, fog, water waves & reflection, foliage sway, chunk rise animation, MSAA 
 - Server (pause menu of a played world): pause time, gravity, generation, tick rate (1-100 ticks/s); reset with each new world 

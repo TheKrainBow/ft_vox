@@ -128,6 +128,7 @@ private:
 	std::atomic<uint64_t> _revealRevision{0};
 	std::atomic_bool _animateReveals{false};
 	std::atomic_bool _riseAnimation{true};
+	std::atomic_int _lodDistance{LOD_THRESHOLD};
 	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> _lastRevealMs; // under _sharedDrawDataMutex
 	std::thread _displayWorker;
 	std::atomic_bool _tearingDown{false}; // set first in the destructor
@@ -197,6 +198,8 @@ private:
 	// The loading screen ends once the area of a render distance 15 is shown,
 	// or the whole first pass if the render distance is smaller.
 	static constexpr int LOADING_RADIUS = 7;
+	// Columns rebuilt per upgrade batch: bounds how long edits and display passes wait.
+	static constexpr size_t UPGRADE_BATCH = 16;
 	// Until loading ends, columns past the loading area (plus the ring its edge
 	// columns wait on to mesh) generate and mesh last, so a large render distance
 	// doesn't delay the first frame.
@@ -212,6 +215,8 @@ private:
 	void markBlockDirty(const ivec3& worldPos, bool urgent = false);
 	void markLayerDirty(const ivec2& pos, int layer);
 	Chunk* prepareStreamingChunk(ivec2 pos, int resolution);
+	// Rebuilds columns at a finer resolution, many layers at once on the pool.
+	void upgradeColumns(const std::vector<std::pair<Chunk*, int>>& columns);
 
 	// LRU + cache budget helpers
 	void touchLRU(const ivec2& pos);
@@ -292,6 +297,9 @@ public:
 	void	setRenderDistance(int chunks) { _renderDistance = chunks; }
 	// Settings > Shaders: columns revealed from now on rise, or appear at once.
 	void	setRiseAnimation(bool enabled) { _riseAnimation = enabled; }
+	// Rings at full detail before blocks double in size (0: LOD off); the next
+	// loading pass applies it. Columns already finer than asked keep their detail.
+	void	setLodDistance(int rings) { _lodDistance = rings; }
 	int		*getCurrentRenderPtr();
 	int		*getCachedChunksCountPtr();
 	int		*getDisplayedChunksCountPtr();

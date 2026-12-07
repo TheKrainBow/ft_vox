@@ -83,6 +83,31 @@ struct MeshOnceTest {
 		std::cout << "An installed LOD layer is meshed\n";
 	}
 
+	// LOD turned off or the player came closer: the column is rebuilt finer, then
+	// queued for the display worker (the old mesh shows until then).
+	static void lodUpgrade() {
+		Camera camera;
+		ThreadPool pool(2);
+		Chrono chrono;
+		std::atomic_bool running{false};
+		std::mutex drawMutex;
+		std::queue<DisplayData*> solids, transparent;
+		ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent);
+		Chunk* chunk = loader.prepareStreamingChunk({0, 0}, 2);
+		const int layer = 2;
+		{
+			std::lock_guard<std::recursive_mutex> lock(loader._blockEditMutex);
+			chunk->installLayer(layer, chunk->generateLayer(layer));
+		}
+		loader.flushDirtyChunks();
+		loader.upgradeColumns({{chunk, 1}});
+		assert(chunk->getResolution() == 1);
+		assert(dirty(loader, {0, 0}, layer) && dirty(loader, {1, 0}, layer)); // neighbors share borders
+		loader.flushDirtyChunks(true);
+		assert(chunk->getSubChunk(layer)->hasMesh());
+		std::cout << "An upgraded LOD column is rebuilt finer and meshed\n";
+	}
+
 	// Real pass cancelled by movement: no layer may stay waiting afterwards.
 	static void cancelledPass() {
 		Camera camera;
@@ -137,6 +162,7 @@ struct MeshOnceTest {
 int main() {
 	MeshOnceTest::deferral();
 	MeshOnceTest::lodInstall();
+	MeshOnceTest::lodUpgrade();
 	MeshOnceTest::cancelledPass();
 	std::cout << "Mesh-once deferral checks passed" << std::endl;
 	std::_Exit(0); // skip loader teardown

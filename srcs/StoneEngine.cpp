@@ -141,6 +141,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 	_world = std::make_unique<World>(seed, _pool, chronoHelper);
 	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
 	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
+	_world->chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
 	// Render state carried from the previous world.
@@ -1023,10 +1024,22 @@ void StoneEngine::drawSettings()
 		p.renderDistance = ClientSettings::clampRenderDistance(int(std::lround(distance)));
 		_ui.slider("settings.fov", p.fov, ClientSettings::MIN_FOV, ClientSettings::MAX_FOV, 1.0f,
 			[](float v) { return "FOV: " + std::to_string(int(std::lround(v))); }, cx, row(1), rowW, rowH);
-		if (_ui.button("settings.fullscreen", "Fullscreen: " + onoff(p.fullscreen), cx, row(2), rowW, rowH))
+		const float halfW = (rowW - 20.0f * s) * 0.5f, halfOff = (halfW + 20.0f * s) * 0.5f;
+		if (_ui.button("settings.fullscreen", "Fullscreen: " + onoff(p.fullscreen), cx - halfOff, row(2), halfW, rowH))
 			p.fullscreen = !p.fullscreen;
-		if (_ui.button("settings.vsync", "Vsync: " + onoff(p.vsync), cx, row(3), rowW, rowH))
+		if (_ui.button("settings.vsync", "Vsync: " + onoff(p.vsync), cx + halfOff, row(2), halfW, rowH))
 			p.vsync = !p.vsync;
+		if (_ui.button("settings.lod", "Level of detail: " + onoff(p.lod), cx, row(3), rowW, rowH))
+			p.lod = !p.lod;
+		if (p.lod)
+		{
+			float lodDistance = float(p.lodDistance);
+			_ui.slider("settings.lodDistance", lodDistance, float(ClientSettings::MIN_LOD_DISTANCE),
+				float(ClientSettings::MAX_LOD_DISTANCE), 1.0f,
+				[](float v) { return "Full detail up to " + std::to_string(int(std::lround(v))) + " chunks"; },
+				cx, row(4), rowW, rowH);
+			p.lodDistance = int(std::lround(lodDistance));
+		}
 	}
 	else if (_settingsTab == TAB_CONTROLS)
 	{
@@ -1111,9 +1124,11 @@ void StoneEngine::applySettings(const ClientSettings &next)
 {
 	const ClientSettings old = _settings;
 	_settings = next;
-	if (next.renderDistance != old.renderDistance && _world)
+	const bool lodChanged = next.lod != old.lod || (next.lod && next.lodDistance != old.lodDistance);
+	if ((next.renderDistance != old.renderDistance || lodChanged) && _world)
 	{
 		_world->chunkMgr.setRenderDistance(next.renderDistance);
+		_world->chunkMgr.setLodDistance(next.lod ? next.lodDistance : 0);
 		_world->passRequested = true;
 	}
 	if (next.fov != old.fov)

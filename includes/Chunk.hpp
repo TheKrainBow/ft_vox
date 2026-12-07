@@ -67,7 +67,9 @@ class Chunk
 		void getNeighbors(bool remesh = true);
 		SubChunk *getSubChunk(int y);
 		SubChunk *getOrCreateSubChunk(int y, bool generate = true);
-		void updateResolution(int newResolution);
+		// Queues the rebuild of every layer at the new resolution on the pool. The
+		// caller waits for the jobs, then marks the column and its neighbors dirty.
+		void updateResolution(int newResolution, std::vector<std::future<void>>& jobs);
 		void sendFacesToDisplay(const std::set<int>* layers = nullptr);
 		bool isReady();
 		bool hasBlockData() const { return _isInit.load() && !_isBuilding.load(); }
