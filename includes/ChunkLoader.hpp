@@ -119,6 +119,9 @@ private:
 	// Guarded by _dirtyMutex: _displayBuildMutex would stall loadChunks for a whole display pass.
 	std::chrono::steady_clock::time_point _perfPassStart{};
 	bool _perfPassPending = false;
+	// The first complete loading pass, until it is meshed and published (under _dirtyMutex).
+	bool _firstPassPending = false;
+	std::atomic_bool _firstPassPublished{false};
 	std::atomic_int _perfUpgrades{0}; // resolution upgrades in the current pass
 	// Rise animation (Reveal.hpp): bumped when a build reveals columns; first load not animated.
 	std::atomic<uint64_t> _revealRevision{0};
@@ -238,7 +241,7 @@ public:
 	Chunk*			getChunk(const ivec2 &position);
 	SubChunk*		getSubChunk(ivec3 &position);
 	BlockType		getBlock(ivec2 chunkPos, ivec3 worldPos);
-	TopBlock		findTopBlockY(ivec2 chunkPos, ivec2 worldPos);
+	TopBlock		findTopBlockY(ivec2 chunkPos, ivec2 worldPos, bool includeLiquids = false);
 	TopBlock		findBlockUnderPlayer(ivec2 chunkPos, ivec3 worldPos);
 	bool			getIsRunning();
 	NoiseGenerator &getNoiseGenerator();
@@ -246,6 +249,7 @@ public:
 	const CaveWaterGenerator& getCaveWaterGenerator() const { return _caveWaterGen; }
 	const LavaGenerator& getLavaGenerator() const { return _lavaGen; }
 	uint64_t lavaLightRevision() const { return _lavaLightRevision.load(); }
+	bool firstPassPublished() const { return _firstPassPublished.load(); }
 	std::vector<LavaEmitter> lavaEmitters();
 	void			getDisplayedChunksSnapshot(std::vector<glm::ivec2>& out);
 	bool			hasRenderableChunks();

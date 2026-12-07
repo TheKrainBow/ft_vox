@@ -1,6 +1,7 @@
 #include "StoneEngine.hpp"
 #include "PerfLog.hpp"
 #include "Reveal.hpp"
+#include "Seed.hpp"
 #include "stb_image.h"
 
 #include <iomanip>
@@ -108,10 +109,10 @@ void StoneEngine::updateFboWindowSize(PostProcessShader &shader)
 	glUniform2f(texelSizeLoc, texelX, texelY);
 }
 
-StoneEngine::StoneEngine(int seed, ThreadPool &pool) : _pool(pool)
+StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool), _cliSeed(seed)
 {
 	initData();
-	_world = std::make_unique<World>(seed, _pool, chronoHelper);
+	_seedText = std::to_string(seed.value_or(DEFAULT_SEED));
 	if (!initGLFW() || !initGLEW())
 		return;
 
@@ -129,8 +130,68 @@ StoneEngine::StoneEngine(int seed, ThreadPool &pool) : _pool(pool)
 	glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
 	initFboShaders();
 	reshapeAction(windowWidth, windowHeight);
-	_world->chunkMgr.initGLBuffer();
 	_glReady = true;
+}
+
+void StoneEngine::startWorld(int seed, bool menuBackground)
+{
+	destroyWorld();
+	_world = std::make_unique<World>(seed, _pool, chronoHelper);
+	_world->chunkMgr.initGLBuffer();
+	_menuWorld = menuBackground;
+	// Render state carried from the previous world.
+	_prevOccValid = false;
+	_havePrevCam = false;
+	_occlDisableFrames = 3;
+	_breakingBlocks = false;
+	selectedBlockDebug = air;
+	if (menuBackground)
+	{
+		// Hover above a random spot, looking slightly down, gravity off.
+		std::uniform_int_distribution<int> coord(-10000, 10000);
+		const ivec2 pos(coord(_rng), coord(_rng));
+		const float ground = std::max<float>(float(_world->noise.getHeight(pos)), float(OCEAN_HEIGHT));
+		_world->camera.setPos(-float(pos.x), -(ground + 20.0f), -float(pos.y));
+		_world->camera.rotate(0.0f, -15.0f, 1.0);
+		_world->player.toggleGravity();
+		gravity = false;
+	}
+	else
+	{
+		// Spawn column 0,0; World::start puts the feet on its top block.
+		_world->camera.setPos(0.0f, -float(OCEAN_HEIGHT), 0.0f);
+		gravity = GRAVITY;
+	}
+	_world->start(!menuBackground);
+}
+
+int StoneEngine::randomSeed()
+{
+	return std::uniform_int_distribution<int>(INT_MIN, INT_MAX)(_rng);
+}
+
+bool StoneEngine::wantCapture() const
+{
+	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle;
+}
+
+void StoneEngine::applyMouseCapture()
+{
+	_breakingBlocks = false;
+	_firstMouse = true;
+	_mouseGlide = fvec2(0.0f);
+	_mouseCapture.apply(_window, glfwGetWindowAttrib(_window, GLFW_FOCUSED) && wantCapture());
+}
+
+void StoneEngine::setScreen(Screen screen)
+{
+	_prevScreen = _screen;
+	_screen = screen;
+	_screenTime = glfwGetTime();
+	if (_world)
+		_world->player.releaseKeys();
+	accelPlus = accelMinus = false;
+	applyMouseCapture();
 }
 
 void StoneEngine::destroyWorld()
@@ -270,7 +331,13 @@ void StoneEngine::run()
 {
 	bool hasPresentedFrame = false;
 
-	_world->start();
+	if (_cliSeed)
+	{
+		startWorld(*_cliSeed, false);
+		_screen = _prevScreen = SCREEN_GAME;
+	}
+	else
+		startWorld(randomSeed(), true);
 
 	while (!glfwWindowShouldClose(_window))
 	{
@@ -292,6 +359,18 @@ void StoneEngine::run()
 		perf::mark("clear"); // the driver may block here on a full frame queue
 		update();
 		perf::frame();
+		// World swaps wait for the end of the frame: the frame used the old world.
+		if (_pendingAction == ACTION_PLAY)
+		{
+			startWorld(_pendingSeed, false);
+			setScreen(SCREEN_GAME);
+		}
+		else if (_pendingAction == ACTION_MENU)
+		{
+			startWorld(randomSeed(), true);
+			setScreen(SCREEN_MAIN);
+		}
+		_pendingAction = ACTION_NONE;
 		// Wayland cannot position a top-level window.  Let the compositor map and
 		// place one windowed frame before entering fullscreen so it has a normal
 		// position to restore when F11 later leaves fullscreen.
@@ -804,7 +883,7 @@ std::vector<std::string> StoneEngine::helpLines()
 	return {
 		"Help / Keybinds",
 		"",
-		"Esc: Quit",
+		"Esc: Pause menu",
 		"F7: Water state slice at feet",
 		"",
 		"W/A/S/D: Move",
@@ -828,6 +907,89 @@ std::vector<std::string> StoneEngine::helpLines()
 		"Mouse Middle: Pick block",
 		"Mouse Wheel: Zoom (Z: Reset)",
 	};
+}
+
+void StoneEngine::drawTitle(const std::string &title, float y, float px)
+{
+	const float cx = _ui.width() * 0.5f, shadow = std::max(2.0f, std::round(4.0f * _ui.scale()));
+	_ui.text(title, cx + shadow, y + shadow, UI::BOLD, px, glm::vec4(0.0f, 0.0f, 0.0f, 0.5f), UI::CENTER);
+	_ui.text(title, cx, y, UI::BOLD, px, glm::vec4(1.0f), UI::CENTER);
+}
+
+// Menus are laid out at 1080p around the screen center, then scaled.
+void StoneEngine::drawScreen(Screen screen, float alpha)
+{
+	if (screen == SCREEN_GAME)
+		return;
+	const float s = _ui.scale(), w = float(_ui.width()), h = float(_ui.height());
+	const float cx = w * 0.5f, bw = 500.0f * s, bh = 70.0f * s;
+	auto y = [&](float at1080) { return h * 0.5f + (at1080 - 540.0f) * s; };
+	_ui.setAlpha(alpha);
+	_ui.rect(0.0f, 0.0f, w, h, glm::vec4(0.0f, 0.0f, 0.0f, screen == SCREEN_PAUSE ? 0.45f : 0.25f));
+	if (screen == SCREEN_MAIN)
+	{
+		drawTitle("ft_vox", y(300.0f), 130.0f * s);
+		if (_ui.button("main.single", "Singleplayer", cx, y(540.0f), bw, bh))
+		{
+			setScreen(SCREEN_SEED);
+			_ui.focus("seed");
+		}
+		if (_ui.button("main.multi", "Multiplayer", cx, y(630.0f), bw, bh))
+			_ui.toast("Not implemented yet");
+		if (_ui.button("main.quit", "Quit Game", cx, y(720.0f), bw, bh))
+			glfwSetWindowShouldClose(_window, GLFW_TRUE);
+	}
+	else if (screen == SCREEN_SEED)
+	{
+		drawTitle("Create World", y(300.0f), 90.0f * s);
+		_ui.text("Seed", cx - 250.0f * s, y(455.0f), UI::REGULAR, 30.0f * s, glm::vec4(0.85f, 0.85f, 0.85f, 1.0f));
+		const bool submitted = _ui.textField("seed", _seedText, cx - 60.0f * s, y(510.0f), 380.0f * s, bh, 11, isSeedChar);
+		if (_ui.button("seed.random", "Random", cx + 195.0f * s, y(510.0f), 110.0f * s, bh))
+		{
+			_seedText = std::to_string(randomSeed());
+			_ui.focus("seed");
+		}
+		const std::optional<int> seed = parseSeed(_seedText);
+		if ((_ui.button("seed.create", "Create World", cx, y(620.0f), bw, bh, seed.has_value()) || submitted) && seed)
+		{
+			_pendingSeed = *seed;
+			_pendingAction = ACTION_PLAY;
+		}
+		if (_ui.button("seed.back", "Back", cx, y(710.0f), bw, bh))
+			setScreen(SCREEN_MAIN);
+	}
+	else if (screen == SCREEN_PAUSE)
+	{
+		drawTitle("Game Paused", y(330.0f), 80.0f * s);
+		if (_ui.button("pause.resume", "Resume", cx, y(480.0f), bw, bh))
+			setScreen(SCREEN_GAME);
+		if (_ui.button("pause.settings", "Settings", cx, y(570.0f), bw, bh))
+			_ui.toast("Not implemented yet");
+		if (_ui.button("pause.menu", "Back to menu", cx, y(660.0f), bw, bh))
+			_pendingAction = ACTION_MENU;
+		if (_ui.button("pause.quit", "Quit Game", cx, y(750.0f), bw, bh))
+			glfwSetWindowShouldClose(_window, GLFW_TRUE);
+	}
+	_ui.setAlpha(1.0f);
+}
+
+// Screen changes take 150 ms: the old screen fades out, then the new one in
+// (each gets the whole 150 ms when the other side is the bare game).
+void StoneEngine::drawMenus()
+{
+	const double t = glfwGetTime() - _screenTime;
+	const bool from = _prevScreen != SCREEN_GAME && _prevScreen != _screen;
+	const bool to = _screen != SCREEN_GAME;
+	const double out = from ? (to ? 0.075 : 0.15) : 0.0;
+	const double in = to ? (from ? 0.075 : 0.15) : 0.0;
+	if (t < out)
+	{
+		_ui.setInteractive(false);
+		drawScreen(_prevScreen, float(1.0 - t / out));
+		_ui.setInteractive(true);
+	}
+	else if (to)
+		drawScreen(_screen, in > 0.0 ? float(std::min(1.0, (t - out) / in)) : 1.0f);
 }
 
 // Former Textbox layout: first baseline 20 px down, 20 px per line, 5 px margin.
@@ -1792,12 +1954,20 @@ void StoneEngine::display()
 		// chunk's mesh lock, and meshing threads hold those while loading.
 		if (!_world->shown)
 		{
-			if (!_world->chunkMgr.hasRenderableChunks() || std::chrono::steady_clock::now() < _world->splashDeadline)
+			const auto now = std::chrono::steady_clock::now();
+			bool ready = _world->chunkMgr.hasRenderableChunks();
+			// A played world waits for its first full loading pass; the menu shows its world generating.
+			// shortcut: a pass that never publishes (busy water ticks) shows the world after 20 s anyway.
+			if (!_menuWorld)
+				ready = ready && now >= _world->splashDeadline
+					&& (_world->chunkMgr.firstPassPublished() || now >= _world->splashDeadline + std::chrono::seconds(20));
+			if (!ready)
 			{
 				renderLoadingScreen();
 				return;
 			}
 			_world->shown = true;
+			applyMouseCapture();
 		}
 	}
 
@@ -1845,7 +2015,8 @@ void StoneEngine::display()
 	{
 		glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO.fbo);
 		renderTransparentObjects();
-		renderAimHighlight();
+		if (!_menuWorld)
+			renderAimHighlight();
 		renderChunkGrid();
 
 		resolveMsaaToFbo(writeFBO, /*copyDepth=*/true);
@@ -1881,7 +2052,7 @@ void StoneEngine::display()
 		blitColor(writeFBO, readFBO);
 	}
 
-	if (showUI)
+	if (showUI && _screen == SCREEN_GAME)
 	{
 		postProcessCrosshair();
 		blitColor(writeFBO, readFBO);
@@ -1909,7 +2080,9 @@ void StoneEngine::renderLoadingScreen()
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	glViewport(0, 0, windowWidth, windowHeight);
 	_ui.beginFrame(windowWidth, windowHeight);
-	_ui.text(_loadingText, windowWidth * 0.5f, windowHeight * 0.5f, UI::MONO, 36.0f, glm::vec4(1.0f), UI::CENTER);
+	if (!_menuWorld)
+		_ui.text("Generating world...", windowWidth * 0.5f, windowHeight * 0.5f, UI::MONO, 36.0f, glm::vec4(1.0f), UI::CENTER);
+	drawMenus();
 	_ui.endFrame();
 	glfwSwapBuffers(_window);
 }
@@ -2511,7 +2684,9 @@ void StoneEngine::renderOverlayAndUI()
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
 	_ui.beginFrame(windowWidth, windowHeight);
-	if (_showWaterDebug)
+	if (_menuWorld)
+		; // the menu's background world has no HUD
+	else if (_showWaterDebug)
 	{
 		auto p = glm::ivec3(glm::floor(_world->camera.getWorldPosition() - glm::vec3(0,EYE_HEIGHT,0)));
 		std::array<std::string,17> rows;
@@ -2526,6 +2701,7 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(helpLines(), 20.0f);
 	else if (showDebugInfo)
 		drawTextLines(debugLines(), 20.0f);
+	drawMenus();
 	_ui.endFrame();
 }
 
@@ -2623,6 +2799,9 @@ void StoneEngine::update()
 	now = end;
 	delta = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 	start = end; // Reset start time for next frame
+	// The menu's background camera turns once every 2 minutes.
+	if (_menuWorld)
+		_world->camera.rotate(std::min(float(delta.count()), 100.0f) * 0.003f, 0.0f, 1.0);
 
 	// Check for delta and apply to move and rotation speeds
 	_world->player.updateNow(now);
@@ -2695,7 +2874,7 @@ void StoneEngine::resetFrameBuffers()
 
 void StoneEngine::updateBlockBreaking()
 {
-	if (!mouseCaptureToggle || !glfwGetWindowAttrib(_window, GLFW_FOCUSED)
+	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED)
 		|| glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS)
 	{
 		_breakingBlocks = false;
@@ -2756,7 +2935,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
 		_breakingBlocks = false;
 	// Only when mouse is captured (so clicks aren't for UI)
-	if (!mouseCaptureToggle || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
+	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
 		return;
 	BlockType selectedBlock = _world->player.getSelectedBlock();
 
@@ -2861,7 +3040,7 @@ void StoneEngine::reshapeAction(int width, int height)
 {
 	if (width <= 0 || height <= 0)
 		return;
-	_mouseCapture.apply(_window, mouseCaptureToggle);
+	_mouseCapture.apply(_window, wantCapture());
 	glViewport(0, 0, width, height);
 	glMatrixMode(GL_PROJECTION);
 
@@ -2896,6 +3075,21 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	(void)scancode;
 	(void)mods;
 	_ui.onKey(key, action);
+	if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
+	{
+		if (_screen == SCREEN_GAME && _world->shown)
+			setScreen(SCREEN_PAUSE);
+		else if (_screen == SCREEN_PAUSE)
+			setScreen(SCREEN_GAME);
+		else if (_screen == SCREEN_SEED)
+			setScreen(SCREEN_MAIN);
+		return;
+	}
+	if (action == GLFW_PRESS && key == GLFW_KEY_F11)
+		setFullscreen(!_isFullscreen);
+	// Menus take no game keys (text goes to the UI through the char callback).
+	if (_screen != SCREEN_GAME)
+		return;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F)
 		playerLightEnabled = !playerLightEnabled;
 	if (action == GLFW_PRESS && key == GLFW_KEY_C)
@@ -2912,10 +3106,6 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F4)
 		showTriangleMesh = !showTriangleMesh;
-	if (action == GLFW_PRESS && key == GLFW_KEY_F11)
-	{
-		setFullscreen(!_isFullscreen);
-	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F1)
 		showUI = !showUI;
 	if (action == GLFW_PRESS && key == GLFW_KEY_L)
@@ -2937,14 +3127,10 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	if (action == GLFW_PRESS && (key == GLFW_KEY_M || key == GLFW_KEY_SEMICOLON))
 	{
 		mouseCaptureToggle = !mouseCaptureToggle;
-		_breakingBlocks = false;
-		_mouseGlide = fvec2(0.0f);
-		_firstMouse = true;
-		_mouseCapture.apply(_window, mouseCaptureToggle);
+		applyMouseCapture();
 	}
 	if (action == GLFW_PRESS && (key == GLFW_KEY_F5)) _world->camera.invert();
 	if (action == GLFW_PRESS && (key == GLFW_KEY_P)) pauseTime = !pauseTime;
-	if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(_window, GL_TRUE);
 	if (action == GLFW_PRESS && key == GLFW_KEY_F6) {
 		_gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
 	}
@@ -2976,7 +3162,7 @@ void StoneEngine::updateMouseLook()
 	const double now = glfwGetTime();
 	const float elapsed = static_cast<float>(std::max(0.0, now - _mouseLookTime));
 	_mouseLookTime = now;
-	if (!mouseCaptureToggle || !glfwGetWindowAttrib(_window, GLFW_FOCUSED)
+	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED)
 		|| _fov >= DEFAULT_FOV)
 	{
 		_mouseGlide = fvec2(0.0f);
@@ -2997,7 +3183,7 @@ void StoneEngine::updateMouseLook()
 
 void StoneEngine::mouseAction(double x, double y)
 {
-	if (!mouseCaptureToggle || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
+	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
 		return;
 
 	_world->camera.updateMousePos(x, y);
@@ -3050,7 +3236,7 @@ void StoneEngine::focusCallback(GLFWwindow* window, int focused)
 	engine->_mouseGlide = fvec2(0.0f);
 	engine->_mouseLookTime = glfwGetTime();
 	engine->_resetTickClock = true;
-	engine->_mouseCapture.apply(window, focused && engine->mouseCaptureToggle);
+	engine->_mouseCapture.apply(window, focused && engine->wantCapture());
 }
 
 void StoneEngine::iconifyCallback(GLFWwindow* window, int iconified)
@@ -3174,7 +3360,7 @@ bool StoneEngine::initGLFW()
 		if (w > 0 && h > 0)
 				glfwSetCursorPos(_window, w / 2.0, h / 2.0);
 		// If mouse capture is enabled by default, disable the cursor now
-		_mouseCapture.apply(_window, mouseCaptureToggle);
+		_mouseCapture.apply(_window, wantCapture());
 	}
 	_isFullscreen = (glfwGetWindowMonitor(_window) != nullptr);
 	_deferInitialFullscreen = deferFullscreen && !_isFullscreen;
@@ -3262,8 +3448,6 @@ void StoneEngine::setFullscreen(bool enable)
 		glfwRestoreWindow(_window);
 		_isFullscreen = false;
 	}
-	_firstMouse = true;
-	_mouseGlide = fvec2(0.0f);
-	_mouseCapture.apply(_window, mouseCaptureToggle);
+	applyMouseCapture();
 }
 

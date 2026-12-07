@@ -11,6 +11,8 @@
 #include "LavaLightWorker.hpp"
 #include "MouseCapture.hpp"
 #include "World.hpp"
+#include <optional>
+#include <random>
 #include <cstddef>
 #include <vector>
 #include <string>
@@ -100,7 +102,6 @@ class StoneEngine {
 		bool _deferInitialFullscreen = false;
 
 		// Loading screen
-		std::string _loadingText = "Loading...";
 		mat4 projectionMatrix;
 		mat4 viewMatrix;
 		TextureManager _textureManager;
@@ -189,13 +190,28 @@ class StoneEngine {
 		bool      _prevOccValid = false;
 
 
-		// The current world; null only during teardown.
+		// The current world: the menu's background world or the played one.
 		std::unique_ptr<World> _world;
+		bool _menuWorld = false;
+
+		// Menus
+		enum Screen { SCREEN_MAIN, SCREEN_SEED, SCREEN_GAME, SCREEN_PAUSE };
+		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU };
+		static constexpr int DEFAULT_SEED = 42;
+		Screen _screen = SCREEN_MAIN;
+		Screen _prevScreen = SCREEN_MAIN;
+		double _screenTime = -1.0;
+		PendingAction _pendingAction = ACTION_NONE;
+		int _pendingSeed = 0;
+		std::optional<int> _cliSeed;
+		std::string _seedText;
+		std::mt19937 _rng{std::random_device{}()};
 
 		// Time data
 		std::chrono::steady_clock::time_point now;
 	public:
-		StoneEngine(int seed, ThreadPool &pool);
+		// With a seed, start playing it at once; otherwise open the main menu.
+		StoneEngine(std::optional<int> seed, ThreadPool &pool);
 		~StoneEngine();
 		bool isInitialized() const;
 		void run();
@@ -245,6 +261,14 @@ class StoneEngine {
 		std::vector<std::string> helpLines();
 		void	drawTextLines(const std::vector<std::string> &lines, float px);
 		void	destroyWorld();
+		void	startWorld(int seed, bool menuBackground);
+		int		randomSeed();
+		bool	wantCapture() const;
+		void	applyMouseCapture();
+		void	setScreen(Screen screen);
+		void	drawMenus();
+		void	drawScreen(Screen screen, float alpha);
+		void	drawTitle(const std::string &title, float y, float px);
 
 		// Debug/test helper to add an instance at runtime
 		void	addFlower(glm::vec3 pos, int typeId=0, float rotJitter=0.0f, float scale=1.0f, float heightScale=1.0f);

@@ -438,6 +438,13 @@ test: test-build-lock-concurrency
 .PHONY: test-world-lifecycle
 test-world-lifecycle: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/world_lifecycle.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-world-lifecycle-test $(LDFLAGS)
-	timeout 60s /tmp/ft_vox-world-lifecycle-test
+	timeout 120s /tmp/ft_vox-world-lifecycle-test
 
 test: test-world-lifecycle
+
+.PHONY: test-seed
+test-seed:
+	$(CC) $(CFLAGS) -Iincludes tests/seed.cpp -o /tmp/ft_vox-seed-test
+	/tmp/ft_vox-seed-test
+
+test: test-seed

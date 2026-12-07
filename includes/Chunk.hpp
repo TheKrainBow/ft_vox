@@ -101,7 +101,7 @@ class Chunk
 		void installLayer(int layer, std::unique_ptr<SubChunk> generated);
 		void unloadNeighbor(Direction dir);
 		void unloadNeighbors();
-		TopBlock getTopBlock(int localX, int localZ);
+		TopBlock getTopBlock(int localX, int localZ, bool includeLiquids = false);
 
 		std::vector<int> &getVertices();
 		std::vector<int> &getTransparentVertices();

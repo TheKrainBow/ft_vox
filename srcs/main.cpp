@@ -1,6 +1,7 @@
 #include "PerfLog.hpp"
 #include "ft_vox.hpp"
 #include "StoneEngine.hpp"
+#include "Seed.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>
@@ -197,10 +198,16 @@ int main(int argc, char **argv)
 	configureDefaultGpuPreference();
 	glfwSetErrorCallback(glfwErrorCallback);
 
-	int seed = 42;
+	// A seed on the command line skips the menu and plays that world.
+	std::optional<int> seed;
 	if (argc == 2)
 	{
-		seed = atoi(argv[1]);
+		seed = parseSeed(argv[1]);
+		if (!seed)
+		{
+			std::cerr << "Invalid seed '" << argv[1] << "': expected an integer in the int range." << std::endl;
+			return 1;
+		}
 	}
 	// Under sanitizers, Mesa's driver threads can trigger benign data race
 	// reports. Disabling Mesa's multi-threaded GL dispatch reduces noise.

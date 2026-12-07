@@ -35,6 +35,8 @@ public:
 	int height() const { return _height; }
 	// Multiplies every color's alpha, for fades.
 	void setAlpha(float alpha) { _alpha = alpha; }
+	// Widgets drawn while not interactive ignore the mouse and keyboard.
+	void setInteractive(bool interactive) { _interactive = interactive; }
 
 	void rect(float x, float y, float w, float h, glm::vec4 color);
 	// Border of thickness t inside the rectangle.
@@ -70,6 +72,7 @@ private:
 
 	int _width = 1, _height = 1;
 	float _alpha = 1.0f;
+	bool _interactive = true;
 	double _time = 0.0, _dt = 0.0;
 
 	double _mouseX = 0.0, _mouseY = 0.0;

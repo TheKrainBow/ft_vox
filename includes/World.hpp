@@ -38,8 +38,9 @@ public:
 	World(const World &) = delete;
 	World &operator=(const World &) = delete;
 
-	// Places the player on the spawn chunk and starts streaming chunks.
-	void start();
+	// Starts streaming chunks; placeOnGround first puts the player's feet on
+	// the top block (or water surface) under the camera.
+	void start(bool placeOnGround);
 	// Stops streaming. Every pool task the world submitted is joined by the
 	// thread that submitted it, so the world can be destroyed afterwards.
 	void stop();

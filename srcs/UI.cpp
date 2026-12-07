@@ -245,7 +245,7 @@ float UI::textWidth(const std::string &str, Font font, float px)
 
 bool UI::hovered(float x, float y, float w, float h) const
 {
-	return _mouseX >= x && _mouseX < x + w && _mouseY >= y && _mouseY < y + h;
+	return _interactive && _mouseX >= x && _mouseX < x + w && _mouseY >= y && _mouseY < y + h;
 }
 
 UI::WidgetState &UI::animate(const std::string &id, bool hover, bool press)
@@ -287,7 +287,7 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 	size_t maxLength, bool (*accept)(char))
 {
 	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
-	if (_mousePressed)
+	if (_mousePressed && _interactive)
 	{
 		if (hovered(x, y, w, h))
 			_focusId = id;
@@ -296,7 +296,7 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 	}
 	const bool focused = _focusId == id;
 	bool submitted = false;
-	if (focused)
+	if (focused && _interactive)
 	{
 		const size_t before = value.size();
 		for (int i = 0; i < _backspaces && !value.empty(); ++i)

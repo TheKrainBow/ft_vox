@@ -15,10 +15,11 @@ World::~World()
 	stop();
 }
 
-void World::start()
+void World::start(bool placeOnGround)
 {
 	_running = true;
-	chunkMgr.initSpawn();
+	if (placeOnGround)
+		chunkMgr.initSpawn();
 	splashDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LOADING_SPLASH_MS);
 	// The orchestrator runs on its own thread so it doesn't consume a pool worker.
 	_chunkThread = std::thread(&World::chunkWorker, this);

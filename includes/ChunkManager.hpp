@@ -112,6 +112,7 @@ public:
 	}
 	void updateWaterTick();
 	uint64_t lavaLightRevision() const { return _chunkLoader.lavaLightRevision(); }
+	bool firstPassPublished() const { return _chunkLoader.firstPassPublished(); }
 	std::vector<LavaEmitter> lavaEmitters() { return _chunkLoader.lavaEmitters(); }
 	void waterDebugSlice(glm::ivec3 p, std::array<std::string,17>& rows) { _chunkLoader.waterDebugSlice(p,rows); }
 

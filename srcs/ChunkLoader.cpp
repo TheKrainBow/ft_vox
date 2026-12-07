@@ -127,7 +127,8 @@ void ChunkLoader::initSpawn()
 		updateFillData();
 		// No refinement needed: loaded at full RESOLUTION.
 	}
-	TopBlock topBlock = findTopBlockY(chunkPos, {worldPos.x, worldPos.z});
+	// Spawn on the water surface rather than the sea floor.
+	TopBlock topBlock = findTopBlockY(chunkPos, {worldPos.x, worldPos.z}, true);
 	const vec3 &camPos = _camera.getPosition();
 
 	// Place camera: feet on ground
@@ -483,6 +484,10 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		_perfPassStart = perfStart;
 		_perfPassPending = true;
 	}
+	if (!moved && getIsRunning()) {
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		_firstPassPending = !_firstPassPublished;
+	}
 	scheduleDisplayUpdate();
 	_currentRender = renderDistance;
 	_animateReveals = true; // columns of the first load appear behind the splash
@@ -605,6 +610,13 @@ void ChunkLoader::updateFillData(bool incremental)
 		}
 		_solidStagedDataQueue.emplace(fillData);
 		_transparentStagedDataQueue.emplace(transparentData);
+	}
+	{
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		if (_firstPassPending && _dirtyChunks.empty() && _urgentLayers.empty()) {
+			_firstPassPending = false;
+			_firstPassPublished = true;
+		}
 	}
 	if (perf::enabled()) {
 		std::lock_guard<std::mutex> lock(_dirtyMutex);
@@ -1024,12 +1036,12 @@ void ChunkLoader::setViewProj(Frustum &f)
 	_hasCachedFrustum = true;
 }
 
-TopBlock ChunkLoader::findTopBlockY(ivec2 chunkPos, ivec2 worldPos) {
+TopBlock ChunkLoader::findTopBlockY(ivec2 chunkPos, ivec2 worldPos, bool includeLiquids) {
 	auto chunk = getChunk(chunkPos);
 	if (!chunk) return TopBlock();
 	int localX = (worldPos.x % CHUNK_SIZE + CHUNK_SIZE) % CHUNK_SIZE;
 	int localZ = (worldPos.y % CHUNK_SIZE + CHUNK_SIZE) % CHUNK_SIZE;
-	return chunk->getTopBlock(localX, localZ);
+	return chunk->getTopBlock(localX, localZ, includeLiquids);
 }
 
 TopBlock ChunkLoader::findBlockUnderPlayer(ivec2 chunkPos, ivec3 worldPos) {

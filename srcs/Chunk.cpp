@@ -104,7 +104,7 @@ bool Chunk::surfaceCave(int x, int z) {
 	return _caveColumns->surfaceAir[z*CHUNK_SIZE+x];
 }
 
-TopBlock Chunk::getTopBlock(int localX, int localZ) {
+TopBlock Chunk::getTopBlock(int localX, int localZ, bool includeLiquids) {
 	std::lock_guard<std::mutex> lock(_subChunksMutex);
 	int maxIdx = INT_MIN;
 	for (const auto& kv : _subChunks) maxIdx = std::max(maxIdx, kv.first);
@@ -118,7 +118,7 @@ TopBlock Chunk::getTopBlock(int localX, int localZ) {
 	for (int y = CHUNK_SIZE - 1; y >= 0; --y) {
 		uint8_t block = sub->getBlock({localX, y, localZ});
 		// Treat decorative plants as non-solid for ground queries
-		if (block != AIR && !isLiquid(block) &&
+		if (block != AIR && (includeLiquids || !isLiquid(block)) &&
 			block != FLOWER_POPPY && block != FLOWER_DANDELION &&
 			block != FLOWER_CYAN && block != FLOWER_SHORT_GRASS && block != FLOWER_DEAD_BUSH)
 			return {subY * CHUNK_SIZE + y, (char)block, {0.0, 0.0}};
