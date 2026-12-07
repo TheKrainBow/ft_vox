@@ -286,6 +286,11 @@ bench-cave-sampling:
 	$(CC) $(CFLAGS) -Iincludes tests/cave_sampling_benchmark.cpp srcs/CaveGenerator.cpp srcs/Noise3DGenerator.cpp -pthread -o /tmp/ft_vox-cave-sampling-benchmark
 	/tmp/ft_vox-cave-sampling-benchmark
 
+.PHONY: bench-generation
+bench-generation: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/generation_benchmark.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-generation-benchmark $(LDFLAGS)
+	/tmp/ft_vox-generation-benchmark
+
 # Surfaceless EGL exercises the terrain shader without opening a game window.
 .PHONY: test-player-light
 test-player-light:

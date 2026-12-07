@@ -28,6 +28,7 @@
 - Windows: `make windows` cross-compiles with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) into `ft_vox.exe` (no console), `ft_voxDebug.exe` (same build with a console) and `ft_vox-windows.zip` (both exes, `shaders/`, `textures/`, `windows/README.txt`). It fetches prebuilt GLFW 3.4 and GLEW 2.2.0 sources into `third_party/`. Smoke-test it on a real Windows PC.
 - Run: `./ft_vox [seed]`, from the repo root.
 - Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`.
+- Benchmarks: `make bench-generation` (full headless load at render distance 15: generation, then meshing), `make bench-cave-sampling`.
 - Lint and format: none. The build uses `-Wall -Wextra -Werror`.
 - Code generation: none.
 
