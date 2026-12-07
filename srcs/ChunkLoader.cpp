@@ -619,9 +619,8 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 			}
 		}
 	}
-	ivec2 next(0);
-	bool haveNext = false;
-	GenerationPriority best{};
+	// Best priority of each displayable dirty column; the top ones mesh in parallel.
+	std::vector<std::pair<GenerationPriority, ivec2>> ranked;
 	if (!candidates.empty()) {
 		auto eye = _camera.getWorldPosition();
 		auto forward = _camera.getDirection();
@@ -637,6 +636,8 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 			if (!chunk || !chunk->hasBlockData()) continue;
 			std::vector<int> layers;
 			chunk->getSubIndices(layers);
+			bool haveBest = false;
+			GenerationPriority best{};
 			for (int layer : layers) {
 				if (!candidate.second.empty() && !candidate.second.count(layer)) continue;
 				// Dirty neighboring layers may not have arrived yet. They must
@@ -644,13 +645,17 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 				if (chunk->needsGeneration(layer)) continue;
 				auto priority = generationPriority({candidate.first.x, layer, candidate.first.y},
 				                                   eye, forward, hasFrustum ? &frustum : nullptr);
-				if (!haveNext || priority < best) {
-					haveNext = true;
+				if (!haveBest || priority < best) {
+					haveBest = true;
 					best = priority;
-					next = candidate.first;
 				}
 			}
+			if (haveBest) ranked.emplace_back(best, candidate.first);
 		}
+		size_t keep = std::min(ranked.size(), std::max(size_t(1), _threadPool.workerCount()));
+		std::partial_sort(ranked.begin(), ranked.begin() + keep, ranked.end(),
+			[](const auto& a, const auto& b) { return a.first < b.first; });
+		ranked.resize(keep);
 	}
 
 	std::vector<std::pair<ivec2, std::set<int>>> jobs;
@@ -673,8 +678,7 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 			}
 			_urgentLayers.clear();
 		} else {
-			while (!_dirtyChunks.empty()) {
-				auto pos = incremental && haveNext ? next : *_dirtyChunks.begin();
+			auto take = [&](ivec2 pos) {
 				std::set<int> layers;
 				auto dirty = _dirtyLayers.find(pos);
 				if (dirty != _dirtyLayers.end()) {
@@ -684,16 +688,45 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 				jobs.emplace_back(pos, std::move(layers));
 				_dirtyChunks.erase(pos);
 				_urgentLayers.erase(pos);
-				// Bound background work so an edit never waits for a whole world batch.
-				if (incremental) break;
+			};
+			// Bound background work so an edit never waits for a whole world batch:
+			// an incremental pass takes only the best columns, one per worker.
+			if (incremental && !ranked.empty()) {
+				for (const auto& entry : ranked)
+					if (_dirtyChunks.count(entry.second)) take(entry.second);
+			} else if (incremental) {
+				if (!_dirtyChunks.empty()) take(*_dirtyChunks.begin());
+			} else {
+				while (!_dirtyChunks.empty()) take(*_dirtyChunks.begin());
 			}
 		}
 		more = !_dirtyChunks.empty() || !_urgentLayers.empty();
 	}
-	for (const auto& job : jobs) {
-		if (auto c = getChunk(job.first))
-			c->sendFacesToDisplay(job.second.empty() ? nullptr : &job.second);
+	// One job per column: two threads never mesh the same chunk, which could
+	// publish a mesh missing a just-installed layer. This thread works through the
+	// list itself and pool tasks only help, so a busy pool (generation, a blocked
+	// worker) never delays publishing a player edit. A helper that starts late
+	// finds no work and exits without touching the loader.
+	struct MeshWork {
+		std::vector<std::pair<ivec2, Chunk*>> jobs;
+		std::vector<std::set<int>> layers;
+		std::atomic_size_t next{0}, done{0};
+		void run() {
+			for (size_t i; (i = next.fetch_add(1)) < jobs.size(); ++done)
+				if (jobs[i].second)
+					jobs[i].second->sendFacesToDisplay(layers[i].empty() ? nullptr : &layers[i]);
+		}
+	};
+	auto work = std::make_shared<MeshWork>();
+	for (auto& job : jobs) {
+		work->jobs.emplace_back(job.first, getChunk(job.first));
+		work->layers.push_back(std::move(job.second));
 	}
+	for (size_t i = 1; i < work->jobs.size() && i < _threadPool.workerCount(); ++i)
+		_threadPool.enqueue([work] { work->run(); });
+	work->run();
+	// Jobs other threads already took must finish before the display build reads them.
+	while (work->done.load() < work->jobs.size()) std::this_thread::yield();
 	if (incremental && more) scheduleDisplayUpdate();
 }
 

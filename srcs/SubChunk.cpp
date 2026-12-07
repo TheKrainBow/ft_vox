@@ -916,12 +916,28 @@ void SubChunk::setBlockLocal(int x, int y, int z, char block)
 }
 
 
+// While a thread meshes a subchunk, its own reads of that subchunk go to a copy
+// taken once under _dataMutex instead of locking per voxel. Other threads (water,
+// edits) keep reading the live blocks. Holding the lock for the whole mesh would
+// deadlock: neighboring columns mesh in parallel and read each other.
+namespace {
+	thread_local const SubChunk* t_meshing = nullptr;
+	thread_local std::vector<uint8_t> t_meshBlocks;
+	thread_local int t_meshSize = 0;
+}
+
 char SubChunk::getBlock(ivec3 position)
 {
+	if (t_meshing == this)
+		return lookupBlock(t_meshBlocks.data(), t_meshSize, position);
 	// Guard concurrent mutations of _blocks / _chunkSize
 	std::lock_guard<std::mutex> lk(_dataMutex);
+	return lookupBlock(_blocks.get(), _chunkSize, position);
+}
 
-	if (_chunkSize <= 0 || !_blocks)
+char SubChunk::lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const
+{
+	if (chunkSize <= 0 || !blocks)
 		return AIR;
 
 	int x = position.x;
@@ -932,17 +948,17 @@ char SubChunk::getBlock(ivec3 position)
 	x /= _resolution;
 	y /= _resolution;
 	z /= _resolution;
-	if (x < 0 || y < 0 || z < 0 || x >= _chunkSize || y >= _chunkSize || z >= _chunkSize)
+	if (x < 0 || y < 0 || z < 0 || x >= chunkSize || y >= chunkSize || z >= chunkSize)
 		return AIR;
 
-	const size_t plane = static_cast<size_t>(_chunkSize) * static_cast<size_t>(_chunkSize);
+	const size_t plane = static_cast<size_t>(chunkSize) * static_cast<size_t>(chunkSize);
 	const size_t idx = static_cast<size_t>(x)
-		+ static_cast<size_t>(z) * static_cast<size_t>(_chunkSize)
+		+ static_cast<size_t>(z) * static_cast<size_t>(chunkSize)
 		+ static_cast<size_t>(y) * plane;
-	const size_t maxSize = plane * static_cast<size_t>(_chunkSize);
+	const size_t maxSize = plane * static_cast<size_t>(chunkSize);
 	if (idx >= maxSize)
 		return AIR;
-	return _blocks[idx];
+	return blocks[idx];
 }
 
 void SubChunk::addDownFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
@@ -1128,6 +1144,14 @@ void SubChunk::sendFacesToDisplay()
 {
 	if (!_isFullyLoaded)
 		return ;
+	{
+		std::lock_guard<std::mutex> lock(_dataMutex);
+		t_meshSize = _blocks ? _chunkSize : 0;
+		size_t count = size_t(t_meshSize) * t_meshSize * t_meshSize;
+		t_meshBlocks.assign(_blocks.get(), _blocks.get() + count);
+	}
+	t_meshing = this;
+	struct EndMeshing { ~EndMeshing() { t_meshing = nullptr; } } endMeshing;
 	clearFaces();
 
 	for (int x = 0; x < CHUNK_SIZE; x += _resolution)
