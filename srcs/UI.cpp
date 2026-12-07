@@ -15,9 +15,8 @@ static const char *FONT_PATHS[UI::FONT_COUNT] = {
 
 static float smooth(float t) { return t * t * (3.0f - 2.0f * t); }
 
-bool UI::init(GLFWwindow *window)
+bool UI::init()
 {
-	_window = window;
 	for (int i = 0; i < FONT_COUNT; ++i)
 	{
 		std::ifstream file(FONT_PATHS[i], std::ios::binary);
@@ -83,7 +82,7 @@ void UI::onKey(int key, int action)
 		_enter = true;
 }
 
-void UI::beginFrame(int width, int height)
+void UI::beginFrame(int width, int height, double cursorX, double cursorY)
 {
 	_width = std::max(1, width);
 	_height = std::max(1, height);
@@ -91,15 +90,8 @@ void UI::beginFrame(int width, int height)
 	const double now = glfwGetTime();
 	_dt = std::clamp(now - _time, 0.0, 0.1);
 	_time = now;
-	// Cursor in window coordinates; the UI draws in framebuffer pixels.
-	int windowW = 0, windowH = 0;
-	glfwGetWindowSize(_window, &windowW, &windowH);
-	glfwGetCursorPos(_window, &_mouseX, &_mouseY);
-	if (windowW > 0 && windowH > 0)
-	{
-		_mouseX *= double(_width) / windowW;
-		_mouseY *= double(_height) / windowH;
-	}
+	_mouseX = cursorX;
+	_mouseY = cursorY;
 }
 
 void UI::endFrame()

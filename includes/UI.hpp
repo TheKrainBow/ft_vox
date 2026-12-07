@@ -20,7 +20,7 @@ public:
 	enum Font { REGULAR, BOLD, MONO, FONT_COUNT };
 	enum Align { LEFT, CENTER };
 
-	bool init(GLFWwindow *window);
+	bool init();
 	void shutdownGL();
 
 	// Input, fed by the engine's GLFW callbacks.
@@ -28,7 +28,8 @@ public:
 	void onChar(unsigned int codepoint);
 	void onKey(int key, int action);
 
-	void beginFrame(int width, int height);
+	// The cursor is in framebuffer pixels.
+	void beginFrame(int width, int height, double cursorX, double cursorY);
 	void endFrame();
 	float scale() const { return _height / 1080.0f; }
 	int width() const { return _width; }
@@ -63,7 +64,6 @@ private:
 	struct BakedFont { GLuint texture = 0; int size = 0; std::vector<stbtt_bakedchar> chars; };
 	struct WidgetState { float hover = 0.0f; float press = 0.0f; };
 
-	GLFWwindow *_window = nullptr;
 	GLuint _program = 0, _vao = 0, _vbo = 0;
 	std::vector<unsigned char> _fontFiles[FONT_COUNT];
 	std::map<std::pair<int, int>, BakedFont> _baked;

@@ -55,7 +55,7 @@ private:
 	TopBlock _camTopBlock;
 public:
 		// Forget held keys, so a key released while a menu was open does not stick.
-		void releaseKeys() { std::fill(std::begin(keyStates), std::end(keyStates), false); }
+		void releaseKeys() { std::fill(std::begin(keyStates), std::end(keyStates), false); _placing = false; }
 	Player(Camera &cam, ChunkManager &chunkMgr);
 	~Player();
 	

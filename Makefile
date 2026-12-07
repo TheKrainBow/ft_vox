@@ -448,3 +448,10 @@ test-seed:
 	/tmp/ft_vox-seed-test
 
 test: test-seed
+
+.PHONY: test-ui-button
+test-ui-button: $(OBJ_PATH)UI.o $(OBJ_PATH)Shader.o $(OBJ_PATH)stb_truetype.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/ui_button.cpp $^ -o /tmp/ft_vox-ui-button-test $(LDFLAGS) -lEGL
+	/tmp/ft_vox-ui-button-test
+
+test: test-ui-button

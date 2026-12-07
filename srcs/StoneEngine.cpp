@@ -125,7 +125,7 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 	initTextures();
 	initRenderShaders();
 	initShadowMapping();
-	_ui.init(_window);
+	_ui.init();
 	// Nice soft sky blue
 	glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
 	initFboShaders();
@@ -153,8 +153,8 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 		const float ground = std::max<float>(float(_world->noise.getHeight(pos)), float(OCEAN_HEIGHT));
 		_world->camera.setPos(-float(pos.x), -(ground + 20.0f), -float(pos.y));
 		_world->camera.rotate(0.0f, -15.0f, 1.0);
-		_world->player.toggleGravity();
 		gravity = false;
+		_world->player.setGravity(gravity);
 	}
 	else
 	{
@@ -2072,6 +2072,21 @@ void StoneEngine::display()
 	glCleanupTextureState();
 }
 
+// The UI draws in framebuffer pixels; GLFW gives the cursor in window coordinates.
+void StoneEngine::beginUIFrame()
+{
+	int windowW = 0, windowH = 0;
+	double cursorX = 0.0, cursorY = 0.0;
+	glfwGetWindowSize(_window, &windowW, &windowH);
+	glfwGetCursorPos(_window, &cursorX, &cursorY);
+	if (windowW > 0 && windowH > 0)
+	{
+		cursorX *= double(windowWidth) / windowW;
+		cursorY *= double(windowHeight) / windowH;
+	}
+	_ui.beginFrame(windowWidth, windowHeight, cursorX, cursorY);
+}
+
 void StoneEngine::renderLoadingScreen()
 {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -2079,7 +2094,7 @@ void StoneEngine::renderLoadingScreen()
 	glClearColor(0.07f, 0.09f, 0.12f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	glViewport(0, 0, windowWidth, windowHeight);
-	_ui.beginFrame(windowWidth, windowHeight);
+	beginUIFrame();
 	if (!_menuWorld)
 		_ui.text("Generating world...", windowWidth * 0.5f, windowHeight * 0.5f, UI::MONO, 36.0f, glm::vec4(1.0f), UI::CENTER);
 	drawMenus();
@@ -2683,7 +2698,7 @@ void StoneEngine::renderOverlayAndUI()
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-	_ui.beginFrame(windowWidth, windowHeight);
+	beginUIFrame();
 	if (_menuWorld)
 		; // the menu's background world has no HUD
 	else if (_showWaterDebug)

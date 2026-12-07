@@ -257,6 +257,7 @@ class StoneEngine {
 		void updateLavaLighting();
 		void	setFullscreen(bool enable);
 		void	renderLoadingScreen();
+		void	beginUIFrame();
 		std::vector<std::string> debugLines();
 		std::vector<std::string> helpLines();
 		void	drawTextLines(const std::vector<std::string> &lines, float px);
