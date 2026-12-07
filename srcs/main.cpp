@@ -1,6 +1,79 @@
 #include "ft_vox.hpp"
 #include "StoneEngine.hpp"
 #include <cstdlib>
+#include <cstdio>
+#include <fstream>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <filesystem>
+#include <mutex>
+
+// Copies a stream to a log file next to the exe, so ft_voxDebug.exe output survives its console.
+class TeeBuf : public std::streambuf
+{
+	std::streambuf *_console;
+	std::ofstream _file;
+	std::mutex _mutex; // worker threads log too
+public:
+	TeeBuf(std::streambuf *console, const std::filesystem::path &path)
+		: _console(console), _file(path, std::ios::trunc) {}
+protected:
+	int overflow(int c) override
+	{
+		if (c == EOF)
+			return 0;
+		std::lock_guard<std::mutex> lock(_mutex);
+		_file.put(char(c)).flush(); // flush every write: a crash must not lose the last lines
+		return _console->sputc(char(c));
+	}
+	std::streamsize xsputn(const char *s, std::streamsize n) override
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		_file.write(s, n).flush();
+		return _console->sputn(s, n);
+	}
+	int sync() override
+	{
+		return _console->pubsync();
+	}
+};
+
+static void logToFilesIfConsole()
+{
+	if (!GetConsoleWindow()) // ft_vox.exe (no console) does not log
+		return;
+	wchar_t exePath[MAX_PATH];
+	if (!GetModuleFileNameW(nullptr, exePath, MAX_PATH))
+		return;
+	const std::filesystem::path dir = std::filesystem::path(exePath).parent_path();
+	// Never deleted: the streams are used until the process ends.
+	std::cout.rdbuf(new TeeBuf(std::cout.rdbuf(), dir / "console.log"));
+	std::cerr.rdbuf(new TeeBuf(std::cerr.rdbuf(), dir / "error.log"));
+}
+
+// A double-clicked console exe owns its console, which closes on exit: wait so errors stay readable.
+static void waitIfOwnConsole()
+{
+	DWORD pid;
+	if (GetConsoleProcessList(&pid, 1) == 1)
+	{
+		std::fputs("\nPress Enter to close...", stderr); // stdio: kept out of error.log
+		std::getchar();
+	}
+}
+
+static LONG WINAPI onCrash(EXCEPTION_POINTERS *info)
+{
+	std::cerr << "\nft_vox crashed (exception 0x" << std::hex
+		<< info->ExceptionRecord->ExceptionCode << ")" << std::endl;
+	waitIfOwnConsole();
+	return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
 
 bool isWSL() {
 	return (std::getenv("WSL_DISTRO_NAME") != nullptr); // WSL_DISTRO_NAME is set in WSL
@@ -8,6 +81,11 @@ bool isWSL() {
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+	logToFilesIfConsole();
+	std::atexit(waitIfOwnConsole);
+	SetUnhandledExceptionFilter(onCrash);
+#endif
 	int seed = 42;
 	if (argc == 2)
 	{
@@ -16,15 +94,24 @@ int main(int argc, char **argv)
 	// Under sanitizers, Mesa's driver threads can trigger benign data race
 	// reports. Disabling Mesa's multi-threaded GL dispatch reduces noise.
 	// This environment hint is harmless if unsupported.
+#ifndef _WIN32 // Mesa-only hint; Windows has no setenv
 	setenv("MESA_GLTHREAD", "0", 1);
+#endif
+	if (!std::ifstream("shaders/compute/frustum_cull.glsl"))
+	{
+		std::cerr << "Cannot find the shaders/ folder. Run ft_vox from its own folder, "
+			"next to shaders/ and textures/ (extract the zip first)." << std::endl;
+		return 1;
+	}
 	if (!glfwInit())
 	{
 		std::cerr << "Failed to initialize GLFW" << std::endl;
 		return -1;
 	}
 	ThreadPool pool(std::thread::hardware_concurrency());
-	StoneEngine stone(seed, pool);
-	stone.run();
+	// Heap, not stack: StoneEngine is ~6 MB and the Windows main thread stack is 1 MB.
+	auto stone = std::make_unique<StoneEngine>(seed, pool);
+	stone->run();
 	// Ensure all worker threads are stopped before tearing down world/GL
 	pool.joinThreads();
 	return 0;

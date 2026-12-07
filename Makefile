@@ -84,8 +84,8 @@ EOC			=	\033[0;0m
 all: deps $(NAME)
 
 # Fetch local header-only dependencies if they are missing
-.PHONY: deps
-deps:
+.PHONY: headers
+headers:
 		@echo "$(BLUE)Checking dependencies...$(WHITE)"
 		@if [ ! -f $(STB_IMAGE) ]; then \
 			echo "$(CYAN)Fetching stb_image.h$(WHITE)"; \
@@ -104,6 +104,9 @@ deps:
 			mkdir -p includes/GL; \
 			$(CURL) https://raw.githubusercontent.com/Perlmint/glew-cmake/master/include/GL/glew.h -o $(GLEW_HDR); \
 		fi
+
+.PHONY: deps
+deps: headers
 		@# Only build a local static GLEW if system one isn't available
 		@if ! pkg-config --exists glew; then \
 			if [ ! -f $(GLEW_LIB) ]; then \
@@ -143,16 +146,69 @@ $(DEBUG_OBJ_PATH)%.o: $(SRC_PATH)%.cpp | deps
 
 -include $(DEBUG_OBJ:%.o=%.d)
 
+#----------windows (cross-compiled with MinGW-w64)---------#
+WIN_CXX			=	x86_64-w64-mingw32-g++-posix
+WIN_CC			=	x86_64-w64-mingw32-gcc-posix
+WIN_OBJ_PATH	=	obj_win/
+WIN_OBJ			=	$(addprefix $(WIN_OBJ_PATH), $(OBJ_NAME)) $(WIN_OBJ_PATH)glew.o
+WIN_GLFW_DIR	=	third_party/glfw-3.4.bin.WIN64
+WIN_GLFW_URL	=	https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.bin.WIN64.zip
+# GLEW's own include dir comes first so glew.h matches glew.c
+WIN_CFLAGS		=	-Wall -Wextra -Werror -O3 -std=c++17 -DGLEW_STATIC -D_USE_MATH_DEFINES \
+					-I$(GLEW_BUILD_DIR)/include -I$(WIN_GLFW_DIR)/include $(INCLUDES)
+WIN_LDFLAGS		=	-static -L$(WIN_GLFW_DIR)/lib-mingw-w64 -lglfw3 -lopengl32 -lglu32 -lgdi32
+WIN_DIST		=	dist_win/ft_vox
+WIN_ZIP			=	ft_vox-windows.zip
+
+.PHONY: windows windows-deps
+windows: $(WIN_ZIP)
+
+windows-deps: headers
+	@mkdir -p third_party
+	@if [ ! -d $(WIN_GLFW_DIR) ]; then \
+		echo "$(CYAN)Fetching prebuilt GLFW for Windows$(WHITE)"; \
+		$(CURL) $(WIN_GLFW_URL) -o third_party/glfw-win64.zip && unzip -q third_party/glfw-win64.zip -d third_party; \
+	fi
+	@if [ ! -f $(GLEW_BUILD_DIR)/src/glew.c ]; then \
+		echo "$(CYAN)Fetching GLEW sources$(WHITE)"; \
+		$(CURL) $(GLEW_SRC_URL) -o third_party/$(GLEW_SRC_TGZ) && tar -C third_party -xf third_party/$(GLEW_SRC_TGZ); \
+	fi
+
+$(WIN_OBJ_PATH)%.o: $(SRC_PATH)%.cpp | windows-deps
+	@mkdir -p $(@D)
+	$(WIN_CXX) $(WIN_CFLAGS) -MMD -c $< -o $@
+
+$(WIN_OBJ_PATH)glew.o: | windows-deps
+	@mkdir -p $(@D)
+	$(WIN_CC) -O2 -DGLEW_STATIC -I$(GLEW_BUILD_DIR)/include -c $(GLEW_BUILD_DIR)/src/glew.c -o $@
+
+-include $(WIN_OBJ:%.o=%.d)
+
+# Same build twice: ft_vox.exe has no console window, ft_voxDebug.exe keeps one for error output.
+ft_vox.exe: $(WIN_OBJ)
+	$(WIN_CXX) $(WIN_OBJ) -o $@ -mwindows $(WIN_LDFLAGS)
+
+ft_voxDebug.exe: $(WIN_OBJ)
+	$(WIN_CXX) $(WIN_OBJ) -o $@ $(WIN_LDFLAGS)
+
+$(WIN_ZIP): ft_vox.exe ft_voxDebug.exe windows/README.txt $(shell find shaders textures -type f)
+	rm -rf $(WIN_DIST) $@
+	mkdir -p $(WIN_DIST)
+	cp -r ft_vox.exe ft_voxDebug.exe windows/README.txt shaders textures $(WIN_DIST)
+	cd $(dir $(WIN_DIST)) && zip -qr ../$@ $(notdir $(WIN_DIST))
+	@echo "$(GREEN)$@ ready ✅ $(EOC)"
+
 clean:
 	@echo "$(CYAN)♻  Cleaning obj files ♻ $(WHITE)"
 	rm -rf $(OBJ_PATH)
 	rm -rf $(DEBUG_OBJ_PATH)
+	rm -rf $(WIN_OBJ_PATH) dist_win
 	@echo "$(GREEN)Done !✅ $(EOC)"
 
 fclean: clean
 		@echo "$(CYAN)♻  Cleaning executable ♻ $(WHITE)"
 		rm -rf $(NAME)
-		rm -rf $(DEBUG_NAME)
+		rm -rf $(DEBUG_NAME) ft_vox.exe ft_voxDebug.exe $(WIN_ZIP)
 		@echo "$(CYAN)♻  Removing fetched headers/libs ♻ $(WHITE)"
 		rm -rf $(STB_IMAGE) $(STB_TRUETYPE) $(GLEW_HDR) $(GLEW_LIB) third_party
 		rm -rf $(GLM_DIR)
@@ -161,7 +217,7 @@ fclean: clean
 re: fclean all
 re_debug: fclean debug
 
-.PHONY: all debug clean fclean re re_debug
+.PHONY: all debug clean fclean re re_debug windows
 
 .PHONY: test-raycast
 test-raycast: $(filter-out $(OBJ_PATH)main.o,$(OBJ))

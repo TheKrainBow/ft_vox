@@ -26,7 +26,6 @@
 #include <atomic>
 #include <condition_variable>
 #include <stdexcept>
-#include <unistd.h>
 #include <list>
 #include <future>
 #include <type_traits>

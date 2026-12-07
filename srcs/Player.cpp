@@ -1,3 +1,4 @@
+#include <cstring>
 #include "Player.hpp"
 
 Player::Player(Camera &cam, ChunkManager &chunkMgr) : _cam(cam), _chunkMgr(chunkMgr)
@@ -186,7 +187,7 @@ void Player::initPlayerStates()
 	_rotationSpeed = 0.0;
 
 	// Keys pressed
-	bzero(keyStates, sizeof(keyStates));
+	std::memset(keyStates, 0, sizeof(keyStates));
 }
 
 void Player::findMoveRotationSpeed()

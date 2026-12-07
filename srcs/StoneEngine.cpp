@@ -6,7 +6,6 @@
 #include <sstream>
 
 #if defined(__linux__)
-#include <unistd.h>
 #endif
 
 static glm::mat4 makeObliqueProjection(const glm::mat4 &proj,
