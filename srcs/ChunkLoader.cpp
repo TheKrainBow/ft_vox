@@ -371,7 +371,9 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		for (size_t i = 0; i < count; ++i) {
 			auto generated = futures[i].get();
 			auto task = pending[i];
-			std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
+			// No _displayBuildMutex: the display worker holds it for whole passes and
+			// starved installs. Block data swaps under SubChunk::_dataMutex; a column
+			// meshed mid-install is remeshed, since install marks it dirty.
 			std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 			size_t before = task.chunk->getMemorySize();
 			task.chunk->installLayer(task.layer, std::move(generated));

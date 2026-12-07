@@ -383,3 +383,10 @@ test-fog-distance: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/fog.frag
 
 test: test-fog-distance
+
+.PHONY: test-concurrent-install-meshing
+test-concurrent-install-meshing: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/concurrent_install_meshing.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-concurrent-install-meshing-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-concurrent-install-meshing-test
+
+test: test-concurrent-install-meshing

@@ -43,7 +43,7 @@ class SubChunk
 
 		bool						_loaded = false;
 		bool						_hasSentFaces = false;
-		bool						_isFullyLoaded = false;
+		std::atomic_bool			_isFullyLoaded{false};
 		bool						_hasBufferInitialized = false;
 
 		std::vector<Face>			_faces[6];
