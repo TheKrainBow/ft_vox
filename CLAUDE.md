@@ -28,7 +28,7 @@
 - Windows: `make windows` cross-compiles with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) into `ft_vox.exe` (no console), `ft_voxDebug.exe` (same build with a console) and `ft_vox-windows.zip` (both exes, `shaders/`, `textures/`, `windows/README.txt`). It fetches prebuilt GLFW 3.4 and GLEW 2.2.0 sources into `third_party/`. Smoke-test it on a real Windows PC.
 - Run: `./ft_vox [seed]`, from the repo root.
 - Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`.
-- Performance log on a real GPU: `FT_VOX_PERF=1 ./ft_vox` (any build; on Windows `ft_voxDebug.exe` turns it on and writes it to `console.log`). One line per second (fps, frame times, GPU uploads) and one per loading pass (generation time, then time until meshed and published). Code in `includes/PerfLog.hpp`.
+- Performance log on a real GPU: `FT_VOX_PERF=1 ./ft_vox` (any build; on Windows `ft_voxDebug.exe` turns it on and writes it to `console.log`). One line per second (fps, frame times, GPU uploads) and one per loading pass (generation time, then time until meshed and published). Code in `includes/PerfLog.hpp`. `FT_VOX_WORKERS=N` overrides the generation thread count (default: hardware threads minus a quarter, at least 2 kept free for rendering).
 - Benchmarks: `make bench-generation` (full headless load at render distance 15: generation, then meshing), `make bench-cave-sampling`.
 - Lint and format: none. The build uses `-Wall -Wextra -Werror`.
 - Code generation: none.

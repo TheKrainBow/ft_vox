@@ -219,8 +219,13 @@ int main(int argc, char **argv)
 		std::cerr << "Failed to initialize GLFW" << std::endl;
 		return -1;
 	}
-	// FT_VOX_WORKERS=N overrides the generation thread count (to measure CPU contention).
-	unsigned workers = std::thread::hardware_concurrency();
+	// Leave a quarter of the hardware threads (at least 2) to the render thread,
+	// the display worker and the GL driver: with every core generating, Windows
+	// stalled frames 50-190 ms in glfwPollEvents (16 threads: 12 workers fixed it
+	// at no loading cost). FT_VOX_WORKERS=N overrides the count.
+	const unsigned hardware = std::max(1u, std::thread::hardware_concurrency());
+	const unsigned reserved = std::max(2u, hardware / 4);
+	unsigned workers = hardware > reserved ? hardware - reserved : 1u;
 	if (const char* env = std::getenv("FT_VOX_WORKERS"); env && std::atoi(env) > 0)
 		workers = unsigned(std::atoi(env));
 	ThreadPool pool(workers);
