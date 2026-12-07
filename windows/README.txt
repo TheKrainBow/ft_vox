@@ -23,5 +23,6 @@ ft_voxDebug.exe also writes everything it prints to console.log and error.log
 in this folder. Each launch replaces the previous logs. Send them when you
 report a problem.
 
-Custom world seed: from a command prompt in this folder, run
+Custom world seed: choose it in Singleplayer, or skip the menu from a
+command prompt in this folder with
     ft_vox.exe 1234

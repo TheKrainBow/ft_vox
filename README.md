@@ -42,8 +42,10 @@ Build
 - make          # optimized build → ft_vox 
  
 Run 
-- ./ft_vox [seed] 
-  - Optional numeric seed customizes world generation (default: 42). See srcs/main.cpp:12. 
+- ./ft_vox 
+  - Opens the main menu. Singleplayer lets you pick a seed (default 42, or Random) and creates the world; you spawn at 0,0.
+- ./ft_vox <seed> 
+  - Skips the menu and plays that seed (an integer in the int range).
  
 Basic Controls 
 - Move: W / A / S / D 
@@ -67,7 +69,7 @@ Toggles & Tools
 - C: Toggle world generation/streaming 
 - P: Pause day/night time update 
 - Numpad + / −: Accelerate or rewind time 
-- Esc: Quit 
+- Esc: Pause menu (Resume, Settings, Back to menu, Quit Game) 
  
 Notes 
 - The project links against OpenGL, GLU, GLEW and GLFW (see Makefile:4). GLM is header‑only. 
