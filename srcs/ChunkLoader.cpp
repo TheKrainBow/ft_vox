@@ -1,5 +1,6 @@
 #include "ChunkLoader.hpp"
 #include "GenerationPriority.hpp"
+#include "PerfLog.hpp"
 
 static inline int mod_floor(int a, int b) {
 	int r = a % b;
@@ -323,6 +324,8 @@ Chunk* ChunkLoader::prepareStreamingChunk(ivec2 pos, int resolution) {
 void ChunkLoader::loadChunks(ivec2 chunkPos) {
 	const int renderDistance = _renderDistance.load();
 	if (renderDistance <= 0) return;
+	const auto perfStart = perf::Clock::now();
+	size_t perfLayers = 0;
 	_threshold = std::numeric_limits<int>::max();
 	_currentRender = 0;
 	const int radius = std::max(0, (renderDistance - 1) / 2);
@@ -426,6 +429,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 				std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 				size_t before = task.chunk->getMemorySize();
 				task.chunk->installLayer(task.layer, std::move(generated));
+				++perfLayers;
 				{
 					std::lock_guard<std::mutex> lock(_plannedMutex);
 					auto pos = task.chunk->getPosition();
@@ -447,6 +451,15 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		// Release every layer still waiting on this pass (cancelled jobs included).
 		std::lock_guard<std::mutex> lock(_plannedMutex);
 		_plannedLayers.clear();
+	}
+	if (perf::enabled() && perfLayers) {
+		std::printf("[perf] %6.1fs loading pass: %zu layers generated in %.0f ms%s\n", perf::secondsSinceStart(),
+			perfLayers, std::chrono::duration<double, std::milli>(perf::Clock::now() - perfStart).count(),
+			moved ? " (cancelled: player moved)" : "");
+		std::fflush(stdout);
+		std::lock_guard<std::mutex> lock(_displayBuildMutex);
+		_perfPassStart = perfStart;
+		_perfPassPending = true;
 	}
 	scheduleDisplayUpdate();
 	_currentRender = renderDistance;
@@ -566,6 +579,19 @@ void ChunkLoader::updateFillData(bool incremental)
 		}
 		_solidStagedDataQueue.emplace(fillData);
 		_transparentStagedDataQueue.emplace(transparentData);
+	}
+	if (_perfPassPending) {
+		bool caughtUp;
+		{
+			std::lock_guard<std::mutex> lock(_dirtyMutex);
+			caughtUp = _dirtyChunks.empty() && _urgentLayers.empty();
+		}
+		if (caughtUp) {
+			_perfPassPending = false;
+			std::printf("[perf] %6.1fs loading pass meshed and published %.0f ms after it started\n", perf::secondsSinceStart(),
+				std::chrono::duration<double, std::milli>(perf::Clock::now() - _perfPassStart).count());
+			std::fflush(stdout);
+		}
 	}
 	_buildingDisplay = false;
 }

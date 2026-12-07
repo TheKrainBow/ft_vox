@@ -1,3 +1,4 @@
+#include "PerfLog.hpp"
 #include "ft_vox.hpp"
 #include "StoneEngine.hpp"
 #include <algorithm>
@@ -186,8 +187,10 @@ bool isWSL() {
 
 int main(int argc, char **argv)
 {
+	perf::secondsSinceStart(); // perf log times count from here
 #ifdef _WIN32
 	logToFilesIfConsole();
+	if (GetConsoleWindow()) perf::flag() = true; // ft_voxDebug.exe logs performance
 	std::atexit(waitIfOwnConsole);
 	SetUnhandledExceptionFilter(onCrash);
 #endif

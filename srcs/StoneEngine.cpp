@@ -1,4 +1,5 @@
 #include "StoneEngine.hpp"
+#include "PerfLog.hpp"
 #include "stb_image.h"
 
 #include <fstream>
@@ -286,6 +287,7 @@ void StoneEngine::run()
 		}
 		glClear(GL_COLOR_BUFFER_BIT);
 		update();
+		perf::frame();
 		// Wayland cannot position a top-level window.  Let the compositor map and
 		// place one windowed frame before entering fullscreen so it has a normal
 		// position to restore when F11 later leaves fullscreen.

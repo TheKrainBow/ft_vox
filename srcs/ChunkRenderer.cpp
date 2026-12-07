@@ -1,5 +1,12 @@
 #include "ChunkRenderer.hpp"
 #include "define.hpp"
+#include "PerfLog.hpp"
+
+// Bytes one world-buffer upload sends to the GPU (for the perf log).
+static long long uploadBytes(const DisplayData* d) {
+	return (long long)(d->vertexData.size() * sizeof(int) + d->ssboData.size() * sizeof(glm::vec4)
+		+ d->indirectBufferData.size() * sizeof(DrawArraysIndirectCommand) * 2 + d->drawMeta.size() * sizeof(uint32_t));
+}
 
 ChunkRenderer::ChunkRenderer(
 	std::mutex &solidDrawDataMutex,
@@ -165,7 +172,7 @@ float ChunkRenderer::furthestLoadedDistance(const glm::vec3& eye) const
 int ChunkRenderer::renderSolidBlocks()
 {
 	if (!_solidDrawData) return 0;
-	if (_needUpdate) { pushVerticesToOpenGL(false); }
+	if (_needUpdate) { auto start = perf::Clock::now(); pushVerticesToOpenGL(false); perf::upload(uploadBytes(_solidDrawData), start); }
 	if (_solidDrawCount == 0) {
 		// No fresh commands this frame. If a last good count exists, draw those
 		// existing commands to avoid an empty frame while chunks update.
@@ -342,7 +349,7 @@ int ChunkRenderer::renderSolidBlocks()
 int ChunkRenderer::renderTransparentBlocks()
 {
 	if (!_transparentDrawData) return 0;
-	if (_needTransparentUpdate) { pushVerticesToOpenGL(true); }
+	if (_needTransparentUpdate) { auto start = perf::Clock::now(); pushVerticesToOpenGL(true); perf::upload(uploadBytes(_transparentDrawData), start); }
 	if (_transpDrawCount == 0) return 0;
 
 	// Bypass compute compaction for transparent: use template commands and SOURCE buffers

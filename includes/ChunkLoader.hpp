@@ -112,6 +112,9 @@ private:
 	static constexpr std::chrono::milliseconds PUBLISH_INTERVAL{16};
 	std::chrono::steady_clock::time_point _lastPublish{};
 	std::atomic_bool _publishOwed{false};
+	// Perf log: start of the last loading pass, until it is meshed and published.
+	std::chrono::steady_clock::time_point _perfPassStart{};
+	std::atomic_bool _perfPassPending{false};
 	std::thread _displayWorker;
 	std::atomic_bool	*_isRunning;
 
