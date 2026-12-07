@@ -1,0 +1,92 @@
+#include "World.hpp"
+
+World::World(int seed, ThreadPool &pool, Chrono &chrono)
+	: seed(seed),
+	  _chrono(chrono),
+	  camera(),
+	  noise(seed),
+	  chunkMgr(seed, &_running, camera, chrono, pool),
+	  player(camera, chunkMgr)
+{
+}
+
+World::~World()
+{
+	stop();
+}
+
+void World::start()
+{
+	_running = true;
+	chunkMgr.initSpawn();
+	splashDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LOADING_SPLASH_MS);
+	// The orchestrator runs on its own thread so it doesn't consume a pool worker.
+	_chunkThread = std::thread(&World::chunkWorker, this);
+}
+
+void World::stop()
+{
+	{
+		std::lock_guard<std::mutex> g(_runningMutex);
+		_running = false;
+	}
+	if (_chunkThread.joinable())
+		_chunkThread.join();
+}
+
+bool World::isRunning()
+{
+	std::lock_guard<std::mutex> lockGuard(_runningMutex);
+	return _running;
+}
+
+void World::loadNextChunks(ivec2 newCamChunk)
+{
+	_chrono.startChrono(0, "Load chunks");
+
+	// Safer sequencing at low render distances:
+	// 1) Load new chunks for the new camera center
+	// 2) Then unload chunks outside the radius
+	// This avoids transient empty displayed sets while a build is occurring.
+	// This already runs on the chunk orchestration thread. Keep pool workers
+	// available for subchunk jobs, including configurations with one worker.
+	if (isRunning()) chunkMgr.loadChunks(newCamChunk);
+	if (isRunning()) chunkMgr.unloadChunks(newCamChunk);
+
+	_chrono.stopChrono(0);
+	_chrono.printChrono(0);
+}
+
+void World::chunkWorker()
+{
+	bool firstIteration = true;
+	ivec2 oldCamChunk = camera.getChunkPosition(CHUNK_SIZE);
+	vec3 oldCamPos = camera.getPosition();
+
+	while (isRunning())
+	{
+		vec3 newCamPos = camera.getPosition();
+		if (oldCamPos != newCamPos || firstIteration)
+		{
+			// Check new chunk position for necessary updates to chunks
+			ivec2 camChunk = camera.getChunkPosition(CHUNK_SIZE);
+			if (firstIteration)
+			{
+				_chrono.startChrono(0, "Load chunks");
+				chunkMgr.loadChunks(camChunk);
+				_chrono.stopChrono(0);
+				_chrono.printChronos();
+				firstIteration = false;
+			}
+			else if (generationEnabled && (oldCamChunk != camChunk ||
+				int(std::floor(-oldCamPos.y / CHUNK_SIZE)) != int(std::floor(-newCamPos.y / CHUNK_SIZE))))
+			{
+				loadNextChunks(camChunk);
+			}
+			oldCamPos = newCamPos;
+			oldCamChunk = camChunk;
+		}
+		// Camera movement needs no busy polling between frames.
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+}

@@ -33,6 +33,7 @@ private:
 	glm::vec3 _waterCurrent{0.0f};
 	glm::vec3 _currentVelocity{0.0f};
 	float _deltaTime;
+	std::chrono::steady_clock::time_point _lastSpeedTime = std::chrono::steady_clock::now();
 
 	// Selected block for placement
 	BlockType	_selectedBlock;

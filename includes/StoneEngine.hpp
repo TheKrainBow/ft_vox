@@ -1,8 +1,6 @@
 #pragma once
 
 #include "SubChunk.hpp"
-#include "Camera.hpp"
-#include "NoiseGenerator.hpp"
 #include "Textbox.hpp"
 #include "define.hpp"
 #include "Chrono.hpp"
@@ -12,6 +10,7 @@
 #include "DayNightCycle.hpp"
 #include "LavaLightWorker.hpp"
 #include "MouseCapture.hpp"
+#include "World.hpp"
 #include <cstddef>
 #include <vector>
 #include <string>
@@ -47,7 +46,6 @@ class StoneEngine {
 		GLint _maxSamples = 0;
 		GLuint shaderProgram = 0;
 		GLuint sunProgram = 0;
-		Camera camera;
 
 		GLuint sunShaderProgram = 0;
 		GLuint sunVAO = 0;
@@ -68,8 +66,6 @@ class StoneEngine {
 		GLuint waterNormalMap = 0;
 		GLuint _lavaLightCellsBuffer=0, _lavaEmittersBuffer=0;
 		int _lavaLightMask=0;
-		std::unique_ptr<LavaLightWorker> _lavaLightWorker;
-		std::shared_ptr<const LavaLightGrid> _uploadedLavaGrid;
 
 		// Masked alpha pass (leaves)
 		GLuint alphaShaderProgram = 0;
@@ -87,9 +83,7 @@ class StoneEngine {
 		int _layerDandelion = -1;
 		int _layerCyan = -1;
 		int _layerDeadBush = -1;
-		struct FlowerInstance { glm::vec3 pos; float rot; float scale; float heightScale; int typeId; };
-		// Plants stored per chunk/subchunk for visibility lifetime
-		std::unordered_map<glm::ivec2, std::unordered_map<int, std::vector<FlowerInstance>>, ivec2_hash> _flowersBySub;
+		using FlowerInstance = World::FlowerInstance;
 		// Rebuilt each frame for visible chunks
 		std::vector<FlowerInstance> _visibleFlowers;
 
@@ -109,8 +103,6 @@ class StoneEngine {
 		Textbox _loadingBox;
 		bool _loadingInit = false;
 		std::string _loadingText = "Loading...";
-		std::chrono::steady_clock::time_point _splashDeadline;
-		bool _worldShown = false; // loading screen done; see display()
 		mat4 projectionMatrix;
 		mat4 viewMatrix;
 		TextureManager _textureManager;
@@ -132,12 +124,8 @@ class StoneEngine {
 		float _shadowBiasSlope = 0.5f;
 		float _shadowBiasConstant = 0.001f;
 
-		std::mutex		_isRunningMutex;
-		std::atomic_bool	_isRunning = false;
-
 		// Keys states, runtime booleans and game states
 		bool ignoreMouseEvent;
-		bool updateChunk;
 		bool showTriangleMesh;
 		bool mouseCaptureToggle;
 		bool showDebugInfo;
@@ -172,9 +160,6 @@ class StoneEngine {
         std::string _waterDebugTitle;
 		Textbox helpBox;
 	
-		// World gen
-		NoiseGenerator noise_gen;
-
 		// Game time
 		std::chrono::steady_clock::time_point start;
 		std::chrono::steady_clock::time_point end;
@@ -183,7 +168,6 @@ class StoneEngine {
 
 		// Game data
 		ivec3 sunPosition;
-		std::atomic_int timeValue;
 		TopBlock camTopBlock;
 		int	_biome;
 		double _humidity;
@@ -193,7 +177,6 @@ class StoneEngine {
 
 		// Selected block for placement
 		block_types	selectedBlockDebug;
-		ChunkManager _chunkMgr;
 
 		// Occlusion control: disable previous-frame occlusion for a few frames
 		// after edits to avoid one-frame popping when geometry changes.
@@ -225,8 +208,8 @@ class StoneEngine {
 		std::string _hFullscreen;
 		std::string _empty;
 
-		// Player data and movement
-		Player _player;
+		// The current world; null only during teardown.
+		std::unique_ptr<World> _world;
 
 		// Time data
 		std::chrono::steady_clock::time_point now;
@@ -279,6 +262,7 @@ class StoneEngine {
 		void	setFullscreen(bool enable);
 		void	renderLoadingScreen();
 		void	updateHelpStatusText();
+		void	destroyWorld();
 
 		// Debug/test helper to add an instance at runtime
 		void	addFlower(glm::vec3 pos, int typeId=0, float rotJitter=0.0f, float scale=1.0f, float heightScale=1.0f);
@@ -299,8 +283,6 @@ class StoneEngine {
 		void displayCelestialBodies(FBODatas &targetFBO);
 		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection);
 		void renderShadowMap();
-		void loadFirstChunks();
-		void loadNextChunks(ivec2 newCamChunk);
 		void activateRenderShader();
 		void renderPlanarReflection();
 		void setShadowCascadeRenderSync(bool enable);
@@ -329,8 +311,5 @@ class StoneEngine {
 		// Game state update methods
 		void update();
 		void updateGameTick();
-		void updateChunkWorker();
 		void updateMovement();
-
-		bool getIsRunning();
 };

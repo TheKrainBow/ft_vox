@@ -45,6 +45,7 @@ GLEW_LIB		=	lib64/libGLEW.a
 SRC_NAME	=	stb_truetype.cpp		\
 				main.cpp				\
 				StoneEngine.cpp			\
+				World.cpp				\
 				MouseCapture.cpp			\
 				Camera.cpp				\
 				TextureManager.cpp		\
@@ -432,3 +433,10 @@ test-build-lock-concurrency: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 120s /tmp/ft_vox-build-lock-concurrency-test
 
 test: test-build-lock-concurrency
+
+.PHONY: test-world-lifecycle
+test-world-lifecycle: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/world_lifecycle.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-world-lifecycle-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-world-lifecycle-test
+
+test: test-world-lifecycle

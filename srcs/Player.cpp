@@ -193,11 +193,10 @@ void Player::initPlayerStates()
 void Player::findMoveRotationSpeed()
 {
 	// Calculate delta time
-	static auto lastTime = std::chrono::steady_clock::now();
 	auto currentTime = std::chrono::steady_clock::now();
-	std::chrono::duration<float> elapsedTime = currentTime - lastTime;
+	std::chrono::duration<float> elapsedTime = currentTime - _lastSpeedTime;
 	_deltaTime = std::min(elapsedTime.count(), 0.1f);
-	lastTime = currentTime;
+	_lastSpeedTime = currentTime;
 
 	// Apply delta to rotation and movespeed (legacy scheme)
 	if (!_gravity && keyStates[GLFW_KEY_LEFT_CONTROL])

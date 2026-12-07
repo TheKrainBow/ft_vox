@@ -1,0 +1,83 @@
+#pragma once
+
+#include "Camera.hpp"
+#include "Chrono.hpp"
+#include "ChunkManager.hpp"
+#include "LavaLightWorker.hpp"
+#include "NoiseGenerator.hpp"
+#include "Player.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+// Everything that belongs to one generated world. StoneEngine (window, GL
+// context, shaders) outlives it and swaps worlds; GL buffers of the chunk
+// renderer must be freed with chunkMgr.shutDownGL() before destruction.
+class World {
+public:
+	struct FlowerInstance { glm::vec3 pos; float rot; float scale; float heightScale; int typeId; };
+
+	// Directional shadow map cache (StoneEngine::renderShadowMap).
+	struct ShadowCache {
+		bool inited = false;
+		glm::vec3 center{0.0f};
+		glm::vec3 prevSunDir{0.0f};
+		float lastFov = -1.0f;
+		int freezeFrames = 0;
+		uint64_t shadowedReveal = 0;
+		uint32_t lastRevealShadowMs = 0;
+	};
+
+	World(int seed, ThreadPool &pool, Chrono &chrono);
+	~World();
+	World(const World &) = delete;
+	World &operator=(const World &) = delete;
+
+	// Places the player on the spawn chunk and starts streaming chunks.
+	void start();
+	// Stops streaming. Every pool task the world submitted is joined by the
+	// thread that submitted it, so the world can be destroyed afterwards.
+	void stop();
+	bool isRunning();
+
+	const int seed;
+
+private:
+	std::mutex _runningMutex;
+	std::atomic_bool _running{false};
+	Chrono &_chrono;
+	std::thread _chunkThread;
+
+public:
+	Camera camera;
+	NoiseGenerator noise;
+	ChunkManager chunkMgr;
+	Player player;
+
+	std::atomic_int timeValue{52000};
+	std::atomic_bool generationEnabled{ENABLE_WORLD_GENERATION};
+
+	// Plants stored per chunk/subchunk for visibility lifetime
+	std::unordered_map<glm::ivec2, std::unordered_map<int, std::vector<FlowerInstance>>, ivec2_hash> flowersBySub;
+
+	// Declared after chunkMgr: destroyed first, it reads the world.
+	std::unique_ptr<LavaLightWorker> lavaLightWorker;
+	std::shared_ptr<const LavaLightGrid> uploadedLavaGrid;
+
+	ShadowCache shadowCache;
+	// Fixed tick clock (day/night and water)
+	std::chrono::steady_clock::time_point tickPrev = std::chrono::steady_clock::now();
+	double tickAcc = 0.0;
+	// Loading screen until the first meshes arrive
+	bool shown = false;
+	std::chrono::steady_clock::time_point splashDeadline;
+
+private:
+	void chunkWorker();
+	void loadNextChunks(ivec2 newCamChunk);
+};
