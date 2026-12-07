@@ -96,6 +96,7 @@ void UI::beginFrame(int width, int height, double cursorX, double cursorY)
 
 void UI::endFrame()
 {
+	drawDropdownList();
 	drawToast();
 	flush();
 	if (_mouseReleased || !_mouseDown)
@@ -235,9 +236,9 @@ float UI::textWidth(const std::string &str, Font font, float px)
 	return width;
 }
 
-bool UI::hovered(float x, float y, float w, float h) const
+bool UI::hovered(const std::string &id, float x, float y, float w, float h) const
 {
-	return _interactive && _mouseX >= x && _mouseX < x + w && _mouseY >= y && _mouseY < y + h;
+	return _interactive && (_openDropdown.empty() || _openDropdown == id) && _mouseX >= x && _mouseX < x + w && _mouseY >= y && _mouseY < y + h;
 }
 
 UI::WidgetState &UI::animate(const std::string &id, bool hover, bool press)
@@ -252,7 +253,7 @@ UI::WidgetState &UI::animate(const std::string &id, bool hover, bool press)
 bool UI::button(const std::string &id, const std::string &label, float cx, float cy, float w, float h, bool enabled)
 {
 	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
-	const bool over = enabled && hovered(x, y, w, h);
+	const bool over = enabled && hovered(id, x, y, w, h);
 	if (over && _mousePressed)
 		_activeId = id;
 	const bool clicked = over && _mouseReleased && _activeId == id;
@@ -281,7 +282,7 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
 	if (_mousePressed && _interactive)
 	{
-		if (hovered(x, y, w, h))
+		if (hovered(id, x, y, w, h))
 			_focusId = id;
 		else if (_focusId == id)
 			_focusId.clear();
@@ -312,6 +313,96 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 		rect(caretX, cy - h * 0.25f, t, h * 0.5f, glm::vec4(1.0f));
 	}
 	return submitted;
+}
+
+bool UI::slider(const std::string &id, float &value, float min, float max, float step,
+	const std::function<std::string(float)> &label, float cx, float cy, float w, float h)
+{
+	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
+	const bool over = hovered(id, x, y, w, h);
+	if (over && _mousePressed)
+		_activeId = id;
+	const bool dragging = _activeId == id && _interactive && (_mouseDown || _mouseReleased);
+	const float before = value;
+	if (dragging)
+	{
+		const float t = std::clamp(float((_mouseX - x) / w), 0.0f, 1.0f);
+		value = min + std::round(t * (max - min) / step) * step;
+	}
+	value = std::clamp(value, min, max);
+	WidgetState &s = animate(id, over || dragging, false);
+	const float hover = smooth(s.hover), t = std::max(1.0f, std::round(2.0f * scale()));
+	rect(x, y, w, h, glm::mix(glm::vec4(0.0f, 0.0f, 0.0f, 0.55f), glm::vec4(0.12f, 0.12f, 0.12f, 0.65f), hover));
+	frame(x, y, w, h, t, glm::mix(glm::vec4(1.0f, 1.0f, 1.0f, 0.25f), glm::vec4(1.0f, 1.0f, 1.0f, 0.90f), hover));
+	// Handle: a flat block at the value's position.
+	const float handleW = std::round(16.0f * scale()), frac = max > min ? (value - min) / (max - min) : 0.0f;
+	const float hx = x + frac * (w - handleW);
+	rect(hx, y, handleW, h, glm::mix(glm::vec4(0.55f, 0.55f, 0.55f, 0.95f), glm::vec4(0.85f, 0.85f, 0.85f, 1.0f), hover));
+	text(label(value), cx, cy, REGULAR, h * 0.42f, glm::vec4(1.0f), CENTER);
+	return value != before;
+}
+
+bool UI::dropdown(const std::string &id, const std::string &label, int &selected,
+	const std::vector<std::string> &options, float cx, float cy, float w, float h)
+{
+	const int count = int(options.size());
+	selected = std::clamp(selected, 0, std::max(0, count - 1));
+	const float x = cx - w * 0.5f, y = cy - h * 0.5f, listY = y + h;
+	const bool open = _openDropdown == id;
+	const int before = selected;
+	int hover = -1;
+	if (open && _interactive)
+	{
+		if (_mouseX >= x && _mouseX < x + w && _mouseY >= listY && _mouseY < listY + h * count)
+			hover = std::clamp(int((_mouseY - listY) / h), 0, count - 1);
+		const bool overHeader = _mouseX >= x && _mouseX < x + w && _mouseY >= y && _mouseY < y + h;
+		if (_mouseReleased && hover >= 0)
+		{
+			selected = hover;
+			_openDropdown.clear();
+			_mousePressed = _mouseReleased = false; // the click was for the list only
+		}
+		else if (_mousePressed && hover < 0 && !overHeader)
+		{
+			_openDropdown.clear();
+			_mousePressed = false; // a click outside only closes: later widgets never see it
+		}
+	}
+	if (button(id, label + ": " + (count ? options[selected] : std::string()), cx, cy, w, h))
+		_openDropdown = open ? std::string() : id;
+	if (_openDropdown == id)
+		_dropList = {x, listY, w, h, _alpha, selected, hover, options, true};
+	return selected != before;
+}
+
+bool UI::closePopup()
+{
+	if (_openDropdown.empty())
+		return false;
+	_openDropdown.clear();
+	return true;
+}
+
+void UI::drawDropdownList()
+{
+	if (!_dropList.visible)
+		return;
+	_dropList.visible = false;
+	const float previous = _alpha;
+	_alpha = _dropList.alpha;
+	const DropdownList &l = _dropList;
+	const float t = std::max(1.0f, std::round(2.0f * scale()));
+	for (int i = 0; i < int(l.options.size()); ++i)
+	{
+		const float ry = l.y + l.rowH * i;
+		glm::vec4 background(0.05f, 0.05f, 0.05f, 0.92f);
+		if (i == l.hover) background = glm::vec4(0.32f, 0.32f, 0.32f, 0.95f);
+		rect(l.x, ry, l.w, l.rowH, background);
+		text(l.options[i], l.x + l.w * 0.5f, ry + l.rowH * 0.5f, i == l.selected ? BOLD : REGULAR,
+			l.rowH * 0.42f, glm::vec4(1.0f), CENTER);
+	}
+	frame(l.x, l.y, l.w, l.rowH * l.options.size(), t, glm::vec4(1.0f, 1.0f, 1.0f, 0.90f));
+	_alpha = previous;
 }
 
 void UI::toast(const std::string &message)

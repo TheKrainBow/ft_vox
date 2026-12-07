@@ -449,9 +449,16 @@ test-seed:
 
 test: test-seed
 
-.PHONY: test-ui-button
-test-ui-button: $(OBJ_PATH)UI.o $(OBJ_PATH)Shader.o $(OBJ_PATH)stb_truetype.o
-	$(CC) $(CFLAGS) $(INCLUDES) tests/ui_button.cpp $^ -o /tmp/ft_vox-ui-button-test $(LDFLAGS) -lEGL
-	/tmp/ft_vox-ui-button-test
+.PHONY: test-ui-widgets
+test-ui-widgets: $(OBJ_PATH)UI.o $(OBJ_PATH)Shader.o $(OBJ_PATH)stb_truetype.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/ui_widgets.cpp $^ -o /tmp/ft_vox-ui-widgets-test $(LDFLAGS) -lEGL
+	/tmp/ft_vox-ui-widgets-test
 
-test: test-ui-button
+test: test-ui-widgets
+
+.PHONY: test-client-settings
+test-client-settings:
+	$(CC) $(CFLAGS) -Iincludes tests/client_settings.cpp -o /tmp/ft_vox-client-settings-test
+	/tmp/ft_vox-client-settings-test
+
+test: test-client-settings

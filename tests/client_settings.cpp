@@ -1,0 +1,35 @@
+#include "ClientSettings.hpp"
+#include <cassert>
+#include <iostream>
+#include <sstream>
+
+int main()
+{
+	// Round trip keeps every value.
+	ClientSettings a;
+	a.renderDistance = 41; a.fov = 95.5f; a.fullscreen = false; a.vsync = true;
+	a.mouseSensitivity = 0.25f; a.shadows = false; a.godRays = false; a.fog = false;
+	a.waterEffects = false; a.foliageSway = false; a.riseAnimation = false; a.msaa = 2;
+	std::stringstream file;
+	a.save(file);
+	ClientSettings b;
+	b.load(file);
+	assert(a == b);
+
+	// Invalid, out of range or unknown lines keep the defaults; CRLF is accepted.
+	std::istringstream bad("renderDistance=200\nfov=abc\nfullscreen=maybe\nmsaa=3\nvsync=1\r\n"
+		"mouseSensitivity=0.01\nunknown=5\nno equals sign\nfog=\n");
+	ClientSettings c;
+	c.load(bad);
+	ClientSettings defaults;
+	defaults.vsync = true;
+	assert(c == defaults);
+
+	// Render distance stays odd.
+	std::istringstream even("renderDistance=20\n");
+	ClientSettings d;
+	d.load(even);
+	assert(d.renderDistance == 19);
+	assert(ClientSettings::clampRenderDistance(2) == 5 && ClientSettings::clampRenderDistance(64) == 63);
+	std::cout << "Client settings load and save passed" << std::endl;
+}

@@ -61,6 +61,8 @@ public:
 	Player player;
 
 	std::atomic_int timeValue{52000};
+	// Set by a render distance change: the chunk thread reruns the loading pass.
+	std::atomic_bool passRequested{false};
 	std::atomic_bool generationEnabled{ENABLE_WORLD_GENERATION};
 
 	// Plants stored per chunk/subchunk for visibility lifetime

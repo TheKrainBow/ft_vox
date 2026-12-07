@@ -92,7 +92,8 @@ void World::chunkWorker()
 		}
 		// Until the loading screen can end, redo the pass if a cancelled one left
 		// it unfinished, as a move would. After a complete pass this finds no work.
-		if (!chunkMgr.firstPassPublished() && std::chrono::steady_clock::now() - lastPass > std::chrono::seconds(2))
+		if (passRequested.exchange(false) || (!chunkMgr.firstPassPublished()
+			&& std::chrono::steady_clock::now() - lastPass > std::chrono::seconds(2)))
 		{
 			loadNextChunks(camera.getChunkPosition(CHUNK_SIZE));
 			lastPass = std::chrono::steady_clock::now();

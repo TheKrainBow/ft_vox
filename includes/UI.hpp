@@ -4,6 +4,7 @@
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 
+#include <functional>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -55,6 +56,17 @@ public:
 	bool textField(const std::string &id, std::string &value, float cx, float cy, float w, float h,
 		size_t maxLength, bool (*accept)(char));
 	void focus(const std::string &id) { _focusId = id; }
+	// Horizontal slider: drag, or click to jump. value snaps to step in
+	// [min, max]; label(value) is drawn on it. Returns true when value changed.
+	bool slider(const std::string &id, float &value, float min, float max, float step,
+		const std::function<std::string(float)> &label, float cx, float cy, float w, float h);
+	// Shows label and the selected option; a click opens the option list below
+	// it, drawn over later widgets. While open it takes all mouse input, and a
+	// click outside closes it. Returns true when the selection changed.
+	bool dropdown(const std::string &id, const std::string &label, int &selected,
+		const std::vector<std::string> &options, float cx, float cy, float w, float h);
+	// Closes an open dropdown; false if none was open (Escape goes to the screen).
+	bool closePopup();
 
 	// Short message near the bottom of the screen, fading out after about 2 s.
 	void toast(const std::string &message);
@@ -85,6 +97,9 @@ private:
 	std::string _activeId; // button pressed, waiting for release
 	std::string _focusId;  // text field receiving keys
 	double _caretTime = 0.0;
+	std::string _openDropdown; // takes the mouse while open
+	struct DropdownList { float x = 0, y = 0, w = 0, rowH = 0, alpha = 1; int selected = 0, hover = -1;
+		std::vector<std::string> options; bool visible = false; } _dropList;
 	std::string _toast;
 	double _toastTime = -100.0;
 
@@ -92,6 +107,8 @@ private:
 	void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, glm::vec4 color, GLuint texture);
 	void flush();
 	void drawToast();
-	bool hovered(float x, float y, float w, float h) const;
+	// The widget id may take the mouse: no dropdown open, or it is that dropdown.
+	bool hovered(const std::string &id, float x, float y, float w, float h) const;
+	void drawDropdownList();
 	WidgetState &animate(const std::string &id, bool hover, bool press);
 };

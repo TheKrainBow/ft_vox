@@ -112,6 +112,8 @@ void StoneEngine::updateFboWindowSize(PostProcessShader &shader)
 StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool), _cliSeed(seed)
 {
 	initData();
+	_settings.loadFile(SETTINGS_FILE);
+	_fov = _settings.fov;
 	_seedText = std::to_string(seed.value_or(DEFAULT_SEED));
 	if (!initGLFW() || !initGLEW())
 		return;
@@ -137,6 +139,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 {
 	destroyWorld();
 	_world = std::make_unique<World>(seed, _pool, chronoHelper);
+	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
 	// Render state carried from the previous world.
@@ -925,7 +928,7 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 	const float cx = w * 0.5f, bw = 500.0f * s, bh = 70.0f * s;
 	auto y = [&](float at1080) { return h * 0.5f + (at1080 - 540.0f) * s; };
 	_ui.setAlpha(alpha);
-	_ui.rect(0.0f, 0.0f, w, h, glm::vec4(0.0f, 0.0f, 0.0f, screen == SCREEN_PAUSE ? 0.45f : 0.25f));
+	_ui.rect(0.0f, 0.0f, w, h, glm::vec4(0.0f, 0.0f, 0.0f, screen == SCREEN_PAUSE ? 0.45f : screen == SCREEN_SETTINGS ? 0.6f : 0.25f));
 	if (screen == SCREEN_MAIN)
 	{
 		drawTitle("ft_vox", y(300.0f), 130.0f * s);
@@ -936,7 +939,9 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 		}
 		if (_ui.button("main.multi", "Multiplayer", cx, y(630.0f), bw, bh))
 			_ui.toast("Not implemented yet");
-		if (_ui.button("main.quit", "Quit Game", cx, y(720.0f), bw, bh))
+		if (_ui.button("main.settings", "Settings", cx, y(720.0f), bw, bh))
+			openSettings();
+		if (_ui.button("main.quit", "Quit Game", cx, y(810.0f), bw, bh))
 			glfwSetWindowShouldClose(_window, GLFW_TRUE);
 	}
 	else if (screen == SCREEN_SEED)
@@ -964,13 +969,108 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 		if (_ui.button("pause.resume", "Resume", cx, y(480.0f), bw, bh))
 			setScreen(SCREEN_GAME);
 		if (_ui.button("pause.settings", "Settings", cx, y(570.0f), bw, bh))
-			_ui.toast("Not implemented yet");
+			openSettings();
 		if (_ui.button("pause.menu", "Back to menu", cx, y(660.0f), bw, bh))
 			_pendingAction = ACTION_MENU;
 		if (_ui.button("pause.quit", "Quit Game", cx, y(750.0f), bw, bh))
 			glfwSetWindowShouldClose(_window, GLFW_TRUE);
 	}
+	else if (screen == SCREEN_SETTINGS)
+		drawSettings();
 	_ui.setAlpha(1.0f);
+}
+
+void StoneEngine::openSettings()
+{
+	_pendingSettings = _settings;
+	_settingsReturn = _screen;
+	_settingsTab = TAB_VIDEO;
+	setScreen(SCREEN_SETTINGS);
+}
+
+// Tabs on top, the selected tab's options in the middle, Apply and Cancel at the
+// bottom. Edits stay in _pendingSettings across tabs until Apply.
+void StoneEngine::drawSettings()
+{
+	const float s = _ui.scale(), h = float(_ui.height()), cx = _ui.width() * 0.5f;
+	auto y = [&](float at1080) { return h * 0.5f + (at1080 - 540.0f) * s; };
+	auto onoff = [](bool v) { return std::string(v ? "ON" : "OFF"); };
+	ClientSettings &p = _pendingSettings;
+	drawTitle("Settings", y(170.0f), 80.0f * s);
+
+	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls"};
+	const float tabW = 240.0f * s, tabGap = 20.0f * s, tabH = 60.0f * s;
+	const float tabsX = cx - (TAB_COUNT * tabW + (TAB_COUNT - 1) * tabGap) * 0.5f + tabW * 0.5f;
+	for (int i = 0; i < TAB_COUNT; ++i)
+	{
+		const float tx = tabsX + i * (tabW + tabGap);
+		if (_ui.button(std::string("settings.tab.") + TAB_NAMES[i], TAB_NAMES[i], tx, y(290.0f), tabW, tabH))
+			_settingsTab = i;
+		if (i == _settingsTab)
+			_ui.rect(tx - tabW * 0.5f, y(290.0f) + tabH * 0.5f + 6.0f * s, tabW, std::max(2.0f, 4.0f * s), glm::vec4(1.0f));
+	}
+
+	const float rowW = 640.0f * s, rowH = 70.0f * s;
+	auto row = [&](int i) { return y(420.0f + 95.0f * i); };
+	if (_settingsTab == TAB_VIDEO)
+	{
+		float distance = float(p.renderDistance);
+		_ui.slider("settings.distance", distance, float(ClientSettings::MIN_RENDER_DISTANCE),
+			float(ClientSettings::MAX_RENDER_DISTANCE), 2.0f,
+			[](float v) { return "Render distance: " + std::to_string(int(v)) + " chunks"; }, cx, row(0), rowW, rowH);
+		p.renderDistance = ClientSettings::clampRenderDistance(int(std::lround(distance)));
+		_ui.slider("settings.fov", p.fov, ClientSettings::MIN_FOV, ClientSettings::MAX_FOV, 1.0f,
+			[](float v) { return "FOV: " + std::to_string(int(std::lround(v))); }, cx, row(1), rowW, rowH);
+		if (_ui.button("settings.fullscreen", "Fullscreen: " + onoff(p.fullscreen), cx, row(2), rowW, rowH))
+			p.fullscreen = !p.fullscreen;
+		if (_ui.button("settings.vsync", "Vsync: " + onoff(p.vsync), cx, row(3), rowW, rowH))
+			p.vsync = !p.vsync;
+	}
+	else if (_settingsTab == TAB_CONTROLS)
+	{
+		float percent = p.mouseSensitivity * 100.0f;
+		if (_ui.slider("settings.sensitivity", percent, ClientSettings::MIN_SENSITIVITY * 100.0f,
+			ClientSettings::MAX_SENSITIVITY * 100.0f, 5.0f,
+			[](float v) { return "Mouse sensitivity: " + std::to_string(int(std::lround(v))) + "%"; }, cx, row(0), rowW, rowH))
+			p.mouseSensitivity = percent / 100.0f;
+	}
+
+	const float bw = 320.0f * s, bh = 70.0f * s;
+	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
+	{
+		applySettings(_pendingSettings);
+		setScreen(_settingsReturn);
+	}
+	if (_ui.button("settings.cancel", "Cancel", cx + bw * 0.5f + 10.0f * s, y(930.0f), bw, bh))
+		setScreen(_settingsReturn);
+}
+
+void StoneEngine::applySettings(const ClientSettings &next)
+{
+	const ClientSettings old = _settings;
+	_settings = next;
+	if (next.renderDistance != old.renderDistance && _world)
+	{
+		_world->chunkMgr.setRenderDistance(next.renderDistance);
+		_world->passRequested = true;
+	}
+	if (next.fov != old.fov)
+	{
+		_fov = next.fov;
+		_mouseGlide = fvec2(0.0f);
+		updateProjection();
+	}
+	if (next.fullscreen != old.fullscreen)
+		setFullscreen(next.fullscreen);
+	if (next.vsync != old.vsync)
+		glfwSwapInterval(next.vsync ? 1 : 0);
+	saveSettings();
+}
+
+void StoneEngine::saveSettings()
+{
+	if (!_settings.saveFile(SETTINGS_FILE))
+		_ui.toast("Could not save settings.cfg");
 }
 
 // Screen changes take 150 ms: the old screen fades out, then the new one in
@@ -1153,7 +1253,7 @@ void StoneEngine::renderShadowMap()
 	);
 
 	// ---------- Resolve world extent and quantize to texel steps ----------
-	const float worldExtentRaw  = std::max<float>(128.0f, float(RENDER_DISTANCE * CHUNK_SIZE));
+	const float worldExtentRaw  = std::max<float>(128.0f, float(_settings.renderDistance * CHUNK_SIZE));
 	const float halfWorldRaw    = worldExtentRaw;
 	const float texelWorldRaw   = (2.0f * halfWorldRaw) / float(shadowMapSize);
 	const float N               = 8.0f;                         // change extent only in N-texel steps
@@ -3127,7 +3227,11 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	_ui.onKey(key, action);
 	if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
 	{
-		if (_screen == SCREEN_GAME && _world->shown)
+		if (_ui.closePopup())
+			return;
+		if (_screen == SCREEN_SETTINGS)
+			setScreen(_settingsReturn); // Cancel
+		else if (_screen == SCREEN_GAME && _world->shown)
 			setScreen(SCREEN_PAUSE);
 		else if (_screen == SCREEN_PAUSE)
 			setScreen(SCREEN_GAME);
@@ -3136,7 +3240,11 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		return;
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F11)
+	{
 		setFullscreen(!_isFullscreen);
+		_settings.fullscreen = _pendingSettings.fullscreen = _isFullscreen;
+		saveSettings();
+	}
 	// Menus take no game keys (text goes to the UI through the char callback).
 	if (_screen != SCREEN_GAME)
 		return;
@@ -3146,7 +3254,7 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		_world->generationEnabled = !_world->generationEnabled;
 	if (action == GLFW_PRESS && key == GLFW_KEY_Z)
 	{
-		_fov = DEFAULT_FOV;
+		_fov = _settings.fov;
 		scrollAction(0.0);
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_G)
@@ -3213,13 +3321,13 @@ void StoneEngine::updateMouseLook()
 	const float elapsed = static_cast<float>(std::max(0.0, now - _mouseLookTime));
 	_mouseLookTime = now;
 	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-		|| _fov >= DEFAULT_FOV)
+		|| _fov >= _settings.fov)
 	{
 		_mouseGlide = fvec2(0.0f);
 		return;
 	}
 	const float zoomScale = std::min(1.0f,
-		std::tan(radians(_fov) * 0.5f) / std::tan(radians(DEFAULT_FOV) * 0.5f));
+		std::tan(radians(_fov) * 0.5f) / std::tan(radians(_settings.fov) * 0.5f));
 	const float glideDuration = 0.3f * (1.0f - zoomScale);
 
 	// Stronger zoom gives a longer tail; finish it within 0.3 seconds of input.
@@ -3255,8 +3363,8 @@ void StoneEngine::mouseAction(double x, double y)
 	updateMouseLook();
 	// Match sensitivity to perspective magnification only on the zoomed-in side.
 	const float zoomScale = std::min(1.0f,
-		std::tan(radians(_fov) * 0.5f) / std::tan(radians(DEFAULT_FOV) * 0.5f));
-	const float sensitivity = 0.05f * zoomScale * ROTATION_SPEED;
+		std::tan(radians(_fov) * 0.5f) / std::tan(radians(_settings.fov) * 0.5f));
+	const float sensitivity = 0.05f * zoomScale * ROTATION_SPEED * _settings.mouseSensitivity;
 	const fvec2 rotation(xOffset * sensitivity, yOffset * sensitivity);
 	const float glideShare = 0.3f * (1.0f - zoomScale);
 	_mouseGlide += rotation * glideShare;
@@ -3298,11 +3406,15 @@ void StoneEngine::iconifyCallback(GLFWwindow* window, int iconified)
 void StoneEngine::scrollAction(double yoffset)
 {
 	_fov -= (float)yoffset;
-	_fov = std::clamp(_fov, 1.0f, 90.0f);
-	if (_fov >= DEFAULT_FOV)
+	_fov = std::clamp(_fov, 1.0f, _settings.fov);
+	if (_fov >= _settings.fov)
 		_mouseGlide = fvec2(0.0f);
+	updateProjection();
+}
 
-	// Update projection only; avoid full framebuffer reset to prevent flashes
+// Update projection only; avoid full framebuffer reset to prevent flashes
+void StoneEngine::updateProjection()
+{
 	projectionMatrix = perspective(radians(_fov), float(windowWidth) / float(windowHeight), NEAR_PLANE, FAR_PLANE);
 }
 
@@ -3334,10 +3446,10 @@ bool StoneEngine::initGLFW()
 	// enter fullscreen after its first mapped frame instead.
 	GLFWmonitor *monitor = glfwGetPrimaryMonitor();
 	const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
-	const bool deferFullscreen = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+	const bool deferFullscreen = _settings.fullscreen && glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
 	if (mode)
 	{
-		if (deferFullscreen)
+		if (deferFullscreen || !_settings.fullscreen)
 		{
 			windowWidth = std::min(WINDOWED_FIXED_W, mode->width);
 			windowHeight = std::min(WINDOWED_FIXED_H, mode->height);
@@ -3395,8 +3507,7 @@ bool StoneEngine::initGLFW()
 	glfwSetWindowFocusCallback(_window, focusCallback);
 	glfwSetWindowIconifyCallback(_window, iconifyCallback);
 	glfwMakeContextCurrent(_window);
-	// Uncapped FPS (disable vsync)
-	// glfwSwapInterval(16);
+	glfwSwapInterval(_settings.vsync ? 1 : 0);
 	// Prefer raw mouse motion if supported for smoother, acceleration-free deltas
 	if (glfwRawMouseMotionSupported())
 		glfwSetInputMode(_window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);

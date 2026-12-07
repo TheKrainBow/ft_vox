@@ -1,5 +1,5 @@
-// Menu buttons click only when pressed and released on them, on a headless
-// EGL context so the real UI (shader, fonts, batching) runs.
+// Menu widgets (button, slider, dropdown) on a headless EGL context, so the
+// real UI (shader, fonts, batching) runs.
 #include "UI.hpp"
 
 #include <EGL/egl.h>
@@ -33,6 +33,74 @@ static bool frame(UI &ui, double x, double y, Input in, bool enabled = true, boo
 	const bool clicked = ui.button("play", "Singleplayer", 960, 540, 400, 80, enabled);
 	ui.endFrame();
 	return clicked;
+}
+
+static void feed(UI &ui, double x, double y, Input in)
+{
+	if (in.press)
+		ui.onMouseButton(GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS);
+	if (in.release)
+		ui.onMouseButton(GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE);
+	ui.beginFrame(1920, 1080, x, y);
+}
+
+// Slider 400x80 centered at (960, 300): x in [760, 1160), values 0..100 by 10.
+static float slide(UI &ui, float value, double x, double y, Input in)
+{
+	feed(ui, x, y, in);
+	ui.slider("s", value, 0.0f, 100.0f, 10.0f, [](float v) { return std::to_string(int(v)); }, 960, 300, 400, 80);
+	ui.endFrame();
+	return value;
+}
+
+// A dropdown at (960, 300) whose list opens below it over a button at (960, 380):
+// rows of 80 px from y 340, so option 0 covers the button (y 340-420) and option 1
+// is at y 460. Returns whether the button clicked.
+static bool menu(UI &ui, int &selected, double x, double y, Input in)
+{
+	feed(ui, x, y, in);
+	ui.dropdown("d", "MSAA", selected, {"Off", "2x", "4x"}, 960, 300, 400, 80);
+	const bool clicked = ui.button("under", "Under", 960, 380, 400, 80);
+	ui.endFrame();
+	return clicked;
+}
+
+static void sliders(UI &ui)
+{
+	float v = 50.0f;
+	v = slide(ui, v, 760, 300, {true, false});
+	require(v == 0.0f, "click on the slider's left end does not jump to the minimum");
+	v = slide(ui, v, 1159, 300, {});
+	require(v == 100.0f, "dragging to the right end does not reach the maximum");
+	v = slide(ui, v, 2000, 300, {});
+	require(v == 100.0f, "dragging past the end leaves the range");
+	v = slide(ui, v, 870, 300, {false, true});
+	require(v == 30.0f, "release does not set the snapped value"); // (870-760)/400*100 = 27.5 -> 30
+	v = slide(ui, v, 1100, 300, {});
+	require(v == 30.0f, "slider moves after release");
+	v = slide(ui, v, 1100, 100, {true, true});
+	require(v == 30.0f, "a click outside moves the slider");
+}
+
+static void dropdowns(UI &ui)
+{
+	int selected = 2;
+	require(!menu(ui, selected, 960, 300, {true, true}) && selected == 2, "opening changes the selection");
+	// While open, the list covers the button below: a click there picks option 0.
+	require(!menu(ui, selected, 960, 380, {true, true}), "click on the list reaches the widget below");
+	require(selected == 0, "click on an option does not select it");
+	menu(ui, selected, 960, 300, {true, true});
+	require(!menu(ui, selected, 960, 460, {true, true}) && selected == 1, "click on option 1 does not select it");
+	// Closed again: the button below works.
+	require(menu(ui, selected, 960, 380, {true, true}), "button under a closed dropdown does not click");
+	// Open, then click outside: closes without selecting or clicking anything.
+	menu(ui, selected, 960, 300, {true, true});
+	require(!menu(ui, selected, 960, 1000, {true, true}) && selected == 1, "a click outside changes something");
+	require(!menu(ui, selected, 960, 460, {true, true}) && selected == 1, "the list stays open after a click outside");
+	// Escape (closePopup) closes it; with nothing open it reports false.
+	menu(ui, selected, 960, 300, {true, true});
+	require(ui.closePopup() && !ui.closePopup(), "closePopup does not close the open dropdown once");
+	require(menu(ui, selected, 960, 380, {true, true}), "button blocked after closePopup");
 }
 
 int main()
@@ -95,10 +163,12 @@ int main()
 		frame(ui, 1160, 540, {true, false});
 		require(!frame(ui, 1160, 540, {false, true}), "right edge clicks");
 
+		sliders(ui);
+		dropdowns(ui);
 		ui.shutdownGL();
 	}
 	eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 	eglDestroyContext(display, context);
 	eglTerminate(display);
-	std::cout << "UI button click tests passed" << std::endl;
+	std::cout << "UI button, slider and dropdown tests passed" << std::endl;
 }

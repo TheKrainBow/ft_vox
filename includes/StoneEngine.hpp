@@ -2,6 +2,7 @@
 
 #include "SubChunk.hpp"
 #include "UI.hpp"
+#include "ClientSettings.hpp"
 #include "define.hpp"
 #include "Chrono.hpp"
 #include "ChunkManager.hpp"
@@ -106,8 +107,7 @@ class StoneEngine {
 		mat4 viewMatrix;
 		TextureManager _textureManager;
 		ThreadPool &_pool;
-		static constexpr float DEFAULT_FOV = 80.0f;
-		float _fov = DEFAULT_FOV;
+		float _fov = 80.0f; // current projection; _settings.fov at rest
 		fvec2 _mouseGlide = fvec2(0.0f);
 		double _mouseLookTime = 0.0;
 		double _mouseGlideEnd = 0.0;
@@ -195,7 +195,8 @@ class StoneEngine {
 		bool _menuWorld = false;
 
 		// Menus
-		enum Screen { SCREEN_MAIN, SCREEN_SEED, SCREEN_GAME, SCREEN_PAUSE };
+		enum Screen { SCREEN_MAIN, SCREEN_SEED, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS };
+		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU };
 		static constexpr int DEFAULT_SEED = 42;
 		Screen _screen = SCREEN_MAIN;
@@ -206,6 +207,13 @@ class StoneEngine {
 		std::optional<int> _cliSeed;
 		std::string _seedText;
 		std::mt19937 _rng{std::random_device{}()};
+
+		// Client settings: applied, and edited on the Settings screen until Apply.
+		static constexpr const char *SETTINGS_FILE = "settings.cfg";
+		ClientSettings _settings;
+		ClientSettings _pendingSettings;
+		int _settingsTab = TAB_VIDEO;
+		Screen _settingsReturn = SCREEN_MAIN;
 
 		// Time data
 		std::chrono::steady_clock::time_point now;
@@ -271,6 +279,11 @@ class StoneEngine {
 		void	drawMenus();
 		void	drawScreen(Screen screen, float alpha);
 		void	drawTitle(const std::string &title, float y, float px);
+		void	openSettings();
+		void	drawSettings();
+		void	applySettings(const ClientSettings &next);
+		void	saveSettings();
+		void	updateProjection();
 
 		// Debug/test helper to add an instance at runtime
 		void	addFlower(glm::vec3 pos, int typeId=0, float rotJitter=0.0f, float scale=1.0f, float heightScale=1.0f);

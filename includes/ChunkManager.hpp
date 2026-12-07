@@ -79,6 +79,7 @@ public:
 	// Shared data getters
 	size_t		*getMemorySizePtr();
 	int			*getRenderDistancePtr();
+	void		setRenderDistance(int chunks) { _chunkLoader.setRenderDistance(chunks); }
 	int			*getCurrentRenderPtr();
 	int			*getCachedChunksCountPtr();
 	int			*getDisplayedChunksCountPtr();

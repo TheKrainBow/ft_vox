@@ -274,6 +274,8 @@ public:
 	// Debug shared data getters and prints
 	size_t	*getMemorySizePtr();
 	int		*getRenderDistancePtr();
+	// Chunks across; the next loading pass loads and unloads to match.
+	void	setRenderDistance(int chunks) { _renderDistance = chunks; }
 	int		*getCurrentRenderPtr();
 	int		*getCachedChunksCountPtr();
 	int		*getDisplayedChunksCountPtr();

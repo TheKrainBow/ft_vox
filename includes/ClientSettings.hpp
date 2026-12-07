@@ -1,0 +1,117 @@
+#pragma once
+
+#include <algorithm>
+#include <fstream>
+#include <istream>
+#include <ostream>
+#include <sstream>
+#include <string>
+
+// What this machine renders and how it reads input: never the simulation, so a
+// multiplayer client keeps the same settings. Saved as key=value lines; a
+// missing or invalid line keeps its default.
+struct ClientSettings {
+	static constexpr int MIN_RENDER_DISTANCE = 5, MAX_RENDER_DISTANCE = 63;
+	static constexpr float MIN_FOV = 30.0f, MAX_FOV = 110.0f;
+	static constexpr float MIN_SENSITIVITY = 0.1f, MAX_SENSITIVITY = 3.0f;
+
+	// Video
+	int renderDistance = 15; // chunks across, odd
+	float fov = 80.0f;
+	bool fullscreen = true;
+	bool vsync = false;
+	// Controls
+	float mouseSensitivity = 1.0f;
+	// Shaders
+	bool shadows = true;
+	bool godRays = true;
+	bool fog = true;
+	bool waterEffects = true;
+	bool foliageSway = true;
+	bool riseAnimation = true;
+	int msaa = 8; // samples, 0 = off; capped by the GPU
+
+	bool operator==(const ClientSettings &o) const {
+		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
+			&& vsync == o.vsync && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
+			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
+			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa;
+	}
+	bool operator!=(const ClientSettings &o) const { return !(*this == o); }
+
+	static int clampRenderDistance(int value) {
+		value = std::clamp(value, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE);
+		return value % 2 ? value : value - 1;
+	}
+
+	void load(std::istream &in) {
+		std::string line;
+		while (std::getline(in, line)) {
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			const size_t eq = line.find('=');
+			if (eq == std::string::npos) continue;
+			const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+			if (key == "renderDistance") readInt(value, renderDistance, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE);
+			else if (key == "fov") readFloat(value, fov, MIN_FOV, MAX_FOV);
+			else if (key == "fullscreen") readBool(value, fullscreen);
+			else if (key == "vsync") readBool(value, vsync);
+			else if (key == "mouseSensitivity") readFloat(value, mouseSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
+			else if (key == "shadows") readBool(value, shadows);
+			else if (key == "godRays") readBool(value, godRays);
+			else if (key == "fog") readBool(value, fog);
+			else if (key == "waterEffects") readBool(value, waterEffects);
+			else if (key == "foliageSway") readBool(value, foliageSway);
+			else if (key == "riseAnimation") readBool(value, riseAnimation);
+			else if (key == "msaa") {
+				int samples = msaa;
+				readInt(value, samples, 0, 8);
+				if (samples == 0 || samples == 2 || samples == 4 || samples == 8) msaa = samples;
+			}
+		}
+		renderDistance = clampRenderDistance(renderDistance);
+	}
+
+	void save(std::ostream &out) const {
+		out << "renderDistance=" << renderDistance << "\n"
+			<< "fov=" << fov << "\n"
+			<< "fullscreen=" << fullscreen << "\n"
+			<< "vsync=" << vsync << "\n"
+			<< "mouseSensitivity=" << mouseSensitivity << "\n"
+			<< "shadows=" << shadows << "\n"
+			<< "godRays=" << godRays << "\n"
+			<< "fog=" << fog << "\n"
+			<< "waterEffects=" << waterEffects << "\n"
+			<< "foliageSway=" << foliageSway << "\n"
+			<< "riseAnimation=" << riseAnimation << "\n"
+			<< "msaa=" << msaa << "\n";
+	}
+
+	void loadFile(const std::string &path) {
+		std::ifstream in(path);
+		if (in) load(in);
+	}
+	bool saveFile(const std::string &path) const {
+		std::ofstream out(path);
+		save(out);
+		return bool(out);
+	}
+
+private:
+	static bool parse(const std::string &value, double &out) {
+		std::istringstream in(value);
+		in >> out;
+		return in && (in >> std::ws).eof();
+	}
+	static void readInt(const std::string &value, int &field, int lo, int hi) {
+		double v;
+		if (parse(value, v) && v == double(int(v)) && v >= lo && v <= hi) field = int(v);
+	}
+	static void readFloat(const std::string &value, float &field, float lo, float hi) {
+		double v;
+		if (parse(value, v) && v >= lo && v <= hi) field = float(v);
+	}
+	static void readBool(const std::string &value, bool &field) {
+		if (value == "1" || value == "true") field = true;
+		else if (value == "0" || value == "false") field = false;
+	}
+};
