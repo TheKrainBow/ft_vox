@@ -89,6 +89,7 @@ class SubChunk
 		bool isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution);
 		void setBlock(int x, int y, int z, char block);
 		void setBlockInLayer(int x, int y, int z, char block);
+		char lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const;
 		// Liquid cells found on the generation worker, so installing a layer skips a
 		// 32^3 scan on the loader thread. Same order and rules as the scan in
 		// ChunkLoader::waterChunkLoaded; `active` false means "check the block below".
