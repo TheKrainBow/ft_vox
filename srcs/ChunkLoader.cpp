@@ -325,16 +325,38 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 	const int radius = std::max(0, (renderDistance - 1) / 2);
 	struct Candidate { Chunk* chunk; int layer; };
 	std::vector<Candidate> pending;
+	auto ringResolution = [](int ring) {
+		int resolution = RESOLUTION;
+		for (int threshold = LOD_THRESHOLD; ring >= threshold && resolution < CHUNK_SIZE;) {
+			resolution = std::min(CHUNK_SIZE, resolution * 2);
+			if (threshold > std::numeric_limits<int>::max() / 2) break;
+			threshold *= 2;
+		}
+		return resolution;
+	};
+	// Build missing height/biome maps on the pool first: the ring loop below would
+	// otherwise compute them one by one while the workers idle. Each task uses a
+	// private NoiseGenerator, since sampling rewrites the generator's noise settings.
+	{
+		std::vector<std::future<void>> built;
+		size_t seed = _perlinGenerator.getSeed();
+		for (int dz = -radius; dz <= radius; ++dz) for (int dx = -radius; dx <= radius; ++dx) {
+			ivec2 pos = chunkPos + ivec2(dx, dz);
+			if (_perlinGenerator.hasPerlinMap(pos)) continue;
+			int resolution = ringResolution(std::max(std::abs(dx), std::abs(dz)));
+			built.push_back(_threadPool.enqueue([this, pos, resolution, seed] {
+				NoiseGenerator noise(seed);
+				_perlinGenerator.insertPerlinMap(noise.buildPerlinMap(pos, CHUNK_SIZE, resolution));
+			}));
+		}
+		// wait(), not get(): on shutdown the pool drops queued tasks.
+		for (auto& result : built) result.wait();
+	}
 	// Prepare nearer columns first so metadata work remains local as well.
 	for (int ring = 0; ring <= radius && getIsRunning(); ++ring) {
 		for (int dz = -ring; dz <= ring; ++dz) for (int dx = -ring; dx <= ring; ++dx) {
 			if (std::max(std::abs(dx), std::abs(dz)) != ring) continue;
-			int resolution = RESOLUTION;
-			for (int threshold = LOD_THRESHOLD; ring >= threshold && resolution < CHUNK_SIZE;) {
-				resolution = std::min(CHUNK_SIZE, resolution * 2);
-				if (threshold > std::numeric_limits<int>::max() / 2) break;
-				threshold *= 2;
-			}
+			int resolution = ringResolution(ring);
 			auto* chunk = prepareStreamingChunk(chunkPos + ivec2(dx, dz), resolution);
 			for (int layer = 0; layer <= chunk->maxGenerationLayer(); ++layer)
 				if (chunk->needsGeneration(layer)) pending.push_back({chunk, layer});

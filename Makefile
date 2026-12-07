@@ -397,3 +397,10 @@ test-liquid-scan: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 60s /tmp/ft_vox-liquid-scan-test
 
 test: test-liquid-scan
+
+.PHONY: test-perlin-parallel
+test-perlin-parallel: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/perlin_parallel.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-perlin-parallel-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-perlin-parallel-test
+
+test: test-perlin-parallel

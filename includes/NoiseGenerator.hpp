@@ -64,6 +64,12 @@ class NoiseGenerator {
 		double noise(double x, double y) const;
 		void updatePerlinMapResolution(PerlinMap *map, int resolution);
 		PerlinMap *addPerlinMap(ivec2 &pos, int size, int resolution);
+		// Computes a map without caching it. Uses this generator's noise state, so
+		// parallel builds each need their own NoiseGenerator.
+		PerlinMap *buildPerlinMap(ivec2 pos, int size, int resolution);
+		bool hasPerlinMap(ivec2 pos);
+		// Caches a map built elsewhere; drops it if one is already cached.
+		void insertPerlinMap(PerlinMap *map);
 		PerlinMap *getPerlinMap(ivec2 &pos, int resolution = 1);
 		void clearPerlinMaps(void);
 		void setSeed(size_t seed);

@@ -380,6 +380,26 @@ void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution
 
 PerlinMap *NoiseGenerator::addPerlinMap(ivec2 &pos, int size, int resolution)
 {
+	PerlinMap *map = buildPerlinMap(pos, size, resolution);
+	_perlinMaps[pos] = map;
+	return (map);
+}
+
+bool NoiseGenerator::hasPerlinMap(ivec2 pos)
+{
+	std::lock_guard<std::mutex> lock(_perlinMutex);
+	return _perlinMaps.count(pos);
+}
+
+void NoiseGenerator::insertPerlinMap(PerlinMap *map)
+{
+	std::lock_guard<std::mutex> lock(_perlinMutex);
+	if (!_perlinMaps.emplace(map->position, map).second)
+		delete map;
+}
+
+PerlinMap *NoiseGenerator::buildPerlinMap(ivec2 pos, int size, int resolution)
+{
 	PerlinMap *map = new PerlinMap();
 	map->size = size;
 	map->heightMap = new double[size * size];
@@ -407,7 +427,6 @@ PerlinMap *NoiseGenerator::addPerlinMap(ivec2 &pos, int size, int resolution)
 	}
 	buildTreeMap(map, resolution);
 	buildPlantMaps(map, resolution);
-	_perlinMaps[pos] = map;
 	return (map);
 }
 
@@ -631,3 +650,5 @@ void NoiseGenerator::buildPlantMaps(PerlinMap* map, int resolution)
 		}
 	}
 }
+
+const size_t &NoiseGenerator::getSeed() const { return _seed; }
