@@ -273,6 +273,7 @@ void StoneEngine::run()
 	while (!glfwWindowShouldClose(_window))
 	{
 		glfwPollEvents();
+		perf::mark("events");
 		if (glfwWindowShouldClose(_window))
 			break;
 		// A native Wayland window cannot receive focus until its first rendered
@@ -286,6 +287,7 @@ void StoneEngine::run()
 			continue;
 		}
 		glClear(GL_COLOR_BUFFER_BIT);
+		perf::mark("clear"); // the driver may block here on a full frame queue
 		update();
 		perf::frame();
 		// Wayland cannot position a top-level window.  Let the compositor map and
@@ -1754,14 +1756,20 @@ void StoneEngine::display()
 {
 	// If no chunks are visible yet, show a simple loading screen
 	{
-		if (!_chunkMgr.hasRenderableChunks() || std::chrono::steady_clock::now() < _splashDeadline)
+		// Only until the world first shows: the check takes every displayed
+		// chunk's mesh lock, and meshing threads hold those while loading.
+		if (!_worldShown)
 		{
-			renderLoadingScreen();
-			return;
+			if (!_chunkMgr.hasRenderableChunks() || std::chrono::steady_clock::now() < _splashDeadline)
+			{
+				renderLoadingScreen();
+				return;
+			}
+			_worldShown = true;
 		}
 	}
 
-	perf::mark("logic");
+	perf::mark("splash-check");
 	updateLavaLighting();
 	perf::mark("lava");
 
@@ -2633,6 +2641,7 @@ void StoneEngine::updateBiomeData()
 void StoneEngine::update()
 {
 	updateMouseLook();
+	perf::mark("mouse");
 	// Time acceleration (numeric keypad + / -)
 	_timeAccelerating = (accelPlus || accelMinus);
 	if (accelPlus)  { timeValue += 50; }
@@ -2661,6 +2670,7 @@ void StoneEngine::update()
 	tickPrev = end;
 	int safety = 0;
 	const auto ticksStart = perf::Clock::now();
+	perf::mark("pre-ticks");
 	while (tickAcc >= tickStep && safety < 20)
 	{
 		updateGameTick();
@@ -2668,17 +2678,23 @@ void StoneEngine::update()
 		++safety;
 	}
 	perf::ticks(ticksStart);
+	perf::mark("ticks");
 
 	// Update player states
 	_player.updatePlayerStates();
+	perf::mark("player-states");
 
 	// Update player data
 	if (_player.updatePlacing())
 		_occlDisableFrames = std::max(_occlDisableFrames, 2);
 	_player.updatePlayerDirection();
+	perf::mark("placing");
 	_player.updateMovement();
+	perf::mark("movement");
 	updateBiomeData();
+	perf::mark("biome");
 	updateBlockBreaking();
+	perf::mark("breaking");
 	display();
 }
 

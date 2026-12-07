@@ -224,10 +224,8 @@ int ChunkRenderer::renderSolidBlocks()
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _indirectBuffer);
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _solidParamsBuf); // contains uint drawCount
 
-	glMultiDrawArraysIndirectCount(GL_TRIANGLE_STRIP, /*indirect*/ nullptr,
-								   /*drawcount*/ 0, /*maxcount*/ _solidDrawCount,
-								   sizeof(DrawArraysIndirectCommand));
-
+	// Exactly one draw below: the explicit path for small lists, IndirectCount
+	// otherwise (an unconditional IndirectCount here drew the world twice).
 	// Robust path for small draw lists: avoid IndirectCount on some drivers
 	// that may drop draws when the count is small. Read the count and use
 	// glMultiDrawArraysIndirect explicitly.
