@@ -86,6 +86,9 @@ public:
 	bool shown = false;
 	double coverStart = -1.0;
 	double fadeStart = -1.0;
+	// Reveal revision drawn on the first covered frame: the cover waits for shadows
+	// of at least that, since columns past the loading area keep revealing.
+	uint64_t coverRevision = UINT64_MAX;
 	std::chrono::steady_clock::time_point splashDeadline;
 
 private:

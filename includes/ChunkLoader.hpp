@@ -190,8 +190,20 @@ private:
 	// Runtime chunk loading/unloading
 	Chunk *loadChunk(int x, int z, int render, const ivec2 &chunkPos, int resolution);
 	bool hasMoved(const ivec2 &oldPos);
-	// Returns how many displayed columns it left out because they are not fully meshed yet.
-	size_t buildFacesToDisplay(DisplayData *fillData, DisplayData *transparentFillData);
+	// What a build showed: displayed columns left out (not fully meshed yet), and
+	// columns shown within LOADING_RADIUS chunks of the camera.
+	struct BuildCoverage { size_t hidden = 0, nearShown = 0; };
+	BuildCoverage buildFacesToDisplay(DisplayData *fillData, DisplayData *transparentFillData);
+	// The loading screen ends once the area of a render distance 15 is shown,
+	// or the whole first pass if the render distance is smaller.
+	static constexpr int LOADING_RADIUS = 7;
+	// Until loading ends, columns past the loading area (plus the ring its edge
+	// columns wait on to mesh) generate and mesh last, so a large render distance
+	// doesn't delay the first frame.
+	bool pastLoadingArea(ivec2 pos, ivec2 camChunk) const {
+		const ivec2 d = pos - camChunk;
+		return !_firstPassPublished && std::max(std::abs(d.x), std::abs(d.y)) > LOADING_RADIUS + 1;
+	}
 	void updateFillData(bool incremental = false);
 
 	// Chunks edit tracking

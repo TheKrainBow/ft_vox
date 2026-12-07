@@ -429,8 +429,12 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 				return generationPriority({pos.x, candidate.layer, pos.y}, eye, forward,
 				                          hasFrustum ? &frustum : nullptr);
 			};
+			const ivec2 camChunk = _camera.getChunkPosition(CHUNK_SIZE);
+			auto key = [&](const Candidate& candidate) {
+				return std::make_pair(pastLoadingArea(candidate.chunk->getPosition(), camChunk), priority(candidate));
+			};
 			std::partial_sort(pending.begin(), pending.begin() + count, pending.end(),
-				[&](const Candidate& a, const Candidate& b) { return priority(a) < priority(b); });
+				[&](const Candidate& a, const Candidate& b) { return key(a) < key(b); });
 			for (size_t i = 0; i < count; ++i) {
 				auto task = pending[i];
 				inFlight.push_back({task, _threadPool.enqueue([this, task] {
@@ -599,7 +603,7 @@ void ChunkLoader::updateFillData(bool incremental)
 	}
 	DisplayData *fillData = new DisplayData();
 	DisplayData *transparentData = new DisplayData();
-	const size_t hiddenColumns = buildFacesToDisplay(fillData, transparentData);
+	const BuildCoverage coverage = buildFacesToDisplay(fillData, transparentData);
 	bool published = false;
 	// If the build produced no draw commands at all, skip publishing this
 	// empty frame to avoid wiping renderer buffers and causing a blank frame.
@@ -622,8 +626,12 @@ void ChunkLoader::updateFillData(bool incremental)
 		_transparentStagedDataQueue.emplace(transparentData);
 		published = true;
 	}
-	// The loading screen ends on a publish that holds the whole first pass.
-	if (published && firstPassDone && hiddenColumns == 0) {
+	// The loading screen ends on a publish that holds the whole first pass, or
+	// the area within LOADING_RADIUS (render distances above 15 keep streaming).
+	const int nearRadius = std::min(LOADING_RADIUS, (_renderDistance.load() - 1) / 2);
+	const size_t nearColumns = size_t(2 * nearRadius + 1) * size_t(2 * nearRadius + 1);
+	if (published && !_firstPassPublished
+		&& ((firstPassDone && coverage.hidden == 0) || coverage.nearShown >= nearColumns)) {
 		std::lock_guard<std::mutex> lock(_dirtyMutex);
 		_firstPassPending = false;
 		_firstPassPublished = true;
@@ -642,10 +650,10 @@ void ChunkLoader::updateFillData(bool incremental)
 }
 
 // Vertices, indirect buffers, ssbo building
-size_t ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transparentFillData) {
+ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transparentFillData) {
 	// snapshot displayed chunks
 	if (!getIsRunning())
-		return 0;
+		return {};
 	std::vector<Chunk *> snapshot;
 	{
 		std::lock_guard<std::mutex> lk(_displayedChunksMutex);
@@ -661,7 +669,7 @@ size_t ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* tran
 	size_t totalMetaT      = 0;
 	for (const auto& c : snapshot) {
 		if (!getIsRunning())
-			return 0;
+			return {};
 		auto sizes = c->displaySizes();
 		totalSolidVerts += sizes[0]; totalTransVerts += sizes[1];
 		totalSolidCmds += sizes[2]; totalTransCmds += sizes[3];
@@ -692,14 +700,15 @@ size_t ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* tran
 	};
 	const uint32_t now = revealClockMs();
 	bool revealedAny = false;
-	size_t hidden = 0;
+	BuildCoverage coverage;
+	const ivec2 camChunk = _camera.getChunkPosition(CHUNK_SIZE);
 
 	for (const auto& c : snapshot) {
 		if (!getIsRunning())
-			return 0;
+			return {};
 
 		if (!c->revealed) {
-			if (!readyToReveal(c)) { ++hidden; continue; }
+			if (!readyToReveal(c)) { ++coverage.hidden; continue; }
 			// The first load happens behind the splash screen: no animation.
 			c->revealMs = _animateReveals && _riseAnimation ? std::max(1u, (now + REVEAL_DELAY_MS) & REVEAL_CLOCK_MASK) : 0u;
 			c->revealed = true;
@@ -709,6 +718,9 @@ size_t ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* tran
 		if (reveal && revealClockDiff(now, reveal) >= int32_t(REVEAL_RISE_MS))
 			c->revealMs = reveal = 0; // risen: later remeshes never replay it
 		nextRevealMs[c->getPosition()] = reveal;
+		const ivec2 offset = c->getPosition() - camChunk;
+		if (std::max(std::abs(offset.x), std::abs(offset.y)) <= LOADING_RADIUS)
+			++coverage.nearShown;
 
 		// Take a coherent snapshot of this chunk's display data under its internal lock
 		std::vector<int> sVerts, tVerts;
@@ -769,7 +781,7 @@ size_t ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* tran
 		_lastDisplayedSubY.swap(nextDisplayedSubY);
 		_lastRevealMs.swap(nextRevealMs);
 	}
-	return hidden;
+	return coverage;
 }
 
 // Dirty chunks management
@@ -829,8 +841,12 @@ bool ChunkLoader::flushDirtyChunks(bool incremental) {
 			else if (deferred.count(candidate.first)) waiting.insert(candidate.first);
 		}
 		size_t keep = std::min(ranked.size(), std::max(size_t(1), _threadPool.workerCount()));
+		const ivec2 camChunk = _camera.getChunkPosition(CHUNK_SIZE);
 		std::partial_sort(ranked.begin(), ranked.begin() + keep, ranked.end(),
-			[](const auto& a, const auto& b) { return a.first < b.first; });
+			[&](const auto& a, const auto& b) {
+				return std::make_pair(pastLoadingArea(a.second, camChunk), a.first)
+					< std::make_pair(pastLoadingArea(b.second, camChunk), b.first);
+			});
 		ranked.resize(keep);
 	}
 

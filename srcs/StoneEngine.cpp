@@ -2911,7 +2911,8 @@ void StoneEngine::renderOverlayAndUI()
 }
 
 // Covers the played world for LOADING_HOLD_S after it loads and until the shadow
-// map holds every drawn column, then fades out; the player gets control at the fade.
+// map holds the columns drawn when it loaded, then fades out; the player gets
+// control at the fade.
 void StoneEngine::drawLoadingCover()
 {
 	constexpr double LOADING_HOLD_S = 0.5, LOADING_FADE_S = 0.3;
@@ -2921,8 +2922,10 @@ void StoneEngine::drawLoadingCover()
 	if (_world->fadeStart < 0.0)
 	{
 		const World::ShadowCache &shadow = _world->shadowCache;
+		if (_world->coverRevision == UINT64_MAX)
+			_world->coverRevision = _world->chunkMgr.drawnRevealRevision();
 		const bool shadowsDone = !_settings.shadows
-			|| (shadow.inited && shadow.shadowedReveal == _world->chunkMgr.drawnRevealRevision());
+			|| (shadow.inited && shadow.shadowedReveal >= _world->coverRevision);
 		if (now - _world->coverStart >= LOADING_HOLD_S && shadowsDone)
 		{
 			_world->fadeStart = now;
