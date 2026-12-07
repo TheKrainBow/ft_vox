@@ -13,6 +13,7 @@ struct SpawnFloraTest {
 int main()
 {
 	Camera camera;
+	camera.setPos(-582, 113, 125); // plains with flora, independent of the default spawn
 	ThreadPool pool(4);
 	Chrono chrono;
 	std::atomic_bool running(true);
