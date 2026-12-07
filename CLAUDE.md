@@ -38,4 +38,5 @@
 - Test binaries are written to `/tmp/ft_vox-*`.
 - The `test` target is spread across the Makefile (`test: test-...` lines are appended after each new target).
 - OpenGL 4.6 is required, so macOS (capped at 4.1) cannot run it. Supported platforms: Linux and Windows.
+- Windows threads (main included) get a 1 MB stack, against 8 MB on Linux: keep large objects (`StoneEngine` is ~6 MB) on the heap.
 - Windows build: POSIX-only calls are guarded with `#ifdef _WIN32` where they are used (`setenv` in `main.cpp`; X11 confinement in `MouseCapture.cpp` is `__linux__`). Use standard C++ instead of POSIX (`std::memset`, not `bzero`). If the guards pile up, move them into a small platform header.

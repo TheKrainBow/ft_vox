@@ -109,8 +109,9 @@ int main(int argc, char **argv)
 		return -1;
 	}
 	ThreadPool pool(std::thread::hardware_concurrency());
-	StoneEngine stone(seed, pool);
-	stone.run();
+	// Heap, not stack: StoneEngine is ~6 MB and the Windows main thread stack is 1 MB.
+	auto stone = std::make_unique<StoneEngine>(seed, pool);
+	stone->run();
 	// Ensure all worker threads are stopped before tearing down world/GL
 	pool.joinThreads();
 	return 0;
