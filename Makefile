@@ -390,3 +390,10 @@ test-concurrent-install-meshing: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 60s /tmp/ft_vox-concurrent-install-meshing-test
 
 test: test-concurrent-install-meshing
+
+.PHONY: test-liquid-scan
+test-liquid-scan: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/liquid_scan.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-liquid-scan-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-liquid-scan-test
+
+test: test-liquid-scan
