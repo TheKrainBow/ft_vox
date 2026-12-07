@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include <limits>
+#include <chrono>
 
 #include "ft_vox.hpp"
 #include "WaterSimulation.hpp"
@@ -33,6 +34,13 @@ class ChunkLoader
 {
 	friend struct WaterIntegrationTest;
 	friend struct SpawnFloraTest;
+	friend struct GenerationBenchmark;
+	friend struct ConcurrentInstallMeshingTest;
+	friend struct LiquidScanTest;
+	friend struct MeshOnceTest;
+	friend struct PublishThrottleTest;
+	friend struct BuildLockFairnessTest;
+	friend struct BuildLockConcurrencyTest;
 private:
 	std::set<WaterPos> _lavaBlocks;
 	std::atomic_uint64_t _lavaLightRevision{1};
@@ -101,6 +109,21 @@ private:
 	std::mutex _displayBuildMutex, _displayWakeMutex;
 	std::condition_variable _displayWake;
 	bool _displayRequested = false, _displayStop = false;
+	// Background passes publish at most once per game tick (water moves at most
+	// once per tick, so it shows no lag; idle water flow halves uploads); a skipped pass
+	// owes a publish, and the display worker wakes up on its own to pay it.
+	static constexpr std::chrono::milliseconds PUBLISH_INTERVAL{50};
+	std::chrono::steady_clock::time_point _lastPublish{};
+	std::atomic_bool _publishOwed{false};
+	// Perf log: start of the last loading pass, until it is meshed and published.
+	// Guarded by _dirtyMutex: _displayBuildMutex would stall loadChunks for a whole display pass.
+	std::chrono::steady_clock::time_point _perfPassStart{};
+	bool _perfPassPending = false;
+	std::atomic_int _perfUpgrades{0}; // resolution upgrades in the current pass
+	// Rise animation (Reveal.hpp): bumped when a build reveals columns; first load not animated.
+	std::atomic<uint64_t> _revealRevision{0};
+	std::atomic_bool _animateReveals{false};
+	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> _lastRevealMs; // under _sharedDrawDataMutex
 	std::thread _displayWorker;
 	std::atomic_bool	*_isRunning;
 
@@ -115,6 +138,12 @@ private:
 	// A missing layer entry means the entire dirty column needs rebuilding.
 	std::unordered_map<ivec2, std::set<int>, ivec2_hash> _dirtyLayers;
 	std::unordered_map<ivec2, std::set<int>, ivec2_hash> _urgentLayers;
+	// Layers the running loadChunks pass will install soon. A dirty layer waits for
+	// these face neighbors so it is meshed once, not again when each one arrives.
+	// Cleared when the pass ends, completed or cancelled, so nothing waits forever.
+	std::mutex _plannedMutex;
+	std::set<std::array<int, 3>> _plannedLayers;
+	bool waitsForNeighbors(ivec2 pos, int layer);
 
 	// Frustum loading data
 	Frustum	_cachedFrustum;
@@ -159,7 +188,8 @@ private:
 	void updateFillData(bool incremental = false);
 
 	// Chunks edit tracking
-	void	flushDirtyChunks(bool incremental = false);
+	// Returns true when it flushed player edits (urgent layers).
+	bool	flushDirtyChunks(bool incremental = false);
 	void markBlockDirty(const ivec3& worldPos, bool urgent = false);
 	void markLayerDirty(const ivec2& pos, int layer);
 	Chunk* prepareStreamingChunk(ivec2 pos, int resolution);
@@ -168,6 +198,9 @@ private:
 	void touchLRU(const ivec2& pos);
 	void enforceCountBudget();
 	bool evictChunkAt(const ivec2& pos);
+	bool evictChunkAtLocked(const ivec2& pos);
+	std::unique_lock<std::mutex> lockDisplayBuild(); // any thread but the display worker: never starved by it
+	std::atomic_int _loaderWaitsForBuild{0};
 public:
 	ChunkLoader(
 		int seed,
@@ -230,6 +263,7 @@ public:
 
 	// Visible subchunks snapshot for external culling (e.g., flower instances)
 	void getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out);
+	void getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out);
 
 	// Debug shared data getters and prints
 	size_t	*getMemorySizePtr();

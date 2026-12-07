@@ -286,6 +286,11 @@ bench-cave-sampling:
 	$(CC) $(CFLAGS) -Iincludes tests/cave_sampling_benchmark.cpp srcs/CaveGenerator.cpp srcs/Noise3DGenerator.cpp -pthread -o /tmp/ft_vox-cave-sampling-benchmark
 	/tmp/ft_vox-cave-sampling-benchmark
 
+.PHONY: bench-generation
+bench-generation: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/generation_benchmark.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-generation-benchmark $(LDFLAGS)
+	/tmp/ft_vox-generation-benchmark
+
 # Surfaceless EGL exercises the terrain shader without opening a game window.
 .PHONY: test-player-light
 test-player-light:
@@ -378,3 +383,52 @@ test-fog-distance: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/fog.frag
 
 test: test-fog-distance
+
+.PHONY: test-concurrent-install-meshing
+test-concurrent-install-meshing: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/concurrent_install_meshing.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-concurrent-install-meshing-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-concurrent-install-meshing-test
+
+test: test-concurrent-install-meshing
+
+.PHONY: test-liquid-scan
+test-liquid-scan: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/liquid_scan.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-liquid-scan-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-liquid-scan-test
+
+test: test-liquid-scan
+
+.PHONY: test-perlin-parallel
+test-perlin-parallel: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/perlin_parallel.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-perlin-parallel-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-perlin-parallel-test
+
+test: test-perlin-parallel
+
+.PHONY: test-mesh-once
+test-mesh-once: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/mesh_once.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-mesh-once-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-mesh-once-test
+
+test: test-mesh-once
+
+.PHONY: test-publish-throttle
+test-publish-throttle: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/publish_throttle.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-publish-throttle-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-publish-throttle-test
+
+test: test-publish-throttle
+
+.PHONY: test-build-lock-fairness
+test-build-lock-fairness: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/build_lock_fairness.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-build-lock-fairness-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-build-lock-fairness-test
+
+test: test-build-lock-fairness
+
+.PHONY: test-build-lock-concurrency
+test-build-lock-concurrency: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/build_lock_concurrency.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-build-lock-concurrency-test $(LDFLAGS)
+	timeout 120s /tmp/ft_vox-build-lock-concurrency-test
+
+test: test-build-lock-concurrency

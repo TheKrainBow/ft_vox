@@ -1,3 +1,4 @@
+#include "Lava.hpp"
 #include "SubChunk.hpp"
 #include <unordered_map>
 
@@ -105,13 +106,48 @@ void SubChunk::loadHeight(int prevResolution)
 
 }
 
+// Ocean and beach run on every layer of their column and their blocks depend only
+// on the column, so each layer writes its own slice. Writing the rest would spill
+// into sibling layers through the pending-edit queue (millions of replays).
+void SubChunk::setBlockInLayer(int x, int y, int z, char block)
+{
+	if (y >= 0 && y < CHUNK_SIZE) setBlock(x, y, z, block);
+}
+
+void SubChunk::scanLiquids()
+{
+	if (_resolution != 1) return;
+	auto at = [&](int x, int y, int z) {
+		return char(_blocks[x + z*CHUNK_SIZE + y*CHUNK_SIZE*CHUNK_SIZE]);
+	};
+	for (int y = 0; y < CHUNK_SIZE; ++y)
+	for (int z = 0; z < CHUNK_SIZE; ++z)
+	for (int x = 0; x < CHUNK_SIZE; ++x) {
+		char b = at(x, y, z);
+		uint16_t index = uint16_t(x + z*CHUNK_SIZE + y*CHUNK_SIZE*CHUNK_SIZE);
+		if (isLava(b)) lavaCells.push_back(index);
+		if (!isLiquid(b)) continue;
+		bool active = b != (isLava(b) ? LAVA : WATER) || x == 0 || z == 0 ||
+			x == CHUNK_SIZE-1 || z == CHUNK_SIZE-1;
+		auto open = [&](char n) { return waterReplaceable(n) && !isWater(n); };
+		// Neighbors outside the column are skipped, as in the install-time scan.
+		if (x+1 < CHUNK_SIZE) active = active || open(at(x+1, y, z));
+		if (x > 0) active = active || open(at(x-1, y, z));
+		if (z+1 < CHUNK_SIZE) active = active || open(at(x, y, z+1));
+		if (z > 0) active = active || open(at(x, y, z-1));
+		if (y > 0) active = active || open(at(x, y-1, z));
+		if (active || y == 0) liquidCells.push_back({index, active});
+	}
+	liquidsScanned = true;
+}
+
 void SubChunk::loadOcean(int x, int z, size_t ground, size_t adjustOceanHeight)
 {
 	int y;
 
 	// Fill water from sea level down to ground
 	for (y = adjustOceanHeight; y > (int)ground; y--)
-		setBlock(x, y - _position.y * CHUNK_SIZE, z, WATER);
+		setBlockInLayer(x, y - _position.y * CHUNK_SIZE, z, WATER);
 
 	// Sea floor composition: thinner sand near shore, thicker slightly deeper
 	// Depth measured in blocks below sea level
@@ -119,13 +155,13 @@ void SubChunk::loadOcean(int x, int z, size_t ground, size_t adjustOceanHeight)
 	int sandLayers = std::clamp(depth / 3, 1, 2); // 1 for very shallow, 2 for moderate
 
 	// Place a sand cap at ground and a few layers beneath
-	setBlock(x, ((int)ground) - _position.y * CHUNK_SIZE, z, SAND);
+	setBlockInLayer(x, ((int)ground) - _position.y * CHUNK_SIZE, z, SAND);
 	for (int i = 1; i <= sandLayers; ++i)
-		setBlock(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, SAND);
+		setBlockInLayer(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, SAND);
 
 	// Transition to dirt below sand
 	for (int i = sandLayers + 1; i <= sandLayers + 4; ++i)
-		setBlock(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, DIRT);
+		setBlockInLayer(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, DIRT);
 }
 
 void SubChunk::plantTree(int x, int y, int z, double /*proba*/) {
@@ -524,11 +560,11 @@ void SubChunk::loadBeach(int x, int z, size_t ground)
 
 	// Fill from existing ground up to beachTopWorldY with sand
 	for (int wy = (int)ground; wy <= beachTopWorldY; ++wy)
-		setBlock(x, wy - _position.y * CHUNK_SIZE, z, SAND);
+		setBlockInLayer(x, wy - _position.y * CHUNK_SIZE, z, SAND);
 
 	// Add a little thickness below
 	for (int i = 1; i <= 2; ++i)
-		setBlock(x, (beachTopWorldY - i) - _position.y * CHUNK_SIZE, z, SAND);
+		setBlockInLayer(x, (beachTopWorldY - i) - _position.y * CHUNK_SIZE, z, SAND);
 }
 
 void SubChunk::loadSnowy(int x, int z, size_t ground)
@@ -856,6 +892,7 @@ void SubChunk::adoptGeneratedBlocks(SubChunk& generated)
 	_blocks = std::move(generated._blocks);
 	_surfaceLavaColumns = generated._surfaceLavaColumns;
 	_isFullyLoaded = true;
+	_hasSentFaces = false; // a placeholder's mesh does not show the generated terrain
 }
 
 void SubChunk::setBlockLocal(int x, int y, int z, char block)
@@ -880,12 +917,28 @@ void SubChunk::setBlockLocal(int x, int y, int z, char block)
 }
 
 
+// While a thread meshes a subchunk, its own reads of that subchunk go to a copy
+// taken once under _dataMutex instead of locking per voxel. Other threads (water,
+// edits) keep reading the live blocks. Holding the lock for the whole mesh would
+// deadlock: neighboring columns mesh in parallel and read each other.
+namespace {
+	thread_local const SubChunk* t_meshing = nullptr;
+	thread_local std::vector<uint8_t> t_meshBlocks;
+	thread_local int t_meshSize = 0;
+}
+
 char SubChunk::getBlock(ivec3 position)
 {
+	if (t_meshing == this)
+		return lookupBlock(t_meshBlocks.data(), t_meshSize, position);
 	// Guard concurrent mutations of _blocks / _chunkSize
 	std::lock_guard<std::mutex> lk(_dataMutex);
+	return lookupBlock(_blocks.get(), _chunkSize, position);
+}
 
-	if (_chunkSize <= 0 || !_blocks)
+char SubChunk::lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const
+{
+	if (chunkSize <= 0 || !blocks)
 		return AIR;
 
 	int x = position.x;
@@ -896,17 +949,17 @@ char SubChunk::getBlock(ivec3 position)
 	x /= _resolution;
 	y /= _resolution;
 	z /= _resolution;
-	if (x < 0 || y < 0 || z < 0 || x >= _chunkSize || y >= _chunkSize || z >= _chunkSize)
+	if (x < 0 || y < 0 || z < 0 || x >= chunkSize || y >= chunkSize || z >= chunkSize)
 		return AIR;
 
-	const size_t plane = static_cast<size_t>(_chunkSize) * static_cast<size_t>(_chunkSize);
+	const size_t plane = static_cast<size_t>(chunkSize) * static_cast<size_t>(chunkSize);
 	const size_t idx = static_cast<size_t>(x)
-		+ static_cast<size_t>(z) * static_cast<size_t>(_chunkSize)
+		+ static_cast<size_t>(z) * static_cast<size_t>(chunkSize)
 		+ static_cast<size_t>(y) * plane;
-	const size_t maxSize = plane * static_cast<size_t>(_chunkSize);
+	const size_t maxSize = plane * static_cast<size_t>(chunkSize);
 	if (idx >= maxSize)
 		return AIR;
-	return _blocks[idx];
+	return blocks[idx];
 }
 
 void SubChunk::addDownFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
@@ -1092,6 +1145,14 @@ void SubChunk::sendFacesToDisplay()
 {
 	if (!_isFullyLoaded)
 		return ;
+	{
+		std::lock_guard<std::mutex> lock(_dataMutex);
+		t_meshSize = _blocks ? _chunkSize : 0;
+		size_t count = size_t(t_meshSize) * t_meshSize * t_meshSize;
+		t_meshBlocks.assign(_blocks.get(), _blocks.get() + count);
+	}
+	t_meshing = this;
+	struct EndMeshing { ~EndMeshing() { t_meshing = nullptr; } } endMeshing;
 	clearFaces();
 
 	for (int x = 0; x < CHUNK_SIZE; x += _resolution)
@@ -1164,6 +1225,7 @@ void SubChunk::sendFacesToDisplay()
 	}
 	processFaces(false);
 	processFaces(true);
+	_hasSentFaces = true;
 }
 
 void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)

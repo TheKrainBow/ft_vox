@@ -152,4 +152,6 @@ public:
 	// Flowers
 	void fetchAndClearDiscoveredFlowers(std::vector<std::tuple<glm::ivec2,int,glm::ivec3,BlockType>>& out);
 	void getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out);
+	void getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out);
+	uint64_t drawnRevealRevision() const;
 };

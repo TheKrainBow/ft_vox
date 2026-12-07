@@ -110,6 +110,7 @@ class StoneEngine {
 		bool _loadingInit = false;
 		std::string _loadingText = "Loading...";
 		std::chrono::steady_clock::time_point _splashDeadline;
+		bool _worldShown = false; // loading screen done; see display()
 		mat4 projectionMatrix;
 		mat4 viewMatrix;
 		TextureManager _textureManager;

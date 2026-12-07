@@ -42,8 +42,8 @@ class SubChunk
 		Chunk						&_chunk;
 
 		bool						_loaded = false;
-		bool						_hasSentFaces = false;
-		bool						_isFullyLoaded = false;
+		std::atomic_bool			_hasSentFaces{false}; // meshed since its blocks last arrived
+		std::atomic_bool			_isFullyLoaded{false};
 		bool						_hasBufferInitialized = false;
 
 		std::vector<Face>			_faces[6];
@@ -69,6 +69,7 @@ class SubChunk
 		~SubChunk();
 		void markLoaded(bool loaded = true);
 		void adoptGeneratedBlocks(SubChunk& generated);
+		bool hasMesh() const { return _hasSentFaces; }
 		void addTextureVertex(Face face, std::vector<int> *_vertexData);
 		void addFace(ivec3 position, Direction dir, TextureType texture, bool isTransparent);
 		void loadHeight(int prevResolution);
@@ -88,6 +89,16 @@ class SubChunk
 		char getBlock(ivec3 position);
 		bool isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution);
 		void setBlock(int x, int y, int z, char block);
+		void setBlockInLayer(int x, int y, int z, char block);
+		char lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const;
+		// Liquid cells found on the generation worker, so installing a layer skips a
+		// 32^3 scan on the loader thread. Same order and rules as the scan in
+		// ChunkLoader::waterChunkLoaded; `active` false means "check the block below".
+		struct LiquidCell { uint16_t index; bool active; };
+		std::vector<LiquidCell> liquidCells;
+		std::vector<uint16_t> lavaCells;
+		bool liquidsScanned = false;
+		void scanLiquids();
 		// Direct local write (coords in [0..CHUNK_SIZE)) used by ChunkLoader
 		void setBlockLocal(int x, int y, int z, char block);
 		void sendFacesToDisplay();

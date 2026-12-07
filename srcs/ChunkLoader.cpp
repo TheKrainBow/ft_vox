@@ -1,5 +1,7 @@
 #include "ChunkLoader.hpp"
 #include "GenerationPriority.hpp"
+#include "PerfLog.hpp"
+#include "Reveal.hpp"
 
 static inline int mod_floor(int a, int b) {
 	int r = a % b;
@@ -39,13 +41,20 @@ _transparentStagedDataQueue(transparentStagedDataQueue)
 {
 	initData();
 	_displayWorker = std::thread([this] {
+		lowerCurrentThreadPriority(); // meshing must not preempt frames either
 		for (;;) {
 			{
 				std::unique_lock<std::mutex> lock(_displayWakeMutex);
-				_displayWake.wait(lock,[this] { return _displayStop || _displayRequested; });
+				auto woken = [this] { return _displayStop || _displayRequested; };
+				// A throttled pass still owes a publish: wake up for it unprompted.
+				if (_publishOwed) _displayWake.wait_for(lock, PUBLISH_INTERVAL, woken);
+				else _displayWake.wait(lock, woken);
 				if (_displayStop) return;
 				_displayRequested = false;
 			}
+			// Let a waiting loader take _displayBuildMutex first (see lockDisplayBuild).
+			while (_loaderWaitsForBuild.load() && getIsRunning())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			updateFillData(true);
 		}
 	});
@@ -294,7 +303,8 @@ Chunk* ChunkLoader::prepareStreamingChunk(ivec2 pos, int resolution) {
 		}
 		chunk->getNeighbors(false);
 	} else if (chunk->getResolution() > resolution) {
-		std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
+		++_perfUpgrades;
+		auto buildLock = lockDisplayBuild();
 		std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 		size_t before = chunk->getMemorySize();
 		chunk->updateResolution(resolution);
@@ -320,71 +330,173 @@ Chunk* ChunkLoader::prepareStreamingChunk(ivec2 pos, int resolution) {
 void ChunkLoader::loadChunks(ivec2 chunkPos) {
 	const int renderDistance = _renderDistance.load();
 	if (renderDistance <= 0) return;
+	const auto perfStart = perf::Clock::now();
+	size_t perfLayers = 0;
+	double perfMapsMs = 0, perfPrepareMs = 0;
+	_perfUpgrades = 0;
+	auto perfMs = [](perf::Clock::time_point since) {
+		return std::chrono::duration<double, std::milli>(perf::Clock::now() - since).count();
+	};
+	// Steps of a pass, to locate stalls: height maps, column preparation
+	// (resolution upgrades wait for a display pass), then generation.
+	auto perfSteps = [&](const char* end) {
+		std::printf("[perf] %6.1fs loading pass: %zu layers generated in %.0f ms (maps %.0f, prepare %.0f with %d upgrades)%s\n",
+			perf::secondsSinceStart(), perfLayers, perfMs(perfStart), perfMapsMs, perfPrepareMs, _perfUpgrades.load(), end);
+		std::fflush(stdout);
+	};
 	_threshold = std::numeric_limits<int>::max();
 	_currentRender = 0;
 	const int radius = std::max(0, (renderDistance - 1) / 2);
 	struct Candidate { Chunk* chunk; int layer; };
 	std::vector<Candidate> pending;
+	auto ringResolution = [](int ring) {
+		int resolution = RESOLUTION;
+		for (int threshold = LOD_THRESHOLD; ring >= threshold && resolution < CHUNK_SIZE;) {
+			resolution = std::min(CHUNK_SIZE, resolution * 2);
+			if (threshold > std::numeric_limits<int>::max() / 2) break;
+			threshold *= 2;
+		}
+		return resolution;
+	};
+	// Build missing height/biome maps on the pool first: the ring loop below would
+	// otherwise compute them one by one while the workers idle. Each task uses a
+	// private NoiseGenerator, since sampling rewrites the generator's noise settings.
+	{
+		std::vector<std::future<void>> built;
+		size_t seed = _perlinGenerator.getSeed();
+		for (int dz = -radius; dz <= radius; ++dz) for (int dx = -radius; dx <= radius; ++dx) {
+			ivec2 pos = chunkPos + ivec2(dx, dz);
+			if (_perlinGenerator.hasPerlinMap(pos)) continue;
+			int resolution = ringResolution(std::max(std::abs(dx), std::abs(dz)));
+			built.push_back(_threadPool.enqueue([this, pos, resolution, seed] {
+				NoiseGenerator noise(seed);
+				_perlinGenerator.insertPerlinMap(noise.buildPerlinMap(pos, CHUNK_SIZE, resolution));
+			}));
+		}
+		// wait(), not get(): on shutdown the pool drops queued tasks.
+		for (auto& result : built) result.wait();
+		perfMapsMs = perfMs(perfStart);
+	}
+	const auto perfPrepareStart = perf::Clock::now();
 	// Prepare nearer columns first so metadata work remains local as well.
 	for (int ring = 0; ring <= radius && getIsRunning(); ++ring) {
 		for (int dz = -ring; dz <= ring; ++dz) for (int dx = -ring; dx <= ring; ++dx) {
 			if (std::max(std::abs(dx), std::abs(dz)) != ring) continue;
-			int resolution = RESOLUTION;
-			for (int threshold = LOD_THRESHOLD; ring >= threshold && resolution < CHUNK_SIZE;) {
-				resolution = std::min(CHUNK_SIZE, resolution * 2);
-				if (threshold > std::numeric_limits<int>::max() / 2) break;
-				threshold *= 2;
-			}
+			int resolution = ringResolution(ring);
 			auto* chunk = prepareStreamingChunk(chunkPos + ivec2(dx, dz), resolution);
 			for (int layer = 0; layer <= chunk->maxGenerationLayer(); ++layer)
 				if (chunk->needsGeneration(layer)) pending.push_back({chunk, layer});
 		}
-		if (hasMoved(chunkPos)) return;
-	}
-	// Queue only one small batch. Camera height/direction changes can reorder
-	// everything remaining before the next batch, without stale FIFO world jobs.
-	const size_t batchSize = std::max(size_t(1), std::min(size_t(4), _threadPool.workerCount()));
-	while (!pending.empty() && getIsRunning()) {
-		glm::vec3 eye = _camera.getWorldPosition();
-		glm::vec3 forward = _camera.getDirection();
-		Frustum frustum;
-		bool hasFrustum;
-		{
-			std::lock_guard<std::mutex> lock(_frustumMutex);
-			hasFrustum = _hasCachedFrustum;
-			frustum = _cachedFrustum;
+		if (hasMoved(chunkPos)) {
+			perfPrepareMs = perfMs(perfPrepareStart);
+			if (perf::enabled() && perfMs(perfStart) > 100) perfSteps(" (cancelled while preparing: player moved)");
+			return;
 		}
-		auto priority = [&](const Candidate& candidate) {
+	}
+	perfPrepareMs = perfMs(perfPrepareStart);
+	{
+		std::lock_guard<std::mutex> lock(_plannedMutex);
+		for (const auto& candidate : pending) {
 			auto pos = candidate.chunk->getPosition();
-			return generationPriority({pos.x, candidate.layer, pos.y}, eye, forward,
-			                          hasFrustum ? &frustum : nullptr);
-		};
-		size_t count = std::min(batchSize, pending.size());
-		std::partial_sort(pending.begin(), pending.begin() + count, pending.end(),
-			[&](const Candidate& a, const Candidate& b) { return priority(a) < priority(b); });
-		std::vector<std::future<std::unique_ptr<SubChunk>>> futures;
-		for (size_t i = 0; i < count; ++i) {
-			auto task = pending[i];
-			futures.emplace_back(_threadPool.enqueue([task] { return task.chunk->generateLayer(task.layer); }));
+			_plannedLayers.insert({pos.x, candidate.layer, pos.y});
 		}
-		// Always join the active batch before movement cancellation/shutdown.
-		for (size_t i = 0; i < count; ++i) {
-			auto generated = futures[i].get();
-			auto task = pending[i];
-			std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
-			std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
-			size_t before = task.chunk->getMemorySize();
-			task.chunk->installLayer(task.layer, std::move(generated));
-			_chunksMemoryUsage.fetch_add(task.chunk->getMemorySize() - before);
-			waterChunkLoaded(*task.chunk, task.layer);
-			applyPendingFor(task.chunk->getPosition());
-		}
-		pending.erase(pending.begin(), pending.begin() + count);
-		scheduleDisplayUpdate();
-		if (hasMoved(chunkPos)) break;
 	}
+	// Keep every worker busy without a batch barrier: about two jobs per worker
+	// stay queued, each layer installs as soon as it is ready, and priorities are
+	// re-sorted at each refill so camera moves reorder the remaining work.
+	const size_t inFlightTarget = std::max(size_t(1), _threadPool.workerCount() * 2);
+	struct Job { Candidate candidate; std::future<std::unique_ptr<SubChunk>> result; };
+	std::vector<Job> inFlight;
+	bool moved = false;
+	while ((!pending.empty() && !moved) || !inFlight.empty()) {
+		size_t count = moved || !getIsRunning() ? 0 :
+			std::min(inFlightTarget - inFlight.size(), pending.size());
+		if (count) {
+			glm::vec3 eye = _camera.getWorldPosition();
+			glm::vec3 forward = _camera.getDirection();
+			Frustum frustum;
+			bool hasFrustum;
+			{
+				std::lock_guard<std::mutex> lock(_frustumMutex);
+				hasFrustum = _hasCachedFrustum;
+				frustum = _cachedFrustum;
+			}
+			auto priority = [&](const Candidate& candidate) {
+				auto pos = candidate.chunk->getPosition();
+				return generationPriority({pos.x, candidate.layer, pos.y}, eye, forward,
+				                          hasFrustum ? &frustum : nullptr);
+			};
+			std::partial_sort(pending.begin(), pending.begin() + count, pending.end(),
+				[&](const Candidate& a, const Candidate& b) { return priority(a) < priority(b); });
+			for (size_t i = 0; i < count; ++i) {
+				auto task = pending[i];
+				inFlight.push_back({task, _threadPool.enqueue([task] { return task.chunk->generateLayer(task.layer); })});
+			}
+			pending.erase(pending.begin(), pending.begin() + count);
+		}
+		if (inFlight.empty()) break; // shutting down with nothing queued
+		// Install whatever is ready; if nothing is, block on the oldest job.
+		// Every job is joined before returning: tasks hold raw Chunk pointers.
+		bool installed = false;
+		for (size_t i = 0; i < inFlight.size();) {
+			auto& job = inFlight[i];
+			if (i > 0 || installed) {
+				if (job.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++i; continue; }
+			} else {
+				job.result.wait();
+			}
+			if (getIsRunning()) {
+				auto generated = job.result.get();
+				auto task = job.candidate;
+				// No _displayBuildMutex: the display worker holds it for whole passes and
+				// starved installs. Block data swaps under SubChunk::_dataMutex; a column
+				// meshed mid-install is remeshed, since install marks it dirty.
+				std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+				size_t before = task.chunk->getMemorySize();
+				task.chunk->installLayer(task.layer, std::move(generated));
+				++perfLayers;
+				{
+					std::lock_guard<std::mutex> lock(_plannedMutex);
+					auto pos = task.chunk->getPosition();
+					_plannedLayers.erase({pos.x, task.layer, pos.y});
+				}
+				_chunksMemoryUsage.fetch_add(task.chunk->getMemorySize() - before);
+				waterChunkLoaded(*task.chunk, task.layer);
+				applyPendingFor(task.chunk->getPosition());
+			}
+			// On shutdown the pool may drop queued tasks: wait() returns on the
+			// broken promise and the result is discarded.
+			inFlight.erase(inFlight.begin() + i);
+			installed = true;
+		}
+		scheduleDisplayUpdate();
+		moved = moved || hasMoved(chunkPos);
+	}
+	{
+		// Release every layer still waiting on this pass (cancelled jobs included).
+		std::lock_guard<std::mutex> lock(_plannedMutex);
+		_plannedLayers.clear();
+	}
+	if (perf::enabled() && (perfLayers || perfMs(perfStart) > 100)) {
+		perfSteps(moved ? " (cancelled: player moved)" : "");
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		_perfPassStart = perfStart;
+		_perfPassPending = true;
+	}
+	scheduleDisplayUpdate();
 	_currentRender = renderDistance;
+	_animateReveals = true; // columns of the first load appear behind the splash
 	enforceCountBudget();
+}
+
+bool ChunkLoader::waitsForNeighbors(ivec2 pos, int layer) {
+	std::lock_guard<std::mutex> lock(_plannedMutex);
+	if (_plannedLayers.empty()) return false;
+	for (auto n : {std::array<int, 3>{pos.x + 1, layer, pos.y}, {pos.x - 1, layer, pos.y},
+	               {pos.x, layer, pos.y + 1}, {pos.x, layer, pos.y - 1},
+	               {pos.x, layer + 1, pos.y}, {pos.x, layer - 1, pos.y}})
+		if (_plannedLayers.count(n)) return true;
+	return false;
 }
 
 void ChunkLoader::unloadChunks(ivec2 newCamChunk)
@@ -412,6 +524,7 @@ void ChunkLoader::unloadChunks(ivec2 newCamChunk)
 				break ;
 			auto it2 = _displayedChunks.find(key);
 			if (it2 != _displayedChunks.end()) {
+				if (it2->second) it2->second->revealed = false; // rises again when back in range
 				_displayedChunks.erase(it2);
 				--_displayedCount;
 			}
@@ -439,7 +552,9 @@ bool ChunkLoader::hasMoved(const ivec2 &oldPos)
 // Update data to be rendered
 void ChunkLoader::updateFillData(bool incremental)
 {
-	std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
+	// Other callers (rebuildDisplayDataNow, startup) would starve behind the worker too.
+	auto buildLock = std::this_thread::get_id() == _displayWorker.get_id()
+		? std::unique_lock<std::mutex>(_displayBuildMutex) : lockDisplayBuild();
 	// If the engine is shutting down, skip any deferred heavy work
 	if (!getIsRunning()) {
 		return;
@@ -456,7 +571,18 @@ void ChunkLoader::updateFillData(bool incremental)
 		auto* chunk=getChunk(pos);
 		if (chunk && !chunk->isBuilding()) applyPendingFor(pos);
 	}
-	flushDirtyChunks(incremental);
+	bool urgent = flushDirtyChunks(incremental);
+	// Background meshing runs every pass, but the world buffer is rebuilt and
+	// re-uploaded whole: publish it at most once per PUBLISH_INTERVAL while
+	// loading or while water flows. Player edits and full rebuilds publish at once.
+	auto now = std::chrono::steady_clock::now();
+	if (incremental && !urgent && now - _lastPublish < PUBLISH_INTERVAL) {
+		_publishOwed = true;
+		_buildingDisplay = false;
+		return;
+	}
+	_publishOwed = false;
+	_lastPublish = now;
 	DisplayData *fillData = new DisplayData();
 	DisplayData *transparentData = new DisplayData();
 	buildFacesToDisplay(fillData, transparentData);
@@ -479,6 +605,15 @@ void ChunkLoader::updateFillData(bool incremental)
 		}
 		_solidStagedDataQueue.emplace(fillData);
 		_transparentStagedDataQueue.emplace(transparentData);
+	}
+	if (perf::enabled()) {
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		if (_perfPassPending && _dirtyChunks.empty() && _urgentLayers.empty()) {
+			_perfPassPending = false;
+			std::printf("[perf] %6.1fs loading pass meshed and published %.0f ms after it started\n", perf::secondsSinceStart(),
+				std::chrono::duration<double, std::milli>(perf::Clock::now() - _perfPassStart).count());
+			std::fflush(stdout);
+		}
 	}
 	_buildingDisplay = false;
 }
@@ -521,10 +656,35 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 
 	// Build a fresh visible subchunk snapshot locally, then swap it in atomically
 	std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash> nextDisplayedSubY;
+	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> nextRevealMs;
+
+	// A column is revealed once every layer from its lowest surface point upward
+	// has its first mesh; until then it is not drawn at all, so plants and
+	// partial layers cannot show before it (Reveal.hpp). Later remeshes (flowing
+	// water) never hide it again.
+	auto readyToReveal = [](Chunk* c) {
+		for (int layer = c->lowestSurfaceLayer(); layer <= c->maxGenerationLayer(); ++layer)
+			if (!c->layerMeshed(layer)) return false;
+		return true;
+	};
+	const uint32_t now = revealClockMs();
+	bool revealedAny = false;
 
 	for (const auto& c : snapshot) {
 		if (!getIsRunning())
 			return ;
+
+		if (!c->revealed) {
+			if (!readyToReveal(c)) continue;
+			// The first load happens behind the splash screen: no animation.
+			c->revealMs = _animateReveals ? std::max(1u, (now + REVEAL_DELAY_MS) & REVEAL_CLOCK_MASK) : 0u;
+			c->revealed = true;
+			revealedAny = true;
+		}
+		uint32_t reveal = c->revealMs;
+		if (reveal && revealClockDiff(now, reveal) >= int32_t(REVEAL_RISE_MS))
+			c->revealMs = reveal = 0; // risen: later remeshes never replay it
+		nextRevealMs[c->getPosition()] = reveal;
 
 		// Take a coherent snapshot of this chunk's display data under its internal lock
 		std::vector<int> sVerts, tVerts;
@@ -532,6 +692,8 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 		std::vector<vec4> ssboS, ssboT;
 		std::vector<uint32_t> metaS, metaT;
 		c->snapshotDisplayData(sVerts, sCmds, ssboS, tVerts, tCmds, ssboT, metaS, metaT);
+		for (auto& meta : metaS) meta = (meta & 0xFu) | (reveal << 4);
+		for (auto& meta : metaT) meta = (meta & 0xFu) | (reveal << 4);
 
 		// SOLID
 		size_t vSizeBefore = fillData->vertexData.size();
@@ -574,15 +736,19 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 			transparentFillData->drawMeta.insert(transparentFillData->drawMeta.end(), metaT.begin(), metaT.end());
 	}
 
+	if (revealedAny) ++_revealRevision;
+	fillData->revealRevision = transparentFillData->revealRevision = _revealRevision;
+
 	// Publish the freshly built visible subchunk snapshot atomically
 	{
 		std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
 		_lastDisplayedSubY.swap(nextDisplayedSubY);
+		_lastRevealMs.swap(nextRevealMs);
 	}
 }
 
 // Dirty chunks management
-void ChunkLoader::flushDirtyChunks(bool incremental) {
+bool ChunkLoader::flushDirtyChunks(bool incremental) {
 	// Snapshot candidates before ranking: never inspect chunk/subchunk state
 	// while holding the dirty lock used by concurrent edits and generation.
 	std::vector<std::pair<ivec2, std::set<int>>> candidates;
@@ -596,9 +762,11 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 			}
 		}
 	}
-	ivec2 next(0);
-	bool haveNext = false;
-	GenerationPriority best{};
+	// Best priority of each displayable dirty column; the top ones mesh in parallel.
+	std::vector<std::pair<GenerationPriority, ivec2>> ranked;
+	// Layers waiting for planned neighbors, and columns with nothing but such layers.
+	std::unordered_map<ivec2, std::set<int>, ivec2_hash> deferred;
+	std::unordered_set<ivec2, ivec2_hash> waiting;
 	if (!candidates.empty()) {
 		auto eye = _camera.getWorldPosition();
 		auto forward = _camera.getDirection();
@@ -614,27 +782,42 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 			if (!chunk || !chunk->hasBlockData()) continue;
 			std::vector<int> layers;
 			chunk->getSubIndices(layers);
+			bool haveBest = false;
+			GenerationPriority best{};
 			for (int layer : layers) {
 				if (!candidate.second.empty() && !candidate.second.count(layer)) continue;
 				// Dirty neighboring layers may not have arrived yet. They must
 				// not promote a distant column using geometry it cannot display.
 				if (chunk->needsGeneration(layer)) continue;
+				if (waitsForNeighbors(candidate.first, layer)) {
+					deferred[candidate.first].insert(layer);
+					continue;
+				}
 				auto priority = generationPriority({candidate.first.x, layer, candidate.first.y},
 				                                   eye, forward, hasFrustum ? &frustum : nullptr);
-				if (!haveNext || priority < best) {
-					haveNext = true;
+				if (!haveBest || priority < best) {
+					haveBest = true;
 					best = priority;
-					next = candidate.first;
 				}
 			}
+			if (haveBest) ranked.emplace_back(best, candidate.first);
+			else if (deferred.count(candidate.first)) waiting.insert(candidate.first);
 		}
+		size_t keep = std::min(ranked.size(), std::max(size_t(1), _threadPool.workerCount()));
+		std::partial_sort(ranked.begin(), ranked.begin() + keep, ranked.end(),
+			[](const auto& a, const auto& b) { return a.first < b.first; });
+		ranked.resize(keep);
 	}
 
 	std::vector<std::pair<ivec2, std::set<int>>> jobs;
+	bool urgent = false;
+	// Per job: layers left out of an "all layers" job because they wait.
+	std::vector<std::set<int>> excluded;
 	bool more = false;
 	{
 		std::lock_guard<std::mutex> lk(_dirtyMutex);
 		if (incremental && !_urgentLayers.empty()) {
+			urgent = true;
 			// Publish player changes together before unrelated background columns.
 			for (auto& entry : _urgentLayers) {
 				auto layers = std::move(entry.second);
@@ -647,31 +830,90 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 				// Keep a queued full rebuild: it may contain generation changes
 				// outside the edited layers.
 				jobs.emplace_back(entry.first, std::move(layers));
+				excluded.emplace_back();
 			}
 			_urgentLayers.clear();
 		} else {
-			while (!_dirtyChunks.empty()) {
-				auto pos = incremental && haveNext ? next : *_dirtyChunks.begin();
+			auto take = [&](ivec2 pos) {
 				std::set<int> layers;
 				auto dirty = _dirtyLayers.find(pos);
-				if (dirty != _dirtyLayers.end()) {
+				bool all = dirty == _dirtyLayers.end();
+				if (!all) {
 					layers = std::move(dirty->second);
 					_dirtyLayers.erase(dirty);
 				}
-				jobs.emplace_back(pos, std::move(layers));
 				_dirtyChunks.erase(pos);
 				_urgentLayers.erase(pos);
-				// Bound background work so an edit never waits for a whole world batch.
-				if (incremental) break;
+				std::set<int> skip;
+				auto wait = deferred.find(pos);
+				if (wait != deferred.end()) {
+					// Waiting layers stay dirty; the rest of the column meshes now.
+					skip = wait->second;
+					for (int layer : skip) layers.erase(layer);
+					_dirtyChunks.insert(pos);
+					_dirtyLayers[pos].insert(skip.begin(), skip.end());
+					if (!all && layers.empty()) return; // an empty set would mean "all"
+				}
+				jobs.emplace_back(pos, std::move(layers));
+				excluded.push_back(all ? std::move(skip) : std::set<int>{});
+			};
+			// Bound background work so an edit never waits for a whole world batch:
+			// an incremental pass takes only the best columns, one per worker.
+			if (incremental && !ranked.empty()) {
+				for (const auto& entry : ranked)
+					if (_dirtyChunks.count(entry.second)) take(entry.second);
+			} else if (incremental) {
+				// Columns without data drain one per pass; waiting ones wait.
+				for (auto pos : _dirtyChunks)
+					if (!waiting.count(pos)) { take(pos); break; }
+			} else {
+				while (!_dirtyChunks.empty()) take(*_dirtyChunks.begin());
 			}
 		}
-		more = !_dirtyChunks.empty() || !_urgentLayers.empty();
+		// Columns only waiting for neighbors need no new pass: the install of a
+		// neighbor or the end of the loading pass schedules one.
+		more = !_urgentLayers.empty();
+		for (auto pos : _dirtyChunks)
+			if (!waiting.count(pos)) { more = true; break; }
 	}
-	for (const auto& job : jobs) {
-		if (auto c = getChunk(job.first))
-			c->sendFacesToDisplay(job.second.empty() ? nullptr : &job.second);
+	// One job per column: two threads never mesh the same chunk, which could
+	// publish a mesh missing a just-installed layer. This thread works through the
+	// list itself and pool tasks only help, so a busy pool (generation, a blocked
+	// worker) never delays publishing a player edit. A helper that starts late
+	// finds no work and exits without touching the loader.
+	struct MeshWork {
+		std::vector<std::pair<ivec2, Chunk*>> jobs;
+		std::vector<std::set<int>> layers, excluded;
+		std::atomic_size_t next{0}, done{0};
+		void run() {
+			for (size_t i; (i = next.fetch_add(1)) < jobs.size(); ++done) {
+				Chunk* chunk = jobs[i].second;
+				if (!chunk) continue;
+				if (layers[i].empty() && !excluded[i].empty()) {
+					// "All layers but the waiting ones", resolved at mesh time.
+					std::vector<int> all;
+					chunk->getSubIndices(all);
+					for (int layer : all)
+						if (!excluded[i].count(layer)) layers[i].insert(layer);
+					if (layers[i].empty()) continue;
+				}
+				chunk->sendFacesToDisplay(layers[i].empty() ? nullptr : &layers[i]);
+			}
+		}
+	};
+	auto work = std::make_shared<MeshWork>();
+	for (size_t i = 0; i < jobs.size(); ++i) {
+		work->jobs.emplace_back(jobs[i].first, getChunk(jobs[i].first));
+		work->layers.push_back(std::move(jobs[i].second));
+		work->excluded.push_back(std::move(excluded[i]));
 	}
+	for (size_t i = 1; i < work->jobs.size() && i < _threadPool.workerCount(); ++i)
+		_threadPool.enqueue([work] { work->run(); });
+	work->run();
+	// Jobs other threads already took must finish before the display build reads them.
+	while (work->done.load() < work->jobs.size()) std::this_thread::yield();
 	if (incremental && more) scheduleDisplayUpdate();
+	return urgent;
 }
 
 void ChunkLoader::markChunkDirty(const ivec2& pos) {
@@ -941,15 +1183,43 @@ void ChunkLoader::enforceCountBudget() {
 	// Evict farthest first
 	std::sort(candidates.begin(), candidates.end(), [](auto &a, auto &b){ return a.second > b.second; });
 
-	for (auto &cand : candidates) {
-		if (_chunksCount <= requiredBudget) break;
-		evictChunkAt(cand.first);
+	const auto perfStart = perf::Clock::now();
+	int evicted = 0;
+	{
+		// One lock acquisition for the whole batch: each one waits for a display pass.
+		auto buildLock = lockDisplayBuild();
+		std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+		for (auto &cand : candidates) {
+			if (_chunksCount <= requiredBudget) break;
+			evicted += evictChunkAtLocked(cand.first);
+		}
+	}
+	if (perf::enabled() && evicted) {
+		std::printf("[perf] %6.1fs evicted %d chunks in %.0f ms\n", perf::secondsSinceStart(), evicted,
+			std::chrono::duration<double, std::milli>(perf::Clock::now() - perfStart).count());
+		std::fflush(stdout);
 	}
 }
 
+// The display worker takes _displayBuildMutex back to back while work keeps
+// coming (water flowing into a cave), and std::mutex is not fair: the loader
+// starved for seconds (14 s seen). The worker stands back while any other
+// thread waits here.
+std::unique_lock<std::mutex> ChunkLoader::lockDisplayBuild() {
+	++_loaderWaitsForBuild;
+	std::unique_lock<std::mutex> lock(_displayBuildMutex);
+	--_loaderWaitsForBuild;
+	return lock;
+}
+
 bool ChunkLoader::evictChunkAt(const ivec2& candidate) {
-	std::lock_guard<std::mutex> buildLock(_displayBuildMutex);
-    std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+	auto buildLock = lockDisplayBuild();
+	std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+	return evictChunkAtLocked(candidate);
+}
+
+// Caller holds _displayBuildMutex and _blockEditMutex.
+bool ChunkLoader::evictChunkAtLocked(const ivec2& candidate) {
 	// Lookup the chunk
 	Chunk* chunk = nullptr;
 	{
@@ -1100,6 +1370,12 @@ void ChunkLoader::getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, s
 	out = _lastDisplayedSubY;
 }
 
+void ChunkLoader::getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out)
+{
+	std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
+	out = _lastRevealMs;
+}
+
 void ChunkLoader::clearFlowerScanMarksFor(const glm::ivec2& cpos)
 {
 	std::lock_guard<std::mutex> lk(_flowersMutex);
@@ -1165,6 +1441,29 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
     std::sort(subs.begin(), subs.end());
     for (int sy : subs) {
         auto* sc = chunk.getSubChunk(sy);
+        if (singleLayer && sc->liquidsScanned) {
+            // Scanned on the generation worker; only the layer below is read here.
+            for (auto i : sc->lavaCells)
+                _lavaBlocks.insert({cp.x*32+i%32, sy*32+i/1024, cp.y*32+i/32%32});
+            for (auto cell : sc->liquidCells) {
+                int x = cell.index%32, y = cell.index/1024, z = cell.index/32%32;
+                glm::ivec3 p(cp.x*CHUNK_SIZE+x, sy*CHUNK_SIZE+y, cp.y*CHUNK_SIZE+z);
+                char b = sc->getBlock({x,y,z});
+                bool active = cell.active;
+                if (!active) {
+                    char below = getBlock(cp, p - glm::ivec3(0,1,0));
+                    active = waterReplaceable(below) && !isWater(below);
+                }
+                if (active) {
+                    std::lock_guard<std::mutex> lock(_waterMutex);
+                    _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+                }
+            }
+            sc->liquidCells = {};
+            sc->lavaCells = {};
+            sc->liquidsScanned = false;
+            continue;
+        }
         for (int y = 0; y < CHUNK_SIZE; ++y)
         for (int z = 0; z < CHUNK_SIZE; ++z)
         for (int x = 0; x < CHUNK_SIZE; ++x) {

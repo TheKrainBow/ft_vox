@@ -1,4 +1,6 @@
 #include "StoneEngine.hpp"
+#include "PerfLog.hpp"
+#include "Reveal.hpp"
 #include "stb_image.h"
 
 #include <fstream>
@@ -272,6 +274,7 @@ void StoneEngine::run()
 	while (!glfwWindowShouldClose(_window))
 	{
 		glfwPollEvents();
+		perf::mark("events");
 		if (glfwWindowShouldClose(_window))
 			break;
 		// A native Wayland window cannot receive focus until its first rendered
@@ -285,7 +288,9 @@ void StoneEngine::run()
 			continue;
 		}
 		glClear(GL_COLOR_BUFFER_BIT);
+		perf::mark("clear"); // the driver may block here on a full frame queue
 		update();
+		perf::frame();
 		// Wayland cannot position a top-level window.  Let the compositor map and
 		// place one windowed frame before entering fullscreen so it has a normal
 		// position to restore when F11 later leaves fullscreen.
@@ -1017,12 +1022,22 @@ void StoneEngine::renderShadowMap()
 	float degDelta   = glm::degrees(std::acos(cosDelta));
 	const float SUN_ANGLE_EPS = 0.25f;  // update only if sun rotated > 0.25°
 
-	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS) {
+	// New columns: redraw (unanimated) during their hidden delay, so they never pop in unshadowed.
+	static uint64_t shadowedReveal = 0;
+	static uint32_t lastRevealShadowMs = 0;
+	const uint64_t drawnReveal = _chunkMgr.drawnRevealRevision();
+	const uint32_t nowMs = revealClockMs();
+	bool newColumns = drawnReveal != shadowedReveal
+		&& revealClockDiff(nowMs, lastRevealShadowMs) >= int32_t(REVEAL_SHADOW_INTERVAL_MS);
+
+	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !newColumns) {
 		// Reuse previous shadow map contents without rebuilding this frame.
 		return;
 	}
 
 	// Commit stabilized parameters
+	shadowedReveal     = drawnReveal;
+	lastRevealShadowMs = nowMs;
 	inited             = true;
 	cachedCenter       = center;
 	prevSunDir         = sunDir;
@@ -1590,6 +1605,9 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 	_chunkMgr.getDisplayedChunksSnapshot(chunks);
 	std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash> visibleSub;
 	_chunkMgr.getDisplayedSubchunksSnapshot(visibleSub);
+	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> reveals;
+	_chunkMgr.getRevealSnapshot(reveals);
+	const uint32_t nowMs = revealClockMs();
 
 	// Prune cached flower instances for chunks that are no longer displayed
 	// to avoid unbounded memory growth when roaming far.
@@ -1616,6 +1634,13 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 		// flowers appearing before terrain meshes.
 		if (visIt == visibleSub.end() || visIt->second.empty())
 			continue;
+		// Flowers rise with their column (same curve as the terrain shaders).
+		auto revIt = reveals.find(c);
+		bool hidden = false;
+		const float rise = revIt == reveals.end() ? 0.0f : revealOffset(revIt->second, nowMs, hidden);
+		if (hidden)
+			continue;
+		const size_t firstOfColumn = _visibleFlowers.size();
 		const auto &allowed = visIt->second;
 		for (auto &kv : it->second)
 		{
@@ -1625,6 +1650,8 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 			auto &vec = kv.second;
 			_visibleFlowers.insert(_visibleFlowers.end(), vec.begin(), vec.end());
 		}
+		for (size_t i = firstOfColumn; i < _visibleFlowers.size(); ++i)
+			_visibleFlowers[i].pos.y -= rise;
 	}
 	flowerInstanceCount = (GLsizei)_visibleFlowers.size();
 	std::vector<unsigned char> buffer;
@@ -1752,17 +1779,31 @@ void StoneEngine::display()
 {
 	// If no chunks are visible yet, show a simple loading screen
 	{
-		if (!_chunkMgr.hasRenderableChunks() || std::chrono::steady_clock::now() < _splashDeadline)
+		// Only until the world first shows: the check takes every displayed
+		// chunk's mesh lock, and meshing threads hold those while loading.
+		if (!_worldShown)
 		{
-			renderLoadingScreen();
-			return;
+			if (!_chunkMgr.hasRenderableChunks() || std::chrono::steady_clock::now() < _splashDeadline)
+			{
+				renderLoadingScreen();
+				return;
+			}
+			_worldShown = true;
 		}
 	}
 
+	perf::mark("splash-check");
 	updateLavaLighting();
+	perf::mark("lava");
 
 	// Pass 0: shadow map
 	renderShadowMap();
+	perf::mark("shadow");
+
+	// Rise clock for newly displayed columns (Reveal.hpp); the shadow pass stays unanimated.
+	const GLuint revealNow = revealClockMs();
+	for (GLuint program : {shaderProgram, waterShaderProgram, alphaShaderProgram})
+		glProgramUniform1ui(program, glGetUniformLocation(program, "revealNowMs"), revealNow);
 
 	// Refresh immersion after movement so the filter follows this frame’s camera.
 	_player.updateWaterImmersion();
@@ -1773,10 +1814,12 @@ void StoneEngine::display()
 	if (!showTriangleMesh) drawSkyGradient(skyView);
 
 	renderSolidObjects(); // -> msaaFBO
+	perf::mark("solid");
 
 	// Cutout flowers pass (after opaque, before water/transparents)
 	glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO.fbo);
 	renderFlowers();
+	perf::mark("flowers");
 
 	// Resolve OPAQUE
 	resolveMsaaToFbo(writeFBO, true);
@@ -1786,6 +1829,7 @@ void StoneEngine::display()
 	blitColor(writeFBO, readFBO);
 
 	renderPlanarReflection();
+	perf::mark("reflection");
 
 	// TRANSPARENT
 	if (!showTriangleMesh)
@@ -1806,6 +1850,7 @@ void StoneEngine::display()
 		renderTransparentObjects(); // direct
 	}
 
+	perf::mark("transparent");
 	// Run god rays BEFORE greedy fix so depth still marks sky properly
 	postProcessGodRays();
 	blitColor(writeFBO, readFBO);
@@ -1835,7 +1880,9 @@ void StoneEngine::display()
 
 	sendPostProcessFBOToDispay(writeFBO);
 	renderOverlayAndUI();
+	perf::mark("post+ui");
 	finalizeFrame();
+	perf::mark("swap");
 
 	// Save current camera/view/proj for next frame's occlusion reprojection
 	_prevViewOcc = viewMatrix;
@@ -2622,6 +2669,7 @@ void StoneEngine::updateBiomeData()
 void StoneEngine::update()
 {
 	updateMouseLook();
+	perf::mark("mouse");
 	// Time acceleration (numeric keypad + / -)
 	_timeAccelerating = (accelPlus || accelMinus);
 	if (accelPlus)  { timeValue += 50; }
@@ -2649,23 +2697,32 @@ void StoneEngine::update()
 	tickAcc += std::chrono::duration<double>(end - tickPrev).count();
 	tickPrev = end;
 	int safety = 0;
+	const auto ticksStart = perf::Clock::now();
+	perf::mark("pre-ticks");
 	while (tickAcc >= tickStep && safety < 20)
 	{
 		updateGameTick();
 		tickAcc -= tickStep;
 		++safety;
 	}
+	perf::ticks(ticksStart);
+	perf::mark("ticks");
 
 	// Update player states
 	_player.updatePlayerStates();
+	perf::mark("player-states");
 
 	// Update player data
 	if (_player.updatePlacing())
 		_occlDisableFrames = std::max(_occlDisableFrames, 2);
 	_player.updatePlayerDirection();
+	perf::mark("placing");
 	_player.updateMovement();
+	perf::mark("movement");
 	updateBiomeData();
+	perf::mark("biome");
 	updateBlockBreaking();
+	perf::mark("breaking");
 	display();
 }
 
@@ -2966,8 +3023,10 @@ void StoneEngine::keyPress(GLFWwindow *window, int key, int scancode, int action
 {
 	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
 
+	auto start = perf::Clock::now();
 	if (engine)
 		engine->keyAction(key, scancode, action, mods);
+	perf::input(start);
 }
 
 void StoneEngine::updateMouseLook()
@@ -3033,8 +3092,10 @@ void StoneEngine::mouseCallback(GLFWwindow *window, double x, double y)
 {
 	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
 
+	auto start = perf::Clock::now();
 	if (engine)
 		engine->mouseAction(x, y);
+	perf::input(start);
 }
 
 void StoneEngine::focusCallback(GLFWwindow* window, int focused)

@@ -63,8 +63,11 @@ struct DisplayData {
 	std::vector<DrawArraysIndirectCommand>  indirectBufferData;
 	// Per-draw metadata (one uint per DrawArraysIndirectCommand).
 	// bit 0..2: face direction (0..5)
-	// other bits reserved
+	// bit 3: lava (transparent liquids)
+	// bit 4..31: column rise start on revealClockMs(), 0 = no animation (Reveal.hpp)
 	std::vector<uint32_t>                   drawMeta;
+	// Bumped each time a build reveals new columns: the shadow map redraws for it.
+	uint64_t                                revealRevision = 0;
 };
 
 const float rectangleVertices[] =

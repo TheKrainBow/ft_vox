@@ -88,10 +88,14 @@ struct WaterIntegrationTest {
                 sameMesh(partialTransparent,fullTransparent);
             }
         }
-        // Background builds also make bounded progress and retain their remainder.
+        // Background builds also make bounded progress and retain their remainder:
+        // one pass meshes at most one column per worker.
         loader.flushDirtyChunks();
-        loader.markChunkDirty({0,0});
-        loader.markChunkDirty({-1,0});
+        const std::array<glm::ivec2,4> loaded{glm::ivec2(0,0),glm::ivec2(-1,0),
+                                              glm::ivec2(0,-1),glm::ivec2(-1,-1)};
+        size_t marked = loader._threadPool.workerCount() + 1;
+        assert(marked <= loaded.size());
+        for (size_t i = 0; i < marked; ++i) loader.markChunkDirty(loaded[i]);
         loader.flushDirtyChunks(true);
         {
             std::lock_guard<std::mutex> dirtyLock(loader._dirtyMutex);
