@@ -42,7 +42,10 @@ _transparentStagedDataQueue(transparentStagedDataQueue)
 		for (;;) {
 			{
 				std::unique_lock<std::mutex> lock(_displayWakeMutex);
-				_displayWake.wait(lock,[this] { return _displayStop || _displayRequested; });
+				auto woken = [this] { return _displayStop || _displayRequested; };
+				// A throttled pass still owes a publish: wake up for it unprompted.
+				if (_publishOwed) _displayWake.wait_for(lock, PUBLISH_INTERVAL, woken);
+				else _displayWake.wait(lock, woken);
 				if (_displayStop) return;
 				_displayRequested = false;
 			}
@@ -529,7 +532,18 @@ void ChunkLoader::updateFillData(bool incremental)
 		auto* chunk=getChunk(pos);
 		if (chunk && !chunk->isBuilding()) applyPendingFor(pos);
 	}
-	flushDirtyChunks(incremental);
+	bool urgent = flushDirtyChunks(incremental);
+	// Background meshing runs every pass, but the world buffer is rebuilt and
+	// re-uploaded whole: publish it at most once per frame interval while
+	// loading. Player edits and full rebuilds publish at once.
+	auto now = std::chrono::steady_clock::now();
+	if (incremental && !urgent && now - _lastPublish < PUBLISH_INTERVAL) {
+		_publishOwed = true;
+		_buildingDisplay = false;
+		return;
+	}
+	_publishOwed = false;
+	_lastPublish = now;
 	DisplayData *fillData = new DisplayData();
 	DisplayData *transparentData = new DisplayData();
 	buildFacesToDisplay(fillData, transparentData);
@@ -655,7 +669,7 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 }
 
 // Dirty chunks management
-void ChunkLoader::flushDirtyChunks(bool incremental) {
+bool ChunkLoader::flushDirtyChunks(bool incremental) {
 	// Snapshot candidates before ranking: never inspect chunk/subchunk state
 	// while holding the dirty lock used by concurrent edits and generation.
 	std::vector<std::pair<ivec2, std::set<int>>> candidates;
@@ -717,12 +731,14 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 	}
 
 	std::vector<std::pair<ivec2, std::set<int>>> jobs;
+	bool urgent = false;
 	// Per job: layers left out of an "all layers" job because they wait.
 	std::vector<std::set<int>> excluded;
 	bool more = false;
 	{
 		std::lock_guard<std::mutex> lk(_dirtyMutex);
 		if (incremental && !_urgentLayers.empty()) {
+			urgent = true;
 			// Publish player changes together before unrelated background columns.
 			for (auto& entry : _urgentLayers) {
 				auto layers = std::move(entry.second);
@@ -818,6 +834,7 @@ void ChunkLoader::flushDirtyChunks(bool incremental) {
 	// Jobs other threads already took must finish before the display build reads them.
 	while (work->done.load() < work->jobs.size()) std::this_thread::yield();
 	if (incremental && more) scheduleDisplayUpdate();
+	return urgent;
 }
 
 void ChunkLoader::markChunkDirty(const ivec2& pos) {

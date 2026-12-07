@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include <limits>
+#include <chrono>
 
 #include "ft_vox.hpp"
 #include "WaterSimulation.hpp"
@@ -37,6 +38,7 @@ class ChunkLoader
 	friend struct ConcurrentInstallMeshingTest;
 	friend struct LiquidScanTest;
 	friend struct MeshOnceTest;
+	friend struct PublishThrottleTest;
 private:
 	std::set<WaterPos> _lavaBlocks;
 	std::atomic_uint64_t _lavaLightRevision{1};
@@ -105,6 +107,11 @@ private:
 	std::mutex _displayBuildMutex, _displayWakeMutex;
 	std::condition_variable _displayWake;
 	bool _displayRequested = false, _displayStop = false;
+	// Background passes publish at most once per frame interval; a skipped pass
+	// owes a publish, and the display worker wakes up on its own to pay it.
+	static constexpr std::chrono::milliseconds PUBLISH_INTERVAL{16};
+	std::chrono::steady_clock::time_point _lastPublish{};
+	std::atomic_bool _publishOwed{false};
 	std::thread _displayWorker;
 	std::atomic_bool	*_isRunning;
 
@@ -169,7 +176,8 @@ private:
 	void updateFillData(bool incremental = false);
 
 	// Chunks edit tracking
-	void	flushDirtyChunks(bool incremental = false);
+	// Returns true when it flushed player edits (urgent layers).
+	bool	flushDirtyChunks(bool incremental = false);
 	void markBlockDirty(const ivec3& worldPos, bool urgent = false);
 	void markLayerDirty(const ivec2& pos, int layer);
 	Chunk* prepareStreamingChunk(ivec2 pos, int resolution);

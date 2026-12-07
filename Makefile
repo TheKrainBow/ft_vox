@@ -411,3 +411,10 @@ test-mesh-once: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 60s /tmp/ft_vox-mesh-once-test
 
 test: test-mesh-once
+
+.PHONY: test-publish-throttle
+test-publish-throttle: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/publish_throttle.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-publish-throttle-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-publish-throttle-test
+
+test: test-publish-throttle
