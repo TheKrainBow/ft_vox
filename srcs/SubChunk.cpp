@@ -105,13 +105,21 @@ void SubChunk::loadHeight(int prevResolution)
 
 }
 
+// Ocean and beach run on every layer of their column and their blocks depend only
+// on the column, so each layer writes its own slice. Writing the rest would spill
+// into sibling layers through the pending-edit queue (millions of replays).
+void SubChunk::setBlockInLayer(int x, int y, int z, char block)
+{
+	if (y >= 0 && y < CHUNK_SIZE) setBlock(x, y, z, block);
+}
+
 void SubChunk::loadOcean(int x, int z, size_t ground, size_t adjustOceanHeight)
 {
 	int y;
 
 	// Fill water from sea level down to ground
 	for (y = adjustOceanHeight; y > (int)ground; y--)
-		setBlock(x, y - _position.y * CHUNK_SIZE, z, WATER);
+		setBlockInLayer(x, y - _position.y * CHUNK_SIZE, z, WATER);
 
 	// Sea floor composition: thinner sand near shore, thicker slightly deeper
 	// Depth measured in blocks below sea level
@@ -119,13 +127,13 @@ void SubChunk::loadOcean(int x, int z, size_t ground, size_t adjustOceanHeight)
 	int sandLayers = std::clamp(depth / 3, 1, 2); // 1 for very shallow, 2 for moderate
 
 	// Place a sand cap at ground and a few layers beneath
-	setBlock(x, ((int)ground) - _position.y * CHUNK_SIZE, z, SAND);
+	setBlockInLayer(x, ((int)ground) - _position.y * CHUNK_SIZE, z, SAND);
 	for (int i = 1; i <= sandLayers; ++i)
-		setBlock(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, SAND);
+		setBlockInLayer(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, SAND);
 
 	// Transition to dirt below sand
 	for (int i = sandLayers + 1; i <= sandLayers + 4; ++i)
-		setBlock(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, DIRT);
+		setBlockInLayer(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, DIRT);
 }
 
 void SubChunk::plantTree(int x, int y, int z, double /*proba*/) {
@@ -524,11 +532,11 @@ void SubChunk::loadBeach(int x, int z, size_t ground)
 
 	// Fill from existing ground up to beachTopWorldY with sand
 	for (int wy = (int)ground; wy <= beachTopWorldY; ++wy)
-		setBlock(x, wy - _position.y * CHUNK_SIZE, z, SAND);
+		setBlockInLayer(x, wy - _position.y * CHUNK_SIZE, z, SAND);
 
 	// Add a little thickness below
 	for (int i = 1; i <= 2; ++i)
-		setBlock(x, (beachTopWorldY - i) - _position.y * CHUNK_SIZE, z, SAND);
+		setBlockInLayer(x, (beachTopWorldY - i) - _position.y * CHUNK_SIZE, z, SAND);
 }
 
 void SubChunk::loadSnowy(int x, int z, size_t ground)
