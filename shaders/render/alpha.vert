@@ -8,6 +8,7 @@ uniform mat4 view;
 uniform mat4 projection;
 uniform vec3 cameraPos; // world-space camera position
 uniform float time;     // seconds, for subtle wind sway
+uniform bool foliageSway; // Settings > Shaders
 
 layout(std430, binding = 3) readonly buffer ssbo1 { vec4 ssbo[]; };
 layout(std430, binding = 4) readonly buffer instBuf { int inst[]; };
@@ -92,7 +93,7 @@ void main()
 	// Slightly stronger sway higher in world Y (gives a gentle bend feel)
 	float heightMask = clamp((worldPosition.y - (ssboValue.y + instancePos.y)) / max(res, 0.0001), 0.0, 1.0);
 	vec3 swayOffset = vec3(windDir.x, 0.0, windDir.y) * (amp * sin(wPhase)) * (0.5 + 0.5 * heightMask);
-	worldPosition += swayOffset;
+	if (foliageSway) worldPosition += swayOffset;
 
 	// Camera-relative to avoid precision seams
 	vec3 relPos = worldPosition - cameraPos;

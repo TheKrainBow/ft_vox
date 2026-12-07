@@ -200,7 +200,7 @@ class StoneEngine {
 
 		// Menus
 		enum Screen { SCREEN_MAIN, SCREEN_SEED, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS };
-		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_COUNT };
+		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU };
 		static constexpr int DEFAULT_SEED = 42;
 		Screen _screen = SCREEN_MAIN;
@@ -287,6 +287,8 @@ class StoneEngine {
 		void	applySettings(const ClientSettings &next);
 		void	saveSettings();
 		void	updateProjection();
+		// MSAA samples: the setting, capped by the GPU (0 = off).
+		int		msaaSamples() const { return std::min(_settings.msaa, int(_maxSamples)); }
 
 		// Debug/test helper to add an instance at runtime
 		void	addFlower(glm::vec3 pos, int typeId=0, float rotJitter=0.0f, float scale=1.0f, float heightScale=1.0f);

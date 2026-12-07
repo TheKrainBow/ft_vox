@@ -696,7 +696,7 @@ size_t ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* tran
 		if (!c->revealed) {
 			if (!readyToReveal(c)) { ++hidden; continue; }
 			// The first load happens behind the splash screen: no animation.
-			c->revealMs = _animateReveals ? std::max(1u, (now + REVEAL_DELAY_MS) & REVEAL_CLOCK_MASK) : 0u;
+			c->revealMs = _animateReveals && _riseAnimation ? std::max(1u, (now + REVEAL_DELAY_MS) & REVEAL_CLOCK_MASK) : 0u;
 			c->revealed = true;
 			revealedAny = true;
 		}

@@ -82,6 +82,7 @@ uniform sampler2D normalMap;
 uniform vec3  viewPos;
 uniform vec3  lightColor;
 uniform float time;
+uniform bool  waterEffects; // Settings > Shaders: waves, ripples and reflection
 uniform mat4  view;         // rotation-only (unchanged)
 uniform mat4  viewOpaque;
 uniform mat4  projection;
@@ -104,6 +105,7 @@ uniform float playerLightRadius;
 uniform bool playerLightEnabled;
 uniform bool fullBright;
 uniform sampler2DShadow shadowMap;
+uniform bool shadowsEnabled; // Settings > Shaders > Shadows: off = fully lit (caves too)
 uniform mat4 lightSpaceMatrix;
 uniform vec3 sunDir;
 uniform float moonLightStrength;
@@ -114,6 +116,7 @@ uniform float shadowBiasSlope;
 uniform float shadowBiasConstant;
 
 float celestialVisibility(vec3 worldPos, vec3 normal) {
+	if (!shadowsEnabled) return 1.0;
 	vec4 clip = lightSpaceMatrix * vec4(worldPos, 1.0);
 	vec3 p = clip.xyz / clip.w * 0.5 + 0.5;
 	if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) return 0.0;
@@ -142,6 +145,7 @@ float fresnelSchlick(float cosTheta, float F0) {
 }
 
 float calcWave(vec3 pos) {
+	if (!waterEffects) return 0.0;
 	float px = pos.x * WAVE_FREQ + time * WAVE_SPEED;
 	float pz = pos.z * WAVE_FREQ + time * WAVE_SPEED * 0.8;
 	float w  = sin(px) + cos(pz);
@@ -157,6 +161,7 @@ float computeHeightFade(vec3 cam, vec3 frag) {
 struct NormalInfo { vec3 normal; float offset; };
 
 NormalInfo computeWaterNormal(vec3 fragPos) {
+	if (!waterEffects) return NormalInfo(vec3(0.0, 1.0, 0.0), 0.0);
 	vec2 uv1 = fragPos.xz * RIPPLE_UV_SCALE
 				+ vec2(time * RIPPLE_SCROLL_X, time * RIPPLE_SCROLL_Y);
 	vec2 uv2 = fragPos.xz * RIPPLE2_UV_SCALE
@@ -394,7 +399,7 @@ void main() {
 	// Disable reflections on downward and side faces.
 	// Keep reflections only for upward-facing surfaces (Ny sufficiently positive).
 	float ny = normalize(Normal).y;
-	if (ny < 0.5) {
+	if (ny < 0.5 || !waterEffects) {
 		reflMix = 0.0;
 	}
 

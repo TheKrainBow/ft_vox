@@ -395,8 +395,8 @@ void UI::drawDropdownList()
 	for (int i = 0; i < int(l.options.size()); ++i)
 	{
 		const float ry = l.y + l.rowH * i;
-		glm::vec4 background(0.05f, 0.05f, 0.05f, 0.92f);
-		if (i == l.hover) background = glm::vec4(0.32f, 0.32f, 0.32f, 0.95f);
+		glm::vec4 background(0.05f, 0.05f, 0.05f, 1.0f);
+		if (i == l.hover) background = glm::vec4(0.32f, 0.32f, 0.32f, 1.0f);
 		rect(l.x, ry, l.w, l.rowH, background);
 		text(l.options[i], l.x + l.w * 0.5f, ry + l.rowH * 0.5f, i == l.selected ? BOLD : REGULAR,
 			l.rowH * 0.42f, glm::vec4(1.0f), CENTER);

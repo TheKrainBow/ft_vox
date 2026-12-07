@@ -140,6 +140,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 	destroyWorld();
 	_world = std::make_unique<World>(seed, _pool, chronoHelper);
 	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
+	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
 	// Render state carried from the previous world.
@@ -728,13 +729,13 @@ void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
 	// Color renderbuffer
 	glGenRenderbuffers(1, &fboData.texture);
 	glBindRenderbuffer(GL_RENDERBUFFER, fboData.texture);
-	glRenderbufferStorageMultisample(GL_RENDERBUFFER, _maxSamples, GL_RGB8, width, height);
+	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_RGB8, width, height);
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, fboData.texture);
 
 	// Depth renderbuffer
 	glGenRenderbuffers(1, &fboData.depth);
 	glBindRenderbuffer(GL_RENDERBUFFER, fboData.depth);
-	glRenderbufferStorageMultisample(GL_RENDERBUFFER, _maxSamples, GL_DEPTH_COMPONENT24, width, height);
+	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_DEPTH_COMPONENT24, width, height);
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, fboData.depth);
 
 	GLuint fboStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -999,7 +1000,7 @@ void StoneEngine::drawSettings()
 	ClientSettings &p = _pendingSettings;
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
-	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls"};
+	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders"};
 	const float tabW = 240.0f * s, tabGap = 20.0f * s, tabH = 60.0f * s;
 	const float tabsX = cx - (TAB_COUNT * tabW + (TAB_COUNT - 1) * tabGap) * 0.5f + tabW * 0.5f;
 	for (int i = 0; i < TAB_COUNT; ++i)
@@ -1035,6 +1036,39 @@ void StoneEngine::drawSettings()
 			[](float v) { return "Mouse sensitivity: " + std::to_string(int(std::lround(v))) + "%"; }, cx, row(0), rowW, rowH))
 			p.mouseSensitivity = percent / 100.0f;
 	}
+	else if (_settingsTab == TAB_SHADERS)
+	{
+		// Two columns of toggles, then MSAA: its list opens downward over the free space.
+		const float colW = 420.0f * s, colGap = 20.0f * s;
+		const float left = cx - (colW + colGap) * 0.5f, right = cx + (colW + colGap) * 0.5f;
+		struct Toggle { const char *id, *name; bool &value; } toggles[] = {
+			{"settings.shadows", "Shadows", p.shadows},
+			{"settings.godrays", "God rays", p.godRays},
+			{"settings.fog", "Fog", p.fog},
+			{"settings.water", "Water waves & reflection", p.waterEffects},
+			{"settings.sway", "Foliage sway", p.foliageSway},
+			{"settings.rise", "Chunk rise animation", p.riseAnimation},
+		};
+		for (int i = 0; i < 6; ++i)
+			if (_ui.button(toggles[i].id, std::string(toggles[i].name) + ": " + onoff(toggles[i].value),
+				i % 2 ? right : left, row(i / 2), colW, rowH))
+				toggles[i].value = !toggles[i].value;
+		// Only the sample counts this GPU supports.
+		std::vector<std::string> names;
+		std::vector<int> samples;
+		for (int count : {0, 2, 4, 8})
+			if (count <= _maxSamples)
+			{
+				names.push_back(count ? std::to_string(count) + "x" : "Off");
+				samples.push_back(count);
+			}
+		int selected = 0;
+		for (int i = 0; i < int(samples.size()); ++i)
+			if (samples[i] <= p.msaa)
+				selected = i;
+		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, cx, row(3), colW * 2 + colGap, rowH))
+			p.msaa = samples[selected];
+	}
 
 	const float bw = 320.0f * s, bh = 70.0f * s;
 	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
@@ -1065,6 +1099,13 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		setFullscreen(next.fullscreen);
 	if (next.vsync != old.vsync)
 		glfwSwapInterval(next.vsync ? 1 : 0);
+	if (next.riseAnimation != old.riseAnimation && _world)
+		_world->chunkMgr.setRiseAnimation(next.riseAnimation);
+	if (std::min(next.msaa, int(_maxSamples)) != std::min(old.msaa, int(_maxSamples)))
+	{
+		resetFrameBuffers();
+		_prevOccValid = false; // the previous frame's depth is gone
+	}
 	saveSettings();
 }
 
@@ -1155,6 +1196,7 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform3fv(glGetUniformLocation(program, "playerLightPos"), 1, glm::value_ptr(position));
 	glUniform1f(glGetUniformLocation(program, "playerLightRadius"), 10.0f);
 	glUniform1i(glGetUniformLocation(program, "playerLightEnabled"), playerLightEnabled ? 1 : 0);
+	glUniform1i(glGetUniformLocation(program, "shadowsEnabled"), _settings.shadows);
 	glUniform1i(glGetUniformLocation(program, "fullBright"), fullBright ? 1 : 0);
 	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lavaLightMask);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,13,_lavaLightCellsBuffer);
@@ -1226,6 +1268,13 @@ void StoneEngine::renderShadowMap()
 
 	// ---------- Cached state: stabilize + avoid needless rebuilds ----------
 	World::ShadowCache &cache = _world->shadowCache;
+	// Settings > Shaders > Shadows off: no pass; the shaders treat everything as lit
+	// (shadowsEnabled), caves included, since their darkness comes from this map.
+	if (!_settings.shadows)
+	{
+		cache.inited = false; // redraw at once when turned back on
+		return;
+	}
 	bool      &inited = cache.inited;
 	glm::vec3 &cachedCenter = cache.center;
 	glm::vec3 &prevSunDir = cache.prevSunDir;
@@ -2090,6 +2139,12 @@ void StoneEngine::display()
 	const GLuint revealNow = revealClockMs();
 	for (GLuint program : {shaderProgram, waterShaderProgram, alphaShaderProgram})
 		glProgramUniform1ui(program, glGetUniformLocation(program, "revealNowMs"), revealNow);
+	// Settings > Shaders toggles read by the shaders.
+	for (GLuint program : {alphaShaderProgram, flowerProgram})
+		glProgramUniform1i(program, glGetUniformLocation(program, "foliageSway"), _settings.foliageSway);
+	glProgramUniform1i(waterShaderProgram, glGetUniformLocation(waterShaderProgram, "waterEffects"), _settings.waterEffects);
+	const GLuint fogProgram = postProcessShaders[FOG].program;
+	glProgramUniform1i(fogProgram, glGetUniformLocation(fogProgram, "distanceFog"), _settings.fog);
 
 	// Refresh immersion after movement so the filter follows this frame’s _world->camera.
 	_world->player.updateWaterImmersion();
@@ -2425,7 +2480,7 @@ void StoneEngine::postProcessGreedyFix()
 
 void StoneEngine::postProcessGodRays()
 {
-	if (showTriangleMesh)
+	if (showTriangleMesh || !_settings.godRays)
 		return;
 
 	PostProcessShader &shader = postProcessShaders[GODRAYS];
@@ -2480,7 +2535,7 @@ void StoneEngine::postProcessGodRays()
 
 void StoneEngine::renderPlanarReflection()
 {
-	if (showTriangleMesh)
+	if (showTriangleMesh || !_settings.waterEffects)
 		return;
 
 	const float waterY = OCEAN_HEIGHT + 2.0f;
@@ -2839,8 +2894,9 @@ void StoneEngine::drawLoadingCover()
 	if (_world->fadeStart < 0.0)
 	{
 		const World::ShadowCache &shadow = _world->shadowCache;
-		if (now - _world->coverStart >= LOADING_HOLD_S && shadow.inited
-			&& shadow.shadowedReveal == _world->chunkMgr.drawnRevealRevision())
+		const bool shadowsDone = !_settings.shadows
+			|| (shadow.inited && shadow.shadowedReveal == _world->chunkMgr.drawnRevealRevision());
+		if (now - _world->coverStart >= LOADING_HOLD_S && shadowsDone)
 		{
 			_world->fadeStart = now;
 			_world->shown = true;

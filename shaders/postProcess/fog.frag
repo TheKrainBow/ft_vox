@@ -14,18 +14,20 @@ uniform float farPlane;
 uniform vec3 viewPos;
 uniform float waterHeight;
 uniform sampler2DShadow shadowMap;
+uniform bool shadowsEnabled; // Settings > Shaders > Shadows: off = fully lit (caves too)
 uniform mat4 lightSpaceMatrix;
 uniform vec3 sunDir;
 uniform float moonLightStrength;
 uniform bool playerLightEnabled;
 uniform bool fullBright;
+uniform bool distanceFog; // Settings > Shaders > Fog; underwater and lava fog stay
 
 float underwaterLighting() {
 	if (fullBright) return 1.0;
 	vec4 clip = lightSpaceMatrix * vec4(viewPos,1.0);
 	vec3 p = clip.xyz / clip.w * 0.5 + 0.5;
-	float visibility = 0.0;
-	if (all(greaterThanEqual(p,vec3(0.0))) && all(lessThanEqual(p,vec3(1.0)))) {
+	float visibility = shadowsEnabled ? 0.0 : 1.0;
+	if (shadowsEnabled && all(greaterThanEqual(p,vec3(0.0))) && all(lessThanEqual(p,vec3(1.0)))) {
 		vec2 texel = 1.0 / vec2(textureSize(shadowMap,0));
 		for (int x=-1; x<=1; ++x) for (int y=-1; y<=1; ++y)
 			visibility += texture(shadowMap,vec3(p.xy+vec2(x,y)*texel,p.z-0.00001));
@@ -102,7 +104,7 @@ void main() {
 		finalColor = mix(finalColor, vec3(gray), 0.12);
 		finalColor = mix(finalColor, uwTint, fog);
 	}
-	else
+	else if (distanceFog)
 	{
 		// Both the loading frontier and fragment distance are radial world
 		// distances, including height and off-center screen positions.

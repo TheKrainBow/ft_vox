@@ -13,6 +13,7 @@ uniform mat4 view;        // rotation-only view (camera-relative)
 uniform mat4 projection;
 uniform vec3 cameraPos;   // world-space camera position
 uniform float time;       // seconds
+uniform bool  foliageSway; // Settings > Shaders
 uniform int   timeValue;  // world time (day/night like terrain)
 
 out vec2 vUV;
@@ -42,7 +43,7 @@ void main() {
 	float hash = fract(dot(iPosRot.xyz, vec3(0.1031, 0.11369, 0.13787)));
 	float wPhase = time * 1.7 + hash * 6.28318;
 	float sway = 0.03 * sin(wPhase);
-	vec3 swayOffset = vec3(sway, 0.0, 0.0) * clamp(p.y, 0.0, 1.0);
+	vec3 swayOffset = foliageSway ? vec3(sway, 0.0, 0.0) * clamp(p.y, 0.0, 1.0) : vec3(0.0);
 
 	vec3 worldP = iPosRot.xyz + rotY * (p + swayOffset);
 

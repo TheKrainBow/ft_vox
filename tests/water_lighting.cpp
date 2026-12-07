@@ -96,6 +96,11 @@ void main() {
 	GLuint filter = programFor("shaders/postProcess/underwater.frag");
 	GLuint celestial = programFor("shaders/render/sun.frag");
 	GLuint skyGradient = programFor("shaders/postProcess/skyGradient.frag");
+	// Settings > Shaders defaults: waves, reflection and distance fog on.
+	glProgramUniform1i(water,glGetUniformLocation(water,"waterEffects"),1);
+	glProgramUniform1i(fog,glGetUniformLocation(fog,"distanceFog"),1);
+	for (GLuint program : {water,fog})
+		glProgramUniform1i(program,glGetUniformLocation(program,"shadowsEnabled"),1);
 	GLuint textures[7];
 	glGenTextures(7,textures);
 	const float scene[] = {0.2f,0.2f,0.2f,1.0f};

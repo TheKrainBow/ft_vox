@@ -80,6 +80,7 @@ public:
 	size_t		*getMemorySizePtr();
 	int			*getRenderDistancePtr();
 	void		setRenderDistance(int chunks) { _chunkLoader.setRenderDistance(chunks); }
+	void		setRiseAnimation(bool enabled) { _chunkLoader.setRiseAnimation(enabled); }
 	int			*getCurrentRenderPtr();
 	int			*getCachedChunksCountPtr();
 	int			*getDisplayedChunksCountPtr();

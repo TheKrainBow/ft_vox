@@ -12,6 +12,7 @@ uniform float playerLightRadius;
 uniform bool playerLightEnabled;
 uniform bool fullBright;
 uniform sampler2DShadow shadowMap;
+uniform bool shadowsEnabled; // Settings > Shaders > Shadows: off = fully lit (caves too)
 uniform mat4 lightSpaceMatrix;
 uniform vec3 sunDir;
 uniform float moonLightStrength;
@@ -68,6 +69,7 @@ float calculateAmbientLight(float time) {
 
 float computeShadow(vec3 fragPos, vec3 normal, vec3 lightDir)
 {
+	if (!shadowsEnabled) return 0.0;
 	vec4 fragPosLightSpace = lightSpaceMatrix * vec4(fragPos, 1.0);
 	vec3 proj = fragPosLightSpace.xyz / fragPosLightSpace.w;
 	proj = proj * 0.5 + 0.5;

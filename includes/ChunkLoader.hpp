@@ -127,6 +127,7 @@ private:
 	// Rise animation (Reveal.hpp): bumped when a build reveals columns; first load not animated.
 	std::atomic<uint64_t> _revealRevision{0};
 	std::atomic_bool _animateReveals{false};
+	std::atomic_bool _riseAnimation{true};
 	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> _lastRevealMs; // under _sharedDrawDataMutex
 	std::thread _displayWorker;
 	std::atomic_bool	*_isRunning;
@@ -276,6 +277,8 @@ public:
 	int		*getRenderDistancePtr();
 	// Chunks across; the next loading pass loads and unloads to match.
 	void	setRenderDistance(int chunks) { _renderDistance = chunks; }
+	// Settings > Shaders: columns revealed from now on rise, or appear at once.
+	void	setRiseAnimation(bool enabled) { _riseAnimation = enabled; }
 	int		*getCurrentRenderPtr();
 	int		*getCachedChunksCountPtr();
 	int		*getDisplayedChunksCountPtr();
