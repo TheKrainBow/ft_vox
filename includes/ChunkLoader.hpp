@@ -119,7 +119,8 @@ private:
 	// Guarded by _dirtyMutex: _displayBuildMutex would stall loadChunks for a whole display pass.
 	std::chrono::steady_clock::time_point _perfPassStart{};
 	bool _perfPassPending = false;
-	// The first complete loading pass, until it is meshed and published (under _dirtyMutex).
+	// The first complete loading pass, until a publish started after it shows every
+	// displayed column (under _dirtyMutex). Ends the "Generating world..." screen.
 	bool _firstPassPending = false;
 	std::atomic_bool _firstPassPublished{false};
 	std::atomic_int _perfUpgrades{0}; // resolution upgrades in the current pass
@@ -187,7 +188,8 @@ private:
 	// Runtime chunk loading/unloading
 	Chunk *loadChunk(int x, int z, int render, const ivec2 &chunkPos, int resolution);
 	bool hasMoved(const ivec2 &oldPos);
-	void buildFacesToDisplay(DisplayData *fillData, DisplayData *transparentFillData);
+	// Returns how many displayed columns it left out because they are not fully meshed yet.
+	size_t buildFacesToDisplay(DisplayData *fillData, DisplayData *transparentFillData);
 	void updateFillData(bool incremental = false);
 
 	// Chunks edit tracking

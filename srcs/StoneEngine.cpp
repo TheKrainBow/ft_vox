@@ -1956,11 +1956,10 @@ void StoneEngine::display()
 		{
 			const auto now = std::chrono::steady_clock::now();
 			bool ready = _world->chunkMgr.hasRenderableChunks();
-			// A played world waits for its first full loading pass; the menu shows its world generating.
-			// shortcut: a pass that never publishes (busy water ticks) shows the world after 20 s anyway.
+			// A played world waits until its first loading pass is fully meshed and
+			// published; the menu shows its world generating.
 			if (!_menuWorld)
-				ready = ready && now >= _world->splashDeadline
-					&& (_world->chunkMgr.firstPassPublished() || now >= _world->splashDeadline + std::chrono::seconds(20));
+				ready = ready && now >= _world->splashDeadline && _world->chunkMgr.firstPassPublished();
 			if (!ready)
 			{
 				renderLoadingScreen();

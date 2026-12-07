@@ -588,9 +588,15 @@ void ChunkLoader::updateFillData(bool incremental)
 	}
 	_publishOwed = false;
 	_lastPublish = now;
+	bool firstPassDone;
+	{
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		firstPassDone = _firstPassPending;
+	}
 	DisplayData *fillData = new DisplayData();
 	DisplayData *transparentData = new DisplayData();
-	buildFacesToDisplay(fillData, transparentData);
+	const size_t hiddenColumns = buildFacesToDisplay(fillData, transparentData);
+	bool published = false;
 	// If the build produced no draw commands at all, skip publishing this
 	// empty frame to avoid wiping renderer buffers and causing a blank frame.
 	if (fillData->indirectBufferData.empty() && transparentData->indirectBufferData.empty())
@@ -610,13 +616,13 @@ void ChunkLoader::updateFillData(bool incremental)
 		}
 		_solidStagedDataQueue.emplace(fillData);
 		_transparentStagedDataQueue.emplace(transparentData);
+		published = true;
 	}
-	{
+	// The loading screen ends on a publish that holds the whole first pass.
+	if (published && firstPassDone && hiddenColumns == 0) {
 		std::lock_guard<std::mutex> lock(_dirtyMutex);
-		if (_firstPassPending && _dirtyChunks.empty() && _urgentLayers.empty()) {
-			_firstPassPending = false;
-			_firstPassPublished = true;
-		}
+		_firstPassPending = false;
+		_firstPassPublished = true;
 	}
 	if (perf::enabled()) {
 		std::lock_guard<std::mutex> lock(_dirtyMutex);
@@ -631,10 +637,10 @@ void ChunkLoader::updateFillData(bool incremental)
 }
 
 // Vertices, indirect buffers, ssbo building
-void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transparentFillData) {
+size_t ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transparentFillData) {
 	// snapshot displayed chunks
 	if (!getIsRunning())
-		return ;
+		return 0;
 	std::vector<Chunk *> snapshot;
 	{
 		std::lock_guard<std::mutex> lk(_displayedChunksMutex);
@@ -650,7 +656,7 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 	size_t totalMetaT      = 0;
 	for (const auto& c : snapshot) {
 		if (!getIsRunning())
-			return ;
+			return 0;
 		auto sizes = c->displaySizes();
 		totalSolidVerts += sizes[0]; totalTransVerts += sizes[1];
 		totalSolidCmds += sizes[2]; totalTransCmds += sizes[3];
@@ -681,13 +687,14 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 	};
 	const uint32_t now = revealClockMs();
 	bool revealedAny = false;
+	size_t hidden = 0;
 
 	for (const auto& c : snapshot) {
 		if (!getIsRunning())
-			return ;
+			return 0;
 
 		if (!c->revealed) {
-			if (!readyToReveal(c)) continue;
+			if (!readyToReveal(c)) { ++hidden; continue; }
 			// The first load happens behind the splash screen: no animation.
 			c->revealMs = _animateReveals ? std::max(1u, (now + REVEAL_DELAY_MS) & REVEAL_CLOCK_MASK) : 0u;
 			c->revealed = true;
@@ -757,6 +764,7 @@ void ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transp
 		_lastDisplayedSubY.swap(nextDisplayedSubY);
 		_lastRevealMs.swap(nextRevealMs);
 	}
+	return hidden;
 }
 
 // Dirty chunks management

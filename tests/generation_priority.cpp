@@ -80,6 +80,17 @@ static void priorities() {
            generationPriority({0,2,2},{16,240,16},forward,nullptr));
     assert(generationPriority({0,2,-2},eye,{0,0,-1},nullptr) <
            generationPriority({0,2,2},eye,{0,0,-1},nullptr));
+    // Menu camera above the ground, looking slightly down: the column under it,
+    // down to its off-screen lower layer, loads before the visible terrain ahead.
+    {
+        glm::vec3 menuEye(16,100,16), ahead=glm::normalize(glm::vec3(1,-0.27f,0));
+        auto view=viewAt(menuEye,ahead);
+        assert(generationPriority({0,1,0},menuEye,ahead,&view).outsideView);
+        assert(generationPriority({0,1,0},menuEye,ahead,&view) <
+               generationPriority({2,2,0},menuEye,ahead,&view));
+        assert(generationPriority({0,1,0},menuEye,ahead,&view) <
+               generationPriority({1,3,0},menuEye,ahead,&view));
+    }
     auto negative=generationPriority({-1,-1,-1},{-16,-16,-16},forward,nullptr);
     assert(negative.heightDistance==0 && !negative.outsideView);
 }

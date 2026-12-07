@@ -61,6 +61,7 @@ void World::loadNextChunks(ivec2 newCamChunk)
 void World::chunkWorker()
 {
 	bool firstIteration = true;
+	auto lastPass = std::chrono::steady_clock::now();
 	ivec2 oldCamChunk = camera.getChunkPosition(CHUNK_SIZE);
 	vec3 oldCamPos = camera.getPosition();
 
@@ -78,14 +79,23 @@ void World::chunkWorker()
 				_chrono.stopChrono(0);
 				_chrono.printChronos();
 				firstIteration = false;
+				lastPass = std::chrono::steady_clock::now();
 			}
 			else if (generationEnabled && (oldCamChunk != camChunk ||
 				int(std::floor(-oldCamPos.y / CHUNK_SIZE)) != int(std::floor(-newCamPos.y / CHUNK_SIZE))))
 			{
 				loadNextChunks(camChunk);
+				lastPass = std::chrono::steady_clock::now();
 			}
 			oldCamPos = newCamPos;
 			oldCamChunk = camChunk;
+		}
+		// Until the loading screen can end, redo the pass if a cancelled one left
+		// it unfinished, as a move would. After a complete pass this finds no work.
+		if (!chunkMgr.firstPassPublished() && std::chrono::steady_clock::now() - lastPass > std::chrono::seconds(2))
+		{
+			loadNextChunks(camera.getChunkPosition(CHUNK_SIZE));
+			lastPass = std::chrono::steady_clock::now();
 		}
 		// Camera movement needs no busy polling between frames.
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));

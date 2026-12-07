@@ -7,7 +7,9 @@
 // Distance is measured relative to that direction, rather than world Y, so
 // looking down/up prioritizes the ground/ceiling just like looking to the sides.
 // Generation and meshing share this key to preserve the visible loading order.
+// The ground under the player comes first: the eye's column, from its layer down.
 struct GenerationPriority {
+    bool awayFromEye;
     int shell;
     bool outsideView;
     int heightDistance;
@@ -16,9 +18,9 @@ struct GenerationPriority {
     glm::ivec3 cell;
 
     bool operator<(const GenerationPriority& other) const {
-        return std::tie(outsideView, shell, distanceSquared, heightDistance, negativeAlignment,
+        return std::tie(awayFromEye, outsideView, shell, distanceSquared, heightDistance, negativeAlignment,
                         cell.x, cell.y, cell.z) <
-               std::tie(other.outsideView, other.shell, other.distanceSquared, other.heightDistance,
+               std::tie(other.awayFromEye, other.outsideView, other.shell, other.distanceSquared, other.heightDistance,
                         other.negativeAlignment, other.cell.x, other.cell.y, other.cell.z);
     }
 };
@@ -62,6 +64,8 @@ inline GenerationPriority generationPriority(glm::ivec3 cell, glm::vec3 eye,
         viewDistanceSquared = depth * depth + 16.0f * lateralSquared;
     }
     int shell = int(std::floor(std::sqrt(viewDistanceSquared) / CHUNK_SIZE));
-    return {shell, !visible, std::abs(cell.y - playerLayer),
+    bool underEye = cell.x == int(std::floor(eye.x / CHUNK_SIZE)) &&
+                    cell.z == int(std::floor(eye.z / CHUNK_SIZE)) && cell.y <= playerLayer;
+    return {!underEye, shell, !visible, std::abs(cell.y - playerLayer),
             viewDistanceSquared, -alignment, cell};
 }
