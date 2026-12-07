@@ -2,6 +2,10 @@
 #include "ft_vox.hpp"
 #include <functional>
 
+// Background CPU work (generation, meshing) yields to the render thread, so a
+// full load cannot preempt frames; with an idle render thread it still uses every core.
+void lowerCurrentThreadPriority();
+
 class ThreadPool {
 public:
 	ThreadPool(size_t numThreads);

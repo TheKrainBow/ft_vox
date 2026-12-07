@@ -1,9 +1,30 @@
 #include "ThreadPool.hpp"
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+void lowerCurrentThreadPriority() {
+#ifdef _WIN32
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__linux__)
+	// Linux nice values are per thread; raising one needs no privilege.
+	setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 5);
+#endif
+}
 
 ThreadPool::ThreadPool(size_t numThreads) : stop(false) {
 	std::cout << "Threads available: " << numThreads << std::endl;
 	for (size_t i = 0; i < numThreads; ++i) {
 		workers.emplace_back([this] {
+			lowerCurrentThreadPriority();
 			while (true) {
 				std::function<void()> task;
 				{

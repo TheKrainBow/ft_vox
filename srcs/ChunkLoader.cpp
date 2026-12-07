@@ -40,6 +40,7 @@ _transparentStagedDataQueue(transparentStagedDataQueue)
 {
 	initData();
 	_displayWorker = std::thread([this] {
+		lowerCurrentThreadPriority(); // meshing must not preempt frames either
 		for (;;) {
 			{
 				std::unique_lock<std::mutex> lock(_displayWakeMutex);
