@@ -3,6 +3,8 @@
 #include "Reveal.hpp"
 #include "stb_image.h"
 
+#include <iomanip>
+
 #include <fstream>
 #include <string>
 #include <sstream>
@@ -122,8 +124,9 @@ StoneEngine::StoneEngine(int seed, ThreadPool &pool) : _pool(pool)
 	initTextures();
 	initRenderShaders();
 	initShadowMapping();
-	initDebugTextBox();
-	initHelpTextBox();
+	_ui.init(_window);
+	// Nice soft sky blue
+	glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
 	initFboShaders();
 	reshapeAction(windowWidth, windowHeight);
 	_world->chunkMgr.initGLBuffer();
@@ -170,10 +173,7 @@ StoneEngine::~StoneEngine()
 
 	// Teardown GL resources owned by helper classes while context is valid
 	_textureManager.shutdownGL();
-	debugBox.shutdownGL();
-	helpBox.shutdownGL();
-	if (_waterDebugBox) _waterDebugBox->shutdownGL();
-	_loadingBox.shutdownGL();
+	_ui.shutdownGL();
 
 	glDeleteProgram(shaderProgram);
 	glDeleteProgram(waterShaderProgram);
@@ -735,97 +735,110 @@ void StoneEngine::initFboShaders()
 
 }
 
-void StoneEngine::initDebugTextBox()
+// Names shown by the debug overlay. Keep blockNames in sync with block_types (define.hpp).
+static const char *const blockNames[NB_BLOCKS] = {
+	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
+	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
+	"Cactus", "Lava"};
+static const char *const biomeNames[NB_BIOMES] = {
+	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach"};
+static const char *const directionNames[8] = {
+	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
+
+static std::string fixed1(double value)
 {
-	vec3 *camPos = _world->camera.getPositionPtr();
-	fvec2 *camAngle = _world->camera.getAnglesPtr();
-	e_direction *facing_direction = _world->camera.getDirectionPtr();
-	float *yPos = _world->camera.getYPtr();
-
-	debugBox.initData(_window, 0, 0, 200, 200);
-	debugBox.loadFont("textures/CASCADIAMONO.TTF", 20);
-	debugBox.addLine("FPS: ", Textbox::DOUBLE, &fps);
-	debugBox.addLine("Triangles: ", Textbox::INT, &drawnTriangles);
-	debugBox.addLine("Chunk Memory: ", Textbox::SIZE_T, _world->chunkMgr.getMemorySizePtr());
-	debugBox.addLine("RenderDistance: ", Textbox::INT, _world->chunkMgr.getRenderDistancePtr());
-	debugBox.addLine("CurrentRender: ", Textbox::INT, _world->chunkMgr.getCurrentRenderPtr());
-	debugBox.addLine("Chunks Cached: ", Textbox::INT, _world->chunkMgr.getCachedChunksCountPtr());
-	debugBox.addLine("Chunks Displayed: ", Textbox::INT, _world->chunkMgr.getDisplayedChunksCountPtr());
-	debugBox.addLine("Chunks Modified: ", Textbox::INT, _world->chunkMgr.getModifiedChunksCountPtr());
-	debugBox.addLine("x: ", Textbox::FLOAT, &camPos->x);
-	debugBox.addLine("y: ", Textbox::FLOAT, yPos);
-	debugBox.addLine("z: ", Textbox::FLOAT, &camPos->z);
-	debugBox.addLine("xangle: ", Textbox::FLOAT, &camAngle->x);
-	debugBox.addLine("yangle: ", Textbox::FLOAT, &camAngle->y);
-	debugBox.addLine("time: ", Textbox::INT, &_world->timeValue);
-	debugBox.addLine("Facing: ", Textbox::DIRECTION, facing_direction);
-	debugBox.addLine("Biome: ", Textbox::BIOME, &_biome);
-	debugBox.addLine("Temperature: ", Textbox::DOUBLE, &_temperature);
-	debugBox.addLine("Humidity: ", Textbox::DOUBLE, &_humidity);
-	debugBox.addLine("Selected block: ", Textbox::BLOCK, &selectedBlockDebug);
-
-	// Nice soft sky blue
-	glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
+	std::ostringstream oss;
+	oss << std::fixed << std::setprecision(1) << value;
+	return oss.str();
 }
 
-void StoneEngine::initHelpTextBox()
+static std::string printMemory(size_t memory)
 {
-	helpBox.initData(_window, 0, 0, 420, 420);
-	helpBox.loadFont("textures/CASCADIAMONO.TTF", 20);
-	helpBox.addStaticText("Help / Keybinds");
-	helpBox.addStaticText("");
-	helpBox.addStaticText("Esc: Quit");
-	helpBox.addStaticText("F7: Water state slice at feet");
-	helpBox.addStaticText("");
-	helpBox.addStaticText("W/A/S/D: Move");
-	helpBox.addStaticText("Space: Jump");
-	// Dynamic toggles below — values updated every frame
-	_hGravity = "";
-	_hGeneration = "";
-	_hSprinting = "";
-	_hUI = "";
-	_hPlayerLight = "";
-	_hMouseCapture = "";
-	_hDebug = "";
-	_hHelp = "";
-	_hWireframe = "";
-	_hFullscreen = "";
-	_empty = "";
-	helpBox.addLine("Ctrl:  Sprinting ", Textbox::STRING, &_hSprinting);
-	helpBox.addStaticText("");
-	helpBox.addLine("F3:     Debug Overlay ", Textbox::STRING, &_hDebug);
-	helpBox.addLine("H:      Help / Keybinds ", Textbox::STRING, &_hHelp);
-	helpBox.addLine("F1:     UI ", Textbox::STRING, &_hUI);
-	helpBox.addLine("F4:     Triangle Mesh ", Textbox::STRING, &_hWireframe);
-	helpBox.addLine("F5:     Invert Camera", Textbox::STRING, &_empty); // no state; keep placeholder spacing
-	helpBox.addLine("F11:    Fullscreen ", Textbox::STRING, &_hFullscreen);
-	helpBox.addLine("G:      Gravity ", Textbox::STRING, &_hGravity);
-	helpBox.addLine("F:      Player Light (10 blocks) ", Textbox::STRING, &_hPlayerLight);
-	helpBox.addLine("L:      Lighting ", Textbox::STRING, &_hLighting);
-	helpBox.addLine("M or ;: Mouse Capture ", Textbox::STRING, &_hMouseCapture);
-	helpBox.addLine("C:      Generation ", Textbox::STRING, &_hGeneration);
-	helpBox.addStaticText("");
-	helpBox.addStaticText("Mouse Left:  Hold to break blocks");
-	helpBox.addStaticText("Mouse Right: Place block");
-	helpBox.addStaticText("Mouse Middle: Pick block");
-	helpBox.addStaticText("Mouse Wheel: Zoom (Z: Reset)");
+	const char *sizes[4] = {"B", "KB", "MB", "GB"};
+	int i = 0;
+	size_t rest = 0;
+	while (memory > 1000 && i < 3)
+	{
+		rest = memory;
+		memory /= 1000;
+		i++;
+	}
+	if (!i)
+		return std::to_string(memory) + sizes[i];
+	return std::to_string(memory) + "." + std::to_string(rest % 1000) + sizes[i];
 }
 
 static inline const char *onoff(bool v) { return v ? "(On)" : "(Off)"; }
 
-void StoneEngine::updateHelpStatusText()
+std::vector<std::string> StoneEngine::debugLines()
 {
-	_hGravity = onoff(gravity);
-	_hGeneration = onoff(_world->generationEnabled);
-	_hSprinting = onoff(_world->player.isSprinting());
-	_hUI = onoff(showUI);
-	_hPlayerLight = onoff(playerLightEnabled);
-	_hLighting = fullBright ? "Full light" : "Natural sun/moon/shadows";
-	_hMouseCapture = onoff(mouseCaptureToggle);
-	_hDebug = onoff(showDebugInfo);
-	_hHelp = onoff(showHelp);
-	_hWireframe = onoff(showTriangleMesh);
-	_hFullscreen = onoff(_isFullscreen);
+	ChunkManager &chunks = _world->chunkMgr;
+	Camera &cam = _world->camera;
+	const vec3 &camPos = *cam.getPositionPtr();
+	const fvec2 &camAngle = *cam.getAnglesPtr();
+	return {
+		"FPS: " + fixed1(fps),
+		"Triangles: " + std::to_string(drawnTriangles),
+		"Chunk Memory: " + printMemory(*chunks.getMemorySizePtr()),
+		"RenderDistance: " + std::to_string(*chunks.getRenderDistancePtr()),
+		"CurrentRender: " + std::to_string(*chunks.getCurrentRenderPtr()),
+		"Chunks Cached: " + std::to_string(*chunks.getCachedChunksCountPtr()),
+		"Chunks Displayed: " + std::to_string(*chunks.getDisplayedChunksCountPtr()),
+		"Chunks Modified: " + std::to_string(*chunks.getModifiedChunksCountPtr()),
+		"x: " + std::to_string(camPos.x),
+		"y: " + std::to_string(*cam.getYPtr()),
+		"z: " + std::to_string(camPos.z),
+		"xangle: " + std::to_string(camAngle.x),
+		"yangle: " + std::to_string(camAngle.y),
+		"time: " + std::to_string(_world->timeValue.load()),
+		std::string("Facing: ") + directionNames[std::clamp(int(*cam.getDirectionPtr()), 0, 7)],
+		std::string("Biome: ") + biomeNames[std::clamp(_biome, 0, NB_BIOMES - 1)],
+		"Temperature: " + fixed1(_temperature),
+		"Humidity: " + fixed1(_humidity),
+		std::string("Selected block: ") + blockNames[std::clamp(int(selectedBlockDebug), 0, NB_BLOCKS - 1)],
+	};
+}
+
+std::vector<std::string> StoneEngine::helpLines()
+{
+	return {
+		"Help / Keybinds",
+		"",
+		"Esc: Quit",
+		"F7: Water state slice at feet",
+		"",
+		"W/A/S/D: Move",
+		"Space: Jump",
+		std::string("Ctrl:  Sprinting ") + onoff(_world->player.isSprinting()),
+		"",
+		std::string("F3:     Debug Overlay ") + onoff(showDebugInfo),
+		std::string("H:      Help / Keybinds ") + onoff(showHelp),
+		std::string("F1:     UI ") + onoff(showUI),
+		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
+		"F5:     Invert Camera",
+		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
+		std::string("G:      Gravity ") + onoff(gravity),
+		std::string("F:      Player Light (10 blocks) ") + onoff(playerLightEnabled),
+		std::string("L:      Lighting ") + (fullBright ? "Full light" : "Natural sun/moon/shadows"),
+		std::string("M or ;: Mouse Capture ") + onoff(mouseCaptureToggle),
+		std::string("C:      Generation ") + onoff(_world->generationEnabled),
+		"",
+		"Mouse Left:  Hold to break blocks",
+		"Mouse Right: Place block",
+		"Mouse Middle: Pick block",
+		"Mouse Wheel: Zoom (Z: Reset)",
+	};
+}
+
+// Former Textbox layout: first baseline 20 px down, 20 px per line, 5 px margin.
+void StoneEngine::drawTextLines(const std::vector<std::string> &lines, float px)
+{
+	float baseline = 20.0f;
+	for (const auto &line : lines)
+	{
+		_ui.textBaseline(line, 5.0f, baseline, UI::MONO, px, glm::vec4(1.0f));
+		baseline += 20.0f;
+	}
 }
 
 void StoneEngine::calculateFps()
@@ -1894,19 +1907,10 @@ void StoneEngine::renderLoadingScreen()
 	glDisable(GL_DEPTH_TEST);
 	glClearColor(0.07f, 0.09f, 0.12f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-	if (!_loadingInit)
-	{
-		_loadingBox.initData(_window, 0, 0, windowWidth, windowHeight);
-		_loadingBox.loadFont("textures/CASCADIAMONO.TTF", 36);
-		_loadingBox.addStaticText(_loadingText);
-		_loadingInit = true;
-	}
-
-	// Center text by adjusting its starting position roughly to middle
-	// Textbox renders relative to internal offsets; re-init dimensions on resize
-	_loadingBox.initData(_window, windowWidth / 2 - 90, windowHeight / 2 - 18, windowWidth, windowHeight);
-	_loadingBox.render();
+	glViewport(0, 0, windowWidth, windowHeight);
+	_ui.beginFrame(windowWidth, windowHeight);
+	_ui.text(_loadingText, windowWidth * 0.5f, windowHeight * 0.5f, UI::MONO, 36.0f, glm::vec4(1.0f), UI::CENTER);
+	_ui.endFrame();
 	glfwSwapBuffers(_window);
 }
 
@@ -2506,24 +2510,23 @@ void StoneEngine::renderOverlayAndUI()
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-	glActiveTexture(GL_TEXTURE0); // <— make unit 0 active for fixed pipeline text
-
-    if (_showWaterDebug) {
-        auto p = glm::ivec3(glm::floor(_world->camera.getWorldPosition() - glm::vec3(0,EYE_HEIGHT,0)));
-        _waterDebugTitle = "Water y=" + std::to_string(p.y) + " center " +
-            std::to_string(p.x) + "," + std::to_string(p.z) + " (+X right, +Z down)";
-        _world->chunkMgr.waterDebugSlice(p,_waterDebugRows);
-        _waterDebugBox->render();
-    }
-    else if (showHelp)
+	_ui.beginFrame(windowWidth, windowHeight);
+	if (_showWaterDebug)
 	{
-		updateHelpStatusText();
-		helpBox.render();
+		auto p = glm::ivec3(glm::floor(_world->camera.getWorldPosition() - glm::vec3(0,EYE_HEIGHT,0)));
+		std::array<std::string,17> rows;
+		_world->chunkMgr.waterDebugSlice(p, rows);
+		std::vector<std::string> lines{
+			"Water y=" + std::to_string(p.y) + " center " + std::to_string(p.x) + "," + std::to_string(p.z) + " (+X right, +Z down)",
+			"S water | L lava | F8 falling | 7..1 amount | # solid | ? unloaded"};
+		lines.insert(lines.end(), rows.begin(), rows.end());
+		drawTextLines(lines, 16.0f);
 	}
+	else if (showHelp)
+		drawTextLines(helpLines(), 20.0f);
 	else if (showDebugInfo)
-	{
-		debugBox.render();
-	}
+		drawTextLines(debugLines(), 20.0f);
+	_ui.endFrame();
 }
 
 void StoneEngine::finalizeFrame()
@@ -2749,6 +2752,7 @@ void StoneEngine::breakTargetedBlock()
 void StoneEngine::mouseButtonAction(int button, int action, int mods)
 {
 	(void)mods;
+	_ui.onMouseButton(button, action);
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
 		_breakingBlocks = false;
 	// Only when mouse is captured (so clicks aren't for UI)
@@ -2846,6 +2850,13 @@ void StoneEngine::mouseButtonCallback(GLFWwindow *window, int button, int action
 		engine->mouseButtonAction(button, action, mods);
 }
 
+void StoneEngine::charCallback(GLFWwindow *window, unsigned int codepoint)
+{
+	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
+	if (engine)
+		engine->_ui.onChar(codepoint);
+}
+
 void StoneEngine::reshapeAction(int width, int height)
 {
 	if (width <= 0 || height <= 0)
@@ -2884,6 +2895,7 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 {
 	(void)scancode;
 	(void)mods;
+	_ui.onKey(key, action);
 	if (action == GLFW_PRESS && key == GLFW_KEY_F)
 		playerLightEnabled = !playerLightEnabled;
 	if (action == GLFW_PRESS && key == GLFW_KEY_C)
@@ -2908,17 +2920,8 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		showUI = !showUI;
 	if (action == GLFW_PRESS && key == GLFW_KEY_L)
 		fullBright = !fullBright;
-    if (action == GLFW_PRESS && key == GLFW_KEY_F7) {
-        _showWaterDebug = !_showWaterDebug;
-        if (_showWaterDebug && !_waterDebugBox) {
-            _waterDebugBox = std::make_unique<Textbox>();
-            _waterDebugBox->initData(_window,0,0,650,450);
-            _waterDebugBox->loadFont("textures/CASCADIAMONO.TTF",16);
-            _waterDebugBox->addLine("",Textbox::STRING,&_waterDebugTitle);
-            _waterDebugBox->addStaticText("S water | L lava | F8 falling | 7..1 amount | # solid | ? unloaded");
-            for (auto& row : _waterDebugRows) _waterDebugBox->addLine("",Textbox::STRING,&row);
-        }
-    }
+	if (action == GLFW_PRESS && key == GLFW_KEY_F7)
+		_showWaterDebug = !_showWaterDebug;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F3)
 	{
 		showDebugInfo = !showDebugInfo;
@@ -3084,8 +3087,8 @@ bool StoneEngine::initGLFW()
 	// instead of much later through a missing function pointer.
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
-	// Textbox still renders through the fixed-function pipeline (glBegin,
-	// glMatrixMode, glOrtho), which is unavailable in a core profile.
+	// The renderer still calls fixed-function state (glMatrixMode), which is
+	// unavailable in a core profile.
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
 	glfwWindowHint(GLFW_DEPTH_BITS, 32); // Request 32-bit depth buffer
 	// glfwWindowHint(GLFW_SAMPLES, 4);
@@ -3152,6 +3155,7 @@ bool StoneEngine::initGLFW()
 	glfwSetKeyCallback(_window, keyPress);
 	glfwSetScrollCallback(_window, scrollCallback);
 	glfwSetMouseButtonCallback(_window, mouseButtonCallback);
+	glfwSetCharCallback(_window, charCallback);
 	glfwSetWindowFocusCallback(_window, focusCallback);
 	glfwSetWindowIconifyCallback(_window, iconifyCallback);
 	glfwMakeContextCurrent(_window);

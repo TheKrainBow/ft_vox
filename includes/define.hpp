@@ -153,5 +153,4 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{cactus,             CACTUS},
 	{lava, LAVA}
 };
-// AND this block tab in Textbox.hpp line 33
-// const block_pair blockTab[NB_BLOCKS]
+// AND blockNames in srcs/StoneEngine.cpp

@@ -53,7 +53,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				SubChunk.cpp			\
 				SubChunk_faces.cpp		\
 				NoiseGenerator.cpp		\
-				Textbox.cpp				\
+				UI.cpp					\
 				SplineInterpolator.cpp	\
 				ChunkManager.cpp		\
 				ChunkLoader.cpp			\
@@ -321,6 +321,7 @@ test-water-lighting:
 	$(CC) -std=c++17 -Wall -Wextra -Werror tests/water_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-water-lighting-test
 	/tmp/ft_vox-water-lighting-test
 	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
+	glslangValidator -l shaders/ui/ui.vert shaders/ui/ui.frag
 	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/fog.frag
 	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/underwater.frag
 

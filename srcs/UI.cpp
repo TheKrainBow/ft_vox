@@ -1,0 +1,346 @@
+#include "UI.hpp"
+#include "ft_vox.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+
+static const char *FONT_PATHS[UI::FONT_COUNT] = {
+	"textures/TAHOMA.TTF",
+	"textures/TAHOMABD.TTF",
+	"textures/CASCADIAMONO.TTF",
+};
+
+static float smooth(float t) { return t * t * (3.0f - 2.0f * t); }
+
+bool UI::init(GLFWwindow *window)
+{
+	_window = window;
+	for (int i = 0; i < FONT_COUNT; ++i)
+	{
+		std::ifstream file(FONT_PATHS[i], std::ios::binary);
+		_fontFiles[i].assign(std::istreambuf_iterator<char>(file), {});
+		if (_fontFiles[i].empty())
+			std::cerr << "Failed to load font: " << FONT_PATHS[i] << std::endl;
+	}
+	_program = createShaderProgram("shaders/ui/ui.vert", "shaders/ui/ui.frag");
+	glGenVertexArrays(1, &_vao);
+	glGenBuffers(1, &_vbo);
+	glBindVertexArray(_vao);
+	glBindBuffer(GL_ARRAY_BUFFER, _vbo);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)0);
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)(2 * sizeof(float)));
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)(4 * sizeof(float)));
+	glBindVertexArray(0);
+	return _program != 0;
+}
+
+void UI::shutdownGL()
+{
+	for (auto &[key, font] : _baked)
+		glDeleteTextures(1, &font.texture);
+	_baked.clear();
+	if (_vbo) glDeleteBuffers(1, &_vbo);
+	if (_vao) glDeleteVertexArrays(1, &_vao);
+	if (_program) glDeleteProgram(_program);
+	_vbo = _vao = _program = 0;
+}
+
+void UI::onMouseButton(int button, int action)
+{
+	if (button != GLFW_MOUSE_BUTTON_LEFT)
+		return;
+	if (action == GLFW_PRESS)
+	{
+		_mouseDown = true;
+		_mousePressed = true;
+	}
+	else if (action == GLFW_RELEASE)
+	{
+		_mouseDown = false;
+		_mouseReleased = true;
+	}
+}
+
+void UI::onChar(unsigned int codepoint)
+{
+	if (codepoint >= 32 && codepoint < 127)
+		_typed += char(codepoint);
+}
+
+void UI::onKey(int key, int action)
+{
+	if (action == GLFW_RELEASE)
+		return;
+	if (key == GLFW_KEY_BACKSPACE)
+		++_backspaces;
+	if ((key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && action == GLFW_PRESS)
+		_enter = true;
+}
+
+void UI::beginFrame(int width, int height)
+{
+	_width = std::max(1, width);
+	_height = std::max(1, height);
+	_alpha = 1.0f;
+	const double now = glfwGetTime();
+	_dt = std::clamp(now - _time, 0.0, 0.1);
+	_time = now;
+	// Cursor in window coordinates; the UI draws in framebuffer pixels.
+	int windowW = 0, windowH = 0;
+	glfwGetWindowSize(_window, &windowW, &windowH);
+	glfwGetCursorPos(_window, &_mouseX, &_mouseY);
+	if (windowW > 0 && windowH > 0)
+	{
+		_mouseX *= double(_width) / windowW;
+		_mouseY *= double(_height) / windowH;
+	}
+}
+
+void UI::endFrame()
+{
+	drawToast();
+	flush();
+	if (_mouseReleased || !_mouseDown)
+		_activeId.clear();
+	_mousePressed = _mouseReleased = false;
+	_typed.clear();
+	_backspaces = 0;
+	_enter = false;
+}
+
+const UI::BakedFont &UI::baked(Font font, float px)
+{
+	const int size = std::max(6, int(std::lround(px)));
+	const auto key = std::make_pair(int(font), size);
+	auto it = _baked.find(key);
+	if (it != _baked.end())
+		return it->second;
+	// shortcut: sizes only change on resize; drop the cache if it grows past
+	// what a few resizes produce instead of tracking use.
+	if (_baked.size() > 32)
+	{
+		flush();
+		for (auto &[k, f] : _baked)
+			glDeleteTextures(1, &f.texture);
+		_baked.clear();
+	}
+	BakedFont &out = _baked[key];
+	out.chars.resize(96);
+	if (_fontFiles[font].empty())
+		return out;
+	std::vector<unsigned char> bitmap;
+	int dim = 256;
+	for (; dim <= 4096; dim *= 2)
+	{
+		bitmap.assign(size_t(dim) * dim, 0);
+		if (stbtt_BakeFontBitmap(_fontFiles[font].data(), 0, float(size), bitmap.data(), dim, dim, 32, 96, out.chars.data()) > 0)
+			break;
+	}
+	if (dim > 4096)
+		return out;
+	out.size = dim;
+	glGenTextures(1, &out.texture);
+	glBindTexture(GL_TEXTURE_2D, out.texture);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, dim, dim, 0, GL_RED, GL_UNSIGNED_BYTE, bitmap.data());
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	return out;
+}
+
+void UI::quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, glm::vec4 c, GLuint texture)
+{
+	if (texture != _batchTexture)
+	{
+		flush();
+		_batchTexture = texture;
+	}
+	c.a *= _alpha;
+	const Vertex a{x0, y0, u0, v0, c.r, c.g, c.b, c.a}, b{x1, y0, u1, v0, c.r, c.g, c.b, c.a};
+	const Vertex d{x0, y1, u0, v1, c.r, c.g, c.b, c.a}, e{x1, y1, u1, v1, c.r, c.g, c.b, c.a};
+	_batch.insert(_batch.end(), {a, b, e, a, e, d});
+}
+
+void UI::flush()
+{
+	if (_batch.empty())
+		return;
+	glUseProgram(_program);
+	glUniform2f(glGetUniformLocation(_program, "screenSize"), float(_width), float(_height));
+	glUniform1i(glGetUniformLocation(_program, "textured"), _batchTexture != 0);
+	glUniform1i(glGetUniformLocation(_program, "atlas"), 0);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, _batchTexture);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+	glBindVertexArray(_vao);
+	glBindBuffer(GL_ARRAY_BUFFER, _vbo);
+	glBufferData(GL_ARRAY_BUFFER, _batch.size() * sizeof(Vertex), _batch.data(), GL_STREAM_DRAW);
+	glDrawArrays(GL_TRIANGLES, 0, GLsizei(_batch.size()));
+	glBindVertexArray(0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glUseProgram(0);
+	_batch.clear();
+}
+
+void UI::rect(float x, float y, float w, float h, glm::vec4 color)
+{
+	quad(x, y, x + w, y + h, 0, 0, 0, 0, color, 0);
+}
+
+void UI::frame(float x, float y, float w, float h, float t, glm::vec4 color)
+{
+	rect(x, y, w, t, color);
+	rect(x, y + h - t, w, t, color);
+	rect(x, y + t, t, h - 2 * t, color);
+	rect(x + w - t, y + t, t, h - 2 * t, color);
+}
+
+void UI::textBaseline(const std::string &str, float x, float baseline, Font font, float px, glm::vec4 color)
+{
+	const BakedFont &f = baked(font, px);
+	if (!f.texture)
+		return;
+	float penX = std::round(x), penY = std::round(baseline);
+	for (char ch : str)
+	{
+		if (ch < 32 || ch >= 127)
+			continue;
+		stbtt_aligned_quad q;
+		stbtt_GetBakedQuad(f.chars.data(), f.size, f.size, ch - 32, &penX, &penY, &q, 1);
+		quad(q.x0, q.y0, q.x1, q.y1, q.s0, q.t0, q.s1, q.t1, color, f.texture);
+	}
+}
+
+void UI::text(const std::string &str, float x, float y, Font font, float px, glm::vec4 color, Align align)
+{
+	if (align == CENTER)
+		x -= textWidth(str, font, px) * 0.5f;
+	// Centers capital letters on y (cap height is about 0.7 of the pixel height).
+	textBaseline(str, x, y + px * 0.35f, font, px, color);
+}
+
+float UI::textWidth(const std::string &str, Font font, float px)
+{
+	const BakedFont &f = baked(font, px);
+	float width = 0.0f;
+	for (char ch : str)
+		if (ch >= 32 && ch < 127)
+			width += f.chars[ch - 32].xadvance;
+	return width;
+}
+
+bool UI::hovered(float x, float y, float w, float h) const
+{
+	return _mouseX >= x && _mouseX < x + w && _mouseY >= y && _mouseY < y + h;
+}
+
+UI::WidgetState &UI::animate(const std::string &id, bool hover, bool press)
+{
+	WidgetState &s = _widgets[id];
+	const float hoverStep = float(_dt / 0.12), pressStep = float(_dt / 0.06);
+	s.hover = std::clamp(s.hover + (hover ? hoverStep : -hoverStep), 0.0f, 1.0f);
+	s.press = std::clamp(s.press + (press ? pressStep : -pressStep), 0.0f, 1.0f);
+	return s;
+}
+
+bool UI::button(const std::string &id, const std::string &label, float cx, float cy, float w, float h, bool enabled)
+{
+	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
+	const bool over = enabled && hovered(x, y, w, h);
+	if (over && _mousePressed)
+		_activeId = id;
+	const bool clicked = over && _mouseReleased && _activeId == id;
+	WidgetState &s = animate(id, over, over && _mouseDown && _activeId == id);
+
+	const float hover = smooth(s.hover);
+	const float grow = 1.0f + 0.05f * hover - 0.03f * smooth(s.press);
+	const float bw = w * grow, bh = h * grow;
+	const float t = std::max(1.0f, std::round(2.0f * scale()));
+	glm::vec4 background(0.0f, 0.0f, 0.0f, 0.35f), border(1.0f, 1.0f, 1.0f, 0.10f), label_color(0.55f, 0.55f, 0.55f, 1.0f);
+	if (enabled)
+	{
+		background = glm::mix(glm::vec4(0.0f, 0.0f, 0.0f, 0.55f), glm::vec4(0.32f, 0.32f, 0.32f, 0.70f), hover);
+		border = glm::mix(glm::vec4(1.0f, 1.0f, 1.0f, 0.25f), glm::vec4(1.0f, 1.0f, 1.0f, 0.90f), hover);
+		label_color = glm::vec4(1.0f);
+	}
+	rect(cx - bw * 0.5f, cy - bh * 0.5f, bw, bh, background);
+	frame(cx - bw * 0.5f, cy - bh * 0.5f, bw, bh, t, border);
+	text(label, cx, cy, REGULAR, bh * 0.42f, label_color, CENTER);
+	return clicked;
+}
+
+bool UI::textField(const std::string &id, std::string &value, float cx, float cy, float w, float h,
+	size_t maxLength, bool (*accept)(char))
+{
+	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
+	if (_mousePressed)
+	{
+		if (hovered(x, y, w, h))
+			_focusId = id;
+		else if (_focusId == id)
+			_focusId.clear();
+	}
+	const bool focused = _focusId == id;
+	bool submitted = false;
+	if (focused)
+	{
+		const size_t before = value.size();
+		for (int i = 0; i < _backspaces && !value.empty(); ++i)
+			value.pop_back();
+		for (char ch : _typed)
+			if (value.size() < maxLength && accept(ch))
+				value += ch;
+		if (value.size() != before || _backspaces)
+			_caretTime = _time;
+		submitted = _enter;
+	}
+	WidgetState &s = animate(id, focused, false);
+	const float t = std::max(1.0f, std::round(2.0f * scale()));
+	rect(x, y, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 0.60f));
+	frame(x, y, w, h, t, glm::mix(glm::vec4(1.0f, 1.0f, 1.0f, 0.30f), glm::vec4(1.0f, 1.0f, 1.0f, 0.95f), smooth(s.hover)));
+	const float px = h * 0.45f, pad = h * 0.3f;
+	text(value, x + pad, cy, REGULAR, px, glm::vec4(1.0f));
+	if (focused && std::fmod(_time - _caretTime, 1.0) < 0.5)
+	{
+		const float caretX = std::round(x + pad + textWidth(value, REGULAR, px) + t);
+		rect(caretX, cy - h * 0.25f, t, h * 0.5f, glm::vec4(1.0f));
+	}
+	return submitted;
+}
+
+void UI::toast(const std::string &message)
+{
+	_toast = message;
+	_toastTime = _time;
+}
+
+void UI::drawToast()
+{
+	const double age = _time - _toastTime;
+	if (_toast.empty() || age > 2.0)
+		return;
+	// Fully visible for 1.5 s, then fades out over 0.5 s.
+	const float alpha = float(std::clamp((2.0 - age) / 0.5, 0.0, 1.0));
+	const float previous = _alpha;
+	_alpha = alpha;
+	const float s = scale(), px = 28.0f * s;
+	const float w = textWidth(_toast, REGULAR, px) + 48.0f * s, h = 52.0f * s;
+	const float cx = _width * 0.5f, cy = _height - 110.0f * s;
+	rect(cx - w * 0.5f, cy - h * 0.5f, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 0.65f));
+	text(_toast, cx, cy, REGULAR, px, glm::vec4(1.0f), CENTER);
+	_alpha = previous;
+}

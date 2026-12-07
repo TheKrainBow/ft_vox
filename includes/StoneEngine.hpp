@@ -1,7 +1,7 @@
 #pragma once
 
 #include "SubChunk.hpp"
-#include "Textbox.hpp"
+#include "UI.hpp"
 #include "define.hpp"
 #include "Chrono.hpp"
 #include "ChunkManager.hpp"
@@ -100,8 +100,6 @@ class StoneEngine {
 		bool _deferInitialFullscreen = false;
 
 		// Loading screen
-		Textbox _loadingBox;
-		bool _loadingInit = false;
 		std::string _loadingText = "Loading...";
 		mat4 projectionMatrix;
 		mat4 viewMatrix;
@@ -153,12 +151,8 @@ class StoneEngine {
 		// Debug / Overlays
 		Chrono chronoHelper;
 		int drawnTriangles;
-		Textbox debugBox;
         bool _showWaterDebug = false;
-        std::unique_ptr<Textbox> _waterDebugBox;
-        std::array<std::string,17> _waterDebugRows;
-        std::string _waterDebugTitle;
-		Textbox helpBox;
+		UI _ui;
 	
 		// Game time
 		std::chrono::steady_clock::time_point start;
@@ -194,19 +188,6 @@ class StoneEngine {
 		glm::vec3 _prevCamOcc{0.0f};
 		bool      _prevOccValid = false;
 
-		// Help overlay dynamic status strings
-		std::string _hGravity;
-		std::string _hGeneration;
-		std::string _hSprinting;
-		std::string _hUI;
-		std::string _hPlayerLight;
-		std::string _hLighting;
-		std::string _hMouseCapture;
-		std::string _hDebug;
-		std::string _hHelp;
-		std::string _hWireframe;
-		std::string _hFullscreen;
-		std::string _empty;
 
 		// The current world; null only during teardown.
 		std::unique_ptr<World> _world;
@@ -239,6 +220,7 @@ class StoneEngine {
 		static void iconifyCallback(GLFWwindow* window, int iconified);
 		static void scrollCallback(GLFWwindow* window, double xoffset, double yoffset);
 		static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+		static void charCallback(GLFWwindow* window, unsigned int codepoint);
 
 		// Init methods
 		void	initData();
@@ -248,8 +230,6 @@ class StoneEngine {
 		void	initRenderShaders();
 		void	initShadowMapping();
 		void	initFlowerResources();
-		void	initDebugTextBox();
-		void	initHelpTextBox();
 		void	initFramebuffers(FBODatas &pingFBO, int w, int h);
 		void	initFboShaders();
 		void	resetFrameBuffers();
@@ -261,7 +241,9 @@ class StoneEngine {
 		void updateLavaLighting();
 		void	setFullscreen(bool enable);
 		void	renderLoadingScreen();
-		void	updateHelpStatusText();
+		std::vector<std::string> debugLines();
+		std::vector<std::string> helpLines();
+		void	drawTextLines(const std::vector<std::string> &lines, float px);
 		void	destroyWorld();
 
 		// Debug/test helper to add an instance at runtime

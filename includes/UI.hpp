@@ -1,0 +1,94 @@
+#pragma once
+
+#include <GL/glew.h>
+#include <GLFW/glfw3.h>
+#include <glm/glm.hpp>
+
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "stb_truetype.hpp"
+
+// Immediate-mode 2D UI drawn over the frame: flat rectangles, TrueType text,
+// and widgets (buttons, a text field, a toast) that keep their animation state
+// by id. Coordinates are framebuffer pixels, origin top-left; menus multiply
+// their sizes by scale() so they look the same at any height (1080p base).
+class UI {
+public:
+	enum Font { REGULAR, BOLD, MONO, FONT_COUNT };
+	enum Align { LEFT, CENTER };
+
+	bool init(GLFWwindow *window);
+	void shutdownGL();
+
+	// Input, fed by the engine's GLFW callbacks.
+	void onMouseButton(int button, int action);
+	void onChar(unsigned int codepoint);
+	void onKey(int key, int action);
+
+	void beginFrame(int width, int height);
+	void endFrame();
+	float scale() const { return _height / 1080.0f; }
+	int width() const { return _width; }
+	int height() const { return _height; }
+	// Multiplies every color's alpha, for fades.
+	void setAlpha(float alpha) { _alpha = alpha; }
+
+	void rect(float x, float y, float w, float h, glm::vec4 color);
+	// Border of thickness t inside the rectangle.
+	void frame(float x, float y, float w, float h, float t, glm::vec4 color);
+	// y is the text's vertical center.
+	void text(const std::string &str, float x, float y, Font font, float px, glm::vec4 color, Align align = LEFT);
+	// Baseline-anchored text, for HUD line stacks.
+	void textBaseline(const std::string &str, float x, float baseline, Font font, float px, glm::vec4 color);
+	float textWidth(const std::string &str, Font font, float px);
+
+	// Centered at (cx, cy). Returns true on click: pressed and released on it.
+	bool button(const std::string &id, const std::string &label, float cx, float cy, float w, float h, bool enabled = true);
+	// Single-line text field; accept filters typed characters. Returns true
+	// when Enter is pressed while it has focus.
+	bool textField(const std::string &id, std::string &value, float cx, float cy, float w, float h,
+		size_t maxLength, bool (*accept)(char));
+	void focus(const std::string &id) { _focusId = id; }
+
+	// Short message near the bottom of the screen, fading out after about 2 s.
+	void toast(const std::string &message);
+
+private:
+	struct Vertex { float x, y, u, v, r, g, b, a; };
+	struct BakedFont { GLuint texture = 0; int size = 0; std::vector<stbtt_bakedchar> chars; };
+	struct WidgetState { float hover = 0.0f; float press = 0.0f; };
+
+	GLFWwindow *_window = nullptr;
+	GLuint _program = 0, _vao = 0, _vbo = 0;
+	std::vector<unsigned char> _fontFiles[FONT_COUNT];
+	std::map<std::pair<int, int>, BakedFont> _baked;
+	std::vector<Vertex> _batch;
+	GLuint _batchTexture = 0;
+
+	int _width = 1, _height = 1;
+	float _alpha = 1.0f;
+	double _time = 0.0, _dt = 0.0;
+
+	double _mouseX = 0.0, _mouseY = 0.0;
+	bool _mouseDown = false, _mousePressed = false, _mouseReleased = false;
+	std::string _typed;
+	int _backspaces = 0;
+	bool _enter = false;
+
+	std::unordered_map<std::string, WidgetState> _widgets;
+	std::string _activeId; // button pressed, waiting for release
+	std::string _focusId;  // text field receiving keys
+	double _caretTime = 0.0;
+	std::string _toast;
+	double _toastTime = -100.0;
+
+	const BakedFont &baked(Font font, float px);
+	void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, glm::vec4 color, GLuint texture);
+	void flush();
+	void drawToast();
+	bool hovered(float x, float y, float w, float h) const;
+	WidgetState &animate(const std::string &id, bool hover, bool press);
+};
