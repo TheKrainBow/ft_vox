@@ -1761,10 +1761,13 @@ void StoneEngine::display()
 		}
 	}
 
+	perf::mark("logic");
 	updateLavaLighting();
+	perf::mark("lava");
 
 	// Pass 0: shadow map
 	renderShadowMap();
+	perf::mark("shadow");
 
 	// Refresh immersion after movement so the filter follows this frame’s camera.
 	_player.updateWaterImmersion();
@@ -1775,10 +1778,12 @@ void StoneEngine::display()
 	if (!showTriangleMesh) drawSkyGradient(skyView);
 
 	renderSolidObjects(); // -> msaaFBO
+	perf::mark("solid");
 
 	// Cutout flowers pass (after opaque, before water/transparents)
 	glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO.fbo);
 	renderFlowers();
+	perf::mark("flowers");
 
 	// Resolve OPAQUE
 	resolveMsaaToFbo(writeFBO, true);
@@ -1788,6 +1793,7 @@ void StoneEngine::display()
 	blitColor(writeFBO, readFBO);
 
 	renderPlanarReflection();
+	perf::mark("reflection");
 
 	// TRANSPARENT
 	if (!showTriangleMesh)
@@ -1808,6 +1814,7 @@ void StoneEngine::display()
 		renderTransparentObjects(); // direct
 	}
 
+	perf::mark("transparent");
 	// Run god rays BEFORE greedy fix so depth still marks sky properly
 	postProcessGodRays();
 	blitColor(writeFBO, readFBO);
@@ -1837,7 +1844,9 @@ void StoneEngine::display()
 
 	sendPostProcessFBOToDispay(writeFBO);
 	renderOverlayAndUI();
+	perf::mark("post+ui");
 	finalizeFrame();
+	perf::mark("swap");
 
 	// Save current camera/view/proj for next frame's occlusion reprojection
 	_prevViewOcc = viewMatrix;

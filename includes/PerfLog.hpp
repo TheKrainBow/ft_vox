@@ -27,6 +27,25 @@ struct Counters {
 	std::atomic<long long> uploads{0}, uploadBytes{0}, uploadUs{0}, uploadMaxUs{0};
 	long long frameTicksUs = 0, frameUploadUs = 0; // render thread only: current frame
 };
+// Render thread: named phases of the current frame, filled by mark().
+struct Phases {
+	static constexpr int MAX = 12;
+	const char* names[MAX]; long long us[MAX]; int count = 0;
+	Clock::time_point last = Clock::now();
+};
+inline Phases& phases() { static Phases p; return p; }
+
+// Render thread: charges the time since the previous mark (or the frame start) to `name`.
+inline void mark(const char* name) {
+	if (!enabled()) return;
+	auto& p = phases();
+	auto now = Clock::now();
+	if (p.count < Phases::MAX) {
+		p.names[p.count] = name;
+		p.us[p.count++] = std::chrono::duration_cast<std::chrono::microseconds>(now - p.last).count();
+	}
+	p.last = now;
+}
 inline Counters& counters() { static Counters c; return c; }
 
 // Render thread: one GPU upload of the world buffer (time includes the wait
@@ -52,13 +71,16 @@ inline void frame() {
 	if (!enabled()) return;
 	static Clock::time_point last = Clock::now(), windowStart = last;
 	static long long frames = 0, totalUs = 0, maxUs = 0, maxTicksUs = 0, maxUploadUs = 0;
+	static Phases worst;
 	auto now = Clock::now();
 	long long us = std::chrono::duration_cast<std::chrono::microseconds>(now - last).count();
 	last = now;
 	auto& c = counters();
 	++frames; totalUs += us;
-	if (us > maxUs) { maxUs = us; maxTicksUs = c.frameTicksUs; maxUploadUs = c.frameUploadUs; }
+	auto& p = phases();
+	if (us > maxUs) { maxUs = us; maxTicksUs = c.frameTicksUs; maxUploadUs = c.frameUploadUs; worst = p; }
 	c.frameTicksUs = c.frameUploadUs = 0;
+	p.count = 0; p.last = now;
 	if (now - windowStart < std::chrono::seconds(1)) return;
 	long long uploads = c.uploads.exchange(0), bytes = c.uploadBytes.exchange(0);
 	long long uploadUs = c.uploadUs.exchange(0), uploadMaxUs = c.uploadMaxUs.exchange(0);
@@ -67,7 +89,16 @@ inline void frame() {
 		secondsSinceStart(), frames / seconds, totalUs / 1000.0 / frames, maxUs / 1000.0,
 		maxTicksUs / 1000.0, maxUploadUs / 1000.0, (maxUs - maxTicksUs - maxUploadUs) / 1000.0,
 		uploads, bytes / 1e6, uploads ? uploadUs / 1000.0 / uploads : 0.0, uploadMaxUs / 1000.0);
+	// The slowest frame's three longest phases (uploads count inside the render phases).
+	std::printf("[perf]         slowest frame phases:");
+	for (int shown = 0; shown < 3 && shown < worst.count; ++shown) {
+		int top = 0;
+		for (int i = 1; i < worst.count; ++i) if (worst.us[i] > worst.us[top]) top = i;
+		std::printf(" %s %.1f", worst.names[top], worst.us[top] / 1000.0);
+		worst.us[top] = -1;
+	}
+	std::printf(" ms\n");
 	std::fflush(stdout);
-	windowStart = now; frames = 0; totalUs = 0; maxUs = 0;
+	windowStart = now; frames = 0; totalUs = 0; maxUs = 0; worst.count = 0;
 }
 }
