@@ -2995,8 +2995,10 @@ void StoneEngine::keyPress(GLFWwindow *window, int key, int scancode, int action
 {
 	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
 
+	auto start = perf::Clock::now();
 	if (engine)
 		engine->keyAction(key, scancode, action, mods);
+	perf::input(start);
 }
 
 void StoneEngine::updateMouseLook()
@@ -3062,8 +3064,10 @@ void StoneEngine::mouseCallback(GLFWwindow *window, double x, double y)
 {
 	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
 
+	auto start = perf::Clock::now();
 	if (engine)
 		engine->mouseAction(x, y);
+	perf::input(start);
 }
 
 void StoneEngine::focusCallback(GLFWwindow* window, int focused)

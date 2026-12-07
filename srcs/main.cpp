@@ -219,7 +219,11 @@ int main(int argc, char **argv)
 		std::cerr << "Failed to initialize GLFW" << std::endl;
 		return -1;
 	}
-	ThreadPool pool(std::thread::hardware_concurrency());
+	// FT_VOX_WORKERS=N overrides the generation thread count (to measure CPU contention).
+	unsigned workers = std::thread::hardware_concurrency();
+	if (const char* env = std::getenv("FT_VOX_WORKERS"); env && std::atoi(env) > 0)
+		workers = unsigned(std::atoi(env));
+	ThreadPool pool(workers);
 	// Heap, not stack: StoneEngine is ~6 MB and the Windows main thread stack is 1 MB.
 	auto stone = std::make_unique<StoneEngine>(seed, pool);
 	if (!stone->isInitialized())

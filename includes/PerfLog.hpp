@@ -25,7 +25,7 @@ inline double secondsSinceStart() {
 
 struct Counters {
 	std::atomic<long long> uploads{0}, uploadBytes{0}, uploadUs{0}, uploadMaxUs{0};
-	long long frameTicksUs = 0, frameUploadUs = 0; // render thread only: current frame
+	long long frameTicksUs = 0, frameUploadUs = 0, frameInputUs = 0; // render thread only: current frame
 };
 // Render thread: named phases of the current frame, filled by mark().
 struct Phases {
@@ -58,6 +58,12 @@ inline void upload(long long bytes, Clock::time_point start) {
 	for (long long max = c.uploadMaxUs; us > max && !c.uploadMaxUs.compare_exchange_weak(max, us);) {}
 }
 
+// Render thread: time spent in the game's own input callbacks (inside glfwPollEvents).
+inline void input(Clock::time_point start) {
+	if (!enabled()) return;
+	counters().frameInputUs += std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+}
+
 // Render thread: the game ticks (water simulation) run in this frame.
 inline void ticks(Clock::time_point start) {
 	if (!enabled()) return;
@@ -70,7 +76,7 @@ inline void ticks(Clock::time_point start) {
 inline void frame() {
 	if (!enabled()) return;
 	static Clock::time_point last = Clock::now(), windowStart = last;
-	static long long frames = 0, totalUs = 0, maxUs = 0, maxTicksUs = 0, maxUploadUs = 0;
+	static long long frames = 0, totalUs = 0, maxUs = 0, maxTicksUs = 0, maxUploadUs = 0, maxInputUs = 0;
 	static Phases worst;
 	auto now = Clock::now();
 	long long us = std::chrono::duration_cast<std::chrono::microseconds>(now - last).count();
@@ -78,8 +84,8 @@ inline void frame() {
 	auto& c = counters();
 	++frames; totalUs += us;
 	auto& p = phases();
-	if (us > maxUs) { maxUs = us; maxTicksUs = c.frameTicksUs; maxUploadUs = c.frameUploadUs; worst = p; }
-	c.frameTicksUs = c.frameUploadUs = 0;
+	if (us > maxUs) { maxUs = us; maxTicksUs = c.frameTicksUs; maxUploadUs = c.frameUploadUs; maxInputUs = c.frameInputUs; worst = p; }
+	c.frameTicksUs = c.frameUploadUs = c.frameInputUs = 0;
 	p.count = 0; p.last = now;
 	if (now - windowStart < std::chrono::seconds(1)) return;
 	long long uploads = c.uploads.exchange(0), bytes = c.uploadBytes.exchange(0);
@@ -90,7 +96,7 @@ inline void frame() {
 		maxTicksUs / 1000.0, maxUploadUs / 1000.0, (maxUs - maxTicksUs - maxUploadUs) / 1000.0,
 		uploads, bytes / 1e6, uploads ? uploadUs / 1000.0 / uploads : 0.0, uploadMaxUs / 1000.0);
 	// The slowest frame's three longest phases (uploads count inside the render phases).
-	std::printf("[perf]         slowest frame phases:");
+	std::printf("[perf]         slowest frame phases (input callbacks %.1f ms inside events):", maxInputUs / 1000.0);
 	for (int shown = 0; shown < 3 && shown < worst.count; ++shown) {
 		int top = 0;
 		for (int i = 1; i < worst.count; ++i) if (worst.us[i] > worst.us[top]) top = i;
