@@ -63,7 +63,7 @@ void main() {
 	vec3 relP = worldP - cameraPos;
 	vec2 rise = revealRise(iReveal);
 	relP.y -= rise.x;
-	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * view * model * vec4(relP, 1.0);
+	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * (view * (model * vec4(relP, 1.0)));
 	// Flip V to match texture orientation (image origin at top-left)
 	vUV = vec2(aUV.x, 1.0 - aUV.y);
 	vType = iType;
