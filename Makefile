@@ -58,6 +58,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				ChunkManager.cpp		\
 				ChunkLoader.cpp			\
 				ChunkRenderer.cpp		\
+				HiZ.cpp					\
 				Chrono.cpp				\
 				Shader.cpp				\
 				ThreadPool.cpp			\

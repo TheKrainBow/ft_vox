@@ -109,12 +109,6 @@ void ChunkManager::setViewProj(const glm::mat4& view, const glm::mat4& proj, boo
 	if (generationView) _chunkLoader.setViewProj(f);
 }
 
-void ChunkManager::setOcclusionSource(GLuint depthTex, int width, int height,
-										const glm::mat4& view, const glm::mat4& proj,
-										const glm::vec3& camPos)
-{
-	_chunkRenderer.setOcclusionSource(depthTex, width, height, view, proj, camPos);
-}
 
 void ChunkManager::setRendererSyncMode(bool enabled)
 {
@@ -144,9 +138,14 @@ void ChunkManager::updateDrawData()
 }
 
 // Mesh rendering methods
-int ChunkManager::renderSolidBlocks()
+int ChunkManager::renderSolidBlocks(bool occlusionPhase1)
 {
-	return _chunkRenderer.renderSolidBlocks();
+	return _chunkRenderer.renderSolidBlocks(occlusionPhase1);
+}
+
+void ChunkManager::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int width, int height, const glm::mat4& viewProj)
+{
+	_chunkRenderer.renderSolidBlocksOccluded(hizTex, hizLevels, width, height, viewProj);
 }
 
 int ChunkManager::renderTransparentBlocks()

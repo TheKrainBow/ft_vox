@@ -146,9 +146,6 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
 	// Render state carried from the previous world.
-	_prevOccValid = false;
-	_havePrevCam = false;
-	_occlDisableFrames = 3;
 	_breakingBlocks = false;
 	selectedBlockDebug = air;
 	if (menuBackground)
@@ -295,6 +292,8 @@ StoneEngine::~StoneEngine()
 	if (tmpFBO.depth)
 		glDeleteTextures(1, &tmpFBO.depth);
 
+	_hiz.destroy();
+
 	// Delete shadow map resources
 	if (shadowFBO) {
 		glDeleteFramebuffers(1, &shadowFBO);
@@ -405,9 +404,6 @@ void StoneEngine::initData()
 	selectedBlockDebug	= air;
 	gravity 			= GRAVITY;
 
-	// Occlusion disabled window after edits
-	_occlDisableFrames = 0;
-	_prevOccValid = false;
 
 	// Shadow throttle state
 	_timeAccelerating = false;
@@ -1164,7 +1160,6 @@ void StoneEngine::applySettings(const ClientSettings &next)
 	if (std::min(next.msaa, int(_maxSamples)) != std::min(old.msaa, int(_maxSamples)))
 	{
 		resetFrameBuffers();
-		_prevOccValid = false; // the previous frame's depth is gone
 	}
 	saveSettings();
 }
@@ -1449,8 +1444,6 @@ void StoneEngine::renderShadowMap()
 	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
 	glUniform1i(glGetUniformLocation(shadowShaderProgram, "textureArray"), 0);
 
-	// Shadow pass must NOT depend on screen-space occlusion
-	_world->chunkMgr.setOcclusionSource(0, 0, 0, glm::mat4(1.0f), glm::mat4(1.0f), glm::vec3(0.0f));
 	_world->chunkMgr.setRendererSyncMode(true);
 
 	glViewport(0, 0, shadowMapSize, shadowMapSize);
@@ -2297,11 +2290,6 @@ void StoneEngine::display()
 	finalizeFrame();
 	perf::mark("swap");
 
-	// Save current camera/view/proj for next frame's occlusion reprojection
-	_prevViewOcc = viewMatrix;
-	_prevProjOcc = projectionMatrix;
-	_prevCamOcc  = _world->camera.getWorldPosition();
-	_prevOccValid = true;
 	glCleanupTextureState();
 }
 
@@ -2737,39 +2725,6 @@ void StoneEngine::renderSolidObjects()
 {
 	activateRenderShader();
 	_world->chunkMgr.setViewProj(viewMatrix, projectionMatrix);
-	// Provide previous-frame depth to enable conservative occlusion culling
-	// Skip when geometry just changed or the camera moved/zoomed a lot
-	// to avoid popping and flashes.
-	{
-		glm::vec3 cam = _world->camera.getWorldPosition();
-		glm::vec2 ang = _world->camera.getAngles();
-		float     fov = _fov;
-		if (_havePrevCam) {
-			float posDelta   = glm::length(cam - _prevCamPos);
-			float yawDelta   = std::abs(ang.x - _prevCamAngles.x);
-			float pitchDelta = std::abs(ang.y - _prevCamAngles.y);
-			float rotDelta   = std::max(yawDelta, pitchDelta);
-			float fovDelta   = std::abs(fov - _prevFov);
-			// Stricter thresholds to stabilize occlusion during close strafing
-			// ~0.25m movement, ~1.0 deg rotation, any noticeable FOV change
-			if (posDelta > 0.25f || rotDelta > 1.0f || fovDelta > 0.25f) {
-				_occlDisableFrames = std::max(_occlDisableFrames, 3);
-			}
-		}
-		_prevCamPos   = cam;
-		_prevCamAngles= ang;
-		_prevFov      = fov;
-		_havePrevCam  = true;
-	}
-	// Skip occlusion if requested or when in wireframe (triangleMesh) mode
-	if (!showTriangleMesh && _occlDisableFrames <= 0 && _prevOccValid) {
-		// Use previous-frame view/proj/cam that match readFBO.depth
-		_world->chunkMgr.setOcclusionSource(
-			readFBO.depth, windowWidth, windowHeight,
-			_prevViewOcc, _prevProjOcc,
-			_prevCamOcc
-		);
-	}
 	// In wireframe mode: first fill depth, then overlay wireframe using same culling
 	if (showTriangleMesh)
 	{
@@ -2795,9 +2750,11 @@ void StoneEngine::renderSolidObjects()
 		return;
 	}
 
-	drawnTriangles = _world->chunkMgr.renderSolidBlocks();
-	if (_occlDisableFrames > 0)
-		--_occlDisableFrames;
+	// Two-phase occlusion: what was visible last frame, then the rest that its
+	// depth does not hide (ChunkRenderer::renderSolidBlocksOccluded).
+	drawnTriangles = _world->chunkMgr.renderSolidBlocks(true);
+	_hiz.build(msaaFBO.fbo, windowWidth, windowHeight);
+	_world->chunkMgr.renderSolidBlocksOccluded(_hiz.texture(), _hiz.levels(), windowWidth, windowHeight, projectionMatrix * viewMatrix);
 	glCleanupTextureState();
 }
 
@@ -3114,8 +3071,7 @@ void StoneEngine::update()
 	perf::mark("player-states");
 
 	// Update player data
-	if (_world->player.updatePlacing())
-		_occlDisableFrames = std::max(_occlDisableFrames, 2);
+	_world->player.updatePlacing();
 	_world->player.updatePlayerDirection();
 	perf::mark("placing");
 	_world->player.updateMovement();
@@ -3191,8 +3147,6 @@ void StoneEngine::breakTargetedBlock()
 	bool deleted = _world->chunkMgr.raycastDeleteOne(origin, dir, 5.0f);
 	if (deleted)
 	{
-		// Disable occlusion briefly to prevent one-frame pop after edit
-		_occlDisableFrames = std::max(_occlDisableFrames, 2);
 		if (toDelete == FLOWER_POPPY || toDelete == FLOWER_DANDELION || toDelete == FLOWER_CYAN || toDelete == FLOWER_SHORT_GRASS || toDelete == FLOWER_DEAD_BUSH)
 		{
 			removeFlowerAtCell(peek);
@@ -3236,7 +3190,6 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		bool placed = _world->chunkMgr.raycastPlaceOne(origin, dir, 5.0f, selectedBlock, placedAt);
 		if (placed)
 		{
-			_occlDisableFrames = std::max(_occlDisableFrames, 2);
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
 			if (!(selectedBlock == FLOWER_POPPY || selectedBlock == FLOWER_DANDELION ||
 				  selectedBlock == FLOWER_CYAN  || selectedBlock == FLOWER_SHORT_GRASS))
@@ -3327,9 +3280,6 @@ void StoneEngine::reshapeAction(int width, int height)
 	windowHeight = height;
 	windowWidth = width;
 	resetFrameBuffers();
-	// On actual window resize, previous-frame depth is invalid for occlusion
-	_occlDisableFrames = std::max(_occlDisableFrames, 3);
-	_prevOccValid = false;
 	float y = NEAR_PLANE;
 	projectionMatrix = perspective(radians(_fov), float(width) / float(height), y, FAR_PLANE);
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));

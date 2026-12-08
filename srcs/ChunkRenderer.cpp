@@ -24,8 +24,6 @@ _solidStagedDataQueue(solidStagedDataQueue),
 _transparentStagedDataQueue(transparentStagedDataQueue),
 _hasBufferInitialized(false)
 {
-	// Disable heavy Hi-Z debug logging by default (prevents frame stalls)
-	_enableHiZDebugLogs = false;
 }
 
 ChunkRenderer::~ChunkRenderer()
@@ -63,43 +61,19 @@ void ChunkRenderer::shutdownGL()
 	if (_solidMetaSSBO)    { glDeleteBuffers(1, &_solidMetaSSBO);    _solidMetaSSBO = 0; }
 	if (_transpMetaSSBO)   { glDeleteBuffers(1, &_transpMetaSSBO);   _transpMetaSSBO = 0; }
 
-	// Debug Hi-Z buffers
-	if (_cullDebugIDsSSBO)   { glDeleteBuffers(1, &_cullDebugIDsSSBO);   _cullDebugIDsSSBO = 0; }
-	if (_cullDebugCountBuf)  { glDeleteBuffers(1, &_cullDebugCountBuf);  _cullDebugCountBuf = 0; }
-
-	// Hysteresis buffer
-	if (_hystSSBO) { glDeleteBuffers(1, &_hystSSBO); _hystSSBO = 0; }
-
-	// Reveal buffer
-	if (_revealSSBO) { glDeleteBuffers(1, &_revealSSBO); _revealSSBO = 0; }
+	if (_occIndirectBuffer) { glDeleteBuffers(1, &_occIndirectBuffer); _occIndirectBuffer = 0; }
+	if (_occPosSSBO)        { glDeleteBuffers(1, &_occPosSSBO);        _occPosSSBO = 0; }
+	if (_occMetaSSBO)       { glDeleteBuffers(1, &_occMetaSSBO);       _occMetaSSBO = 0; }
+	if (_occParamsBuf)      { glDeleteBuffers(1, &_occParamsBuf);      _occParamsBuf = 0; }
+	if (_visibleSSBO)       { glDeleteBuffers(1, &_visibleSSBO);       _visibleSSBO = 0; }
+	_capOccCmd = _capOccPos = _capOccMeta = _capVisible = 0;
+	_visibleReset = true;
 }
 
 // Shared data setters
 void ChunkRenderer::setViewProj(glm::vec4 planes[6]) {
 	// Orphan UBO storage to avoid writing into memory potentially in use
 	glNamedBufferData(_frustumUBO, 6 * sizeof(glm::vec4), planes, GL_DYNAMIC_DRAW);
-	// Reset occlusion source unless explicitly set for this view
-	_occAvailable = false;
-}
-
-void ChunkRenderer::setOcclusionSource(GLuint depthTex, int width, int height,
-									const glm::mat4& view, const glm::mat4& proj,
-									const glm::vec3& camPos)
-{
-	// If draw data changed this frame, previous-frame depth may be invalid.
-	// In that case, disable occlusion for this frame to avoid popping.
-	// Do not gate solid-pass occlusion on transparent updates; the solid
-	// pass can safely use previous-frame depth even if transparent buffers
-	// haven’t been refreshed yet.
-	bool disableOcclusionThisFrame = _needUpdate.load();
-
-	_occDepthTex = depthTex;
-	_occW = width;
-	_occH = height;
-	_occView = view;
-	_occProj = proj;
-	_occCamPos = camPos;
-	_occAvailable = (!disableOcclusionThisFrame && _occDepthTex != 0 && _occW > 0 && _occH > 0);
 }
 
 // Swap old rendering data with new staged data from ChunkLoader
@@ -175,7 +149,7 @@ float ChunkRenderer::furthestLoadedDistance(const glm::vec3& eye) const
 }
 
 // Render passes for solid and transparent blocks
-int ChunkRenderer::renderSolidBlocks()
+int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 {
 	if (!_solidDrawData) return 0;
 	if (_needUpdate) { auto start = perf::Clock::now(); pushVerticesToOpenGL(false); perf::upload(uploadBytes(_solidDrawData), start); }
@@ -219,7 +193,7 @@ int ChunkRenderer::renderSolidBlocks()
 		return (int)_lastSolidTris;
 	}
 
-	runGpuCulling(false);
+	runGpuCulling(false, occlusionPhase1 ? 1 : 0);
 
 	// Bind per-pass SSBOs (single-buffer path)
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _solidPosSSBO);
@@ -395,15 +369,11 @@ void ChunkRenderer::initGpuCulling() {
 	_cullProgram  = compileComputeShader("shaders/compute/frustum_cull.glsl");
 	_locNumDraws  = glGetUniformLocation(_cullProgram, "numDraws");
 	_locChunkSize = glGetUniformLocation(_cullProgram, "chunkSize");
-	_locUseOcclu  = glGetUniformLocation(_cullProgram, "useOcclusion");
-	_locDepthTex  = glGetUniformLocation(_cullProgram, "depthTex");
-	_locViewport  = glGetUniformLocation(_cullProgram, "viewport");
-	_locView      = glGetUniformLocation(_cullProgram, "view");
-	_locProj      = glGetUniformLocation(_cullProgram, "proj");
-	_locCamPos    = glGetUniformLocation(_cullProgram, "camPos");
-	_locDebugLogOcclu = glGetUniformLocation(_cullProgram, "debugLogOcclusion");
-	_locHystThreshold = glGetUniformLocation(_cullProgram, "hystThreshold");
-	_locRevealThreshold = glGetUniformLocation(_cullProgram, "revealThreshold");
+	_locPhase      = glGetUniformLocation(_cullProgram, "phase");
+	_locHiz        = glGetUniformLocation(_cullProgram, "hiz");
+	_locViewProj   = glGetUniformLocation(_cullProgram, "viewProj");
+	_locScreenSize = glGetUniformLocation(_cullProgram, "screenSize");
+	_locHizLevels  = glGetUniformLocation(_cullProgram, "hizLevels");
 	_locCullFaces = glGetUniformLocation(_cullProgram, "cullFaces");
 	_locFaceEye   = glGetUniformLocation(_cullProgram, "faceEye");
 
@@ -412,26 +382,48 @@ void ChunkRenderer::initGpuCulling() {
 	glNamedBufferData(_frustumUBO, sizeof(glm::vec4) * 6, nullptr, GL_DYNAMIC_DRAW);
 }
 
-void ChunkRenderer::runGpuCulling(bool transparent) {
+void ChunkRenderer::runGpuCulling(bool transparent, int phase) {
 	GLuint templ = transparent ? _transpTemplIndirectBuffer : _templIndirectBuffer;
-	GLuint out   = transparent ? _transparentIndirectBuffer : _indirectBuffer;
 	GLsizei count = transparent ? _transpDrawCount : _solidDrawCount;
 	if (count <= 0) return;
+	const bool occ = phase == 2;
+	GLuint out    = occ ? _occIndirectBuffer : transparent ? _transparentIndirectBuffer : _indirectBuffer;
+	GLuint param  = occ ? _occParamsBuf : transparent ? _transpParamsBuf : _solidParamsBuf;
+	GLuint posSrc = transparent ? _transpPosSrcSSBO : _solidPosSrcSSBO;
+	GLuint posDst = occ ? _occPosSSBO : transparent ? _transpPosSSBO : _solidPosSSBO;
+	GLuint metaSrc= transparent ? _transpMetaSrcSSBO: _solidMetaSrcSSBO;
+	GLuint metaDst= occ ? _occMetaSSBO : transparent ? _transpMetaSSBO : _solidMetaSSBO;
 
 	// reset counter to 0 using orphaning to avoid racing on in-use storage
 	GLuint zero = 0;
-	GLuint param = transparent ? _transpParamsBuf : _solidParamsBuf;
 	glNamedBufferData(param, sizeof(GLuint), &zero, GL_DYNAMIC_DRAW);
+
+	// Visibility record: one bit per instance slot (frustum_cull.glsl). A whole
+	// new instance buffer moves every draw, so it starts all visible (phase 1
+	// then draws the whole frustum once).
+	if (!transparent && phase != 0) {
+		if (_visibleSSBO == 0) glCreateBuffers(1, &_visibleSSBO);
+		const GLsizeiptr instances = _capSolidInst / GLsizeiptr(sizeof(int));
+		const GLsizeiptr bytes = (instances / 32 + 1) * GLsizeiptr(sizeof(GLuint));
+		if (_capVisible < bytes) {
+			GLsizeiptr cap = std::max<GLsizeiptr>(_capVisible, 4096);
+			while (cap < bytes) cap *= 2;
+			glNamedBufferData(_visibleSSBO, cap, nullptr, GL_DYNAMIC_DRAW);
+			_capVisible = cap;
+			_visibleReset = true;
+		}
+		if (_visibleReset) {
+			const GLuint one = 1u;
+			glClearNamedBufferSubData(_visibleSSBO, GL_R32UI, 0, _capVisible, GL_RED_INTEGER, GL_UNSIGNED_INT, &one);
+			_visibleReset = false;
+		}
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, _visibleSSBO);
+	}
 
 	glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
 
 	GLint prev = 0; glGetIntegerv(GL_CURRENT_PROGRAM, &prev);
 	glUseProgram(_cullProgram);
-	GLuint posSrc = transparent ? _transpPosSrcSSBO : _solidPosSrcSSBO; // binding 0
-	GLuint posDst = transparent ? _transpPosSSBO    : _solidPosSSBO;    // binding 6
-	GLuint metaSrc= transparent ? _transpMetaSrcSSBO: _solidMetaSrcSSBO; // binding 7
-	GLuint metaDst= transparent ? _transpMetaSSBO   : _solidMetaSSBO;    // binding 8
-
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, posSrc); // read
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, templ);  // read
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, out);    // write (commands)
@@ -441,72 +433,67 @@ void ChunkRenderer::runGpuCulling(bool transparent) {
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, metaSrc); // read meta
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, metaDst); // write compacted meta
 
-	// Ensure hysteresis buffer exists and is sized/reset as needed
-	if (_hystSSBO == 0) glCreateBuffers(1, &_hystSSBO);
-	GLsizeiptr hystBytesNeeded = (GLsizeiptr)count * (GLsizeiptr)sizeof(GLuint);
-	if (_capHyst < hystBytesNeeded) {
-		GLsizeiptr cap = _capHyst > 0 ? _capHyst : (GLsizeiptr)256;
-		while (cap < hystBytesNeeded) cap *= 2;
-		glNamedBufferData(_hystSSBO, cap, nullptr, GL_DYNAMIC_DRAW);
-		_capHyst = cap;
-		_hystDrawsStored = 0; // force zeroing below
-	}
-	if (_hystDrawsStored != (GLsizei)count) {
-		// Reset counters to zero when draw list size changes (mapping may change)
-		std::vector<GLuint> zeros(count, 0u);
-		glNamedBufferSubData(_hystSSBO, 0, hystBytesNeeded, zeros.data());
-		_hystDrawsStored = (GLsizei)count;
-	}
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 11, _hystSSBO); // read/write
-
-	// Ensure reveal-hold buffer exists and is sized/reset as needed
-	if (_revealSSBO == 0) glCreateBuffers(1, &_revealSSBO);
-	GLsizeiptr revealBytesNeeded = (GLsizeiptr)count * (GLsizeiptr)sizeof(GLuint);
-	if (_capReveal < revealBytesNeeded) {
-		GLsizeiptr cap = _capReveal > 0 ? _capReveal : (GLsizeiptr)256;
-		while (cap < revealBytesNeeded) cap *= 2;
-		glNamedBufferData(_revealSSBO, cap, nullptr, GL_DYNAMIC_DRAW);
-		_capReveal = cap;
-		_revealDrawsStored = 0;
-	}
-	if (_revealDrawsStored != (GLsizei)count) {
-		std::vector<GLuint> zeros(count, 0u);
-		glNamedBufferSubData(_revealSSBO, 0, revealBytesNeeded, zeros.data());
-		_revealDrawsStored = (GLsizei)count;
-	}
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, _revealSSBO);
-
 	glUniform1ui(_locNumDraws, (GLuint)count);
 	glUniform1f (_locChunkSize, (float)CHUNK_SIZE);
-	// Enable occlusion only when a valid previous-frame depth & transforms are available
-	if (_locUseOcclu >= 0) glUniform1i(_locUseOcclu, _occAvailable ? 1 : 0);
-	if (_locHystThreshold >= 0) glUniform1ui(_locHystThreshold, 2u);
-	if (_locRevealThreshold >= 0) glUniform1ui(_locRevealThreshold, 2u);
+	glUniform1i(_locPhase, transparent ? 0 : phase);
 	// Leaves and water draw both sides: only solid faces can be culled by direction.
 	if (_locCullFaces >= 0) glUniform1i(_locCullFaces, !transparent && _cullFaces ? 1 : 0);
 	if (_locFaceEye >= 0)   glUniform3fv(_locFaceEye, 1, glm::value_ptr(_faceEye));
-
-	// Disable Hi-Z debug recording to avoid GPU-CPU sync stalls
-	if (_locDebugLogOcclu >= 0) glUniform1i(_locDebugLogOcclu, 0);
-	if (_occAvailable) {
-		if (_locDepthTex >= 0) {
-			// Bind to unit 7
-			glBindTextureUnit(7, _occDepthTex);
-			glUniform1i(_locDepthTex, 7);
-		}
-		if (_locViewport >= 0) glUniform2f(_locViewport, (float)_occW, (float)_occH);
-		if (_locView >= 0)     glUniformMatrix4fv(_locView, 1, GL_FALSE, glm::value_ptr(_occView));
-		if (_locProj >= 0)     glUniformMatrix4fv(_locProj, 1, GL_FALSE, glm::value_ptr(_occProj));
-		if (_locCamPos >= 0)   glUniform3fv(_locCamPos, 1, glm::value_ptr(_occCamPos));
+	if (occ) {
+		glBindTextureUnit(7, _hizTex);
+		glUniform1i(_locHiz, 7);
+		glUniform1i(_locHizLevels, _hizLevels);
+		glUniform2f(_locScreenSize, float(_hizW), float(_hizH));
+		glUniformMatrix4fv(_locViewProj, 1, GL_FALSE, glm::value_ptr(_hizViewProj));
 	}
 
 	GLuint groups = (count + 63u) / 64u;
 	glDispatchCompute(groups, 1, 1);
 
 	glMemoryBarrier(GL_COMMAND_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+	if (occ) glBindTextureUnit(7, 0);
 	glUseProgram(prev ? (GLuint)prev : 0);
+}
 
-	// Heavy debug aggregation removed; this avoids large readbacks each frame.
+// Phase 2 of the main view: draws hidden last frame that the depth pyramid
+// of this frame's phase 1 shows now. Nothing is read back to the CPU.
+void ChunkRenderer::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int width, int height, const glm::mat4& viewProj)
+{
+	if (!_solidDrawData || _solidDrawCount == 0 || !hizTex) return;
+	_hizTex = hizTex;
+	_hizLevels = hizLevels;
+	_hizW = width;
+	_hizH = height;
+	_hizViewProj = viewProj;
+
+	auto ensure = [](GLuint& buf, GLsizeiptr& cap, GLsizeiptr bytes) {
+		if (!buf) glCreateBuffers(1, &buf);
+		if (cap >= bytes) return;
+		GLsizeiptr c = std::max<GLsizeiptr>(cap, 4096);
+		while (c < bytes) c *= 2;
+		glNamedBufferData(buf, c, nullptr, GL_DYNAMIC_DRAW);
+		cap = c;
+	};
+	const GLsizeiptr n = _solidDrawCount;
+	ensure(_occIndirectBuffer, _capOccCmd, n * GLsizeiptr(sizeof(DrawArraysIndirectCommand)));
+	ensure(_occPosSSBO, _capOccPos, n * GLsizeiptr(sizeof(glm::vec4)));
+	ensure(_occMetaSSBO, _capOccMeta, n * GLsizeiptr(sizeof(uint32_t)));
+	if (!_occParamsBuf) glCreateBuffers(1, &_occParamsBuf);
+
+	runGpuCulling(false, 2);
+
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _occPosSSBO);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _solidInstSSBO);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, _occMetaSSBO);
+	glBindVertexArray(_vao);
+	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _occIndirectBuffer);
+	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _occParamsBuf);
+	glMultiDrawArraysIndirectCount(GL_TRIANGLE_STRIP, nullptr, 0, _solidDrawCount, sizeof(DrawArraysIndirectCommand));
+	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
+	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+	glBindVertexArray(0);
+	if (_uploadGuard) { glDeleteSync(_uploadGuard); _uploadGuard = 0; }
+	_uploadGuard = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 
 // OpenGL setup for culling and rendering
@@ -690,6 +677,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		ensureCapacityOnly(_solidPosSSBO, _capSolidSSBO, bytesSSBO, GL_DYNAMIC_DRAW);
 
 		_solidDrawCount = (GLsizei)nCmd;
+		if (_solidDrawData->fullInstances) _visibleReset = true;
 		// Compute triangles count once while CPU data is present (unchanged)
 		long long tris = 0;
 		for (const auto& c : _solidDrawData->indirectBufferData) {

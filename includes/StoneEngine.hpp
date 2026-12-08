@@ -6,6 +6,7 @@
 #include "define.hpp"
 #include "Chrono.hpp"
 #include "ChunkManager.hpp"
+#include "HiZ.hpp"
 #include "Raycaster.hpp"
 #include "Player.hpp"
 #include "DayNightCycle.hpp"
@@ -177,21 +178,7 @@ class StoneEngine {
 		// Selected block for placement
 		block_types	selectedBlockDebug;
 
-		// Occlusion control: disable previous-frame occlusion for a few frames
-		// after edits to avoid one-frame popping when geometry changes.
-		int _occlDisableFrames = 0;
-
-		// Camera change tracking to stabilize occlusion culling
-		glm::vec3 _prevCamPos{0.0f};
-		glm::vec2 _prevCamAngles{0.0f};
-		float     _prevFov = 80.0f;
-		bool      _havePrevCam = false;
-
-		// Previous-frame view/projection and camera for occlusion reprojection
-		glm::mat4 _prevViewOcc{1.0f};
-		glm::mat4 _prevProjOcc{1.0f};
-		glm::vec3 _prevCamOcc{0.0f};
-		bool      _prevOccValid = false;
+		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
 
 
 		// The current world: the menu's background world or the played one.

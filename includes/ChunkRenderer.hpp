@@ -66,15 +66,11 @@ private:
 	GLint									_locNumDraws = -1;
 	GLint									_locChunkSize = -1;
 	// Occlusion uniforms
-	GLint									_locUseOcclu = -1;
-	GLint									_locDepthTex = -1;
-	GLint									_locViewport = -1;
-	GLint									_locView = -1;
-	GLint									_locProj = -1;
-	GLint									_locCamPos = -1;
-	GLint                                      _locDebugLogOcclu = -1;
-	GLint                                      _locHystThreshold = -1;
-	GLint                                      _locRevealThreshold = -1;
+	GLint									_locPhase = -1;
+	GLint									_locHiz = -1;
+	GLint									_locViewProj = -1;
+	GLint									_locScreenSize = -1;
+	GLint									_locHizLevels = -1;
 	GLint                                      _locCullFaces = -1;
 	GLint                                      _locFaceEye = -1;
 	// Eye of the current perspective view: solid draws of directions facing away
@@ -82,33 +78,22 @@ private:
 	bool                                       _cullFaces = false;
 	glm::vec3                                  _faceEye{0.0f};
 
-	// Previous-frame depth context for occlusion
-	GLuint                                      _occDepthTex = 0;
-	int									  _occW = 0;
-	int									  _occH = 0;
-	glm::mat4								_occView{1.0f};
-	glm::mat4								_occProj{1.0f};
-	bool									 _occAvailable = false;
-	glm::vec3								_occCamPos{0.0f};
+	// Two-phase occlusion (frustum_cull.glsl). Phase 2 draws from its own
+	// compacted buffers: gl_DrawID restarts at 0 for each draw call.
+	GLuint									_occIndirectBuffer = 0;
+	GLuint									_occPosSSBO = 0;
+	GLuint									_occMetaSSBO = 0;
+	GLuint									_occParamsBuf = 0;
+	GLsizeiptr								_capOccCmd = 0, _capOccPos = 0, _capOccMeta = 0;
+	GLuint									_visibleSSBO = 0;  // binding=11, one bit per solid instance slot
+	GLsizeiptr								_capVisible = 0;
+	bool									_visibleReset = true; // new instance buffer: draw all of it in phase 1
+	GLuint									_hizTex = 0;
+	int										_hizLevels = 0, _hizW = 0, _hizH = 0;
+	glm::mat4								_hizViewProj{1.0f};
 
 	// Debug/metrics
 	long long								_lastSolidTris = 0;
-
-	// Debug Hi-Z culled IDs capture
-	GLuint                                      _cullDebugIDsSSBO = 0;   // binding=9
-	GLuint                                      _cullDebugCountBuf = 0;  // binding=10
-	GLsizeiptr                                  _capCullDebugIDs = 0;    // capacity in bytes
-	bool                                        _enableHiZDebugLogs = false;
-
-	// Occlusion hysteresis buffer (per-draw counters)
-    GLuint                                      _hystSSBO = 0;           // binding=11
-    GLsizeiptr                                  _capHyst = 0;            // bytes
-    GLsizei                                     _hystDrawsStored = 0;    // last count used to size/reset
-
-    // Reveal hold buffer (per-draw counters)
-    GLuint                                      _revealSSBO = 0;         // binding=12
-    GLsizeiptr                                  _capReveal = 0;          // bytes
-    GLsizei                                     _revealDrawsStored = 0;  // last count
 
 	// Last good GPU-cull counts to avoid flashing fallback when mapping fails
 	GLsizei									_lastGoodSolidCount = 0;
@@ -160,7 +145,10 @@ public:
 	~ChunkRenderer();
 
 	// Rendering methods
-	int renderSolidBlocks();
+	// occlusionPhase1: main view, draws only what was visible last frame;
+	// renderSolidBlocksOccluded then draws the rest that the depth pyramid shows.
+	int renderSolidBlocks(bool occlusionPhase1 = false);
+	void renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int width, int height, const glm::mat4& viewProj);
 	int renderTransparentBlocks();
 	// Shadow pass helper: draw transparent terrain (leaves) without GPU culling
 	// Uses template indirect commands and source SSBO (no compute compaction)
@@ -174,9 +162,6 @@ public:
 
 	// Shared data setters
 	void setViewProj(glm::vec4 planes[6]);
-	void setOcclusionSource(GLuint depthTex, int width, int height,
-							const glm::mat4& view, const glm::mat4& proj,
-							const glm::vec3& camPos);
 
 	// Swap current rendering data with new one sent from ChunkLoader
 	void updateDrawData();
@@ -196,7 +181,7 @@ public:
 private:
 	// GPU side frustum culling helpers
 	void initGpuCulling();
-	void runGpuCulling(bool transparent);
+	void runGpuCulling(bool transparent, int phase = 0);
 
     // Warmup frames after data upload that draw using the
 	// template indirect buffer + SOURCE positions to avoid any

@@ -95,11 +95,6 @@ public:
 	// View projection setter for renderer
 	void	setViewProj(const glm::mat4& view, const glm::mat4& proj, bool generationView = true);
 
-	// Previous-frame depth for occlusion culling
-	void	setOcclusionSource(GLuint depthTex, int width, int height,
-							 const glm::mat4& view, const glm::mat4& proj,
-							 const glm::vec3& camPos);
-
 	// Renderer sync control (used around shadow cascades)
 	void    setRendererSyncMode(bool enabled);
 
@@ -122,7 +117,10 @@ public:
 	void waterDebugSlice(glm::ivec3 p, std::array<std::string,17>& rows) { _chunkLoader.waterDebugSlice(p,rows); }
 
 	// Mesh rendering methods
-	int renderSolidBlocks();
+	// Main view with occlusion: renderSolidBlocks(true), build the depth
+	// pyramid (HiZ.hpp), then renderSolidBlocksOccluded (ChunkRenderer.hpp).
+	int renderSolidBlocks(bool occlusionPhase1 = false);
+	void renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int width, int height, const glm::mat4& viewProj);
 	int renderTransparentBlocks();
 	int renderTransparentBlocksNoCullForShadow();
 
