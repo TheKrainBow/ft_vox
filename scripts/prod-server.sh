@@ -7,6 +7,8 @@
 #   deploy    install the freshly built binary and restart the server (players are
 #             warned in the chat, then disconnected).
 #   cmd LINE  send a console command to the running server (see `make prod-log`).
+#   console   attach: the server's output live, and each typed line sent as a
+#             command (Ctrl+D or Ctrl+C detaches; the server keeps running).
 set -euo pipefail
 
 PROD_DIR=${PROD_DIR:-$HOME/ft_vox-server}
@@ -73,7 +75,20 @@ cmd)
 	send "$2"
 	echo "Sent. Output: make prod-log"
 	;;
+console)
+	systemctl --user is-active --quiet ft_vox-server || die "ft_vox-server is not running"
+	journalctl --user -u ft_vox-server -n 20 -f -o cat &
+	trap 'kill $! 2>/dev/null' EXIT
+	sleep 0.3
+	echo "-- attached: type commands (help for the list), Ctrl+D or Ctrl+C to detach --"
+	while IFS= read -r -e line; do
+		[ -n "$line" ] || continue
+		history -s "$line"
+		[ "$line" = stop ] && echo "(stop: the server shuts down until the next boot or make prod-server)"
+		send "$line"
+	done
+	;;
 *)
-	die "usage: $0 install|deploy|cmd <line>"
+	die "usage: $0 install|deploy|cmd <line>|console"
 	;;
 esac

@@ -253,10 +253,11 @@ test-launcher:
 #   make prod                 new version: launcher update + server binary, restart
 #   make prod-server          server binary only, restart
 #   make prod-cmd CMD="..."   console command (op <name>, list, say ..., stop)
+#   make prod-console         attach to the server console: live output, type commands
 #   make prod-log / prod-status
 PROD_DIR		?=	$(HOME)/ft_vox-server
 PROD_ENV		=	PROD_DIR=$(PROD_DIR) UPDATES_DIR=$(UPDATES_DIR) UPDATES_PORT=$(UPDATES_PORT)
-.PHONY: prod prod-install prod-server prod-cmd prod-log prod-status
+.PHONY: prod prod-install prod-server prod-cmd prod-console prod-log prod-status
 prod-install: server
 	$(PROD_ENV) scripts/prod-server.sh install
 
@@ -268,6 +269,9 @@ prod-server: server
 
 prod-cmd:
 	$(PROD_ENV) scripts/prod-server.sh cmd "$(CMD)"
+
+prod-console:
+	@$(PROD_ENV) scripts/prod-server.sh console
 
 prod-log:
 	journalctl --user -u ft_vox-server -n 50 -f
