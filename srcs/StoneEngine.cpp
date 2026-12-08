@@ -3047,6 +3047,7 @@ void StoneEngine::updatePlayerEntity(float dt)
 	const fvec2 angles = _world->camera.getAngles();
 	e.headYaw = angles.x;
 	e.headPitch = angles.y;
+	e.flying = !gravity;
 	e.hideHead = !_thirdPerson;
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
 	// A camera pulled in close to the head would only show the inside of the model.
