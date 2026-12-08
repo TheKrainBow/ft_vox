@@ -66,7 +66,18 @@ struct PlayerHitboxTest {
 		const glm::vec3 moved = p.position() - glm::vec3(-5.5f, 31.0f, -3.5f);
 		assert(std::abs(glm::length(moved) - MOVEMENT_SPEED * 10.0f * 0.1f) < 1e-3f); // walking speed
 		assert(moved.y > 0.3f && std::abs(moved.y + moved.z) < 1e-3f && std::abs(moved.x) < 1e-3f);
+		// Through the real speed: sprint speed, and holding W or a strafe key adds nothing.
+		p.setPosition({-5.5f, 31.0f, -3.5f});
+		p.setFlyForward(true);
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = true;
+		p._lastSpeedTime = std::chrono::steady_clock::now() - std::chrono::milliseconds(50);
+		p.findMoveRotationSpeed();
+		p.updatePlayerDirection();
+		p.updateMovement();
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = false;
 		p.setFlyForward(false);
+		const float fast = MOVEMENT_SPEED * 20.0f * 10.0f * p._deltaTime; // Ctrl fast fly, legacy units x10
+		assert(p._deltaTime >= 0.05f && std::abs(glm::length(p.position() - glm::vec3(-5.5f, 31.0f, -3.5f)) - fast) < 1e-3f * fast);
 		gravity = true;
 		p.setGravity(gravity);
 
@@ -153,6 +164,11 @@ struct PlayerHitboxTest {
 		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_SPACE] = false;
 		frames(p, 30);
 		assert(!p.isSwimming() && p.position().x < -6.0f && std::abs(p.position().y - 32.0f) < 1e-3f);
+		// Forward + strafe moves no faster than forward alone.
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = true;
+		p.updatePlayerDirection();
+		assert(std::abs(std::hypot(p._playerDir.forward, p._playerDir.strafe) - std::abs(p._moveSpeed)) < 1e-5f);
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = false;
 	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
@@ -197,5 +213,5 @@ int main() {
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::walking(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore" << std::endl;
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore, diagonal" << std::endl;
 }

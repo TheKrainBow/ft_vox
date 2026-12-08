@@ -253,7 +253,7 @@ void Player::findMoveRotationSpeed()
 	_lastSpeedTime = currentTime;
 
 	// Apply delta to rotation and movespeed (legacy scheme)
-	if (!_gravity && keyStates[GLFW_KEY_LEFT_CONTROL])
+	if (!_gravity && (keyStates[GLFW_KEY_LEFT_CONTROL] || _flyForward)) // flying where you look is always fast
 		_moveSpeed = (MOVEMENT_SPEED * ((20.0 * !_gravity) + (2 * _gravity))) * _deltaTime;
 	else if (_gravity && _sprinting)
 	{
@@ -356,6 +356,10 @@ void Player::updatePlayerDirection()
 		_playerDir.forward += -_moveSpeed;
 	if (keyStates[GLFW_KEY_D])
 		_playerDir.strafe += -_moveSpeed;
+	if (_playerDir.forward != 0.0f && _playerDir.strafe != 0.0f) { // diagonal: same speed as straight
+		_playerDir.forward *= float(M_SQRT1_2);
+		_playerDir.strafe *= float(M_SQRT1_2);
+	}
 	if (!_gravity && keyStates[GLFW_KEY_SPACE])
 		_playerDir.up += -_moveSpeed;
 	if (!_gravity && keyStates[GLFW_KEY_LEFT_SHIFT])
@@ -408,8 +412,10 @@ void Player::updateMovement()
 	else
 	{
 		// Flying forward: along the look direction, so looking up climbs (legacy offsets are sign-flipped).
+		// W/S add nothing on top; strafing and up/down only steer, at the same speed.
 		if (_flyForward)
-			moveVec -= _cam.getDirection() * _moveSpeed;
+			moveVec = glm::normalize(-_cam.getDirection() * _moveSpeed + _cam.getStrafeVector() * _playerDir.strafe
+				+ glm::vec3(0, 1, 0) * _playerDir.up) * _moveSpeed;
 		setPosition(_position + legacyToWorld(moveVec));
 	}
 }
