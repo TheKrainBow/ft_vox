@@ -6,6 +6,12 @@
 constexpr float SWIM_HORIZONTAL_CURRENT_SPEED = 0.45f;
 constexpr float SWIM_FALLING_CURRENT_SPEED = 1.5f;
 constexpr float SWIM_UPSTREAM_RESISTANCE = 0.25f;
+// Liquid depth over the body (feet to eyes, blocks): swimming starts past ENTER,
+// stays while past EXIT or off the ground (climbing out); the crawl needs CRAWL,
+// so it cannot carry the player above the surface.
+constexpr float SWIM_ENTER_DEPTH = 0.8f;
+constexpr float SWIM_EXIT_DEPTH = 0.3f;
+constexpr float SWIM_CRAWL_DEPTH = 1.2f;
 
 inline float swimmingMoveScale(bool gravity,bool swimming,bool lava) {
     return gravity && swimming ? 0.5f*(lava ? LAVA_SWIM_SPEED_FACTOR : 1.0f) : 1.0f;

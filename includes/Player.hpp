@@ -23,6 +23,7 @@ private:
 	bool _isUnderLava = false;
 	bool _swimmingInLava = false;
 	float _underwaterSurfaceHeight = 0.0f;
+	float _submerged = 0.0f; // liquid depth over the body, feet to eyes
 	bool _ascending;
 	bool _sprinting;
 	bool _gravity;
@@ -80,7 +81,7 @@ public:
 	bool isSwimming() const { return _gravity && _swimming; }
 	// Front crawl: swimming, sprinting and pressing forward. Moves along the look
 	// direction (dives and climbs with the mouse) without sinking.
-	bool isCrawling() const { return isSwimming() && _sprinting && keyStates[GLFW_KEY_W]; }
+	bool isCrawling() const { return isSwimming() && _submerged >= SWIM_CRAWL_DEPTH && _sprinting && keyStates[GLFW_KEY_W]; }
 	bool isUnderWater() const;
 	bool isUnderLava() const { return _isUnderLava; }
 	float underwaterSurfaceHeight() const { return _underwaterSurfaceHeight; }
