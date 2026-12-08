@@ -39,6 +39,7 @@ class ChunkLoader
 	friend struct LiquidScanTest;
 	friend struct UniformLayersTest;
 	friend struct LodUpgradeTreesTest;
+	friend struct SimulationDistanceTest;
 	friend struct MeshOnceTest;
 	friend struct PublishThrottleTest;
 	friend struct BuildLockFairnessTest;
@@ -50,6 +51,12 @@ private:
 	std::mutex _waterMutex;
 	WaterUpdateQueue _waterQueue;
 	std::map<std::array<int, 2>, std::set<WaterPos>> _waterWaiting;
+	// Liquid updates of columns past the simulation distance, by column: they
+	// resume when the player comes back within range.
+	std::map<std::array<int, 2>, std::set<WaterPos>> _waterDormant;
+	std::atomic_int _simulationDistance{std::numeric_limits<int>::max()}; // the game sets ClientSettings'
+	ivec2 _waterCenter{std::numeric_limits<int>::max()};
+	int _waterCenterDistance = 0;
 	bool _waterSourceConversion = true;
 	void waterChunkLoaded(Chunk& chunk, int layer = std::numeric_limits<int>::min());
 	void eraseColumnLava(ivec2 column, int layer = std::numeric_limits<int>::min());
@@ -310,6 +317,7 @@ public:
 	// Rings at full detail before blocks double in size (0: LOD off); the next
 	// loading pass applies it. Columns already finer than asked keep their detail.
 	void	setLodDistance(int rings) { _lodDistance = rings; }
+	void	setSimulationDistance(int rings) { _simulationDistance = rings; }
 	int		*getCurrentRenderPtr();
 	int		*getCachedChunksCountPtr();
 	int		*getDisplayedChunksCountPtr();

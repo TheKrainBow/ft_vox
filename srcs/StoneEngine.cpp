@@ -142,6 +142,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
 	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
 	_world->chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
+	_world->chunkMgr.setSimulationDistance(_settings.simulationDistance);
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
 	// Render state carried from the previous world.
@@ -1029,8 +1030,14 @@ void StoneEngine::drawSettings()
 			p.fullscreen = !p.fullscreen;
 		if (_ui.button("settings.vsync", "Vsync: " + onoff(p.vsync), cx + halfOff, row(2), halfW, rowH))
 			p.vsync = !p.vsync;
-		if (_ui.button("settings.lod", "Level of detail: " + onoff(p.lod), cx, row(3), rowW, rowH))
+		if (_ui.button("settings.lod", "Level of detail: " + onoff(p.lod), cx - halfOff, row(3), halfW, rowH))
 			p.lod = !p.lod;
+		float simulation = float(p.simulationDistance);
+		_ui.slider("settings.simulation", simulation, float(ClientSettings::MIN_SIMULATION_DISTANCE),
+			float(ClientSettings::MAX_SIMULATION_DISTANCE), 1.0f,
+			[](float v) { return "Liquids flow: " + std::to_string(int(std::lround(v))) + " chunks"; },
+			cx + halfOff, row(3), halfW, rowH);
+		p.simulationDistance = int(std::lround(simulation));
 		if (p.lod)
 		{
 			float lodDistance = float(p.lodDistance);
@@ -1131,6 +1138,8 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		_world->chunkMgr.setLodDistance(next.lod ? next.lodDistance : 0);
 		_world->passRequested = true;
 	}
+	if (next.simulationDistance != old.simulationDistance && _world)
+		_world->chunkMgr.setSimulationDistance(next.simulationDistance);
 	if (next.fov != old.fov)
 	{
 		_fov = next.fov;

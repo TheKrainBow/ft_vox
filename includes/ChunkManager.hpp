@@ -83,6 +83,7 @@ public:
 	void		setRenderDistance(int chunks) { _chunkLoader.setRenderDistance(chunks); }
 	void		setRiseAnimation(bool enabled) { _chunkLoader.setRiseAnimation(enabled); }
 	void		setLodDistance(int rings) { _chunkLoader.setLodDistance(rings); }
+	void		setSimulationDistance(int rings) { _chunkLoader.setSimulationDistance(rings); }
 	int			*getCurrentRenderPtr();
 	int			*getCachedChunksCountPtr();
 	int			*getDisplayedChunksCountPtr();

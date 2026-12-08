@@ -1470,6 +1470,11 @@ bool ChunkLoader::evictChunkAtLocked(const ivec2& candidate) {
 
 	size_t freed = chunk->getMemorySize();
 	chunk->unloadNeighbors();
+	{
+		// Reloading rescans the column's liquids.
+		std::lock_guard<std::mutex> lock(_waterMutex);
+		_waterDormant.erase({candidate.x, candidate.y});
+	}
 
 	// Drop any staged/planted flower data for this chunk to prevent
 	// unbounded growth while exploring.
@@ -1732,14 +1737,37 @@ void ChunkLoader::stepWater(bool deferWhenBusy) {
     if (deferWhenBusy) {
         if (!editLock.try_lock()) return;
     } else editLock.lock();
-    std::vector<WaterPos> batch;
-    {
-        std::lock_guard<std::mutex> lock(_waterMutex);
-        batch = _waterQueue.advance();
-    }
     auto chunkAt = [](WaterPos p) {
         return glm::ivec2(floor_div(p[0], CHUNK_SIZE), floor_div(p[2], CHUNK_SIZE));
     };
+    const ivec2 center = _camera.getChunkPosition(CHUNK_SIZE);
+    const int range = _simulationDistance.load();
+    auto inRange = [&](ivec2 cp) { return std::max(std::abs(cp.x - center.x), std::abs(cp.y - center.y)) <= range; };
+    std::vector<WaterPos> batch;
+    {
+        std::lock_guard<std::mutex> lock(_waterMutex);
+        // The player changed column (or the setting): wake the columns now in range.
+        if (center != _waterCenter || range != _waterCenterDistance) {
+            _waterCenter = center;
+            _waterCenterDistance = range;
+            for (auto it = _waterDormant.begin(); it != _waterDormant.end();) {
+                if (!inRange({it->first[0], it->first[1]})) { ++it; continue; }
+                for (auto p : it->second) {
+                    char block = getBlock(chunkAt(p), {p[0],p[1],p[2]});
+                    _waterQueue.schedule(p, isLava(block) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+                }
+                it = _waterDormant.erase(it);
+            }
+        }
+        batch = _waterQueue.advance();
+        // Far liquids wait: each update remeshes and re-uploads the world.
+        batch.erase(std::remove_if(batch.begin(), batch.end(), [&](WaterPos p) {
+            auto cp = chunkAt(p);
+            if (inRange(cp)) return false;
+            _waterDormant[{cp.x, cp.y}].insert(p);
+            return true;
+        }), batch.end());
+    }
     for (auto p : batch) {
         std::map<WaterPos, char> cache;
         std::set<std::array<int, 2>> missing;

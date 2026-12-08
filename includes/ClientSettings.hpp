@@ -15,6 +15,7 @@ struct ClientSettings {
 	static constexpr float MIN_FOV = 30.0f, MAX_FOV = 110.0f;
 	static constexpr float MIN_SENSITIVITY = 0.1f, MAX_SENSITIVITY = 3.0f;
 	static constexpr int MIN_LOD_DISTANCE = 4, MAX_LOD_DISTANCE = 32;
+	static constexpr int MIN_SIMULATION_DISTANCE = 2, MAX_SIMULATION_DISTANCE = 16;
 
 	// Video
 	int renderDistance = 15; // chunks across, odd
@@ -23,6 +24,7 @@ struct ClientSettings {
 	bool vsync = false;
 	bool lod = true; // far columns use bigger blocks
 	int lodDistance = 16; // full-detail rings; blocks double here, again at 2x, 4x...
+	int simulationDistance = 8; // rings around the player where water and lava flow
 	// Controls
 	float mouseSensitivity = 1.0f;
 	// Shaders
@@ -36,7 +38,7 @@ struct ClientSettings {
 
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
-			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
+			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa;
 	}
@@ -60,6 +62,7 @@ struct ClientSettings {
 			else if (key == "vsync") readBool(value, vsync);
 			else if (key == "lod") readBool(value, lod);
 			else if (key == "lodDistance") readInt(value, lodDistance, MIN_LOD_DISTANCE, MAX_LOD_DISTANCE);
+			else if (key == "simulationDistance") readInt(value, simulationDistance, MIN_SIMULATION_DISTANCE, MAX_SIMULATION_DISTANCE);
 			else if (key == "mouseSensitivity") readFloat(value, mouseSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
 			else if (key == "shadows") readBool(value, shadows);
 			else if (key == "godRays") readBool(value, godRays);
@@ -83,6 +86,7 @@ struct ClientSettings {
 			<< "vsync=" << vsync << "\n"
 			<< "lod=" << lod << "\n"
 			<< "lodDistance=" << lodDistance << "\n"
+			<< "simulationDistance=" << simulationDistance << "\n"
 			<< "mouseSensitivity=" << mouseSensitivity << "\n"
 			<< "shadows=" << shadows << "\n"
 			<< "godRays=" << godRays << "\n"

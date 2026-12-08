@@ -413,6 +413,13 @@ test-lod-upgrade-trees: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 
 test: test-lod-upgrade-trees
 
+.PHONY: test-simulation-distance
+test-simulation-distance: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/simulation_distance.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-simulation-distance-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-simulation-distance-test
+
+test: test-simulation-distance
+
 .PHONY: test-perlin-parallel
 test-perlin-parallel: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/perlin_parallel.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-perlin-parallel-test $(LDFLAGS)
