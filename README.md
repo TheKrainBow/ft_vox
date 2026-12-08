@@ -53,6 +53,7 @@ Basic Controls
 - Jump: Space (with gravity on) 
 - Fly up/down: Space / Left Shift (with gravity off) 
 - Sprint: Left Ctrl (toggle when gravity on; hold for fast fly when off) 
+- Swim: Space to rise; with sprint on, forward swims a front crawl that follows the mouse (dive or climb where you look)
 - Break / Place / Pick block: Mouse Left / Right / Middle (while flying, hold Middle to fly where you look) 
 - Zoom: hold Z (a quarter of the FOV setting, like a spyglass)
 - Fullscreen: F11 

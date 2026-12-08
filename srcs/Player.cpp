@@ -364,6 +364,8 @@ void Player::updatePlayerDirection()
 void Player::updateMovement()
 {
 	glm::vec3 moveVec = _cam.getForwardVector() * _playerDir.forward + _cam.getStrafeVector() * _playerDir.strafe + glm::vec3(0, 1, 0) * _playerDir.up;
+	if (isCrawling()) // forward along the look direction, up and down included (legacy offsets are sign-flipped)
+		moveVec = -_cam.getDirection() * _playerDir.forward + _cam.getStrafeVector() * _playerDir.strafe;
 
 	if (_gravity)
 	{
@@ -430,8 +432,10 @@ void Player::updateDeltaTime(float &newDelta)
 
 void Player::updateSwimSpeed()
 {
-	// Water tweaks
-	if (_swimming)
+	// Water tweaks; crawling holds its depth, the look direction steers it.
+	if (isCrawling())
+		_fallSpeed = 0.0f;
+	else if (_swimming)
 	{
 		_fallSpeed = swimmingTickVelocity(_fallSpeed, _gravity && _falling,
 			keyStates[GLFW_KEY_SPACE] && std::chrono::steady_clock::now() > _swimUpCooldownOnRise);

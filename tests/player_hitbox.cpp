@@ -66,6 +66,39 @@ struct PlayerHitboxTest {
 		const glm::vec3 moved = p.position() - glm::vec3(-5.5f, 31.0f, -3.5f);
 		assert(std::abs(glm::length(moved) - MOVEMENT_SPEED * 10.0f * 0.1f) < 1e-3f); // walking speed
 		assert(moved.y > 0.3f && std::abs(moved.y + moved.z) < 1e-3f && std::abs(moved.x) < 1e-3f);
+		p.setFlyForward(false);
+		gravity = true;
+		p.setGravity(gravity);
+
+		// Swimming in a pool 4 deep, looking 45 degrees down, pressing forward.
+		room(loader);
+		for (int z = -12; z <= -1; ++z) for (int x = -12; x <= -1; ++x) for (int y = 31; y <= 34; ++y)
+			assert(loader.setBlock({-1, -1}, {x, y, z}, WATER, true));
+		auto swim = [&](bool sprint) {
+			p.setPosition({-5.5f, 32.5f, -3.5f});
+			p._fallSpeed = 0.0f;
+			camera.rotate(0.0f, -45.0f - camera.getAngles().y, 1.0);
+			p._sprinting = sprint;
+			p.keyStates[GLFW_KEY_W] = true;
+			for (int i = 0; i < 30; ++i) {
+				p._deltaTime = 1.0f / 60.0f;
+				p._moveSpeed = MOVEMENT_SPEED * p._deltaTime * (sprint ? 1.5f : 1.0f) * 0.5f;
+				p.updatePlayerStates();
+				p.updateSwimSpeed();
+				p.updatePlayerDirection();
+				p.updateMovement();
+			}
+			p.keyStates[GLFW_KEY_W] = false;
+			return p.position() - glm::vec3(-5.5f, 32.5f, -3.5f);
+		};
+		// Front crawl (sprinting): follows the look direction down, no sinking pulses.
+		const glm::vec3 crawl = swim(true);
+		assert(p.isSwimming());
+		assert(crawl.z < -0.5f && crawl.y < -0.5f && std::abs(crawl.y - crawl.z) < 0.05f);
+		// Breaststroke: forward stays horizontal whatever the look (all of the half second's
+		// 1.25 blocks); depth follows the usual sink and Space pulses.
+		const glm::vec3 breast = swim(false);
+		assert(!p.isCrawling() && std::abs(breast.z + 1.25f) < 0.05f && std::abs(breast.x) < 1e-3f);
 	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
@@ -110,5 +143,5 @@ int main() {
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::walking(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward" << std::endl;
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl" << std::endl;
 }
