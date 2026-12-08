@@ -67,7 +67,8 @@ SRC_NAME	=	stb_truetype.cpp		\
 				CaveWaterGenerator.cpp	\
 				LavaGenerator.cpp		\
 				Raycaster.cpp			\
-				Player.cpp
+				Player.cpp				\
+				EntityRenderer.cpp
 
 OBJ_NAME	=	$(SRC_NAME:.cpp=.o)
 OBJ		=	$(addprefix $(OBJ_PATH), $(OBJ_NAME))
@@ -193,10 +194,11 @@ ft_vox.exe: $(WIN_OBJ)
 ft_voxDebug.exe: $(WIN_OBJ)
 	$(WIN_CXX) $(WIN_OBJ) -o $@ $(WIN_LDFLAGS)
 
-$(WIN_ZIP): ft_vox.exe ft_voxDebug.exe windows/README.txt $(shell find shaders textures -type f)
+$(WIN_ZIP): ft_vox.exe ft_voxDebug.exe windows/README.txt $(shell find shaders textures models -type f)
 	rm -rf $(WIN_DIST) $@
-	mkdir -p $(WIN_DIST)
+	mkdir -p $(WIN_DIST)/models
 	cp -r ft_vox.exe ft_voxDebug.exe windows/README.txt shaders textures $(WIN_DIST)
+	cp models/*.ftm models/*.png $(WIN_DIST)/models
 	cd $(dir $(WIN_DIST)) && zip -qr ../$@ $(notdir $(WIN_DIST))
 	@echo "$(GREEN)$@ ready ✅ $(EOC)"
 
@@ -220,6 +222,9 @@ re: fclean all
 re_debug: fclean debug
 
 .PHONY: all debug clean fclean re re_debug windows
+
+# glslangValidator has no #include: inline what a shader includes (one level, same folder).
+expand_glsl = awk -v d=$(dir $(1)) '/^\#include "/{f=$$2; gsub(/"/,"",f); while ((getline l < (d f)) > 0) print l; next} 1' $(1) > $(2)
 
 .PHONY: test-raycast
 test-raycast: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
@@ -298,7 +303,8 @@ bench-generation: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 test-player-light:
 	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes tests/player_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-player-light-test
 	/tmp/ft_vox-player-light-test
-	glslangValidator -l shaders/render/terrain.vert shaders/render/terrain.frag
+	$(call expand_glsl,shaders/render/terrain.frag,/tmp/ft_vox-terrain.frag)
+	glslangValidator -l shaders/render/terrain.vert /tmp/ft_vox-terrain.frag
 	glslangValidator -l shaders/render/alpha.vert shaders/render/alpha.frag
 	glslangValidator -l shaders/render/flower.vert shaders/render/flower.frag
 	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
@@ -497,3 +503,26 @@ test-instance-arena:
 	/tmp/ft_vox-instance-arena-test
 
 test: test-instance-arena
+
+.PHONY: test-entity-model
+test-entity-model:
+	$(CC) $(CFLAGS) -Iincludes -Iglm tests/entity_model.cpp -o /tmp/ft_vox-entity-model-test
+	/tmp/ft_vox-entity-model-test
+	$(call expand_glsl,shaders/render/entity.frag,/tmp/ft_vox-entity.frag)
+	glslangValidator -l shaders/render/entity.vert /tmp/ft_vox-entity.frag
+	glslangValidator -l shaders/render/entity_shadow.vert shaders/render/entity_shadow.frag
+
+test: test-entity-model
+
+# Rebuilds the placeholder player in headless Blender (no GPU needed) and checks the
+# committed export matches and loads. BLENDER=/path/to/blender if it is not on PATH.
+BLENDER ?= blender
+.PHONY: test-blender-export
+test-blender-export: test-entity-model
+	@command -v $(BLENDER) >/dev/null || { echo "SKIP test-blender-export: no $(BLENDER) (set BLENDER=...)"; exit 0; }; \
+	rm -rf /tmp/ft_vox-blender && mkdir -p /tmp/ft_vox-blender && \
+	$(BLENDER) -b --factory-startup --python tools/blender/make_placeholder_player.py -- /tmp/ft_vox-blender/player >/dev/null && \
+	diff -q /tmp/ft_vox-blender/player.ftm models/player.ftm && \
+	/tmp/ft_vox-entity-model-test /tmp/ft_vox-blender/player.ftm
+
+test: test-blender-export

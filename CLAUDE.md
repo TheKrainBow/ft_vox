@@ -14,7 +14,9 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - `srcs/*Generator.cpp`: terrain noise, caves, cave water and lava generation.
 - `srcs/MouseCapture.cpp`: mouse capture. On Linux it adds X11 pointer confinement (`#if __linux__`).
 - `includes/`: headers. Several are header-only logic (`Water.hpp`, `Lava*.hpp`, `GenerationPriority.hpp`…).
-- `shaders/`: GLSL (`render/`, `postProcess/`, `compute/`, `ui/`), loaded at runtime.
+- `includes/Entity.hpp`, `EntityModel.hpp`, `srcs/EntityRenderer.cpp`: entities (players now, mobs later) drawn with rigid-part models. `World::entities[0]` is the local player, copied from the camera each frame; the procedural walk and head turn are in `Entity.hpp`. Entities cast into their own small shadow map around the camera.
+- `models/`: entity models (`<name>.ftm` text + `<name>.png`), exported from Blender by `tools/blender/export_ftvox_model.py` (format and conventions in its header). `player.blend` is the placeholder's scene, rebuilt by `tools/blender/make_placeholder_player.py`.
+- `shaders/`: GLSL (`render/`, `postProcess/`, `compute/`, `ui/`), loaded at runtime. `#include "file"` (path relative to the shader) is expanded by the loader (`ShaderSource.hpp`); `render/lighting.glsl` is the scene lighting shared by terrain and entities.
 - `textures/`: textures and fonts, loaded at runtime.
 - `docs/`: design notes for caves, water, cave water and lava.
 - `tests/`: one `.cpp` per test target.
@@ -30,14 +32,15 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - Windows: `make windows` cross-compiles with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) into `ft_vox.exe` (no console), `ft_voxDebug.exe` (same build with a console) and `ft_vox-windows.zip` (both exes, `shaders/`, `textures/`, `windows/README.txt`). It fetches prebuilt GLFW 3.4 and GLEW 2.2.0 sources into `third_party/`. Smoke-test it on a real Windows PC.
 - Run: `./ft_vox` (main menu) or `./ft_vox <seed>` (plays that seed at once), from the repo root.
 - Without a GPU: Mesa's software renderer runs it under Xvfb with `MESA_GL_VERSION_OVERRIDE=4.6COMPAT MESA_GLSL_VERSION_OVERRIDE=460 LIBGL_ALWAYS_SOFTWARE=1`. Expect well under 1 FPS at the default render distance (about 3 FPS at `RENDER_DISTANCE 3`); the window only renders while focused, so give it X input focus. Good for checking menus and overlays, not performance.
-- Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`.
+- Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`. `test-blender-export` needs Blender (headless, no GPU; `BLENDER=/path/to/blender` if not on `PATH`) and prints SKIP without it.
 - Performance log on a real GPU: `FT_VOX_PERF=1 ./ft_vox` (any build; on Windows `ft_voxDebug.exe` turns it on and writes it to `console.log`). One line per second (fps, frame times, GPU uploads) and one per loading pass (generation time, then time until meshed and published). Code in `includes/PerfLog.hpp`. `FT_VOX_WORKERS=N` overrides the generation thread count (default: hardware threads minus a quarter, at least 2 kept free for rendering).
 - Benchmarks: `make bench-generation` (full headless load at render distance 15: generation, then meshing), `make bench-cave-sampling`.
 - Lint and format: none. The build uses `-Wall -Wextra -Werror`.
 - Code generation: none.
 
 ## Gotchas
-- Shaders and textures are opened by relative paths (`"shaders/..."`, `"textures/..."`), so the binary must run from the repo root.
+- Shaders, textures and models are opened by relative paths (`"shaders/..."`, `"textures/..."`, `"models/..."`), so the binary must run from the repo root.
+- `glslangValidator` has no `#include`: test targets inline includes first with the Makefile's `expand_glsl`.
 - `make fclean` also deletes the fetched deps (`glm/`, `third_party/`, `lib64/`, stb and GLEW headers). The next build downloads them again and needs network access.
 - New source files must be added to `SRC_NAME` in the `Makefile`.
 - Test binaries are written to `/tmp/ft_vox-*`.

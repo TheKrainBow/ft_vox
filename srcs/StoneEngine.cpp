@@ -240,6 +240,7 @@ StoneEngine::~StoneEngine()
 	// Teardown GL resources owned by helper classes while context is valid
 	_textureManager.shutdownGL();
 	_ui.shutdownGL();
+	_entityRenderer.destroy();
 
 	glDeleteProgram(shaderProgram);
 	glDeleteProgram(waterShaderProgram);
@@ -614,6 +615,7 @@ void StoneEngine::initRenderShaders()
 	initSunQuad(sunVAO, sunVBO);
 	initWireframeResources();
 	initFlowerResources();
+	_entityRenderer.init();
 }
 
 void StoneEngine::initShadowMapping()
@@ -1302,6 +1304,7 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glActiveTexture(GL_TEXTURE5);
 	glBindTexture(GL_TEXTURE_2D, shadowMap);
 	glUniform1i(glGetUniformLocation(program, "shadowMap"), 5);
+	_entityRenderer.setShadowUniforms(program);
 }
 
 void StoneEngine::activateRenderShader()
@@ -2223,6 +2226,13 @@ void StoneEngine::display()
 
 	// Pass 0: shadow map
 	renderShadowMap();
+	if (_settings.shadows)
+	{
+		static const std::vector<Entity> none;
+		_entityRenderer.renderShadows(_menuWorld ? none : _world->entities,
+			_world->camera.getWorldPosition(), computeSunDirection(_world->timeValue));
+		glViewport(0, 0, windowWidth, windowHeight);
+	}
 	perf::mark("shadow");
 
 	// Rise clock for newly displayed columns (Reveal.hpp); the shadow pass stays unanimated.
@@ -2781,7 +2791,25 @@ void StoneEngine::renderSolidObjects()
 	drawnTriangles = _world->chunkMgr.renderSolidBlocks(true);
 	_hiz.build(msaaFBO.fbo, windowWidth, windowHeight);
 	_world->chunkMgr.renderSolidBlocksOccluded(_hiz.texture(), _hiz.levels(), windowWidth, windowHeight, projectionMatrix * viewMatrix);
+	renderEntities();
 	glCleanupTextureState();
+}
+
+glm::mat4 StoneEngine::viewRotation()
+{
+	const fvec2 angles = _world->camera.getAngles();
+	mat4 view = rotate(mat4(1.0f), radians(angles.y), vec3(-1.0f, 0.0f, 0.0f));
+	return rotate(view, radians(angles.x), vec3(0.0f, -1.0f, 0.0f));
+}
+
+void StoneEngine::renderEntities()
+{
+	if (_menuWorld) return;
+	const GLuint program = _entityRenderer.program();
+	glUseProgram(program);
+	setLightingUniforms(program);
+	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
+	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _world->camera.getWorldPosition());
 }
 
 void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)
@@ -3001,6 +3029,24 @@ void StoneEngine::updateMovement()
 	}
 }
 
+// First person: the body is drawn this far behind the eye, so looking down shows
+// the legs and feet in front instead of the top of the shoulders (tunable).
+static constexpr float FIRST_PERSON_BODY_BACK = 0.3f;
+
+void StoneEngine::updatePlayerEntity(float dt)
+{
+	Entity &e = _world->entities[0];
+	const glm::vec3 feet = _world->camera.getWorldPosition() - glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+	if (dt > 0.0f) e.velocity = (feet - e.position) / dt;
+	e.position = feet;
+	const fvec2 angles = _world->camera.getAngles();
+	e.headYaw = angles.x;
+	e.headPitch = angles.y;
+	e.hideHead = true;
+	e.drawBack = FIRST_PERSON_BODY_BACK;
+	animateEntity(e, dt);
+}
+
 void StoneEngine::updateGameTick()
 {
 	_world->chunkMgr.updateWaterTick();
@@ -3101,6 +3147,7 @@ void StoneEngine::update()
 	_world->player.updatePlayerDirection();
 	perf::mark("placing");
 	_world->player.updateMovement();
+	updatePlayerEntity(float(delta.count()) / 1000.0f);
 	perf::mark("movement");
 	updateBiomeData();
 	perf::mark("biome");

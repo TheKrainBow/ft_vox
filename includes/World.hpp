@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Camera.hpp"
+#include "Entity.hpp"
 #include "Chrono.hpp"
 #include "ChunkManager.hpp"
 #include "LavaLightWorker.hpp"
@@ -59,6 +60,9 @@ public:
 	NoiseGenerator noise;
 	ChunkManager chunkMgr;
 	Player player;
+	// Drawn entities. [0] is the local player, copied from the camera each frame
+	// (StoneEngine::updatePlayerEntity); remote players and mobs come after it.
+	std::vector<Entity> entities{Entity{}};
 
 	std::atomic_int timeValue{52000};
 	// Server rules of this world (Settings > Server for the host; never saved).
