@@ -3636,7 +3636,14 @@ bool StoneEngine::initGLFW()
 	// enter fullscreen after its first mapped frame instead.
 	GLFWmonitor *monitor = glfwGetPrimaryMonitor();
 	const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
-	const bool deferFullscreen = _settings.fullscreen && glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#if defined(GLFW_PLATFORM_WAYLAND)
+	const bool isWayland = glfwGetPlatform() == GLFW_PLATFORM_WAYLAND;
+#else
+	// Before GLFW 3.4, the backend was selected at build time and is listed
+	// in the version string.  Avoid referencing the newer platform API.
+	const bool isWayland = std::string(glfwGetVersionString()).find("Wayland") != std::string::npos;
+#endif
+	const bool deferFullscreen = _settings.fullscreen && isWayland;
 	if (mode)
 	{
 		if (deferFullscreen || !_settings.fullscreen)
@@ -3677,7 +3684,7 @@ bool StoneEngine::initGLFW()
 		int iw = 0, ih = 0, ic = 0;
 		stbi_uc* pixels = stbi_load("textures/mcicon.png", &iw, &ih, &ic, 4);
 		if (pixels && iw > 0 && ih > 0
-			&& glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
+			&& !isWayland)
 		{
 			GLFWimage img;
 			img.width = iw;
