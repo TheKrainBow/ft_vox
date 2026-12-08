@@ -1668,13 +1668,18 @@ void ChunkLoader::rescanFlowersForChunk(const glm::ivec2& cpos)
 	}
 }
 
+bool ChunkLoader::nearPlayer(WaterPos p) {
+    const ivec2 c = _camera.getChunkPosition(CHUNK_SIZE);
+    return std::max(std::abs(floor_div(p[0], CHUNK_SIZE) - c.x), std::abs(floor_div(p[2], CHUNK_SIZE) - c.y)) <= 2;
+}
+
 void ChunkLoader::queueWater(const glm::ivec3& p) {
     if (_server.mode == ServerLink::REMOTE) return; // the server flows liquids
     std::lock_guard<std::mutex> lock(_waterMutex);
     auto schedule = [&](glm::ivec3 q) {
         glm::ivec2 cp(floor_div(q.x, CHUNK_SIZE), floor_div(q.z, CHUNK_SIZE));
         char block=getBlock(cp,q);
-        if (isLiquid(block)) _waterQueue.schedule({q.x,q.y,q.z},isLava(block) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+        if (isLiquid(block)) _waterQueue.schedule({q.x,q.y,q.z},isLava(block) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer({q.x,q.y,q.z}));
     };
     schedule(p);
     for (auto d : WATER_SIDES) schedule({p.x+d[0],p.y,p.z+d[2]});
@@ -1717,7 +1722,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
         if (it != _waterWaiting.end()) {
             for (auto p : it->second) {
                 char block=getBlock({floor_div(p[0],32),floor_div(p[2],32)},{p[0],p[1],p[2]});
-                _waterQueue.schedule(p,isLava(block) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+                _waterQueue.schedule(p,isLava(block) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer(p));
             }
             _waterWaiting.erase(it);
         }
@@ -1745,7 +1750,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
                 }
                 if (active && _server.mode != ServerLink::REMOTE) { // else the server flows liquids
                     std::lock_guard<std::mutex> lock(_waterMutex);
-                    _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+                    _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer({p.x,p.y,p.z}));
                 }
             }
             sc->liquidCells = {};
@@ -1772,7 +1777,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
             }
             if (active && _server.mode != ServerLink::REMOTE) { // else the server flows liquids
                 std::lock_guard<std::mutex> lock(_waterMutex);
-                _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+                _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer({p.x,p.y,p.z}));
             }
         }
     }
@@ -1805,7 +1810,7 @@ void ChunkLoader::stepWater(bool deferWhenBusy, std::vector<std::pair<ivec3, Blo
                 if (!inRange({it->first[0], it->first[1]})) { ++it; continue; }
                 for (auto p : it->second) {
                     char block = getBlock(chunkAt(p), {p[0],p[1],p[2]});
-                    _waterQueue.schedule(p, isLava(block) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+                    _waterQueue.schedule(p, isLava(block) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer(p));
                 }
                 it = _waterDormant.erase(it);
             }

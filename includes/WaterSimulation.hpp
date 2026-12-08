@@ -19,25 +19,29 @@ inline WaterPos waterSide(WaterPos p, int d) {
 // bounded work and no pointers to chunk storage. Owners provide synchronization.
 class WaterUpdateQueue {
     uint64_t _tick = 0;
-    std::set<std::pair<uint64_t, WaterPos>> _events;
+    // Near: close to a player, run before the rest. Loading a world queues every
+    // exposed liquid (50k at render distance 15), which would delay the player's own
+    // flow by seconds behind the 512-per-tick budget.
+    std::set<std::pair<uint64_t, WaterPos>> _nearEvents, _events;
     std::set<WaterPos> _pending;
 public:
-    void schedule(WaterPos p, int delay = WATER_TICK_DELAY) {
+    void schedule(WaterPos p, int delay = WATER_TICK_DELAY, bool near = false) {
         if (p[1] > 0 && _pending.insert(p).second)
-            _events.insert({_tick + delay, p});
+            (near ? _nearEvents : _events).insert({_tick + delay, p});
     }
     std::vector<WaterPos> advance(size_t budget = 512) {
         ++_tick;
         std::vector<WaterPos> result;
-        while (result.size() < budget && !_events.empty() && _events.begin()->first <= _tick) {
-            auto p = _events.begin()->second;
-            _events.erase(_events.begin());
-            _pending.erase(p);
-            result.push_back(p);
-        }
+        for (auto *events : {&_nearEvents, &_events})
+            while (result.size() < budget && !events->empty() && events->begin()->first <= _tick) {
+                auto p = events->begin()->second;
+                events->erase(events->begin());
+                _pending.erase(p);
+                result.push_back(p);
+            }
         return result;
     }
-    size_t size() const { return _events.size(); }
+    size_t size() const { return _nearEvents.size() + _events.size(); }
 };
 
 

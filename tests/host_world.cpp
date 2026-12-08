@@ -51,7 +51,19 @@ struct HostWorldTest {
 	}
 };
 
+// A loaded world queues tens of thousands of liquid updates; the player's must not wait behind them.
+static void nearFirst() {
+	WaterUpdateQueue queue;
+	for (int i = 0; i < 5000; ++i) queue.schedule({i, 10, 0});
+	queue.schedule({0, 10, 7}, WATER_TICK_DELAY, /*near=*/true);
+	bool found = false;
+	for (int tick = 0; tick < WATER_TICK_DELAY && !found; ++tick)
+		for (WaterPos p : queue.advance()) found = found || p == WaterPos{0, 10, 7};
+	assert(found && "a near update waited behind the backlog");
+}
+
 int main() {
+	nearFirst();
 	Camera camera;
 	ThreadPool pool(2);
 	Chrono chrono;
@@ -60,5 +72,5 @@ int main() {
 	std::queue<DisplayData *> solids, transparent;
 	ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent);
 	HostWorldTest::run(loader);
-	std::cout << "Host world: reported edits, liquids on the server tick, recorded flow, edits back after eviction passed\n";
+	std::cout << "Host world: reported edits, near liquids first, liquids on the server tick, recorded flow, edits back after eviction passed\n";
 }

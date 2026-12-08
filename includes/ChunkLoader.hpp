@@ -68,6 +68,8 @@ private:
 	void waterChunkLoaded(Chunk& chunk, int layer = std::numeric_limits<int>::min());
 	void eraseColumnLava(ivec2 column, int layer = std::numeric_limits<int>::min());
 	void queueWater(const glm::ivec3& p);
+	// Within 2 columns of the player: its liquid updates run first (WaterUpdateQueue).
+	bool nearPlayer(WaterPos p);
 	void stepWater(bool deferWhenBusy = false, std::vector<std::pair<ivec3, BlockType>> *changed = nullptr);
 
 	// Modification queue for blocks breaking
