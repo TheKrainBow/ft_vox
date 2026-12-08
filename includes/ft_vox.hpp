@@ -57,9 +57,17 @@ typedef  struct {
 	uint  baseInstance;
 } DrawArraysIndirectCommand;
 
+// Instances copied into one column's slot of the GPU buffer (InstanceArena.hpp).
+struct InstancePatch { uint32_t offset, count, data; }; // data: index into DisplayData::patchData
+
 struct DisplayData {
 	std::vector<vec4>                       ssboData;
+	// fullInstances: vertexData is the whole instance buffer. Otherwise the
+	// buffer keeps its content and only `patches` are copied into it.
 	std::vector<int>                        vertexData;
+	bool                                    fullInstances = true;
+	std::vector<InstancePatch>              patches;
+	std::vector<int>                        patchData;
 	std::vector<DrawArraysIndirectCommand>  indirectBufferData;
 	// Per-draw metadata (one uint per DrawArraysIndirectCommand).
 	// bit 0..2: face direction (0..5)

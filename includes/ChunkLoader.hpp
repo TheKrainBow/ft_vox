@@ -27,6 +27,7 @@
 #include "ChunkLoader.hpp"
 #include "ChunkRenderer.hpp"
 #include "Raycaster.hpp"
+#include "InstanceArena.hpp"
 
 class Chunk;
 
@@ -40,6 +41,7 @@ class ChunkLoader
 	friend struct UniformLayersTest;
 	friend struct LodUpgradeTreesTest;
 	friend struct SimulationDistanceTest;
+	friend struct IncrementalDisplayTest;
 	friend struct MeshOnceTest;
 	friend struct PublishThrottleTest;
 	friend struct BuildLockFairnessTest;
@@ -204,7 +206,24 @@ private:
 	// What a build showed: displayed columns left out (not fully meshed yet), and
 	// columns shown within LOADING_RADIUS chunks of the camera.
 	struct BuildCoverage { size_t hidden = 0, nearShown = 0; };
-	BuildCoverage buildFacesToDisplay(DisplayData *fillData, DisplayData *transparentFillData);
+	// reuse: hand the renderer only the columns remeshed since the last build
+	// (InstanceArena.hpp). Off: a full build, which also restarts the layout.
+	BuildCoverage buildFacesToDisplay(DisplayData *fillData, DisplayData *transparentFillData, bool reuse = false);
+	// A shown column as the last build laid it out (display build thread only).
+	struct ColumnMesh {
+		uint64_t revision = 0;
+		uint64_t build = 0; // last build that showed it
+		bool fresh = false; // snapshotted by the current build
+		InstanceArena::Slot solid, transparent;
+		std::vector<DrawArraysIndirectCommand> solidCmds, transparentCmds; // baseInstance within the slot
+		std::vector<vec4> solidOrigins, transparentOrigins;
+		std::vector<uint32_t> solidMeta, transparentMeta; // direction and lava bits
+		std::vector<int> solidVerts, transparentVerts;    // only while a build places them
+	};
+	std::unordered_map<ivec2, ColumnMesh, ivec2_hash> _columnMeshes;
+	InstanceArena _solidArena, _transparentArena;
+	uint64_t _displayBuilds = 0;
+	void forgetDisplayLayout() { _columnMeshes.clear(); _solidArena = {}; _transparentArena = {}; }
 	// The loading screen ends once the area of a render distance 15 is shown,
 	// or the whole first pass if the render distance is smaller.
 	static constexpr int LOADING_RADIUS = 7;

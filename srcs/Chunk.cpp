@@ -363,6 +363,8 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 		if (_resolution == 1)
 			_chunkLoader.scanAndRecordFlowersFor(_position, sc->getPosition().y, sc, _resolution.load());
 	}
+	static std::atomic<uint64_t> revisions{0};
+	_meshRevision = ++revisions;
 	_facesSent = true;
 }
 
@@ -473,7 +475,8 @@ void Chunk::snapshotDisplayData(
 	std::vector<DrawArraysIndirectCommand>& outTranspCmds,
 	std::vector<vec4>& outSSBOTransp,
 	std::vector<uint32_t>& outMetaSolid,
-	std::vector<uint32_t>& outMetaTransp)
+	std::vector<uint32_t>& outMetaTransp,
+	uint64_t* outRevision)
 {
 	for (auto* out : {&outSolidVerts, &outTranspVerts}) out->clear();
 	for (auto* out : {&outSolidCmds, &outTranspCmds}) out->clear();
@@ -481,6 +484,7 @@ void Chunk::snapshotDisplayData(
 	for (auto* out : {&outMetaSolid, &outMetaTransp}) out->clear();
 	auto subs = subChunkList();
 	std::lock_guard<std::mutex> lock(_sendFacesMutex);
+	if (outRevision) *outRevision = _meshRevision;
 	const auto sizes = displaySizes(subs);
 	outSolidVerts.reserve(sizes[0]);
 	outTranspVerts.reserve(sizes[1]);

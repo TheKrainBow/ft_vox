@@ -44,6 +44,9 @@ class Chunk
 
 
 		std::mutex								_sendFacesMutex;
+		// Changes with every remesh of its layers; unique across chunks, so a
+		// column evicted and reloaded never matches its old cached mesh.
+		std::atomic<uint64_t>					_meshRevision{0};
 		CaveGenerator							&_caveGen;
 		struct CaveColumns {
 			std::array<CaveGenerator::Column,CHUNK_SIZE*CHUNK_SIZE> columns;
@@ -129,7 +132,9 @@ class Chunk
 			std::vector<DrawArraysIndirectCommand>&		outTranspCmds,
 			std::vector<vec4>&							outSSBOTransp,
 			std::vector<uint32_t>&						outMetaSolid,
-			std::vector<uint32_t>&						outMetaTransp);
+			std::vector<uint32_t>&						outMetaTransp,
+			uint64_t*									outRevision = nullptr);
+		uint64_t meshRevision() const { return _meshRevision.load(); }
 		TopBlock getFirstSolidBelow(int localX, int startLocalY, int localZ, int startSubY);
 		bool isBuilding() const;
 		void setAsModified();

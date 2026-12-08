@@ -4,7 +4,7 @@
 
 // Bytes one world-buffer upload sends to the GPU (for the perf log).
 static long long uploadBytes(const DisplayData* d) {
-	return (long long)(d->vertexData.size() * sizeof(int) + d->ssboData.size() * sizeof(glm::vec4)
+	return (long long)((d->vertexData.size() + d->patchData.size()) * sizeof(int) + d->ssboData.size() * sizeof(glm::vec4)
 		+ d->indirectBufferData.size() * sizeof(DrawArraysIndirectCommand) * 2 + d->drawMeta.size() * sizeof(uint32_t));
 }
 
@@ -108,21 +108,25 @@ void ChunkRenderer::updateDrawData()
 	std::lock_guard<std::mutex> lock(_solidDrawDataMutex);
 
 	// queues: keep only the newest staged data to minimize uploads
+	// A skipped build's slot changes carry over to the next one (InstanceArena.hpp).
 	while (_solidStagedDataQueue.size() > 1)
 	{
 		DisplayData *old = _solidStagedDataQueue.front();
 		_solidStagedDataQueue.pop();
+		mergeDisplayData(*_solidStagedDataQueue.front(), *old);
 		delete old;
 	}
 	while (_transparentStagedDataQueue.size() > 1)
 	{
 		DisplayData *old = _transparentStagedDataQueue.front();
 		_transparentStagedDataQueue.pop();
+		mergeDisplayData(*_transparentStagedDataQueue.front(), *old);
 		delete old;
 	}
 	if (!_solidStagedDataQueue.empty())
 	{
 		DisplayData *stagedData = _solidStagedDataQueue.front();
+		if (_needUpdate && _solidDrawData) mergeDisplayData(*stagedData, *_solidDrawData); // never uploaded
 		std::swap(stagedData, _solidDrawData);
 		_drawnRevealRevision = _solidDrawData->revealRevision;
 		delete stagedData;
@@ -136,6 +140,7 @@ void ChunkRenderer::updateDrawData()
 	{
 		
 		DisplayData *stagedData = _transparentStagedDataQueue.front();
+		if (_needTransparentUpdate && _transparentDrawData) mergeDisplayData(*stagedData, *_transparentDrawData); // never uploaded
 		std::swap(stagedData, _transparentDrawData);
 		delete stagedData;
 		stagedData = nullptr;
@@ -316,6 +321,8 @@ int ChunkRenderer::renderSolidBlocks()
 		_solidDrawData->indirectBufferData.clear();
 		_solidDrawData->drawMeta.clear();
 		std::vector<int>().swap(_solidDrawData->vertexData);
+		std::vector<InstancePatch>().swap(_solidDrawData->patches);
+		std::vector<int>().swap(_solidDrawData->patchData);
 		std::vector<DrawArraysIndirectCommand>().swap(_solidDrawData->indirectBufferData);
 		std::vector<uint32_t>().swap(_solidDrawData->drawMeta);
 	}
@@ -350,6 +357,8 @@ int ChunkRenderer::renderTransparentBlocks()
 		_transparentDrawData->indirectBufferData.clear();
 		_transparentDrawData->drawMeta.clear();
 		std::vector<int>().swap(_transparentDrawData->vertexData);
+		std::vector<InstancePatch>().swap(_transparentDrawData->patches);
+		std::vector<int>().swap(_transparentDrawData->patchData);
 		std::vector<DrawArraysIndirectCommand>().swap(_transparentDrawData->indirectBufferData);
 		std::vector<uint32_t>().swap(_transparentDrawData->drawMeta);
 	}
@@ -549,8 +558,10 @@ void ChunkRenderer::initGLBuffer()
 void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 {
 	std::lock_guard<std::mutex> lock(_solidDrawDataMutex);
-	// Ensure all previous GPU work that could use these buffers has completed
-	if (_uploadGuard) {
+	DisplayData* data = transparent ? _transparentDrawData : _solidDrawData;
+	// A whole new instance buffer: wait for the GPU to finish with the old one.
+	// Slot copies (glNamedBufferSubData) are ordered after earlier draws by GL.
+	if (_uploadGuard && data->fullInstances) {
 		glClientWaitSync(_uploadGuard, GL_SYNC_FLUSH_COMMANDS_BIT, GLuint64(1000000000));
 		glDeleteSync(_uploadGuard);
 		_uploadGuard = 0;
@@ -591,6 +602,15 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		cap = neededBytes;
 	};
 
+	auto uploadInstances = [&](GLuint buf, GLsizeiptr& cap, GLsizeiptr bytes, DisplayData& d) {
+		if (d.fullInstances) { ensureCapacityAndUpload(buf, cap, bytes, d.vertexData.data(), GL_DYNAMIC_DRAW); return; }
+		for (const auto& patch : d.patches) {
+			const GLsizeiptr offset = GLsizeiptr(patch.offset) * GLsizeiptr(sizeof(int));
+			const GLsizeiptr size = GLsizeiptr(patch.count) * GLsizeiptr(sizeof(int));
+			if (offset + size <= cap) glNamedBufferSubData(buf, offset, size, d.patchData.data() + patch.data);
+		}
+	};
+
 	if (transparent)
 	{
 	const GLsizeiptr nCmd      = (GLsizeiptr)_transparentDrawData->indirectBufferData.size();
@@ -612,8 +632,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 			_transparentDrawData->indirectBufferData.data(), GL_DYNAMIC_DRAW);
 
 		// Upload instance SSBO (binding=4)
-	ensureCapacityAndUpload(_transpInstSSBO, _capTranspInst, bytesInst,
-		_transparentDrawData->vertexData.data(), GL_DYNAMIC_DRAW);
+	uploadInstances(_transpInstSSBO, _capTranspInst, bytesInst, *_transparentDrawData);
 
 		// Upload SOURCE pos SSBO (binding=0 for compute)
 	ensureCapacityAndUpload(_transpPosSrcSSBO, _capTranspSSBOSrc, bytesSSBO,
@@ -654,8 +673,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 			_solidDrawData->indirectBufferData.data(), GL_DYNAMIC_DRAW);
 
 		// Upload instance SSBO (binding=4)
-	ensureCapacityAndUpload(_solidInstSSBO, _capSolidInst, bytesInst,
-		_solidDrawData->vertexData.data(), GL_DYNAMIC_DRAW);
+	uploadInstances(_solidInstSSBO, _capSolidInst, bytesInst, *_solidDrawData);
 
 		// Upload SOURCE pos SSBO (binding=0 for compute)
 	ensureCapacityAndUpload(_solidPosSrcSSBO, _capSolidSSBOSrc, bytesSSBO,

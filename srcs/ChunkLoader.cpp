@@ -773,7 +773,7 @@ void ChunkLoader::updateFillData(bool incremental)
 	}
 	DisplayData *fillData = new DisplayData();
 	DisplayData *transparentData = new DisplayData();
-	const BuildCoverage coverage = buildFacesToDisplay(fillData, transparentData);
+	const BuildCoverage coverage = buildFacesToDisplay(fillData, transparentData, true);
 	bool published = false;
 	// If the build produced no draw commands at all, skip publishing this
 	// empty frame to avoid wiping renderer buffers and causing a blank frame.
@@ -781,17 +781,21 @@ void ChunkLoader::updateFillData(bool incremental)
 	{
 		delete fillData;
 		delete transparentData;
+		forgetDisplayLayout(); // the renderer never sees this build: start the next one whole
 	}
 	else
 	{
 		std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
 		// Replace stale staged snapshots so edits are visible on the next upload.
 		fillData->urgent = urgent;
+		// A replaced build's slot changes carry over (InstanceArena.hpp).
 		while (!_solidStagedDataQueue.empty()) {
 			fillData->urgent = fillData->urgent || _solidStagedDataQueue.front()->urgent; // keep a replaced edit urgent
+			mergeDisplayData(*fillData, *_solidStagedDataQueue.front());
 			delete _solidStagedDataQueue.front(); _solidStagedDataQueue.pop();
 		}
 		while (!_transparentStagedDataQueue.empty()) {
+			mergeDisplayData(*transparentData, *_transparentStagedDataQueue.front());
 			delete _transparentStagedDataQueue.front(); _transparentStagedDataQueue.pop();
 		}
 		_solidStagedDataQueue.emplace(fillData);
@@ -822,7 +826,7 @@ void ChunkLoader::updateFillData(bool incremental)
 }
 
 // Vertices, indirect buffers, ssbo building
-ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transparentFillData) {
+ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillData, DisplayData* transparentFillData, bool reuse) {
 	// snapshot displayed chunks
 	if (!getIsRunning())
 		return {};
@@ -832,31 +836,6 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 		snapshot.reserve(_displayedChunks.size());
 		for (auto &kv : _displayedChunks) snapshot.push_back(kv.second);
 	}
-	// Pre-reserve to minimize reallocations during build
-	size_t totalSolidVerts = 0, totalTransVerts = 0;
-	size_t totalSolidCmds  = 0, totalTransCmds  = 0;
-	size_t totalSSBOS      = 0;
-	size_t totalSSBOT      = 0;
-	size_t totalMetaS      = 0;
-	size_t totalMetaT      = 0;
-	for (const auto& c : snapshot) {
-		if (!getIsRunning())
-			return {};
-		auto sizes = c->displaySizes();
-		totalSolidVerts += sizes[0]; totalTransVerts += sizes[1];
-		totalSolidCmds += sizes[2]; totalTransCmds += sizes[3];
-		totalSSBOS += sizes[4]; totalSSBOT += sizes[5];
-		totalMetaS += sizes[2]; totalMetaT += sizes[3];
-	}
-	fillData->vertexData.reserve(fillData->vertexData.size() + totalSolidVerts);
-	fillData->indirectBufferData.reserve(fillData->indirectBufferData.size() + totalSolidCmds);
-	fillData->ssboData.reserve(fillData->ssboData.size() + totalSSBOS);
-	transparentFillData->vertexData.reserve(transparentFillData->vertexData.size() + totalTransVerts);
-	transparentFillData->indirectBufferData.reserve(transparentFillData->indirectBufferData.size() + totalTransCmds);
-	transparentFillData->ssboData.reserve(transparentFillData->ssboData.size() + totalSSBOT);
-	fillData->drawMeta.reserve(fillData->drawMeta.size() + totalMetaS);
-	transparentFillData->drawMeta.reserve(transparentFillData->drawMeta.size() + totalMetaT);
-
 	// Build a fresh visible subchunk snapshot locally, then swap it in atomically
 	std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash> nextDisplayedSubY;
 	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> nextRevealMs;
@@ -874,6 +853,15 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 	bool revealedAny = false;
 	BuildCoverage coverage;
 	const ivec2 camChunk = _camera.getChunkPosition(CHUNK_SIZE);
+	const uint64_t build = ++_displayBuilds;
+	bool full = !reuse || _solidArena.capacity == 0 || _transparentArena.capacity == 0;
+	if (!reuse) _columnMeshes.clear();
+	std::vector<std::pair<Chunk*, ColumnMesh*>> shown;
+	shown.reserve(snapshot.size());
+	auto snapshotColumn = [](Chunk* chunk, ColumnMesh& mesh) {
+		chunk->snapshotDisplayData(mesh.solidVerts, mesh.solidCmds, mesh.solidOrigins, mesh.transparentVerts,
+			mesh.transparentCmds, mesh.transparentOrigins, mesh.solidMeta, mesh.transparentMeta, &mesh.revision);
+	};
 
 	for (const auto& c : snapshot) {
 		if (!getIsRunning())
@@ -893,55 +881,82 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 		const ivec2 offset = c->getPosition() - camChunk;
 		if (std::max(std::abs(offset.x), std::abs(offset.y)) <= LOADING_RADIUS)
 			++coverage.nearShown;
+		ColumnMesh& mesh = _columnMeshes[c->getPosition()];
+		mesh.build = build;
+		mesh.fresh = full || mesh.revision != c->meshRevision() || mesh.revision == 0;
+		if (mesh.fresh) snapshotColumn(c, mesh);
+		shown.push_back({c, &mesh});
+	}
+	if (!getIsRunning()) return {};
 
-		// Take a coherent snapshot of this chunk's display data under its internal lock
-		std::vector<int> sVerts, tVerts;
-		std::vector<DrawArraysIndirectCommand> sCmds, tCmds;
-		std::vector<vec4> ssboS, ssboT;
-		std::vector<uint32_t> metaS, metaT;
-		c->snapshotDisplayData(sVerts, sCmds, ssboS, tVerts, tCmds, ssboT, metaS, metaT);
-		for (auto& meta : metaS) meta = (meta & 0xFu) | (reveal << 4);
-		for (auto& meta : metaT) meta = (meta & 0xFu) | (reveal << 4);
-
-		// SOLID
-		size_t vSizeBefore = fillData->vertexData.size();
-		if (!sVerts.empty())
-			fillData->vertexData.insert(fillData->vertexData.end(), sVerts.begin(), sVerts.end());
-		for (size_t i = 0; getIsRunning() && i < sCmds.size(); ++i) {
-			auto cmd = sCmds[i];
-			cmd.baseInstance += (uint32_t)vSizeBefore;
-			fillData->indirectBufferData.push_back(cmd);
+	// Columns no longer shown free their slots.
+	for (auto it = _columnMeshes.begin(); it != _columnMeshes.end();) {
+		if (it->second.build == build) { ++it; continue; }
+		_solidArena.release(it->second.solid);
+		_transparentArena.release(it->second.transparent);
+		it = _columnMeshes.erase(it);
+	}
+	// Remeshed columns keep their slot if they still fit; a full buffer (or one
+	// mostly dead space) is rebuilt whole, which needs every column's instances.
+	if (!full) {
+		for (auto& [chunk, mesh] : shown)
+			if (mesh->fresh && (!_solidArena.place(mesh->solid, uint32_t(mesh->solidVerts.size()))
+				|| !_transparentArena.place(mesh->transparent, uint32_t(mesh->transparentVerts.size())))) {
+				full = true;
+				break;
+			}
+		full = full || _solidArena.fragmented() || _transparentArena.fragmented();
+		if (full)
+			for (auto& [chunk, mesh] : shown)
+				if (!mesh->fresh) { snapshotColumn(chunk, *mesh); mesh->fresh = true; }
+	}
+	if (full) {
+		uint32_t solidEnd = 0, transparentEnd = 0;
+		for (auto& [chunk, mesh] : shown) {
+			mesh->solid = {solidEnd, InstanceArena::slotSize(uint32_t(mesh->solidVerts.size()))};
+			mesh->transparent = {transparentEnd, InstanceArena::slotSize(uint32_t(mesh->transparentVerts.size()))};
+			solidEnd += mesh->solid.capacity;
+			transparentEnd += mesh->transparent.capacity;
 		}
-		if (!ssboS.empty())
-			fillData->ssboData.insert(fillData->ssboData.end(), ssboS.begin(), ssboS.end());
-		if (!metaS.empty())
-			fillData->drawMeta.insert(fillData->drawMeta.end(), metaS.begin(), metaS.end());
-
+		_solidArena.reset(solidEnd);
+		_transparentArena.reset(transparentEnd);
+		fillData->vertexData.assign(_solidArena.capacity, 0);
+		transparentFillData->vertexData.assign(_transparentArena.capacity, 0);
+	}
+	fillData->fullInstances = transparentFillData->fullInstances = full;
+	auto place = [full](DisplayData* out, const InstanceArena::Slot& slot, std::vector<int>& verts) {
+		if (full) std::copy(verts.begin(), verts.end(), out->vertexData.begin() + slot.offset);
+		else if (!verts.empty()) {
+			out->patches.push_back({slot.offset, uint32_t(verts.size()), uint32_t(out->patchData.size())});
+			out->patchData.insert(out->patchData.end(), verts.begin(), verts.end());
+		}
+		std::vector<int>().swap(verts);
+	};
+	for (auto& [chunk, mesh] : shown) {
+		if (mesh->fresh) {
+			place(fillData, mesh->solid, mesh->solidVerts);
+			place(transparentFillData, mesh->transparent, mesh->transparentVerts);
+		}
+		const uint32_t reveal = nextRevealMs[chunk->getPosition()];
+		auto emit = [reveal](DisplayData* out, const InstanceArena::Slot& slot, const std::vector<DrawArraysIndirectCommand>& cmds,
+			const std::vector<vec4>& origins, const std::vector<uint32_t>& meta) {
+			for (auto cmd : cmds) {
+				cmd.baseInstance += slot.offset;
+				out->indirectBufferData.push_back(cmd);
+			}
+			out->ssboData.insert(out->ssboData.end(), origins.begin(), origins.end());
+			for (uint32_t m : meta) out->drawMeta.push_back((m & 0xFu) | (reveal << 4));
+		};
+		emit(fillData, mesh->solid, mesh->solidCmds, mesh->solidOrigins, mesh->solidMeta);
+		emit(transparentFillData, mesh->transparent, mesh->transparentCmds, mesh->transparentOrigins, mesh->transparentMeta);
 		// Plants have their own mesh, so a plant-only subchunk has no terrain
 		// draw commands. Include all loaded layers once this chunk has terrain
 		// in the display snapshot (also allowing transparent-only terrain).
-		if (!sCmds.empty() || !tCmds.empty()) {
+		if (!mesh->solidCmds.empty() || !mesh->transparentCmds.empty()) {
 			std::vector<int> subs;
-			c->getSubIndices(subs);
-			auto &displayed = nextDisplayedSubY[c->getPosition()];
-			displayed.insert(subs.begin(), subs.end());
+			chunk->getSubIndices(subs);
+			nextDisplayedSubY[chunk->getPosition()].insert(subs.begin(), subs.end());
 		}
-
-		// TRANSPARENT
-		size_t tvBefore = transparentFillData->vertexData.size();
-		if (!tVerts.empty())
-			transparentFillData->vertexData.insert(
-				transparentFillData->vertexData.end(), tVerts.begin(), tVerts.end()
-			);
-		for (size_t i = 0; getIsRunning() && i < tCmds.size(); ++i) {
-			auto cmd = tCmds[i];
-			cmd.baseInstance += (uint32_t)tvBefore;
-			transparentFillData->indirectBufferData.push_back(cmd);
-		}
-		if (!ssboT.empty())
-			transparentFillData->ssboData.insert(transparentFillData->ssboData.end(), ssboT.begin(), ssboT.end());
-		if (!metaT.empty())
-			transparentFillData->drawMeta.insert(transparentFillData->drawMeta.end(), metaT.begin(), metaT.end());
 	}
 
 	if (revealedAny) ++_revealRevision;

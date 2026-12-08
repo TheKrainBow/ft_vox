@@ -420,6 +420,13 @@ test-simulation-distance: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 
 test: test-simulation-distance
 
+.PHONY: test-incremental-display
+test-incremental-display: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/incremental_display.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-incremental-display-test $(LDFLAGS)
+	timeout 120s /tmp/ft_vox-incremental-display-test
+
+test: test-incremental-display
+
 .PHONY: test-perlin-parallel
 test-perlin-parallel: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/perlin_parallel.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-perlin-parallel-test $(LDFLAGS)
