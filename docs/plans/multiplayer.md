@@ -39,7 +39,8 @@ Generator caches (`LavaGenerator`/`CaveWaterGenerator` feature caches) are never
 Notes 2e: `SERVER_OBJ_NAME` in the `Makefile` lists the generation objects; `srcs/server_main.cpp` (not in `SRC_NAME`: it has a `main`). `make test-server` checks `ldd` has no GL and `--gen-hash 42` = golden. `ft_vox_server.exe` cross-builds (`-static`) and ships in the Windows zip; Checked on Windows (16 threads) 2026-12-08: `--gen-hash 42` = golden, so generation is identical on Linux and Windows. `fclean` does not remove the server binaries yet (add `$(SERVER_NAME) ft_vox_server.exe`).
 
 ## Step 3: server core + in-memory pipe
-- [ ] 3a. Message encoding (`[u32 len][u8 type][payload]`, little-endian) and the message types of the ADR (Hello/Welcome/Refuse, EntityState, Time, Rules, PlayerList).
+- [x] 3a. Message encoding (`[u32 len][u8 type][payload]`, little-endian) and the message types of the ADR (Hello/Welcome/Refuse, EntityState, Time, Rules, PlayerList).
+Notes 3a: `includes/Protocol.hpp` (header-only, namespace `net`): each message is a struct with `TYPE` and one `io(x, m)` listing its fields for both `Writer` and `Reader`; `encode(m)` gives a framed message, `Framer` splits a stream, `decode(payload, m)` refuses short/trailing/bad bool/non-finite floats/forged counts. `GENERATOR_VERSION` must be bumped with the golden hash. Welcome has no position yet (saved positions are step 5; the client spawns itself). Time and Rules go both ways (client -> server = op request); the server snaps a client back by sending its own id's EntityState. `make test-protocol`.
 - [ ] 3b. `ServerCore` on its own thread with a fixed tick (rules' tick rate): connections, handshake, time of day, rules, entity relay with the player-distance filter, speed check.
 - [ ] 3c. In-memory pipe connection (two byte queues). Single-player starts a `ServerCore` and connects through it; `World` takes time and rules from the server instead of ticking them itself.
 

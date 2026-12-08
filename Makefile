@@ -578,3 +578,10 @@ test-server: $(SERVER_NAME)
 	@echo "Server builds without GL and matches the golden hash passed"
 
 test: test-server
+
+.PHONY: test-protocol
+test-protocol: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/protocol.cpp -o /tmp/ft_vox-protocol-test
+	/tmp/ft_vox-protocol-test
+
+test: test-protocol

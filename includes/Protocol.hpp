@@ -1,0 +1,187 @@
+#pragma once
+
+// Network messages (docs/adr/0001-multiplayer.md): [u32 length][u8 type][payload],
+// little-endian, length = 1 + payload size. GL-free; used by the client and the
+// server, over the in-memory pipe and (step 6) TCP. Bytes from the network are
+// untrusted: Reader bounds-checks everything and rejects non-finite floats.
+#include <glm/glm.hpp>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace net {
+
+constexpr uint16_t PROTOCOL_VERSION = 1;
+// Bump when generation output changes (with the golden hash of test-determinism):
+// clients of another generator would see a different world.
+constexpr uint16_t GENERATOR_VERSION = 1;
+constexpr uint32_t MAX_MESSAGE = 4u << 20;
+constexpr size_t MAX_STRING = 1024;
+
+enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList };
+
+// Client -> server, first message.
+struct Hello {
+	static constexpr Msg TYPE = Msg::Hello;
+	uint16_t protocol = PROTOCOL_VERSION, generator = GENERATOR_VERSION;
+	std::string username;
+};
+// Server -> client: accepted. Rules, Time and PlayerList follow.
+struct Welcome {
+	static constexpr Msg TYPE = Msg::Welcome;
+	int64_t seed = 0;
+	uint32_t playerId = 0;
+};
+// Server -> client: refused, then closed.
+struct Refuse {
+	static constexpr Msg TYPE = Msg::Refuse;
+	std::string reason;
+};
+// Both ways. Client -> server: its own player each tick. Server -> client: other
+// entities in range, or the client's own id to snap it back.
+struct EntityState {
+	static constexpr Msg TYPE = Msg::EntityState;
+	enum Flag : uint8_t { FLYING = 1, SWIMMING = 2, CRAWLING = 4 };
+	uint32_t id = 0;
+	uint8_t type = 0; // 0 player
+	glm::vec3 position{0.0f}, velocity{0.0f}; // feet, world; blocks per second
+	float bodyYaw = 0.0f, headYaw = 0.0f, headPitch = 0.0f;
+	uint8_t flags = 0;
+	float swing = -1.0f;
+};
+// Server -> client every second; client (op) -> server to set it.
+struct Time {
+	static constexpr Msg TYPE = Msg::Time;
+	int32_t value = 0;
+};
+// Server -> client at join and on change; client (op) -> server to change them.
+struct Rules {
+	static constexpr Msg TYPE = Msg::Rules;
+	static constexpr int MIN_TICK_RATE = 1, MAX_TICK_RATE = 100;
+	bool pauseTime = false, gravity = true, generation = true;
+	uint16_t tickRate = 20;
+};
+// Server -> client every second: everyone, even out of range (Tab list).
+struct PlayerList {
+	static constexpr Msg TYPE = Msg::PlayerList;
+	struct Entry {
+		uint32_t id = 0;
+		std::string name;
+		uint16_t pingMs = 0;
+		glm::vec3 position{0.0f};
+	};
+	std::vector<Entry> players;
+};
+
+// Each message's fields, once, for both Writer and Reader.
+template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.generator); x(m.username); }
+template <class IO> void io(IO &x, Welcome &m) { x(m.seed); x(m.playerId); }
+template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
+template <class IO> void io(IO &x, EntityState &m) {
+	x(m.id); x(m.type); x(m.position); x(m.velocity); x(m.bodyYaw); x(m.headYaw); x(m.headPitch); x(m.flags); x(m.swing);
+}
+template <class IO> void io(IO &x, Time &m) { x(m.value); }
+template <class IO> void io(IO &x, Rules &m) { x(m.pauseTime); x(m.gravity); x(m.generation); x(m.tickRate); }
+template <class IO> void io(IO &x, PlayerList::Entry &m) { x(m.id); x(m.name); x(m.pingMs); x(m.position); }
+template <class IO> void io(IO &x, PlayerList &m) { x(m.players); }
+
+struct Writer {
+	std::vector<uint8_t> bytes;
+	void raw(uint64_t v, int n) { for (int i = 0; i < n; ++i) bytes.push_back(uint8_t(v >> (8 * i))); }
+	void operator()(bool v) { raw(v, 1); }
+	void operator()(uint8_t v) { raw(v, 1); }
+	void operator()(uint16_t v) { raw(v, 2); }
+	void operator()(uint32_t v) { raw(v, 4); }
+	void operator()(int32_t v) { raw(uint32_t(v), 4); }
+	void operator()(int64_t v) { raw(uint64_t(v), 8); }
+	void operator()(float v) { uint32_t u; std::memcpy(&u, &v, 4); raw(u, 4); }
+	void operator()(const glm::vec3 &v) { (*this)(v.x); (*this)(v.y); (*this)(v.z); }
+	void operator()(const std::string &s) {
+		const size_t n = std::min(s.size(), MAX_STRING);
+		raw(n, 2);
+		bytes.insert(bytes.end(), s.begin(), s.begin() + n);
+	}
+	template <class T> void operator()(std::vector<T> &v) { raw(v.size(), 2); for (T &e : v) io(*this, e); }
+};
+
+struct Reader {
+	const uint8_t *p, *end;
+	bool ok = true;
+	uint64_t raw(int n) {
+		if (!ok || end - p < n) { ok = false; return 0; }
+		uint64_t v = 0;
+		for (int i = 0; i < n; ++i) v |= uint64_t(p[i]) << (8 * i);
+		p += n;
+		return v;
+	}
+	void operator()(bool &v) { uint64_t b = raw(1); ok = ok && b <= 1; v = b; }
+	void operator()(uint8_t &v) { v = uint8_t(raw(1)); }
+	void operator()(uint16_t &v) { v = uint16_t(raw(2)); }
+	void operator()(uint32_t &v) { v = uint32_t(raw(4)); }
+	void operator()(int32_t &v) { v = int32_t(uint32_t(raw(4))); }
+	void operator()(int64_t &v) { v = int64_t(raw(8)); }
+	void operator()(float &v) {
+		uint32_t u = uint32_t(raw(4));
+		std::memcpy(&v, &u, 4);
+		if (!std::isfinite(v)) { ok = false; v = 0.0f; }
+	}
+	void operator()(glm::vec3 &v) { (*this)(v.x); (*this)(v.y); (*this)(v.z); }
+	void operator()(std::string &s) {
+		const size_t n = size_t(raw(2));
+		if (!ok || n > MAX_STRING || size_t(end - p) < n) { ok = false; return; }
+		s.assign(reinterpret_cast<const char *>(p), n);
+		p += n;
+	}
+	template <class T> void operator()(std::vector<T> &v) {
+		const size_t n = size_t(raw(2));
+		// Each element takes at least one byte: a forged count cannot allocate past the message.
+		if (!ok || n > size_t(end - p)) { ok = false; return; }
+		v.resize(n);
+		for (T &e : v) { io(*this, e); if (!ok) return; }
+	}
+};
+
+// A whole framed message, ready to send.
+template <class T> std::vector<uint8_t> encode(T m) {
+	Writer w;
+	w.raw(0, 4);
+	w(uint8_t(T::TYPE));
+	io(w, m);
+	const uint32_t length = uint32_t(w.bytes.size() - 4);
+	for (int i = 0; i < 4; ++i) w.bytes[i] = uint8_t(length >> (8 * i));
+	return w.bytes;
+}
+
+// False on a malformed payload (short, trailing bytes, bad value).
+template <class T> bool decode(const std::vector<uint8_t> &payload, T &out) {
+	Reader r{payload.data(), payload.data() + payload.size()};
+	io(r, out);
+	return r.ok && r.p == r.end;
+}
+
+// Splits a byte stream into messages.
+class Framer {
+	std::vector<uint8_t> _buf;
+	size_t _start = 0;
+public:
+	enum Result { NONE, MESSAGE, BAD };
+	void push(const uint8_t *data, size_t n) { _buf.insert(_buf.end(), data, data + n); }
+	// BAD: a length of 0 or past MAX_MESSAGE; the stream cannot be trusted any more.
+	Result next(Msg &type, std::vector<uint8_t> &payload) {
+		if (_buf.size() - _start < 4) return compact(), NONE;
+		uint32_t length = 0;
+		for (int i = 0; i < 4; ++i) length |= uint32_t(_buf[_start + i]) << (8 * i);
+		if (length == 0 || length > MAX_MESSAGE) return BAD;
+		if (_buf.size() - _start - 4 < length) return compact(), NONE;
+		type = Msg(_buf[_start + 4]);
+		payload.assign(_buf.begin() + _start + 5, _buf.begin() + _start + 4 + length);
+		_start += 4 + length;
+		return MESSAGE;
+	}
+private:
+	void compact() { _buf.erase(_buf.begin(), _buf.begin() + _start); _start = 0; }
+};
+
+} // namespace net

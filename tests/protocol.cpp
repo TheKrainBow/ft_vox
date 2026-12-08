@@ -1,0 +1,91 @@
+// Protocol.hpp: messages round-trip, the framer splits any byte stream, and
+// malformed input (truncated, trailing bytes, bad bool, NaN, forged counts and
+// lengths) is refused.
+#include "Protocol.hpp"
+#include <cassert>
+#include <iostream>
+#include <limits>
+
+using namespace net;
+
+template <class T> static T roundTrip(const T &m) {
+	std::vector<uint8_t> bytes = encode(m);
+	Framer f;
+	// One byte at a time: nothing comes out before the last byte.
+	Msg type{};
+	std::vector<uint8_t> payload;
+	for (size_t i = 0; i < bytes.size(); ++i) {
+		assert(f.next(type, payload) == Framer::NONE);
+		f.push(&bytes[i], 1);
+	}
+	assert(f.next(type, payload) == Framer::MESSAGE && type == T::TYPE);
+	assert(f.next(type, payload) == Framer::NONE);
+	T out;
+	assert(decode(payload, out));
+	return out;
+}
+
+static std::vector<uint8_t> payloadOf(std::vector<uint8_t> frame) { return {frame.begin() + 5, frame.end()}; }
+
+int main() {
+	Hello h; h.username = "steve_42";
+	Hello h2 = roundTrip(h);
+	assert(h2.protocol == PROTOCOL_VERSION && h2.generator == GENERATOR_VERSION && h2.username == "steve_42");
+
+	Welcome w; w.seed = -1234567890123ll; w.playerId = 7;
+	Welcome w2 = roundTrip(w);
+	assert(w2.seed == w.seed && w2.playerId == 7);
+
+	EntityState e; e.id = 3; e.position = {1.5f, -64.25f, 1e6f}; e.velocity = {0, -9.8f, 0};
+	e.bodyYaw = 90; e.headYaw = -45; e.headPitch = 12.5f; e.flags = EntityState::FLYING | EntityState::CRAWLING; e.swing = 0.3f;
+	EntityState e2 = roundTrip(e);
+	assert(e2.id == 3 && e2.position == e.position && e2.velocity == e.velocity && e2.bodyYaw == 90
+		&& e2.headYaw == -45 && e2.headPitch == 12.5f && e2.flags == e.flags && e2.swing == 0.3f);
+
+	Time t; t.value = -5; assert(roundTrip(t).value == -5);
+	Rules r; r.pauseTime = true; r.gravity = false; r.generation = true; r.tickRate = 100;
+	Rules r2 = roundTrip(r);
+	assert(r2.pauseTime && !r2.gravity && r2.generation && r2.tickRate == 100);
+	PlayerList l; l.players = {{1, "a", 12, {1, 2, 3}}, {2, "bob", 0, {-4, 5, 6}}};
+	PlayerList l2 = roundTrip(l);
+	assert(l2.players.size() == 2 && l2.players[1].name == "bob" && l2.players[1].position == glm::vec3(-4, 5, 6) && l2.players[0].pingMs == 12);
+	Refuse rf; rf.reason = "name taken"; assert(roundTrip(rf).reason == "name taken");
+
+	// Two messages in one push.
+	{
+		std::vector<uint8_t> a = encode(t), b = encode(rf);
+		a.insert(a.end(), b.begin(), b.end());
+		Framer f; f.push(a.data(), a.size());
+		Msg type{}; std::vector<uint8_t> p;
+		assert(f.next(type, p) == Framer::MESSAGE && type == Msg::Time);
+		assert(f.next(type, p) == Framer::MESSAGE && type == Msg::Refuse);
+		assert(f.next(type, p) == Framer::NONE);
+	}
+	// Malformed payloads.
+	{
+		std::vector<uint8_t> p = payloadOf(encode(e));
+		Rules dummy; EntityState out;
+		assert(!decode(std::vector<uint8_t>(p.begin(), p.end() - 1), out)); // truncated
+		std::vector<uint8_t> longer = p; longer.push_back(0);
+		assert(!decode(longer, out));                                          // trailing byte
+		std::vector<uint8_t> nan = p;
+		const float q = std::numeric_limits<float>::quiet_NaN();
+		std::memcpy(&nan[5], &q, 4);                                           // position.x
+		assert(!decode(nan, out));
+		std::vector<uint8_t> rules = payloadOf(encode(r)); rules[0] = 2;      // bool must be 0 or 1
+		assert(!decode(rules, dummy));
+		std::vector<uint8_t> list = {0xff, 0xff};                             // 65535 players, no bytes
+		PlayerList pl; assert(!decode(list, pl));
+		std::vector<uint8_t> str = {0x10, 0x00, 'a'};                         // string longer than the message
+		Hello hh; assert(!decode(str, hh));
+	}
+	// Forged frame lengths poison the stream.
+	{
+		Framer f; Msg type{}; std::vector<uint8_t> p;
+		uint8_t zero[5] = {0, 0, 0, 0, 1};
+		f.push(zero, 5); assert(f.next(type, p) == Framer::BAD);
+		Framer g; uint8_t huge[4] = {0xff, 0xff, 0xff, 0x7f};
+		g.push(huge, 4); assert(g.next(type, p) == Framer::BAD);
+	}
+	std::cout << "Protocol round trips, framing and malformed input checks passed" << std::endl;
+}
