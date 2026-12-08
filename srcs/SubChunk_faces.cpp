@@ -1,4 +1,5 @@
-// Meshing side of SubChunk: not linked into ft_vox_server.
+// Meshing side of SubChunk: not linked into ft_vox_server, so _host is always
+// the client's ChunkLoader here.
 #include "SubChunk.hpp"
 #include "ChunkLoader.hpp"
 
@@ -390,7 +391,7 @@ uint32_t SubChunk::waterCorners(ivec3 position, bool lava) {
             local.y < CHUNK_SIZE && local.z >= 0 && local.z < CHUNK_SIZE)
             return getBlock(local);
         ivec3 world = _position * CHUNK_SIZE + local;
-        return _chunkLoader.getBlock({(int)std::floor(double(world.x) / CHUNK_SIZE),
+        return static_cast<ChunkLoader&>(_host).getBlock({(int)std::floor(double(world.x) / CHUNK_SIZE),
             (int)std::floor(double(world.z) / CHUNK_SIZE)}, world);
     };
     auto sample = [&](int x, int y, int z) {

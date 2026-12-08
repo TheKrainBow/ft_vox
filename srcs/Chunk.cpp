@@ -1,13 +1,16 @@
 #include "Chunk.hpp"
-#include "ChunkLoader.hpp"
+#include "GenerationHost.hpp"
+#include "CaveGenerator.hpp"
+#include "CaveWaterGenerator.hpp"
+#include "LavaGenerator.hpp"
 
-Chunk::Chunk(ivec2 pos, PerlinMap *perlinMap, CaveGenerator &caveGen, ChunkLoader &chunkLoader, ThreadPool &pool, int resolution)
+Chunk::Chunk(ivec2 pos, PerlinMap *perlinMap, CaveGenerator &caveGen, GenerationHost &host, ThreadPool &pool, int resolution)
 :
 _position(pos),
 _facesSent(false),
 _hasAllNeighbors(false),
 _isInit(false),
-_chunkLoader(chunkLoader),
+_host(host),
 _perlinMap(perlinMap),
 _caveGen(caveGen),
 _resolution(resolution),
@@ -48,7 +51,7 @@ std::unique_ptr<SubChunk> Chunk::generateLayer(int layer) {
 
 std::unique_ptr<SubChunk> Chunk::generateLayer(int layer, int resolution, PerlinMap *map) {
 	auto sub = std::make_unique<SubChunk>(ivec3(_position.x, layer, _position.y),
-		map, _caveGen, *this, _chunkLoader, resolution);
+		map, _caveGen, *this, _host, resolution);
 	sub->loadHeight(0);
 	sub->loadBiome(0);
 	sub->scanLiquids();
@@ -123,7 +126,7 @@ void Chunk::installLayer(int layer, std::unique_ptr<SubChunk> generated) {
 void Chunk::loadBlocks() {
 	_isBuilding = true;
 	std::vector<std::future<std::unique_ptr<SubChunk>>> futures;
-	for (int layer = 0; _chunkLoader.getIsRunning() && layer <= maxGenerationLayer(); ++layer)
+	for (int layer = 0; _host.getIsRunning() && layer <= maxGenerationLayer(); ++layer)
 		futures.emplace_back(_pool.enqueue([this, layer] { return generateLayer(layer); }));
 	for (size_t layer = 0; layer < futures.size(); ++layer)
 		installLayer(int(layer), futures[layer].get());
@@ -278,7 +281,7 @@ SubChunk* Chunk::getOrCreateSubChunk(int subY, bool generate) {
 	int res = _resolution.load();
 	auto* sc = new SubChunk(
 		{ _position.x, subY, _position.y },
-		_perlinMap, _caveGen, *this, _chunkLoader, res
+		_perlinMap, _caveGen, *this, _host, res
 	);
 
 	if (generate) {
@@ -333,7 +336,7 @@ void Chunk::updateResolution(int newResolution, std::vector<std::future<void>>& 
 		return;
 
 	// Refresh the perlin data at the requested LOD before rebuilding subchunks.
-	PerlinMap *updatedMap = _chunkLoader.getNoiseGenerator().getPerlinMap(_position, newResolution);
+	PerlinMap *updatedMap = _host.getNoiseGenerator().getPerlinMap(_position, newResolution);
 	if (updatedMap)	
 		_perlinMap = updatedMap;
 

@@ -14,7 +14,7 @@
 
 class Chunk;
 class CaveGenerator;
-class ChunkLoader;
+class GenerationHost;
 
 class SubChunk
 {
@@ -43,7 +43,7 @@ class SubChunk
 		float						**_flowerR;
 		float						**_flowerY;
 		float						**_flowerB;
-		ChunkLoader					&_chunkLoader;
+		GenerationHost				&_host;
 		Chunk						&_chunk;
 
 		bool						_loaded = false;
@@ -71,7 +71,7 @@ class SubChunk
 
 		CaveGenerator				&_caveGen;
 	public:
-		SubChunk(ivec3 position, PerlinMap *perlinMap, CaveGenerator &caveGen, Chunk &chunk, ChunkLoader &chunkMgr, int resolution = 1);
+		SubChunk(ivec3 position, PerlinMap *perlinMap, CaveGenerator &caveGen, Chunk &chunk, GenerationHost &host, int resolution = 1);
 		~SubChunk();
 		void markLoaded(bool loaded = true);
 		void adoptGeneratedBlocks(SubChunk& generated);

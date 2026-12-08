@@ -1,15 +1,19 @@
 #include "Lava.hpp"
 #include "SubChunk.hpp"
-#include "ChunkLoader.hpp"
+#include "Chunk.hpp"
+#include "GenerationHost.hpp"
+#include "CaveGenerator.hpp"
+#include "CaveWaterGenerator.hpp"
+#include "LavaGenerator.hpp"
 #include <unordered_map>
 
 SubChunk::SubChunk(ivec3 position,
 	PerlinMap *perlinMap,
 	CaveGenerator &caveGen,
 	Chunk &chunk,
-	ChunkLoader &chunkLoader,
+	GenerationHost &host,
 	int resolution)
-: _chunkLoader(chunkLoader), _chunk(chunk), _caveGen(caveGen)
+: _host(host), _chunk(chunk), _caveGen(caveGen)
 {
 	_position = position;
 	_resolution = resolution;
@@ -75,7 +79,7 @@ void SubChunk::loadHeight(int prevResolution)
 		CaveWaterPos key{x,0,z};
 		auto it=columns.find(key);
 		if (it==columns.end()) {
-			if (!terrain) terrain=std::make_unique<NoiseGenerator>(_chunkLoader.getCaveWaterGenerator().seed());
+			if (!terrain) terrain=std::make_unique<NoiseGenerator>(_host.getCaveWaterGenerator().seed());
 			it=columns.emplace(key,_caveGen.prepareColumn(x,z,int(terrain->getHeight({x,z})))).first;
 		}
 		return it->second.surfaceY;
@@ -96,8 +100,8 @@ void SubChunk::loadHeight(int prevResolution)
 		return terrain->getBiome({x,z},surface)==DESERT;
 	};
 	CaveWaterPos origin{_position.x*32,_position.y*32,_position.z*32};
-	bool cacheSurface = &_caveGen == &_chunkLoader.getCaveGenerator();
-	for (auto placement:_chunkLoader.getLavaGenerator().surface(origin,{origin.x+32,origin.y+32,origin.z+32},height,geometry,allowed,cacheSurface,desert)) {
+	bool cacheSurface = &_caveGen == &_host.getCaveGenerator();
+	for (auto placement:_host.getLavaGenerator().surface(origin,{origin.x+32,origin.y+32,origin.z+32},height,geometry,allowed,cacheSurface,desert)) {
 		auto p=placement.position;
 		int x=p.x-origin.x,z=p.z-origin.z;
 		_surfaceLavaColumns[z*32+x]=true;
@@ -180,7 +184,7 @@ void SubChunk::plantTree(int x, int y, int z, double /*proba*/) {
 	// never against neighbour chunks.
 	// shortcut: ignores blocks above the terrain (another tree's leaves, plants); trees
 	// overlap a little at chunk edges. Upgrade if two trunks ever show up glued together.
-	NoiseGenerator terrain(_chunkLoader.getCaveWaterGenerator().seed());
+	NoiseGenerator terrain(_host.getCaveWaterGenerator().seed());
 	auto isAir = [&](int wx, int wy, int wz) -> bool {
 		return wy > (int)terrain.getHeight({wx, wz});
 	};
@@ -584,7 +588,7 @@ float SubChunk::treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>&
 	if (x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE && x % _resolution == 0 && z % _resolution == 0)
 		return (*_treeMap)[z * CHUNK_SIZE + x];
 	if (!noise)
-		noise = std::make_unique<NoiseGenerator>(_chunkLoader.getCaveWaterGenerator().seed());
+		noise = std::make_unique<NoiseGenerator>(_host.getCaveWaterGenerator().seed());
 	return (float)noise->getTreeProbability({x + _position.x * CHUNK_SIZE, z + _position.z * CHUNK_SIZE});
 }
 
@@ -718,11 +722,11 @@ void SubChunk::loadBiome(int prevResolution)
 	}
 	// Cave water is isolated from the surface biome pass and regenerated at LOD 1.
 	if (CAVES && _resolution == 1) {
-		const auto& water = _chunkLoader.getCaveWaterGenerator();
-		bool cacheFeatures = &_caveGen == &_chunkLoader.getCaveGenerator();
+		const auto& water = _host.getCaveWaterGenerator();
+		bool cacheFeatures = &_caveGen == &_host.getCaveGenerator();
 		const auto& settings = water.settings();
 		CaveWaterPos origin{_position.x*CHUNK_SIZE, _position.y*CHUNK_SIZE, _position.z*CHUNK_SIZE};
-		const auto& lavaSettings=_chunkLoader.getLavaGenerator().settings();
+		const auto& lavaSettings=_host.getLavaGenerator().settings();
 		if (origin.y < std::max(settings.caveWaterMaxY,lavaSettings.caveMaxY) &&
 			origin.y+CHUNK_SIZE > std::min(settings.caveWaterMinY,lavaSettings.caveMinY)) {
 			// getHeight changes its noise settings. Use a private sampler rather than
@@ -759,7 +763,7 @@ void SubChunk::loadBiome(int prevResolution)
 				char block = getBlock({x,y,z});
 				if (block == AIR || block == STONE) setBlockLocal(x,y,z,WATER);
 			}
-			for (auto p : _chunkLoader.getLavaGenerator().caves(origin,{origin.x+32,origin.y+32,origin.z+32},sample,water,cacheFeatures)) {
+			for (auto p : _host.getLavaGenerator().caves(origin,{origin.x+32,origin.y+32,origin.z+32},sample,water,cacheFeatures)) {
 				int x=p.x-origin.x,y=p.y-origin.y,z=p.z-origin.z;
 				char block=getBlock({x,y,z});
 				if (block==AIR || block==STONE) setBlockLocal(x,y,z,LAVA);
@@ -774,7 +778,7 @@ void SubChunk::loadBiome(int prevResolution)
 // void SubChunk::loadBiome(int prevResolution)
 // {
 // 	(void)prevResolution
-// ;	NoiseGenerator &noisegen = _chunkLoader.getNoiseGenerator();
+// ;	NoiseGenerator &noisegen = _host.getNoiseGenerator();
 // 	noisegen.setNoiseData({
 // 		1.0, 0.9, 0.02, 0.5, 12
 // 	});
@@ -882,8 +886,7 @@ void SubChunk::setBlock(int x, int y, int z, char block)
 	}
 
 	// Otherwise, delegate to World using ABSOLUTE world coords
-	_chunkLoader.setBlockOrQueue(targetChunk, { wx, wy, wz }, static_cast<BlockType>(block), /*byPlayer=*/false);
-	_chunkLoader.markChunkDirty(targetChunk);
+	_host.spillBlock(targetChunk, { wx, wy, wz }, static_cast<BlockType>(block));
 }
 
 // Keep the placeholder's address stable for concurrent block readers. Edits

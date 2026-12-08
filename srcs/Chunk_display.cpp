@@ -1,4 +1,5 @@
-// Meshing and display side of Chunk: not linked into ft_vox_server.
+// Meshing and display side of Chunk: not linked into ft_vox_server, so _host is
+// always the client's ChunkLoader here.
 #include "Chunk.hpp"
 #include "ChunkLoader.hpp"
 
@@ -8,10 +9,10 @@ void Chunk::getNeighbors(bool remesh)
 	ivec2 southPos{_position.x, _position.y + 1};
 	ivec2 eastPos{_position.x + 1, _position.y};
 	ivec2 westPos{_position.x - 1, _position.y};
-	_north = _chunkLoader.getChunk(northPos);
-	_south = _chunkLoader.getChunk(southPos);
-	_east = _chunkLoader.getChunk(eastPos);
-	_west = _chunkLoader.getChunk(westPos);
+	_north = static_cast<ChunkLoader&>(_host).getChunk(northPos);
+	_south = static_cast<ChunkLoader&>(_host).getChunk(southPos);
+	_east = static_cast<ChunkLoader&>(_host).getChunk(eastPos);
+	_west = static_cast<ChunkLoader&>(_host).getChunk(westPos);
 
 	// Update neighbor-completeness flag so faces can be emitted even if
 	// all neighbors already existed before this chunk was created.
@@ -57,7 +58,7 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 			sc->sendFacesToDisplay();
 		// Discover and record any flower cells in this subchunk for the renderer
 		if (_resolution == 1)
-			_chunkLoader.scanAndRecordFlowersFor(_position, sc->getPosition().y, sc, _resolution.load());
+			static_cast<ChunkLoader&>(_host).scanAndRecordFlowersFor(_position, sc->getPosition().y, sc, _resolution.load());
 	}
 	static std::atomic<uint64_t> revisions{0};
 	_meshRevision = ++revisions;

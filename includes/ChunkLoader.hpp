@@ -12,6 +12,7 @@
 #include <chrono>
 
 #include "ft_vox.hpp"
+#include "GenerationHost.hpp"
 #include "WaterSimulation.hpp"
 #include "NoiseGenerator.hpp"
 #include "SubChunk.hpp"
@@ -31,7 +32,7 @@
 
 class Chunk;
 
-class ChunkLoader
+class ChunkLoader final : public GenerationHost
 {
 	friend struct WaterIntegrationTest;
 	friend struct DeterminismTest;
@@ -303,11 +304,15 @@ public:
 	BlockType		getBlock(ivec2 chunkPos, ivec3 worldPos);
 	TopBlock		findTopBlockY(ivec2 chunkPos, ivec2 worldPos, bool includeLiquids = false);
 	TopBlock		findBlockUnderPlayer(ivec2 chunkPos, ivec3 worldPos);
-	bool			getIsRunning();
-	NoiseGenerator &getNoiseGenerator();
-	CaveGenerator &getCaveGenerator() { return _caveGen; }
-	const CaveWaterGenerator& getCaveWaterGenerator() const { return _caveWaterGen; }
-	const LavaGenerator& getLavaGenerator() const { return _lavaGen; }
+	bool			getIsRunning() override;
+	NoiseGenerator &getNoiseGenerator() override;
+	CaveGenerator &getCaveGenerator() override { return _caveGen; }
+	const CaveWaterGenerator& getCaveWaterGenerator() const override { return _caveWaterGen; }
+	const LavaGenerator& getLavaGenerator() const override { return _lavaGen; }
+	void spillBlock(ivec2 chunkPos, ivec3 worldPos, BlockType block) override {
+		setBlockOrQueue(chunkPos, worldPos, block, /*byPlayer=*/false);
+		markChunkDirty(chunkPos);
+	}
 	uint64_t lavaLightRevision() const { return _lavaLightRevision.load(); }
 	bool firstPassPublished() const { return _firstPassPublished.load(); }
 	// Exposed lava faces of columns within `radius` chunks of `center` (all by default).

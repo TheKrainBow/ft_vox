@@ -10,6 +10,8 @@
 #include "ThreadPool.hpp"
 #include "Frustum.hpp"
 
+class ChunkLoader;
+
 class Raycaster
 {
 private:

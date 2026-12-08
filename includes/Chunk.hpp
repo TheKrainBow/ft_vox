@@ -12,7 +12,7 @@
 #include <set>
 
 class SubChunk;
-class ChunkLoader;
+class GenerationHost;
 class CaveGenerator;
 
 class Chunk
@@ -27,7 +27,7 @@ class Chunk
 		std::set<int> _generatedLayers;
 		std::mutex							_subChunksMutex;
 		std::atomic_bool					_isInit;
-		ChunkLoader							&_chunkLoader;
+		GenerationHost						&_host;
 		PerlinMap							*_perlinMap;
 		PerlinMap							*_upgradeMap = nullptr; // caves follow the finer map
 		// Generated blocks that land in this column while it upgrades (tree tops,
@@ -60,7 +60,7 @@ class Chunk
 		std::atomic_bool						_isModified;
 		
 	public:
-		Chunk(ivec2 pos, PerlinMap *perlinMap, CaveGenerator &caveGen, ChunkLoader &chunkMgr, ThreadPool &pool, int resolution = 1);
+		Chunk(ivec2 pos, PerlinMap *perlinMap, CaveGenerator &caveGen, GenerationHost &host, ThreadPool &pool, int resolution = 1);
 		~Chunk();
 		void getNeighbors(bool remesh = true);
 		SubChunk *getSubChunk(int y);
