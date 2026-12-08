@@ -56,6 +56,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				ServerChunks.cpp		\
 				ServerCore.cpp			\
 				WorldSave.cpp			\
+				Net.cpp					\
 				NoiseGenerator.cpp		\
 				UI.cpp					\
 				SplineInterpolator.cpp	\
@@ -80,7 +81,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o WorldSave.o Chunk.o SubChunk.o NoiseGenerator.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -178,7 +179,7 @@ WIN_GLFW_URL	=	https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.bin.W
 # GLEW's own include dir comes first so glew.h matches glew.c
 WIN_CFLAGS		=	-Wall -Wextra -Werror -O3 -std=c++17 -DGLEW_STATIC -D_USE_MATH_DEFINES \
 					-I$(GLEW_BUILD_DIR)/include -I$(WIN_GLFW_DIR)/include $(INCLUDES)
-WIN_LDFLAGS		=	-static -L$(WIN_GLFW_DIR)/lib-mingw-w64 -lglfw3 -lopengl32 -lglu32 -lgdi32
+WIN_LDFLAGS		=	-static -L$(WIN_GLFW_DIR)/lib-mingw-w64 -lglfw3 -lopengl32 -lglu32 -lgdi32 -lws2_32
 WIN_DIST		=	dist_win/ft_vox
 WIN_ZIP			=	ft_vox-windows.zip
 
@@ -214,7 +215,7 @@ ft_voxDebug.exe: $(WIN_OBJ)
 	$(WIN_CXX) $(WIN_OBJ) -o $@ $(WIN_LDFLAGS)
 
 ft_vox_server.exe: $(addprefix $(WIN_OBJ_PATH), $(SERVER_OBJ_NAME))
-	$(WIN_CXX) $^ -o $@ -static
+	$(WIN_CXX) $^ -o $@ -static -lws2_32
 
 -include $(WIN_OBJ_PATH)server_main.d
 
@@ -608,6 +609,13 @@ test-server-edits: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
 	timeout 300s /tmp/ft_vox-server-edits-test
 
 test: test-server-edits
+
+.PHONY: test-tcp
+test-tcp: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/tcp.cpp $^ -o /tmp/ft_vox-tcp-test -pthread
+	timeout 60s /tmp/ft_vox-tcp-test
+
+test: test-tcp
 
 .PHONY: test-server-core
 test-server-core: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))

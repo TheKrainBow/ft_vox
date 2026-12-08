@@ -96,6 +96,28 @@ void ServerCore::addConnection(std::unique_ptr<Connection> connection, bool host
 	_pending.push_back(std::move(client));
 }
 
+bool ServerCore::listen(uint16_t port, std::string &error)
+{
+	auto listener = net::TcpListener::open(port, error);
+	if (!listener) return false;
+	std::lock_guard<std::mutex> lock(_pendingMutex);
+	_listener = std::move(listener);
+	_listeningPort = port;
+	return true;
+}
+
+void ServerCore::kick(const std::string &name, const std::string &reason)
+{
+	std::lock_guard<std::mutex> lock(_pendingMutex);
+	_kicks.push_back({name, reason});
+}
+
+std::vector<PlayerList::Entry> ServerCore::players() const
+{
+	std::lock_guard<std::mutex> lock(_snapshotMutex);
+	return _snapshot.players;
+}
+
 void ServerCore::run()
 {
 	auto next = Clock::now();
@@ -106,8 +128,27 @@ void ServerCore::run()
 			std::lock_guard<std::mutex> lock(_pendingMutex);
 			for (auto &client : _pending) _clients.push_back(std::move(client));
 			_pending.clear();
+			// Room for every player plus a few still saying Hello: a flood of idle
+			// connections cannot grow without bound.
+			while (_listener && _clients.size() < size_t(_config.maxPlayers) + 16)
+				if (auto conn = _listener->accept()) {
+					auto client = std::make_unique<Client>();
+					client->conn = std::move(conn);
+					_clients.push_back(std::move(client));
+				} else
+					break;
+			for (auto &[name, reason] : _kicks)
+				for (auto &client : _clients)
+					if (client->joined && client->name == name) {
+						client->conn->send(encode(Refuse{reason}));
+						client->conn->close();
+					}
+			_kicks.clear();
 		}
-		for (auto &client : _clients) receive(*client);
+		for (auto &client : _clients) {
+			receive(*client);
+			if (!client->joined && Clock::now() - client->connected > HANDSHAKE_TIMEOUT) client->conn->close();
+		}
 		const size_t before = _clients.size();
 		for (auto &client : _clients)
 			if (client->conn->closed()) savePlayer(*client);
@@ -131,8 +172,20 @@ void ServerCore::run()
 		const auto now = Clock::now();
 		if (now >= nextSecond || _clients.size() != before) {
 			broadcast(encode(Time{_config.time}));
-			broadcast(encode(playerList()));
-			if (now >= nextSecond) nextSecond = now + std::chrono::seconds(1);
+			const PlayerList list = playerList();
+			broadcast(encode(list));
+			{
+				std::lock_guard<std::mutex> lock(_snapshotMutex);
+				_snapshot = list;
+			}
+			if (now >= nextSecond) {
+				nextSecond = now + std::chrono::seconds(1);
+				for (auto &client : _clients)
+					if (client->joined) {
+						client->pingSent = now;
+						client->conn->send(encode(Ping{++client->pingSequence}));
+					}
+			}
 		}
 		next += std::chrono::microseconds(1000000 / std::max<int>(1, _config.rules.tickRate));
 		if (next < now) next = now; // after a stall, do not race to catch up
@@ -206,6 +259,29 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		client.subscribed.erase({m.x, m.z});
 		return true;
 	}
+	case Msg::Ping: {
+		Ping m;
+		if (!decode(payload, m)) return false;
+		if (m.sequence == client.pingSequence)
+			client.pingMs = uint16_t(std::min<long long>(65535,
+				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - client.pingSent).count()));
+		return true;
+	}
+	case Msg::Op: {
+		Op m;
+		if (!decode(payload, m)) return false;
+		const auto now = Clock::now();
+		if (!client.op && now >= client.nextOpTry && !_config.opPassword.empty()) {
+			client.nextOpTry = now + std::chrono::seconds(1);
+			// Every byte compared, so the time taken does not tell how much matched.
+			unsigned diff = unsigned(m.password.size() ^ _config.opPassword.size());
+			for (size_t i = 0; i < m.password.size(); ++i)
+				diff |= unsigned(uint8_t(m.password[i]) ^ uint8_t(_config.opPassword[i % _config.opPassword.size()]));
+			client.op = diff == 0;
+		}
+		client.conn->send(encode(Op{"", client.op}));
+		return true;
+	}
 	case Msg::EditRequest: {
 		EditRequest m;
 		if (!decode(payload, m)) return false;
@@ -246,7 +322,16 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.id = _nextId++;
 	client.name = hello.username;
 	++_playerCount;
-	client.conn->send(encode(Welcome{_config.seed, client.id}));
+	Welcome welcome{_config.seed, client.id};
+	if (!_config.saveDir.empty())
+		if (auto saved = save::readPlayer(_config.saveDir, client.name)) {
+			welcome.saved = true;
+			welcome.position = saved->position;
+			welcome.yaw = saved->yaw;
+			welcome.pitch = saved->pitch;
+		}
+	client.conn->send(encode(welcome));
+	if (client.op) client.conn->send(encode(Op{"", true}));
 	client.conn->send(encode(_config.rules));
 	client.conn->send(encode(Time{_config.time}));
 	broadcast(encode(playerList()));
@@ -367,8 +452,8 @@ PlayerList ServerCore::playerList() const
 {
 	PlayerList list;
 	for (const auto &c : _clients)
-		if (c->joined && !c->conn->closed()) // shortcut: ping is 0 until TCP (step 6) measures it
-			list.players.push_back({c->id, c->name, 0, c->state.position});
+		if (c->joined && !c->conn->closed())
+			list.players.push_back({c->id, c->name, c->pingMs, c->state.position});
 	return list;
 }
 

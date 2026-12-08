@@ -1,0 +1,153 @@
+// Step 6 of docs/plans/multiplayer.md: the server core over real TCP (Net.hpp).
+// Handshake with the saved position, a message bigger than a socket buffer, ping
+// measured from the echo, kick with a reason, a busy port, bad addresses.
+#include "Net.hpp"
+#include "ServerCore.hpp"
+#include "WorldSave.hpp"
+#include <cassert>
+#include <filesystem>
+#include <iostream>
+#include <thread>
+
+namespace fs = std::filesystem;
+using namespace net;
+
+struct Peer {
+	std::unique_ptr<Connection> conn;
+	Framer framer;
+	std::vector<std::pair<Msg, std::vector<uint8_t>>> got;
+	void pump() {
+		std::vector<uint8_t> bytes;
+		conn->receive(bytes);
+		framer.push(bytes.data(), bytes.size());
+		Msg type; std::vector<uint8_t> payload;
+		while (framer.next(type, payload) == Framer::MESSAGE) {
+			Ping ping;
+			if (type == Msg::Ping && decode(payload, ping)) conn->send(encode(ping)); // what the client does
+			got.push_back({type, payload});
+		}
+	}
+	template <class T> bool waitFor(T &out) { return waitFor(out, [](const T &) { return true; }); }
+	template <class T, class Pred> bool waitFor(T &out, Pred pred) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		do {
+			pump();
+			for (auto it = got.rbegin(); it != got.rend(); ++it)
+				if (it->first == T::TYPE && decode(it->second, out) && pred(out)) return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		} while (std::chrono::steady_clock::now() < deadline);
+		return false;
+	}
+};
+
+int main() {
+	std::string error;
+	// Bad addresses fail before any network use.
+	for (const char *bad : {"", ":25585", "[::1", "[::1]x", "host:0", "host:65536", "host:12ab"}) {
+		assert(!tcpConnect(bad, DEFAULT_PORT, error));
+		assert(!error.empty());
+	}
+
+	const fs::path root = fs::temp_directory_path() / "ft_vox-tcp-test-data";
+	fs::remove_all(root);
+	const std::string dir = (root / "w").string();
+	assert(save::writePlayer(dir, "alice", {{10.0f, 80.0f, -5.0f}, 30.0f, -20.0f}));
+
+	ServerConfig config;
+	config.seed = 42;
+	config.simulationDistance = 0;
+	config.saveDir = dir;
+	config.opPassword = "secret";
+	ServerCore server(config);
+	uint16_t port = 47123;
+	while (!server.listen(port, error)) assert(++port < 47200);
+	assert(server.listeningPort() == port);
+	// The port is taken now.
+	assert(!TcpListener::open(port, error) && !error.empty());
+
+	Peer alice{tcpConnect("127.0.0.1:" + std::to_string(port), DEFAULT_PORT, error), {}, {}};
+	assert(alice.conn && error.empty());
+	Hello hello; hello.username = "alice";
+	alice.conn->send(encode(hello));
+	Welcome welcome;
+	assert(alice.waitFor(welcome));
+	assert(welcome.seed == 42 && welcome.saved && welcome.position == glm::vec3(10.0f, 80.0f, -5.0f) && welcome.yaw == 30.0f);
+
+	// "localhost" may resolve to ::1 first; the IPv4-only listener is found anyway.
+	Peer bob{tcpConnect("localhost:" + std::to_string(port), DEFAULT_PORT, error), {}, {}};
+	assert(bob.conn);
+	hello.username = "bob";
+	bob.conn->send(encode(hello));
+	assert(bob.waitFor(welcome) && !welcome.saved);
+
+	// Bob is near alice, so her states reach him.
+	EntityState s; s.position = {10.0f, 80.0f, -5.0f};
+	alice.conn->send(encode(s));
+	s.position = {12.0f, 80.0f, -5.0f};
+	bob.conn->send(encode(s));
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	// Bigger than a socket buffer: arrives whole through partial writes.
+	{
+		Edits big{0, 0, 1, std::vector<Edits::Cell>(300000, {1, 2, 3, 4})};
+		const std::vector<uint8_t> bytes = encode(big);
+		assert(bytes.size() > (2u << 20));
+		// The server never relays Edits from a client: a direct pair through a listener.
+		auto listener = TcpListener::open(uint16_t(port + 100), error);
+		assert(listener);
+		auto out = tcpConnect("127.0.0.1:" + std::to_string(port + 100), DEFAULT_PORT, error);
+		std::unique_ptr<Connection> in;
+		for (int i = 0; i < 100 && !in; ++i) { in = listener->accept(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+		assert(out && in);
+		out->send(bytes);
+		Peer reader{std::move(in), {}, {}};
+		Edits got;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (std::chrono::steady_clock::now() < deadline && !reader.waitFor(got)) {
+			std::vector<uint8_t> none;
+			out->receive(none); // flushes what the socket would not take at once
+		}
+		assert(got.cells.size() == 300000 && got.cells[299999].block == 4);
+	}
+
+	// Alice's state reaches bob through the server (states go to players that sent one).
+	s.position = {10.0f, 80.0f, -5.0f};
+	alice.conn->send(encode(s));
+	EntityState relayed;
+	assert(bob.waitFor(relayed, [](const EntityState &e) { return e.position.x == 10.0f; }));
+
+	// Both in the list (ping is measured from the echo; about 0 ms on loopback).
+	PlayerList list;
+	assert(alice.waitFor(list, [](const PlayerList &l) { return l.players.size() == 2; }));
+	for (int i = 0; i < 200 && server.players().size() != 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	assert(server.players().size() == 2);
+
+	// Op: a wrong password is refused, then one guess per second; the right one grants.
+	alice.got.clear();
+	alice.conn->send(encode(Op{"wrong", false}));
+	Op op;
+	assert(alice.waitFor(op) && !op.granted);
+	alice.got.clear();
+	alice.conn->send(encode(Op{"secret", false})); // too soon: ignored
+	assert(alice.waitFor(op) && !op.granted);
+	std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+	alice.got.clear();
+	alice.conn->send(encode(Op{"secret", false}));
+	assert(alice.waitFor(op) && op.granted);
+	Rules rules; rules.gravity = false;
+	alice.conn->send(encode(rules));
+	Rules changed;
+	assert(bob.waitFor(changed, [](const Rules &r) { return !r.gravity; }));
+
+	// Kick: bob gets the reason, then the connection closes.
+	server.kick("bob", "Kicked by the console");
+	Refuse refuse;
+	assert(bob.waitFor(refuse) && refuse.reason == "Kicked by the console");
+	for (int i = 0; i < 200 && !bob.conn->closed(); ++i) { bob.pump(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+	assert(bob.conn->closed());
+	for (int i = 0; i < 200 && server.playerCount() != 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	assert(server.playerCount() == 1);
+
+	fs::remove_all(root);
+	std::cout << "TCP: addresses, busy port, handshake with saved position, 2 MB message, relay, ping, op password, kick passed" << std::endl;
+	return 0;
+}

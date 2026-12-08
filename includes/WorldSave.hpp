@@ -6,7 +6,9 @@
 //   <dir>/players/<username>.cfg    last position and look (key=value)
 // Every file is written to a temporary name, then renamed over the old one.
 #include "Protocol.hpp"
+#include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -33,6 +35,20 @@ std::string worldDir(const std::string &name);
 // The worlds under WORLDS_DIR, last played first.
 std::vector<std::string> listWorlds();
 bool deleteWorld(const std::string &name);
+
+// key=value lines (also server.cfg); empty when the file is missing.
+std::map<std::string, std::string> readKeys(const std::string &path);
+// The number under `key`; missing or invalid: keeps `value`.
+template <class T> void readNumber(const std::map<std::string, std::string> &keys, const char *key, T &value)
+{
+	auto it = keys.find(key);
+	if (it == keys.end()) return;
+	std::istringstream in(it->second);
+	T v;
+	if (in >> v && in.eof()) value = v;
+}
+// Through `<path>.tmp` and a rename.
+bool writeFile(const std::string &path, const std::string &bytes);
 
 bool readWorld(const std::string &dir, WorldInfo &out);
 bool writeWorld(const std::string &dir, const WorldInfo &info);

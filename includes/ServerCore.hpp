@@ -3,8 +3,9 @@
 // The headless server core (docs/adr/0001-multiplayer.md): one thread with a fixed
 // tick at the rules' tick rate. Handshake, time of day, rules, and the relay of
 // entity states to players in range. Runs inside ft_vox (single-player, through a
-// memory pipe) and in ft_vox_server. GL-free.
+// memory pipe, or TCP once opened to others) and in ft_vox_server. GL-free.
 #include "Connection.hpp"
+#include "Net.hpp"
 #include "Protocol.hpp"
 #include "ServerChunks.hpp"
 #include <atomic>
@@ -23,6 +24,7 @@ struct ServerConfig {
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
 	std::string saveDir;           // a saved world (WorldSave.hpp), loaded at start; empty: nothing saved
+	std::string opPassword;        // players who send it become op; empty: only the host is
 };
 
 class ServerCore {
@@ -35,6 +37,8 @@ public:
 	// Subscribed columns per client: render distance 63 is 127^2, plus the cache.
 	static constexpr size_t MAX_SUBSCRIPTIONS = 32768;
 	static constexpr std::chrono::seconds SAVE_INTERVAL{120};
+	// A peer that has not said Hello by then is dropped.
+	static constexpr std::chrono::seconds HANDSHAKE_TIMEOUT{10};
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -43,6 +47,13 @@ public:
 	// Thread-safe. host: the player of a hosted world, always op.
 	void addConnection(std::unique_ptr<Connection> connection, bool host);
 	size_t playerCount() const { return _playerCount; }
+	// Thread-safe. Opens TCP on `port` to other players; false with `error` if it cannot.
+	bool listen(uint16_t port, std::string &error);
+	uint16_t listeningPort() const { return _listeningPort; }
+	// Thread-safe: drops that player at the next tick with `reason`.
+	void kick(const std::string &name, const std::string &reason);
+	// Thread-safe: the players as of the last second.
+	std::vector<net::PlayerList::Entry> players() const;
 
 private:
 	using Clock = std::chrono::steady_clock;
@@ -55,6 +66,11 @@ private:
 		net::EntityState state;
 		Clock::time_point stateTime;
 		std::unordered_set<ivec2, ivec2_hash> subscribed;
+		Clock::time_point connected = Clock::now();
+		uint32_t pingSequence = 0;
+		Clock::time_point pingSent;
+		uint16_t pingMs = 0;
+		Clock::time_point nextOpTry; // one password guess per second
 	};
 	ServerConfig _config;
 	std::unique_ptr<ThreadPool> _ownPool;
@@ -66,6 +82,11 @@ private:
 	std::unordered_set<ivec2, ivec2_hash> _unsaved; // columns edited since the last save
 	std::mutex _pendingMutex;
 	std::vector<std::unique_ptr<Client>> _pending;
+	std::unique_ptr<net::TcpListener> _listener; // set under _pendingMutex, used on the server thread
+	std::atomic<uint16_t> _listeningPort{0};
+	std::vector<std::pair<std::string, std::string>> _kicks; // name, reason; under _pendingMutex
+	mutable std::mutex _snapshotMutex;
+	net::PlayerList _snapshot;
 	std::vector<std::unique_ptr<Client>> _clients; // server thread only
 	uint32_t _nextId = 1;
 	std::atomic<size_t> _playerCount{0};

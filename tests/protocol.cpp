@@ -32,8 +32,12 @@ int main() {
 	Hello h2 = roundTrip(h);
 	assert(h2.protocol == PROTOCOL_VERSION && h2.generator == GENERATOR_VERSION && h2.username == "steve_42");
 
-	Welcome w; w.seed = -1234567890123ll; w.playerId = 7;
+	Welcome w; w.seed = -1234567890123ll; w.playerId = 7; w.saved = true; w.position = {1, -2, 3}; w.yaw = 90; w.pitch = -45;
 	Welcome w2 = roundTrip(w);
+	assert(w2.saved && w2.position == w.position && w2.yaw == 90 && w2.pitch == -45);
+	assert(roundTrip(Ping{42}).sequence == 42);
+	Op op2 = roundTrip(Op{"pass word", true});
+	assert(op2.password == "pass word" && op2.granted);
 	assert(w2.seed == w.seed && w2.playerId == 7);
 
 	EntityState e; e.id = 3; e.position = {1.5f, -64.25f, 1e6f}; e.velocity = {0, -9.8f, 0};

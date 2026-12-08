@@ -15,11 +15,24 @@ namespace {
 
 constexpr char REGION_MAGIC[4] = {'F', 'V', 'R', '1'};
 
-// Through a temporary file, so a crash mid-write leaves the old file whole.
-bool writeFile(const fs::path &path, const std::string &bytes)
+bool readFile(const fs::path &path, std::string &out)
 {
+	std::ifstream in(path, std::ios::binary);
+	if (!in) return false;
+	std::ostringstream ss;
+	ss << in.rdbuf();
+	out = ss.str();
+	return true;
+}
+
+}
+
+// Through a temporary file, so a crash mid-write leaves the old file whole.
+bool writeFile(const std::string &file, const std::string &bytes)
+{
+	const fs::path path(file);
 	std::error_code ec;
-	fs::create_directories(path.parent_path(), ec);
+	if (path.has_parent_path()) fs::create_directories(path.parent_path(), ec);
 	const fs::path tmp = path.string() + ".tmp";
 	{
 		std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
@@ -38,17 +51,7 @@ bool writeFile(const fs::path &path, const std::string &bytes)
 	return !ec;
 }
 
-bool readFile(const fs::path &path, std::string &out)
-{
-	std::ifstream in(path, std::ios::binary);
-	if (!in) return false;
-	std::ostringstream ss;
-	ss << in.rdbuf();
-	out = ss.str();
-	return true;
-}
-
-std::map<std::string, std::string> readKeys(const fs::path &path)
+std::map<std::string, std::string> readKeys(const std::string &path)
 {
 	std::map<std::string, std::string> keys;
 	std::string text, line;
@@ -60,18 +63,6 @@ std::map<std::string, std::string> readKeys(const fs::path &path)
 		if (eq != std::string::npos) keys[line.substr(0, eq)] = line.substr(eq + 1);
 	}
 	return keys;
-}
-
-// Missing or invalid: keeps `value`.
-template <class T> void readNumber(const std::map<std::string, std::string> &keys, const char *key, T &value)
-{
-	auto it = keys.find(key);
-	if (it == keys.end()) return;
-	std::istringstream in(it->second);
-	T v;
-	if (in >> v && in.eof()) value = v;
-}
-
 }
 
 bool validWorldName(const std::string &name)
@@ -109,7 +100,7 @@ bool deleteWorld(const std::string &name)
 
 bool readWorld(const std::string &dir, WorldInfo &out)
 {
-	const auto keys = readKeys(fs::path(dir) / "world.cfg");
+	const auto keys = readKeys((fs::path(dir) / "world.cfg").string());
 	if (!keys.count("seed")) return false;
 	readNumber(keys, "seed", out.seed);
 	readNumber(keys, "generator", out.generator);
@@ -134,7 +125,7 @@ bool writeWorld(const std::string &dir, const WorldInfo &info)
 		<< "gravity=" << info.rules.gravity << "\n"
 		<< "generation=" << info.rules.generation << "\n"
 		<< "tickRate=" << info.rules.tickRate << "\n";
-	return writeFile(fs::path(dir) / "world.cfg", out.str());
+	return writeFile((fs::path(dir) / "world.cfg").string(), out.str());
 }
 
 std::vector<net::Edits> readRegions(const std::string &dir)
@@ -167,12 +158,12 @@ bool writeRegion(const std::string &dir, int rx, int rz, const std::vector<net::
 	w(copy);
 	std::string bytes(REGION_MAGIC, 4);
 	bytes.append(w.bytes.begin(), w.bytes.end());
-	return writeFile(fs::path(dir) / "regions" / ("r." + std::to_string(rx) + "." + std::to_string(rz) + ".bin"), bytes);
+	return writeFile((fs::path(dir) / "regions" / ("r." + std::to_string(rx) + "." + std::to_string(rz) + ".bin")).string(), bytes);
 }
 
 std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &username)
 {
-	const auto keys = readKeys(fs::path(dir) / "players" / (username + ".cfg"));
+	const auto keys = readKeys((fs::path(dir) / "players" / (username + ".cfg")).string());
 	if (!keys.count("x") || !keys.count("y") || !keys.count("z")) return std::nullopt;
 	PlayerSave p;
 	readNumber(keys, "x", p.position.x);
@@ -190,7 +181,7 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 	out.precision(9);
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
 		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\n";
-	return writeFile(fs::path(dir) / "players" / (username + ".cfg"), out.str());
+	return writeFile((fs::path(dir) / "players" / (username + ".cfg")).string(), out.str());
 }
 
 }

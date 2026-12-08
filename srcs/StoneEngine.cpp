@@ -298,7 +298,10 @@ void StoneEngine::pollServer()
 		net::EntityState state;
 		net::Refuse refuse;
 		net::Edits edits;
-		if (type == net::Msg::Edits && net::decode(payload, edits))
+		net::Ping ping;
+		if (type == net::Msg::Ping && net::decode(payload, ping))
+			_world->link->send(net::encode(ping)); // the server measures the round trip
+		else if (type == net::Msg::Edits && net::decode(payload, edits))
 		{
 			for (const net::Edits::Cell &cell : edits.cells)
 				if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)

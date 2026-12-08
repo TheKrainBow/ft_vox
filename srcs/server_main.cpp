@@ -1,31 +1,36 @@
 // ft_vox_server: the headless dedicated server (docs/adr/0001-multiplayer.md),
-// built without GLFW or GL by `make server`. For now it only generates:
-// `--gen-hash <seed>` prints the hash of the blocks around the client's spawn,
-// to check that two machines (Linux, Windows) generate the same world.
-#include "ServerChunks.hpp"
+// built without GLFW or GL by `make server`. Settings in server.cfg (written with
+// defaults on first run), the world in worlds/<world>/, console commands on stdin.
+// `--gen-hash <seed>` prints the hash of the blocks around the client's spawn, to
+// check that two machines (Linux, Windows) generate the same world.
+#include "ServerCore.hpp"
 #include "Seed.hpp"
+#include "WorldSave.hpp"
 #include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <deque>
+#include <filesystem>
 #include <iostream>
+#include <mutex>
+#include <random>
 #include <thread>
 
 bool isWSL() { return false; } // only the client's window code asks
 
-int main(int argc, char **argv)
+namespace {
+
+constexpr const char *CONFIG_FILE = "server.cfg";
+std::atomic_bool stopRequested{false};
+
+int genHash(int seed)
 {
-	std::optional<int> seed;
-	if (argc == 3 && std::string(argv[1]) == "--gen-hash")
-		seed = parseSeed(argv[2]);
-	if (!seed) {
-		std::cerr << "usage: " << argv[0] << " --gen-hash <seed>" << std::endl;
-		return 1;
-	}
 	// The client's default spawn column; with radius 4 this is the area of
 	// tests/determinism.cpp, so seed 42 gives its golden hash.
 	const ivec2 center{18, -4};
 	const int radius = 4;
 	ThreadPool pool(std::max(2u, std::thread::hardware_concurrency()));
-	ServerChunks world(uint64_t(int64_t(*seed)), pool, radius);
+	ServerChunks world(uint64_t(int64_t(seed)), pool, radius);
 	world.setCenters({center});
 	for (bool ready = false; !ready;) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -36,4 +41,172 @@ int main(int argc, char **argv)
 	}
 	std::printf("%016llx\n", (unsigned long long)world.areaHash(center, radius));
 	return 0;
+}
+
+struct Settings {
+	int port = net::DEFAULT_PORT;
+	int maxPlayers = 8;
+	std::string world = "world";
+	std::string seed; // empty: random, for a new world only
+	net::Rules rules;
+	float playerDistance = 512.0f;
+	int simulationDistance = 8;
+	std::string opPassword;
+};
+
+Settings readSettings()
+{
+	Settings s;
+	if (!std::filesystem::exists(CONFIG_FILE)) {
+		std::ostringstream out;
+		out << "# ft_vox_server settings, read at start. --port and --seed override them.\n"
+			<< "port=" << s.port << "\n"
+			<< "maxPlayers=" << s.maxPlayers << "\n"
+			<< "# The world folder under worlds/; created if missing.\n"
+			<< "world=" << s.world << "\n"
+			<< "# Seed of a new world; empty: random. An existing world keeps its own.\n"
+			<< "seed=\n"
+			<< "pauseTime=" << s.rules.pauseTime << "\n"
+			<< "gravity=" << s.rules.gravity << "\n"
+			<< "generation=" << s.rules.generation << "\n"
+			<< "tickRate=" << s.rules.tickRate << "\n"
+			<< "# Blocks: other players are seen this far.\n"
+			<< "playerDistance=" << s.playerDistance << "\n"
+			<< "# Columns of 32 blocks around each player where water and lava flow.\n"
+			<< "simulationDistance=" << s.simulationDistance << "\n"
+			<< "# Players who enter it in game become op (change the rules); empty: nobody.\n"
+			<< "opPassword=\n";
+		if (save::writeFile(CONFIG_FILE, out.str())) std::cout << "Wrote " << CONFIG_FILE << " with defaults" << std::endl;
+	}
+	const auto keys = save::readKeys(CONFIG_FILE);
+	save::readNumber(keys, "port", s.port);
+	save::readNumber(keys, "maxPlayers", s.maxPlayers);
+	if (keys.count("world")) s.world = keys.at("world");
+	if (keys.count("seed")) s.seed = keys.at("seed");
+	int flag;
+	flag = s.rules.pauseTime; save::readNumber(keys, "pauseTime", flag); s.rules.pauseTime = flag != 0;
+	flag = s.rules.gravity; save::readNumber(keys, "gravity", flag); s.rules.gravity = flag != 0;
+	flag = s.rules.generation; save::readNumber(keys, "generation", flag); s.rules.generation = flag != 0;
+	save::readNumber(keys, "tickRate", s.rules.tickRate);
+	s.rules.tickRate = std::clamp<uint16_t>(s.rules.tickRate, net::Rules::MIN_TICK_RATE, net::Rules::MAX_TICK_RATE);
+	save::readNumber(keys, "playerDistance", s.playerDistance);
+	save::readNumber(keys, "simulationDistance", s.simulationDistance);
+	s.maxPlayers = std::clamp(s.maxPlayers, 1, 256);
+	s.simulationDistance = std::clamp(s.simulationDistance, 0, 32);
+	if (keys.count("opPassword")) s.opPassword = keys.at("opPassword");
+	return s;
+}
+
+bool parsePort(const std::string &text, int &port)
+{
+	if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos) return false;
+	port = std::stoi(text);
+	return port >= 1 && port <= 65535;
+}
+
+int usage(const char *name)
+{
+	std::cerr << "usage: " << name << " [--port <port>] [--seed <seed>]\n"
+		<< "       " << name << " --gen-hash <seed>" << std::endl;
+	return 1;
+}
+
+}
+
+int main(int argc, char **argv)
+{
+	if (argc == 3 && std::string(argv[1]) == "--gen-hash") {
+		const auto seed = parseSeed(argv[2]);
+		return seed ? genHash(*seed) : usage(argv[0]);
+	}
+	Settings settings = readSettings();
+	for (int i = 1; i < argc; i += 2) {
+		const std::string arg = argv[i];
+		if (i + 1 >= argc) return usage(argv[0]);
+		if (arg == "--port" && parsePort(argv[i + 1], settings.port)) continue;
+		if (arg == "--seed" && parseSeed(argv[i + 1])) { settings.seed = argv[i + 1]; continue; }
+		return usage(argv[0]);
+	}
+	if (!save::validWorldName(settings.world)) {
+		std::cerr << "Invalid world name in " << CONFIG_FILE << ": letters, digits, space, - and _ only" << std::endl;
+		return 1;
+	}
+
+	ServerConfig config;
+	config.rules = settings.rules;
+	config.maxPlayers = settings.maxPlayers;
+	config.playerDistance = settings.playerDistance;
+	config.simulationDistance = settings.simulationDistance;
+	config.opPassword = settings.opPassword;
+	config.saveDir = save::worldDir(settings.world);
+	save::WorldInfo info;
+	if (save::readWorld(config.saveDir, info)) {
+		if (info.generator != net::GENERATOR_VERSION) {
+			std::cerr << "World " << settings.world << " was made by generator " << info.generator
+				<< ", this server has " << net::GENERATOR_VERSION << std::endl;
+			return 1;
+		}
+		if (!settings.seed.empty() && parseSeed(settings.seed) != std::optional<int>(int(info.seed)))
+			std::cout << "World " << settings.world << " exists: keeping its seed " << info.seed << std::endl;
+		config.seed = info.seed;
+		config.time = info.time;
+	} else {
+		if (!settings.seed.empty() && !parseSeed(settings.seed)) {
+			std::cerr << "Invalid seed in " << CONFIG_FILE << ": " << settings.seed << std::endl;
+			return 1;
+		}
+		std::random_device random;
+		config.seed = settings.seed.empty() ? std::uniform_int_distribution<int>(INT_MIN, INT_MAX)(random) : *parseSeed(settings.seed);
+		info.seed = config.seed;
+		info.rules = config.rules;
+		if (!save::writeWorld(config.saveDir, info)) return 1;
+		std::cout << "Created world " << settings.world << std::endl;
+	}
+
+	ServerCore server(config);
+	std::string error;
+	if (!server.listen(uint16_t(settings.port), error)) {
+		std::cerr << error << std::endl;
+		return 1;
+	}
+	std::cout << "World " << settings.world << " (seed " << config.seed << ") on port " << settings.port
+		<< ". Commands: stop, list, kick <name>" << std::endl;
+
+	std::signal(SIGINT, [](int) { stopRequested = true; });
+	std::signal(SIGTERM, [](int) { stopRequested = true; });
+	// stdin on its own thread: a blocking read would hold the signals' check back.
+	std::mutex linesMutex;
+	std::deque<std::string> lines;
+	std::thread([&] {
+		for (std::string line; std::getline(std::cin, line);) {
+			std::lock_guard<std::mutex> lock(linesMutex);
+			lines.push_back(line);
+		}
+	}).detach();
+
+	while (!stopRequested) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		std::deque<std::string> todo;
+		{
+			std::lock_guard<std::mutex> lock(linesMutex);
+			todo.swap(lines);
+		}
+		for (std::string line : todo) {
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			if (line == "stop") stopRequested = true;
+			else if (line == "list") {
+				const auto players = server.players();
+				std::cout << players.size() << "/" << config.maxPlayers << " players" << std::endl;
+				for (const auto &p : players)
+					std::cout << "  " << p.name << "  " << p.pingMs << " ms  (" << int(std::floor(p.position.x)) << ", "
+						<< int(std::floor(p.position.y)) << ", " << int(std::floor(p.position.z)) << ")" << std::endl;
+			} else if (line.rfind("kick ", 0) == 0) {
+				server.kick(line.substr(5), "Kicked by the server");
+				std::cout << "Kicking " << line.substr(5) << std::endl;
+			} else if (!line.empty())
+				std::cout << "Unknown command. Commands: stop, list, kick <name>" << std::endl;
+		}
+	}
+	std::cout << "Saving and stopping" << std::endl;
+	return 0; // ~ServerCore saves the world and the players
 }

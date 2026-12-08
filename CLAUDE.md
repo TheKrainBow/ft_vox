@@ -14,7 +14,7 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - `srcs/Chunk*.cpp`, `SubChunk*.cpp`: chunk data, loading/streaming (`ChunkLoader`, `ChunkManager`), meshing and GPU rendering (`ChunkRenderer`).
 - `srcs/*Generator.cpp`: terrain noise, caves, cave water and lava generation.
 - Generation vs display: `SubChunk.cpp`/`Chunk.cpp` generate and are GL-free; `SubChunk_faces.cpp`/`Chunk_display.cpp` mesh and are client-only. Generation reaches its owner through `GenerationHost` (`ChunkLoader` on the client, `ServerChunks` on the server).
-- `srcs/ServerChunks.cpp`, `srcs/server_main.cpp`: the headless server (`ft_vox_server`, no GL): full-resolution columns around the players, edits per column (`docs/adr/0001-multiplayer.md`).
+- `srcs/ServerChunks.cpp`, `srcs/ServerCore.cpp`, `srcs/server_main.cpp`: the headless server (`ft_vox_server`, no GL): full-resolution columns around the players, edits per column, the tick loop and protocol (`docs/adr/0001-multiplayer.md`). `srcs/Net.cpp`: TCP over POSIX or Winsock.
 - `srcs/MouseCapture.cpp`: mouse capture. On Linux it adds X11 pointer confinement (`#if __linux__`).
 - `includes/`: headers. Several are header-only logic (`Water.hpp`, `Lava*.hpp`, `GenerationPriority.hpp`…).
 - `includes/Entity.hpp`, `EntityModel.hpp`, `srcs/EntityRenderer.cpp`: entities (players now, mobs later) drawn with rigid-part models. `World::entities[0]` is the local player, copied from `Player` each frame; the procedural walk and head turn are in `Entity.hpp`. Entities cast into their own small shadow map around the camera.
@@ -33,7 +33,7 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 ## Commands
 - Build: `make` (optimized, `./ft_vox`), `make debug` (`./ft_voxDebug`). Ubuntu deps: `build-essential libgl1-mesa-dev libglu1-mesa-dev libglew-dev libglfw3-dev libglm-dev` (README). GLFW must be 3.4+: older distros (Debian 12: 3.3.8) build it from source into `/usr/local` (README).
 - Windows: `make windows` cross-compiles with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) into `ft_vox.exe` (no console), `ft_voxDebug.exe` (same build with a console) and `ft_vox-windows.zip` (both exes, `shaders/`, `textures/`, `windows/README.txt`). It fetches prebuilt GLFW 3.4 and GLEW 2.2.0 sources into `third_party/`. Smoke-test it on a real Windows PC.
-- Server: `make server` builds `./ft_vox_server` (no GL); `./ft_vox_server --gen-hash <seed>` prints the generation hash (`make windows` also builds `ft_vox_server.exe` for the same check on Windows).
+- Server: `make server` builds `./ft_vox_server` (no GL). Run it from a folder: it writes `server.cfg` with defaults on first run and the world to `worlds/<world>/`; `--port`, `--seed` override; console `stop`, `list`, `kick <name>`. `./ft_vox_server --gen-hash <seed>` prints the generation hash (`make windows` also builds `ft_vox_server.exe` for the same check on Windows).
 - Run: `./ft_vox` (main menu) or `./ft_vox <seed>` (plays that seed at once), from the repo root.
 - Without a GPU: Mesa's software renderer runs it under Xvfb with `MESA_GL_VERSION_OVERRIDE=4.6COMPAT MESA_GLSL_VERSION_OVERRIDE=460 LIBGL_ALWAYS_SOFTWARE=1`. Expect well under 1 FPS at the default render distance (about 3 FPS at `RENDER_DISTANCE 3`); the window only renders while focused, so give it X input focus. Good for checking menus and overlays, not performance.
 - Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`. `test-blender-export` needs Blender (headless, no GPU; `BLENDER=/path/to/blender` if not on `PATH`) and prints SKIP without it.
@@ -43,7 +43,7 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - Code generation: none.
 
 ## Gotchas
-- Saved worlds go to `worlds/<name>/` under the working directory (git-ignored, like `settings.cfg`).
+- Saved worlds go to `worlds/<name>/` under the working directory (git-ignored, like `settings.cfg` and `server.cfg`).
 - Shaders, textures and models are opened by relative paths (`"shaders/..."`, `"textures/..."`, `"models/..."`), so the binary must run from the repo root.
 - `glslangValidator` has no `#include`: test targets inline includes first with the Makefile's `expand_glsl`.
 - `make fclean` also deletes the fetched deps (`glm/`, `third_party/`, `lib64/`, stb and GLEW headers). The next build downloads them again and needs network access.

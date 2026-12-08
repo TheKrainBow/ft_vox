@@ -2,7 +2,7 @@
 
 // Network messages (docs/adr/0001-multiplayer.md): [u32 length][u8 type][payload],
 // little-endian, length = 1 + payload size. GL-free; used by the client and the
-// server, over the in-memory pipe and (step 6) TCP. Bytes from the network are
+// server, over the in-memory pipe and TCP (Net.hpp). Bytes from the network are
 // untrusted: Reader bounds-checks everything and rejects non-finite floats.
 #include <glm/glm.hpp>
 #include <cmath>
@@ -13,7 +13,7 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 1;
+constexpr uint16_t PROTOCOL_VERSION = 2;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 1;
@@ -21,7 +21,7 @@ constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
-	Subscribe, Unsubscribe, EditRequest, Edits };
+	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op };
 
 // Client -> server, first message.
 struct Hello {
@@ -34,6 +34,9 @@ struct Welcome {
 	static constexpr Msg TYPE = Msg::Welcome;
 	int64_t seed = 0;
 	uint32_t playerId = 0;
+	bool saved = false; // the player was here before: start at its position and look
+	glm::vec3 position{0.0f}; // feet, world
+	float yaw = 0.0f, pitch = 0.0f; // camera angles
 };
 // Server -> client: refused, then closed.
 struct Refuse {
@@ -106,9 +109,23 @@ struct Edits {
 	std::vector<Cell> cells;
 };
 
+// Server -> client every second; the client sends it straight back (ping in the Tab list).
+struct Ping {
+	static constexpr Msg TYPE = Msg::Ping;
+	uint32_t sequence = 0;
+};
+
+// Client -> server: the op password. Server -> client: whether this player is op
+// (also sent at join to the host, who always is).
+struct Op {
+	static constexpr Msg TYPE = Msg::Op;
+	std::string password;
+	bool granted = false;
+};
+
 // Each message's fields, once, for both Writer and Reader.
 template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.generator); x(m.username); }
-template <class IO> void io(IO &x, Welcome &m) { x(m.seed); x(m.playerId); }
+template <class IO> void io(IO &x, Welcome &m) { x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); }
 template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {
 	x(m.id); x(m.type); x(m.position); x(m.velocity); x(m.bodyYaw); x(m.headYaw); x(m.headPitch); x(m.flags); x(m.swing);
@@ -122,6 +139,8 @@ template <class IO> void io(IO &x, Unsubscribe &m) { x(m.x); x(m.z); }
 template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m.block); }
 template <class IO> void io(IO &x, Edits::Cell &m) { x(m.x); x(m.z); x(m.y); x(m.block); }
 template <class IO> void io(IO &x, Edits &m) { x(m.x); x(m.z); x(m.version); x(m.cells); }
+template <class IO> void io(IO &x, Ping &m) { x(m.sequence); }
+template <class IO> void io(IO &x, Op &m) { x(m.password); x(m.granted); }
 
 struct Writer {
 	std::vector<uint8_t> bytes;
