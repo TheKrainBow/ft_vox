@@ -3048,6 +3048,8 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.headYaw = angles.x;
 	e.headPitch = angles.y;
 	e.flying = !gravity;
+	e.swimming = _world->player.isSwimming();
+	e.crawling = _world->player.isCrawling();
 	e.hideHead = !_thirdPerson;
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
 	// A camera pulled in close to the head would only show the inside of the model.

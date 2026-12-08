@@ -151,6 +151,43 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
 	assert(flyer.flyAmount < 0.01f);
 
+	// Swimming. Treading water (still): upright, arms spread out to the sides.
+	Entity swimmer;
+	swimmer.swimming = true;
+	for (int i = 0; i < 60; ++i) animateEntity(swimmer, 0.016f);
+	assert(swimmer.tilt < 1.0f && swimmer.swimAmount > 0.99f);
+	poseEntity(player, swimmer, pose);
+	const glm::vec3 handL(0.34f, 0.75f, 0.0f);
+	assert(apply(pose[size_t(player.partIndex("arm_l"))], handL).x > 0.6f);
+	assert(apply(pose[size_t(player.partIndex("arm_r"))], hand).x < -0.6f);
+	// Breaststroke (moving): leaning forward, the head up; arms reach overhead at the
+	// start of the stroke and sweep out wide half way through.
+	swimmer.velocity = {0.0f, 0.0f, -2.5f};
+	for (int i = 0; i < 120; ++i) animateEntity(swimmer, 0.016f);
+	assert(std::abs(swimmer.tilt - 70.0f) < 1.0f && swimmer.swimMove > 0.99f);
+	swimmer.swimPhase = 0.0f;
+	poseEntity(player, swimmer, pose);
+	assert(apply(pose[size_t(player.partIndex("arm_l"))], handL).y > 1.8f);
+	swimmer.swimPhase = float(M_PI);
+	poseEntity(player, swimmer, pose);
+	const glm::vec3 wide = apply(pose[size_t(player.partIndex("arm_l"))], handL);
+	assert(wide.x > 0.6f && wide.z > 0.0f);
+	// Front crawl: the body follows the motion (diving here), arms half a turn apart.
+	swimmer.crawling = true;
+	swimmer.velocity = {0.0f, -2.0f, -2.0f};
+	for (int i = 0; i < 120; ++i) animateEntity(swimmer, 0.016f);
+	assert(std::abs(swimmer.tilt - 135.0f) < 1.0f && swimmer.crawlAmount > 0.99f);
+	swimmer.swimPhase = float(M_PI) / 2.0f; // right arm back over the shoulder, left arm pulling under the chest
+	poseEntity(player, swimmer, pose);
+	assert(apply(pose[size_t(player.partIndex("arm_r"))], hand).z < -0.4f);
+	assert(apply(pose[size_t(player.partIndex("arm_l"))], handL).z > 0.4f);
+	// Out of the water: back to the walking pose.
+	swimmer.swimming = swimmer.crawling = false;
+	swimmer.velocity = glm::vec3(0.0f);
+	for (int i = 0; i < 120; ++i) animateEntity(swimmer, 0.016f);
+	poseEntity(player, swimmer, pose);
+	assert(swimmer.tilt < 0.5f && near(apply(pose[size_t(player.partIndex("arm_l"))], handL), handL));
+
 	// Placement: model front (+Z) faces where the camera yaw looks (-sin a, 0, -cos a).
 	Entity p;
 	p.position = {100.0f, 64.0f, -50.0f};
