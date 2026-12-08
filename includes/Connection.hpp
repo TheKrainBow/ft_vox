@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,8 @@ public:
 	virtual void receive(std::vector<uint8_t> &out) = 0;
 	virtual bool closed() = 0;
 	virtual void close() = 0;
+	// Who is on the other end, for logs: "address:port" over TCP.
+	virtual std::string describe() const { return "local"; }
 };
 
 // Two connected ends: what one sends, the other receives.

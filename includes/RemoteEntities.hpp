@@ -58,6 +58,7 @@ public:
 			e.swimming = latest.flags & net::EntityState::FLAG_SWIMMING;
 			e.crawling = latest.flags & net::EntityState::FLAG_CRAWLING;
 			e.model = 0;
+			e.id = id;
 			animateEntity(e, dt);
 			out.push_back(e);
 		}

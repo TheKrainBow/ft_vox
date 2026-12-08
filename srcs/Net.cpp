@@ -60,7 +60,7 @@ public:
 	// A peer that does not read: past this much queued output it is dropped.
 	static constexpr size_t MAX_PENDING = 64u << 20;
 
-	explicit TcpConnection(intptr_t s) : _socket(s)
+	TcpConnection(intptr_t s, std::string peer) : _socket(s), _peer(std::move(peer))
 	{
 		setNonBlocking(s);
 		int on = 1;
@@ -90,11 +90,13 @@ public:
 		}
 	}
 	bool closed() override { std::lock_guard<std::mutex> lock(_mutex); return _closed; }
+	std::string describe() const override { return _peer; }
 	void close() override { std::lock_guard<std::mutex> lock(_mutex); closeLocked(); }
 
 private:
 	std::mutex _mutex;
 	intptr_t _socket;
+	const std::string _peer;
 	std::vector<uint8_t> _out;
 	size_t _outStart = 0;
 	bool _closed = false;
@@ -184,9 +186,13 @@ TcpListener::~TcpListener() { if (_socket != BAD_SOCKET) closeSocket(_socket); }
 
 std::unique_ptr<Connection> TcpListener::accept()
 {
-	const intptr_t s = intptr_t(::accept(Sock(_socket), nullptr, nullptr));
+	sockaddr_storage from{};
+	SocketLen fromLen = sizeof from;
+	const intptr_t s = intptr_t(::accept(Sock(_socket), reinterpret_cast<sockaddr *>(&from), &fromLen));
 	if (s == BAD_SOCKET) return nullptr;
-	return std::make_unique<TcpConnection>(s);
+	char host[NI_MAXHOST] = "?", port[NI_MAXSERV] = "?";
+	getnameinfo(reinterpret_cast<sockaddr *>(&from), fromLen, host, sizeof host, port, sizeof port, NI_NUMERICHOST | NI_NUMERICSERV);
+	return std::make_unique<TcpConnection>(s, std::string(host) + ":" + port);
 }
 
 std::unique_ptr<Connection> tcpConnect(const std::string &address, uint16_t defaultPort, std::string &error)
@@ -220,7 +226,7 @@ std::unique_ptr<Connection> tcpConnect(const std::string &address, uint16_t defa
 			ok = select(int(s + 1), nullptr, &writable, &failed, &timeout) > 0
 				&& getsockopt(Sock(s), SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&err), &len) == 0 && err == 0;
 		}
-		if (ok) result = std::make_unique<TcpConnection>(s);
+		if (ok) result = std::make_unique<TcpConnection>(s, host + ":" + std::to_string(port));
 		else closeSocket(s);
 	}
 	freeaddrinfo(found);

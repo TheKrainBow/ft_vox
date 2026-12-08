@@ -652,7 +652,9 @@ bool StoneEngine::isInitialized() const
 
 void StoneEngine::run()
 {
+	constexpr double UNFOCUSED_FPS = 30.0;
 	bool hasPresentedFrame = false;
+	double nextUnfocusedFrame = 0.0;
 
 	if (_cliSeed)
 	{
@@ -671,12 +673,29 @@ void StoneEngine::run()
 		// A native Wayland window cannot receive focus until its first rendered
 		// buffer has been committed.  Always present that first frame before
 		// throttling an unfocused or iconified window.
-		if (hasPresentedFrame
-			&& (!glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-				|| glfwGetWindowAttrib(_window, GLFW_ICONIFIED)))
+		if (hasPresentedFrame && glfwGetWindowAttrib(_window, GLFW_ICONIFIED))
 		{
+			// Nothing to draw, but the server must still hear from this player and
+			// its messages must not pile up.
+			if (_world && _world->link)
+			{
+				pollServer();
+				sendPlayerState();
+			}
 			glfwWaitEventsTimeout(0.05);
 			continue;
+		}
+		// Unfocused but visible (another window beside it): the world keeps running,
+		// at most UNFOCUSED_FPS.
+		if (hasPresentedFrame && !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
+		{
+			const double wait = nextUnfocusedFrame - glfwGetTime();
+			if (wait > 0.0)
+			{
+				glfwWaitEventsTimeout(wait);
+				continue;
+			}
+			nextUnfocusedFrame = glfwGetTime() + 1.0 / UNFOCUSED_FPS;
 		}
 		glClear(GL_COLOR_BUFFER_BIT);
 		perf::mark("clear"); // the driver may block here on a full frame queue
@@ -3417,11 +3436,43 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(helpLines(), 20.0f);
 	else if (showDebugInfo)
 		drawTextLines(debugLines(), 20.0f);
+	if (!_menuWorld)
+		drawNameTags();
 	if (!_menuWorld && _screen == SCREEN_GAME && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
 		drawPlayerList();
 	drawLoadingCover();
 	drawMenus();
 	_ui.endFrame();
+}
+
+// Each other player's name above its head, drawn on the screen so it always faces
+// the camera; its size follows the distance like a sign 0.4 blocks tall would.
+// Seen through walls, as players need to find each other.
+void StoneEngine::drawNameTags()
+{
+	const glm::mat4 viewProj = projectionMatrix * viewRotation();
+	const float w = float(_ui.width()), h = float(_ui.height());
+	for (size_t i = 1; i < _world->entities.size(); ++i)
+	{
+		const Entity &e = _world->entities[i];
+		std::string name;
+		for (const auto &p : _world->players.players)
+			if (p.id == e.id)
+				name = p.name;
+		if (name.empty())
+			continue;
+		const glm::vec4 clip = viewProj * glm::vec4(e.position + glm::vec3(0.0f, 2.35f, 0.0f) - _viewPos, 1.0f);
+		if (clip.w <= 0.05f)
+			continue; // behind the camera
+		const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+		if (std::abs(ndc.x) > 1.2f || std::abs(ndc.y) > 1.2f)
+			continue;
+		const float x = (ndc.x * 0.5f + 0.5f) * w, y = (0.5f - ndc.y * 0.5f) * h;
+		const float px = std::clamp(0.4f * projectionMatrix[1][1] * h * 0.5f / clip.w, 16.0f, 48.0f);
+		const float tw = _ui.textWidth(name, UI::REGULAR, px), pad = px * 0.25f;
+		_ui.rect(x - tw * 0.5f - pad, y - px * 0.6f - pad * 0.5f, tw + pad * 2.0f, px * 1.2f + pad, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
+		_ui.text(name, x, y, UI::REGULAR, px, glm::vec4(1.0f), UI::CENTER);
+	}
 }
 
 // Held Tab: everyone on the server with ping and position (sent every second).
@@ -4088,6 +4139,9 @@ void StoneEngine::focusCallback(GLFWwindow* window, int focused)
 	engine->_mouseGlide = fvec2(0.0f);
 	engine->_mouseLookTime = glfwGetTime();
 	engine->_resetTickClock = true;
+	// Key releases now go to another window: held keys would stay held.
+	if (!focused && engine->_world)
+		engine->_world->player.releaseKeys();
 	engine->_mouseCapture.apply(window, focused && engine->wantCapture());
 }
 

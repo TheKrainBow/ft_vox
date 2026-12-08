@@ -381,6 +381,7 @@ class StoneEngine {
 		void applyRules(const net::Rules &rules);
 		void pollServer();
 		void drawPlayerList();
+		void drawNameTags();
 		void sendPlayerState();
 		void updateViewPosition(float dt);
 };

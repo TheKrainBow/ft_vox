@@ -70,6 +70,7 @@ private:
 		Clock::time_point stateTime;
 		std::unordered_set<ivec2, ivec2_hash> subscribed;
 		Clock::time_point connected = Clock::now();
+		std::string leaveReason; // logged when the connection goes; empty: it was lost
 		uint32_t pingSequence = 0;
 		Clock::time_point pingSent;
 		uint16_t pingMs = 0;
@@ -113,5 +114,7 @@ private:
 	void save();
 	void savePlayer(const Client &client);
 	net::PlayerList playerList() const;
+	void log(const std::string &line) const;
+	void logLeave(const Client &client) const;
 	void broadcast(const std::vector<uint8_t> &bytes);
 };

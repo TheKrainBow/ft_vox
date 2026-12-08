@@ -18,6 +18,7 @@ struct Entity {
 	float headYaw = 0.0f;
 	float headPitch = 0.0f;
 	int model = 0;            // EntityRenderer model index
+	uint32_t id = 0;          // the server's id (name tag); 0 for the local player
 	// Drawing (set by whoever owns the entity, per frame)
 	bool visible = true;
 	bool hideHead = false;    // the local player in first person

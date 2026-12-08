@@ -1,6 +1,8 @@
 #include "ServerCore.hpp"
 #include "WorldSave.hpp"
 #include <algorithm>
+#include <ctime>
+#include <iostream>
 
 using namespace net;
 
@@ -130,12 +132,14 @@ void ServerCore::run()
 				if (auto conn = _listener->accept()) {
 					auto client = std::make_unique<Client>();
 					client->conn = std::move(conn);
+					log("Connection from " + client->conn->describe());
 					_clients.push_back(std::move(client));
 				} else
 					break;
 			for (auto &[name, reason] : _kicks)
 				for (auto &client : _clients)
 					if (client->joined && client->name == name) {
+						client->leaveReason = "kicked: " + reason;
 						client->conn->send(encode(Refuse{reason}));
 						client->conn->close();
 					}
@@ -144,11 +148,17 @@ void ServerCore::run()
 		for (auto &client : _clients) {
 			if (!client->deferred.empty()) retryDeferred(*client);
 			receive(*client);
-			if (!client->joined && Clock::now() - client->connected > HANDSHAKE_TIMEOUT) client->conn->close();
+			if (!client->joined && Clock::now() - client->connected > HANDSHAKE_TIMEOUT) {
+				client->leaveReason = "no Hello within " + std::to_string(HANDSHAKE_TIMEOUT.count()) + " s";
+				client->conn->close();
+			}
 		}
 		const size_t before = _clients.size();
 		for (auto &client : _clients)
-			if (client->conn->closed()) savePlayer(*client);
+			if (client->conn->closed()) {
+				savePlayer(*client);
+				logLeave(*client);
+			}
 		_clients.erase(std::remove_if(_clients.begin(), _clients.end(),
 			[](const std::unique_ptr<Client> &c) { return c->conn->closed(); }), _clients.end());
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
@@ -201,6 +211,7 @@ void ServerCore::receive(Client &client)
 		const Framer::Result r = client.framer.next(type, payload);
 		if (r == Framer::NONE) return;
 		if (r == Framer::BAD || !handle(client, type, payload)) {
+			if (client.leaveReason.empty()) client.leaveReason = "broke the protocol";
 			client.conn->close();
 			return;
 		}
@@ -304,6 +315,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	else if (int(_playerCount) >= _config.maxPlayers)
 		reason = "The server is full";
 	if (!reason.empty()) {
+		client.leaveReason = "refused: " + reason;
 		client.conn->send(encode(Refuse{reason}));
 		return false;
 	}
@@ -324,6 +336,8 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.conn->send(encode(_config.rules));
 	client.conn->send(encode(Time{_config.time}));
 	broadcast(encode(playerList()));
+	log(client.name + " joined from " + client.conn->describe() + " (" + std::to_string(_playerCount) + "/"
+		+ std::to_string(_config.maxPlayers) + ")");
 	return true;
 }
 
@@ -465,6 +479,23 @@ PlayerList ServerCore::playerList() const
 		if (c->joined && !c->conn->closed())
 			list.players.push_back({c->id, c->name, c->pingMs, c->state.position});
 	return list;
+}
+
+void ServerCore::log(const std::string &line) const
+{
+	const std::time_t now = std::time(nullptr);
+	char stamp[16];
+	std::strftime(stamp, sizeof stamp, "%H:%M:%S", std::localtime(&now)); // server thread only
+	std::cout << "[" << stamp << "] " << line << std::endl;
+}
+
+void ServerCore::logLeave(const Client &client) const
+{
+	const std::string who = client.joined ? client.name + " (" + client.conn->describe() + ")" : client.conn->describe();
+	if (client.joined)
+		log(who + " left: " + (client.leaveReason.empty() ? "connection closed" : client.leaveReason));
+	else
+		log(who + " disconnected before joining: " + (client.leaveReason.empty() ? "connection closed" : client.leaveReason));
 }
 
 void ServerCore::broadcast(const std::vector<uint8_t> &bytes)
