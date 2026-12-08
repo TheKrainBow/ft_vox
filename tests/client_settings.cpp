@@ -10,6 +10,7 @@ int main()
 	a.renderDistance = 41; a.fov = 95.5f; a.fullscreen = false; a.vsync = true;
 	a.lod = false; a.lodDistance = 8; a.mouseSensitivity = 0.25f; a.shadows = false; a.godRays = false; a.fog = false;
 	a.waterEffects = false; a.foliageSway = false; a.riseAnimation = false; a.msaa = 2;
+	a.simulationDistance = 5; a.lavaLightDistance = 9; a.flowerDistance = 20;
 	std::stringstream file;
 	a.save(file);
 	ClientSettings b;
@@ -18,7 +19,8 @@ int main()
 
 	// Invalid, out of range or unknown lines keep the defaults; CRLF is accepted.
 	std::istringstream bad("renderDistance=200\nfov=abc\nfullscreen=maybe\nmsaa=3\nvsync=1\r\n"
-		"mouseSensitivity=0.01\nunknown=5\nno equals sign\nfog=\nlodDistance=3\nlod=2\n");
+		"mouseSensitivity=0.01\nunknown=5\nno equals sign\nfog=\nlodDistance=3\nlod=2\n"
+		"flowerDistance=1\nlavaLightDistance=99\n");
 	ClientSettings c;
 	c.load(bad);
 	ClientSettings defaults;

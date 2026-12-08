@@ -186,7 +186,7 @@ class StoneEngine {
 
 		// Menus
 		enum Screen { SCREEN_MAIN, SCREEN_SEED, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS };
-		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SERVER, TAB_COUNT };
+		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_SERVER, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU };
 		static constexpr int DEFAULT_SEED = 42;
 		Screen _screen = SCREEN_MAIN;

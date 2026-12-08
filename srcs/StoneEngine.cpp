@@ -143,6 +143,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
 	_world->chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
 	_world->chunkMgr.setSimulationDistance(_settings.simulationDistance);
+	_world->lavaLightChunks = _settings.lavaLightDistance;
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
 	// Render state carried from the previous world.
@@ -999,7 +1000,7 @@ void StoneEngine::drawSettings()
 	ClientSettings &p = _pendingSettings;
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
-	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Server"};
+	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Simulation", "Server"};
 	const int tabCount = serverTabVisible() ? TAB_COUNT : TAB_SERVER; // Server: host of a played world only
 	const float tabW = 240.0f * s, tabGap = 20.0f * s, tabH = 60.0f * s;
 	const float tabsX = cx - (tabCount * tabW + (tabCount - 1) * tabGap) * 0.5f + tabW * 0.5f;
@@ -1035,14 +1036,8 @@ void StoneEngine::drawSettings()
 			p.fullscreen = !p.fullscreen;
 		if (_ui.button("settings.vsync", "Vsync: " + onoff(p.vsync), cx + halfOff, row(2), halfW, rowH))
 			p.vsync = !p.vsync;
-		if (_ui.button("settings.lod", "Level of detail: " + onoff(p.lod), cx - halfOff, row(3), halfW, rowH))
+		if (_ui.button("settings.lod", "Level of detail: " + onoff(p.lod), cx, row(3), rowW, rowH))
 			p.lod = !p.lod;
-		float simulation = float(p.simulationDistance);
-		_ui.slider("settings.simulation", simulation, float(ClientSettings::MIN_SIMULATION_DISTANCE),
-			float(ClientSettings::MAX_SIMULATION_DISTANCE), 1.0f,
-			[](float v) { return "Liquids flow: " + std::to_string(int(std::lround(v))) + " chunks"; },
-			cx + halfOff, row(3), halfW, rowH);
-		p.simulationDistance = int(std::lround(simulation));
 		if (p.lod)
 		{
 			float lodDistance = float(p.lodDistance);
@@ -1093,6 +1088,24 @@ void StoneEngine::drawSettings()
 				selected = i;
 		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, cx, row(3), colW * 2 + colGap, rowH))
 			p.msaa = samples[selected];
+	}
+	else if (_settingsTab == TAB_SIMULATION)
+	{
+		// Rings around the player; fewer is faster.
+		struct Distance { const char *id, *name; int &value; int lo, hi; } distances[] = {
+			{"settings.simulation", "Liquids flow", p.simulationDistance, ClientSettings::MIN_SIMULATION_DISTANCE, ClientSettings::MAX_SIMULATION_DISTANCE},
+			{"settings.lavaLight", "Lava light", p.lavaLightDistance, ClientSettings::MIN_LAVA_LIGHT_DISTANCE, ClientSettings::MAX_LAVA_LIGHT_DISTANCE},
+			{"settings.flowers", "Flowers & grass", p.flowerDistance, ClientSettings::MIN_FLOWER_DISTANCE, ClientSettings::MAX_FLOWER_DISTANCE},
+		};
+		for (int i = 0; i < 3; ++i)
+		{
+			float value = float(distances[i].value);
+			const std::string name = distances[i].name;
+			_ui.slider(distances[i].id, value, float(distances[i].lo), float(distances[i].hi), 1.0f,
+				[&name](float v) { return name + ": " + std::to_string(int(std::lround(v))) + " chunks"; },
+				cx, row(i), rowW, rowH);
+			distances[i].value = int(std::lround(value));
+		}
 	}
 	else if (_settingsTab == TAB_SERVER)
 	{
@@ -1145,6 +1158,13 @@ void StoneEngine::applySettings(const ClientSettings &next)
 	}
 	if (next.simulationDistance != old.simulationDistance && _world)
 		_world->chunkMgr.setSimulationDistance(next.simulationDistance);
+	if (next.lavaLightDistance != old.lavaLightDistance && _world)
+	{
+		_world->lavaLightChunks = next.lavaLightDistance;
+		_world->lavaLightRecenters++; // re-gather at the new distance
+	}
+	if (next.flowerDistance != old.flowerDistance && _world)
+		_world->flowersDirty = true;
 	if (next.fov != old.fov)
 	{
 		_fov = next.fov;
@@ -1223,7 +1243,7 @@ void StoneEngine::calculateFps()
 void StoneEngine::updateLavaLighting()
 {
 	// Only lava near the player lights blocks. The worker gathers 2 chunks more
-	// than LAVA_LIGHT_CHUNKS around the player, so it re-gathers after 2 chunks of walking.
+	// than the Lava light setting around the player, so it re-gathers after 2 chunks of walking.
 	const glm::ivec2 here = _world->camera.getChunkPosition(CHUNK_SIZE);
 	const glm::ivec2 moved = glm::abs(here - _world->lavaLightCenter);
 	if (_world->lavaLightRecenters == 0 || std::max(moved.x, moved.y) >= 2)
@@ -1233,7 +1253,7 @@ void StoneEngine::updateLavaLighting()
 	}
 	if (!_world->lavaLightWorker)
 		_world->lavaLightWorker=std::make_unique<LavaLightWorker>([world = _world.get()] {
-			return world->chunkMgr.lavaEmitters(world->camera.getChunkPosition(CHUNK_SIZE), LAVA_LIGHT_CHUNKS + 2);
+			return world->chunkMgr.lavaEmitters(world->camera.getChunkPosition(CHUNK_SIZE), world->lavaLightChunks + 2);
 		});
 	_world->lavaLightWorker->request(_world->chunkMgr.lavaLightRevision() + (_world->lavaLightRecenters << 40));
 	auto ready=_world->lavaLightWorker->takeReady();
@@ -2001,41 +2021,50 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 			_world->flowersDirty = true;
 		}
 	}
-	// Rebuilt only when plants or the displayed layers change: rising columns
-	// animate in flower.vert, so a remesh or the rise needs no new buffer.
+	// Rebuilt only when plants, the displayed layers or the player's chunk change:
+	// rising columns animate in flower.vert, so a remesh or the rise needs no new buffer.
 	const uint64_t revision = _world->chunkMgr.displaySetRevision();
-	if (!_world->flowersDirty && revision == _world->flowersBuiltRevision)
+	const glm::ivec2 center = _world->camera.getChunkPosition(CHUNK_SIZE);
+	if (!_world->flowersDirty && revision == _world->flowersBuiltRevision && center == _world->flowersBuiltCenter)
 		return;
 	_world->flowersDirty = false;
 	_world->flowersBuiltRevision = revision;
+	_world->flowersBuiltCenter = center;
 
-	// Prune cached flower instances for chunks that are no longer displayed
-	// to avoid unbounded memory growth when roaming far.
-	std::vector<glm::ivec2> chunks;
-	_world->chunkMgr.getDisplayedChunksSnapshot(chunks);
-	if (!chunks.empty())
+	// Forget plants of columns no longer displayed, so roaming far does not grow
+	// memory; only once the map doubled, since listing the displayed set is costly.
+	if (_world->flowersBySub.size() > 2 * _world->flowersPruneSize)
 	{
+		std::vector<glm::ivec2> chunks;
+		_world->chunkMgr.getDisplayedChunksSnapshot(chunks);
 		std::unordered_set<glm::ivec2, ivec2_hash> keep(chunks.begin(), chunks.end());
 		for (auto it = _world->flowersBySub.begin(); it != _world->flowersBySub.end(); )
 		{
 			if (keep.find(it->first) == keep.end()) it = _world->flowersBySub.erase(it);
 			else ++it;
 		}
+		_world->flowersPruneSize = std::max<size_t>(1024, _world->flowersBySub.size());
 	}
 	// Per instance: pos xyz, rot, scale, heightScale, typeId, rise start (Reveal.hpp).
 	struct Packed { float v[6]; int typeId; uint32_t reveal; };
 	std::vector<Packed> buffer;
+	const int range = _settings.flowerDistance;
 	_world->chunkMgr.withDisplaySnapshot([&](const auto &visibleSub, const auto &reveals)
 	{
-		for (const auto &[column, layers] : _world->flowersBySub)
+		for (int dz = -range; dz <= range; ++dz)
+		for (int dx = -range; dx <= range; ++dx)
 		{
+			const glm::ivec2 column = center + glm::ivec2(dx, dz);
+			auto plants = _world->flowersBySub.find(column);
+			if (plants == _world->flowersBySub.end())
+				continue;
 			// Only layers the terrain shows: no flowers before their ground.
 			auto visIt = visibleSub.find(column);
 			if (visIt == visibleSub.end() || visIt->second.empty())
 				continue;
 			auto revIt = reveals.find(column);
 			const uint32_t reveal = revIt == reveals.end() ? 0u : revIt->second;
-			for (const auto &[subY, flowers] : layers)
+			for (const auto &[subY, flowers] : plants->second)
 			{
 				if (!visIt->second.count(subY))
 					continue;

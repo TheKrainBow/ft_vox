@@ -16,6 +16,8 @@ struct ClientSettings {
 	static constexpr float MIN_SENSITIVITY = 0.1f, MAX_SENSITIVITY = 3.0f;
 	static constexpr int MIN_LOD_DISTANCE = 4, MAX_LOD_DISTANCE = 32;
 	static constexpr int MIN_SIMULATION_DISTANCE = 2, MAX_SIMULATION_DISTANCE = 16;
+	static constexpr int MIN_LAVA_LIGHT_DISTANCE = 1, MAX_LAVA_LIGHT_DISTANCE = 16;
+	static constexpr int MIN_FLOWER_DISTANCE = 2, MAX_FLOWER_DISTANCE = 32;
 
 	// Video
 	int renderDistance = 15; // chunks across, odd
@@ -24,7 +26,10 @@ struct ClientSettings {
 	bool vsync = false;
 	bool lod = true; // far columns use bigger blocks
 	int lodDistance = 16; // full-detail rings; blocks double here, again at 2x, 4x...
+	// Simulation
 	int simulationDistance = 8; // rings around the player where water and lava flow
+	int lavaLightDistance = 4; // rings around the player whose lava lights blocks
+	int flowerDistance = 12; // rings around the player where flowers and grass show
 	// Controls
 	float mouseSensitivity = 1.0f;
 	// Shaders
@@ -38,7 +43,7 @@ struct ClientSettings {
 
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
-			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
+			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa;
 	}
@@ -63,6 +68,8 @@ struct ClientSettings {
 			else if (key == "lod") readBool(value, lod);
 			else if (key == "lodDistance") readInt(value, lodDistance, MIN_LOD_DISTANCE, MAX_LOD_DISTANCE);
 			else if (key == "simulationDistance") readInt(value, simulationDistance, MIN_SIMULATION_DISTANCE, MAX_SIMULATION_DISTANCE);
+			else if (key == "lavaLightDistance") readInt(value, lavaLightDistance, MIN_LAVA_LIGHT_DISTANCE, MAX_LAVA_LIGHT_DISTANCE);
+			else if (key == "flowerDistance") readInt(value, flowerDistance, MIN_FLOWER_DISTANCE, MAX_FLOWER_DISTANCE);
 			else if (key == "mouseSensitivity") readFloat(value, mouseSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
 			else if (key == "shadows") readBool(value, shadows);
 			else if (key == "godRays") readBool(value, godRays);
@@ -87,6 +94,8 @@ struct ClientSettings {
 			<< "lod=" << lod << "\n"
 			<< "lodDistance=" << lodDistance << "\n"
 			<< "simulationDistance=" << simulationDistance << "\n"
+			<< "lavaLightDistance=" << lavaLightDistance << "\n"
+			<< "flowerDistance=" << flowerDistance << "\n"
 			<< "mouseSensitivity=" << mouseSensitivity << "\n"
 			<< "shadows=" << shadows << "\n"
 			<< "godRays=" << godRays << "\n"

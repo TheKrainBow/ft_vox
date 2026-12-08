@@ -74,6 +74,8 @@ public:
 	// The flower buffer is rebuilt only when plants or the displayed set change.
 	bool flowersDirty = true;
 	uint64_t flowersBuiltRevision = 0;
+	glm::ivec2 flowersBuiltCenter{0}; // player chunk the buffer was built around
+	size_t flowersPruneSize = 1024; // flowersBySub prunes undisplayed columns past this size
 
 	// Declared after chunkMgr: destroyed first, it reads the world.
 	std::unique_ptr<LavaLightWorker> lavaLightWorker;
@@ -81,6 +83,7 @@ public:
 	// Lava light follows the player in steps of 2 chunks (StoneEngine::updateLavaLighting).
 	glm::ivec2 lavaLightCenter{0};
 	uint64_t lavaLightRecenters = 0;
+	std::atomic_int lavaLightChunks{LAVA_LIGHT_CHUNKS}; // ClientSettings::lavaLightDistance; read by the worker
 
 	ShadowCache shadowCache;
 	// Fixed tick clock (day/night and water)
