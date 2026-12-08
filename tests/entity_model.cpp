@@ -132,6 +132,24 @@ int main(int argc, char **argv)
 	poseEntity(player, hitter, pose);
 	assert(near(apply(pose[size_t(player.partIndex("arm_r"))], hand), hand));
 
+	// Flying (superman): the body lies along its motion, facing it, right arm overhead.
+	Entity flyer;
+	flyer.flying = true;
+	flyer.velocity = {-20.0f, 0.0f, 0.0f}; // toward -X: camera yaw 90
+	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
+	assert(flyer.flyAmount > 0.99f && std::abs(flyer.tilt - 90.0f) < 1.0f && std::abs(flyer.bodyYaw - 90.0f) < 1.0f);
+	const glm::mat4 flying = entityMatrix(flyer, flyer.position, false);
+	const glm::vec3 top = apply(flying, {0.0f, 1.8f, 0.0f});
+	assert(top.x < -0.8f && std::abs(top.y - 0.9f) < 0.05f); // head first, level with the middle
+	poseEntity(player, flyer, pose);
+	assert(apply(pose[size_t(player.partIndex("arm_r"))], hand).y > 1.8f); // hand above the head
+	flyer.velocity = {0.0f, 20.0f, 0.0f}; // straight up: upright again
+	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
+	assert(flyer.tilt < 2.0f);
+	flyer.velocity = glm::vec3(0.0f); // hovering: back to standing
+	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
+	assert(flyer.flyAmount < 0.01f);
+
 	// Placement: model front (+Z) faces where the camera yaw looks (-sin a, 0, -cos a).
 	Entity p;
 	p.position = {100.0f, 64.0f, -50.0f};
