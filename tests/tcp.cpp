@@ -57,7 +57,6 @@ int main() {
 	config.seed = 42;
 	config.simulationDistance = 0;
 	config.saveDir = dir;
-	config.opPassword = "secret";
 	ServerCore server(config);
 	uint16_t port = 47123;
 	while (!server.listen(port, error)) assert(++port < 47200);
@@ -142,18 +141,24 @@ int main() {
 	for (int i = 0; i < 200 && server.playerCount() != 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	assert(server.playerCount() == 2);
 
-	// Op: a wrong password is refused, then one guess per second; the right one grants.
+	// Chat: a line goes to everyone with its sender; commands are for ops only.
 	alice.got.clear();
-	alice.conn->send(encode(Op{"wrong", false}));
+	alice.conn->send(encode(Chat{0, "", "  hello\x01 bob  "}));
+	Chat said;
+	assert(bob.waitFor(said, [](const Chat &c) { return c.name == "alice"; }) && said.text == "hello bob" && said.id != 0);
+	alice.conn->send(encode(Chat{0, "", "/time set 0"}));
+	Chat answer;
+	assert(alice.waitFor(answer, [](const Chat &c) { return c.id == 0; }) && answer.text == "Only ops can use commands");
+
+	// Op from the console: alice is told, and it is saved with the world.
+	server.command("op alice");
 	Op op;
-	assert(alice.waitFor(op) && !op.granted);
-	alice.got.clear();
-	alice.conn->send(encode(Op{"secret", false})); // too soon: ignored
-	assert(alice.waitFor(op) && !op.granted);
-	std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-	alice.got.clear();
-	alice.conn->send(encode(Op{"secret", false}));
 	assert(alice.waitFor(op) && op.granted);
+	assert(fs::exists(fs::path(dir) / "ops.txt"));
+	// Ops run commands from the chat: fly toggles bob's flight.
+	alice.conn->send(encode(Chat{0, "", "/fly bob"}));
+	Fly fly;
+	assert(bob.waitFor(fly) && fly.on);
 	Rules rules; rules.gravity = false;
 	alice.conn->send(encode(rules));
 	Rules changed;
@@ -185,6 +190,6 @@ int main() {
 	assert(server.playerCount() == 1);
 
 	fs::remove_all(root);
-	std::cout << "TCP: addresses, busy port, handshake with saved position, 2 MB message, relay, ping, a player quitting mid-stream, op password, reload, kick passed" << std::endl;
+	std::cout << "TCP: addresses, busy port, handshake with saved position, 2 MB message, relay, ping, a player quitting mid-stream, chat, op, fly, reload, kick passed" << std::endl;
 	return 0;
 }

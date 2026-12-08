@@ -36,8 +36,11 @@ int main() {
 	Welcome w2 = roundTrip(w);
 	assert(w2.saved && w2.position == w.position && w2.yaw == 90 && w2.pitch == -45);
 	assert(roundTrip(Ping{42}).sequence == 42);
-	Op op2 = roundTrip(Op{"pass word", true});
-	assert(op2.password == "pass word" && op2.granted);
+	Op op2 = roundTrip(Op{true});
+	assert(op2.granted);
+	Chat chat = roundTrip(Chat{7, "alice", "hello world"});
+	assert(chat.id == 7 && chat.name == "alice" && chat.text == "hello world");
+	assert(roundTrip(Fly{true}).on && !roundTrip(Fly{false}).on);
 	assert(w2.seed == w.seed && w2.playerId == 7);
 
 	EntityState e; e.id = 3; e.position = {1.5f, -64.25f, 1e6f}; e.velocity = {0, -9.8f, 0};

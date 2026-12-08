@@ -230,8 +230,9 @@ class StoneEngine {
 		std::string _usernameText, _addressText;
 		std::string _portText;                     // pause menu: port to open a hosted world on
 		std::string _refuseReason;                 // the server's last Refuse, shown when the link closes
-		std::string _opPasswordText;               // Settings > Server of a joined world
-		bool _opRequested = false;                 // the answer to it gets a toast
+		bool _chatOpen = false;                    // Enter: typing a chat line
+		bool _chatJustOpened = false;              // the Enter that opened it is not a send
+		std::string _chatText;
 
 		// Client settings: applied, and edited on the Settings screen until Apply.
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";
@@ -241,7 +242,7 @@ class StoneEngine {
 		std::string _distanceText; // render distance typed in Settings, applied on Enter or focus loss
 		// Settings > Server: the host's world rules, edited until Apply.
 		net::Rules _pendingServer{};
-		bool serverTabVisible() const { return _settingsReturn == SCREEN_PAUSE && !_menuWorld; }
+		bool serverTabVisible() const { return _settingsReturn == SCREEN_PAUSE && !_menuWorld && _world && _world->isOp; }
 		Screen _settingsReturn = SCREEN_MAIN;
 
 		// Time data
@@ -382,6 +383,8 @@ class StoneEngine {
 		void pollServer();
 		void drawPlayerList();
 		void drawNameTags();
+		void drawChat();
+		void openChat(bool open);
 		void sendPlayerState();
 		void updateViewPosition(float dt);
 };

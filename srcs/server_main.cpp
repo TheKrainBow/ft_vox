@@ -22,10 +22,6 @@ bool isWSL() { return false; } // only the client's window code asks
 namespace {
 
 constexpr const char *CONFIG_FILE = "server.cfg";
-constexpr const char *COMMANDS = "stop, list, kick <name>, reload, time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>";
-// Times of day of the client's cycle (DayNightCycle.hpp): 0 sunset, 21000 midnight,
-// 42000 sunrise, 64200 noon. "day" is a new world's morning.
-constexpr int32_t DAY = 52000, NIGHT = 21000;
 std::atomic_bool stopRequested{false};
 
 int genHash(int seed)
@@ -56,7 +52,6 @@ struct Settings {
 	net::Rules rules;
 	float playerDistance = 512.0f;
 	int simulationDistance = 8;
-	std::string opPassword;
 };
 
 Settings readSettings()
@@ -78,9 +73,7 @@ Settings readSettings()
 			<< "# Blocks: other players are seen this far.\n"
 			<< "playerDistance=" << s.playerDistance << "\n"
 			<< "# Columns of 32 blocks around each player where water and lava flow.\n"
-			<< "simulationDistance=" << s.simulationDistance << "\n"
-			<< "# Players who enter it in game become op (change the rules); empty: nobody.\n"
-			<< "opPassword=\n";
+			<< "simulationDistance=" << s.simulationDistance << "\n";
 		if (save::writeFile(CONFIG_FILE, out.str())) std::cout << "Wrote " << CONFIG_FILE << " with defaults" << std::endl;
 	}
 	const auto keys = save::readKeys(CONFIG_FILE);
@@ -98,7 +91,6 @@ Settings readSettings()
 	save::readNumber(keys, "simulationDistance", s.simulationDistance);
 	s.maxPlayers = std::clamp(s.maxPlayers, 1, 256);
 	s.simulationDistance = std::clamp(s.simulationDistance, 0, 32);
-	if (keys.count("opPassword")) s.opPassword = keys.at("opPassword");
 	return s;
 }
 
@@ -107,16 +99,6 @@ bool parsePort(const std::string &text, int &port)
 	if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos) return false;
 	port = std::stoi(text);
 	return port >= 1 && port <= 65535;
-}
-
-// The whole word as a finite number.
-bool parseCoordinate(const std::string &text, float &out)
-{
-	try {
-		size_t used = 0;
-		out = std::stof(text, &used);
-		return used == text.size() && std::isfinite(out) && std::abs(out) < 1e7f;
-	} catch (const std::exception &) { return false; }
 }
 
 int usage(const char *name)
@@ -153,7 +135,6 @@ int main(int argc, char **argv)
 	config.maxPlayers = settings.maxPlayers;
 	config.playerDistance = settings.playerDistance;
 	config.simulationDistance = settings.simulationDistance;
-	config.opPassword = settings.opPassword;
 	config.saveDir = save::worldDir(settings.world);
 	save::WorldInfo info;
 	if (save::readWorld(config.saveDir, info)) {
@@ -186,7 +167,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	std::cout << "World " << settings.world << " (seed " << config.seed << ") on port " << settings.port
-		<< ". Commands: " << COMMANDS << std::endl;
+		<< ". Commands: " << ServerCore::COMMANDS << ". Ops type them in the chat with a /." << std::endl;
 
 	std::signal(SIGINT, [](int) { stopRequested = true; });
 	std::signal(SIGTERM, [](int) { stopRequested = true; });
@@ -207,25 +188,17 @@ int main(int argc, char **argv)
 			std::lock_guard<std::mutex> lock(linesMutex);
 			todo.swap(lines);
 		}
+		// stop and reload typed by ops in the chat come back here.
+		for (const std::string &line : server.takeHostCommands()) todo.push_back(line);
 		for (std::string line : todo) {
 			if (!line.empty() && line.back() == '\r') line.pop_back();
 			if (line == "stop") stopRequested = true;
-			else if (line == "list") {
-				const auto players = server.players();
-				std::cout << players.size() << "/" << config.maxPlayers << " players" << std::endl;
-				for (const auto &p : players)
-					std::cout << "  " << p.name << "  " << p.pingMs << " ms  (" << int(std::floor(p.position.x)) << ", "
-						<< int(std::floor(p.position.y)) << ", " << int(std::floor(p.position.z)) << ")" << std::endl;
-			} else if (line.rfind("kick ", 0) == 0) {
-				server.kick(line.substr(5), "Kicked by the server");
-				std::cout << "Kicking " << line.substr(5) << std::endl;
-			} else if (line == "reload") {
+			else if (line == "reload") {
 				const Settings next = readSettings();
 				ServerConfig live = config;
 				live.rules = next.rules;
 				live.maxPlayers = next.maxPlayers;
 				live.playerDistance = next.playerDistance;
-				live.opPassword = next.opPassword;
 				server.reload(live);
 				config = live;
 				std::string restart;
@@ -233,31 +206,10 @@ int main(int argc, char **argv)
 				if (next.world != fromFile.world) restart += " world";
 				if (next.seed != fromFile.seed) restart += " seed";
 				if (next.simulationDistance != fromFile.simulationDistance) restart += " simulationDistance";
-				std::cout << "Reloaded " << CONFIG_FILE << ": rules, maxPlayers, playerDistance, opPassword" << std::endl;
+				std::cout << "Reloaded " << CONFIG_FILE << ": rules, maxPlayers, playerDistance" << std::endl;
 				if (!restart.empty()) std::cout << "Changed, applied at the next start:" << restart << std::endl;
-			} else if (line.rfind("tp ", 0) == 0) {
-				std::istringstream in(line.substr(3));
-				std::vector<std::string> words;
-				for (std::string w; in >> w;) words.push_back(w);
-				glm::vec3 to(0.0f);
-				if (words.size() == 2) server.teleport(words[0], words[1], to);
-				else if (words.size() == 4 && parseCoordinate(words[1], to.x) && parseCoordinate(words[2], to.y) && parseCoordinate(words[3], to.z))
-					server.teleport(words[0], "", to);
-				else std::cout << "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>" << std::endl;
-			} else if (line == "time get" || line == "time") {
-				const int32_t t = server.time();
-				std::cout << "Time " << t << " (" << (t >= 42000 ? "day" : "night") << "; 0 sunset, 21000 midnight, 42000 sunrise, 64200 noon)" << std::endl;
-			} else if (line.rfind("time set ", 0) == 0) {
-				const std::string arg = line.substr(9);
-				int32_t t = -1;
-				if (arg == "day") t = DAY;
-				else if (arg == "night") t = NIGHT;
-				else if (!arg.empty() && arg.size() <= 5 && arg.find_first_not_of("0123456789") == std::string::npos)
-					t = std::stoi(arg);
-				if (t < 0 || t >= 86400) std::cout << "Usage: time set day|night|<0-86399>" << std::endl;
-				else server.setTime(t); // logged by the server at the next tick
 			} else if (!line.empty())
-				std::cout << "Unknown command. Commands: " << COMMANDS << std::endl;
+				server.command(line); // the core runs it and logs the output
 		}
 	}
 	std::cout << "Saving and stopping" << std::endl;

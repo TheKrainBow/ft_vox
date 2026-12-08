@@ -548,12 +548,24 @@ void StoneEngine::pollServer()
 		net::Ping ping;
 		net::PlayerList list;
 		net::Op op;
+		net::Chat chat;
+		net::Fly fly;
 		if (type == net::Msg::Op && net::decode(payload, op))
-		{
-			if (_opRequested)
-				_ui.toast(op.granted ? "You are op: you can change the rules" : "Wrong op password");
-			_opRequested = false;
 			_world->isOp = op.granted;
+		else if (type == net::Msg::Chat && net::decode(payload, chat))
+		{
+			const World::ChatLine line{chat.name, chat.text, glfwGetTime()};
+			_world->chat.push_back(line);
+			while (_world->chat.size() > 50)
+				_world->chat.pop_front();
+			if (chat.id)
+				_world->bubbles[chat.id] = line;
+		}
+		else if (type == net::Msg::Fly && net::decode(payload, fly))
+		{
+			if (fly.on == _world->player.hasGravity())
+				_world->player.toggleGravity();
+			_ui.toast(fly.on ? "You can fly" : "You stopped flying");
 		}
 		else if (type == net::Msg::PlayerList && net::decode(payload, list))
 		{
@@ -621,7 +633,7 @@ int StoneEngine::randomSeed()
 
 bool StoneEngine::wantCapture() const
 {
-	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle;
+	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle && !_chatOpen;
 }
 
 void StoneEngine::applyMouseCapture()
@@ -637,6 +649,8 @@ void StoneEngine::setScreen(Screen screen)
 	_prevScreen = _screen;
 	_screen = screen;
 	_screenTime = glfwGetTime();
+	if (screen != SCREEN_GAME)
+		_chatOpen = false;
 	if (_world)
 		_world->player.releaseKeys();
 	accelPlus = accelMinus = false;
@@ -1372,7 +1386,8 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
 		"F5:     Third person view",
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
-		std::string("G:      Gravity ") + onoff(gravity),
+		std::string("G:      Fly (ops) ") + onoff(!_world->player.hasGravity()),
+		"Enter:  Chat (/ for server commands, ops)",
 		std::string("F:      Player Light (10 blocks) ") + onoff(playerLightEnabled),
 		std::string("L:      Lighting ") + (fullBright ? "Full light" : "Natural sun/moon/shadows"),
 		std::string("M or ;: Mouse Capture ") + onoff(mouseCaptureToggle),
@@ -1599,7 +1614,9 @@ void StoneEngine::drawSettings()
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
 	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Simulation", "Server"};
-	const int tabCount = serverTabVisible() ? TAB_COUNT : TAB_SERVER; // Server: host of a played world only
+	const int tabCount = serverTabVisible() ? TAB_COUNT : TAB_SERVER; // Server: ops of a played world only
+	if (_settingsTab >= tabCount)
+		_settingsTab = TAB_VIDEO; // deopped while on it
 	const float tabW = 240.0f * s, tabGap = 20.0f * s, tabH = 60.0f * s;
 	const float tabsX = cx - (tabCount * tabW + (tabCount - 1) * tabGap) * 0.5f + tabW * 0.5f;
 	for (int i = 0; i < tabCount; ++i)
@@ -1703,20 +1720,6 @@ void StoneEngine::drawSettings()
 				[&name](float v) { return name + ": " + std::to_string(int(std::lround(v))) + " chunks"; },
 				cx, row(i), rowW, rowH);
 			distances[i].value = int(std::lround(value));
-		}
-	}
-	else if (_settingsTab == TAB_SERVER && !_world->isOp)
-	{
-		// shortcut: the field shows the password as typed; mask it if players share screens.
-		_ui.text("Only ops change the rules. Op password:", cx, row(0), UI::REGULAR, 28.0f * s, glm::vec4(0.85f, 0.85f, 0.85f, 1.0f), UI::CENTER);
-		const bool submitted = _ui.textField("settings.oppassword", _opPasswordText, cx, row(1), 600.0f * s, rowH, 64,
-			[](char c) { return c > ' ' && c <= '~'; });
-		if ((_ui.button("settings.unlock", "Unlock", cx, row(2), 420.0f * s, rowH, !_opPasswordText.empty() && !_opRequested) || submitted)
-			&& !_opPasswordText.empty() && !_opRequested)
-		{
-			_world->link->send(net::encode(net::Op{_opPasswordText, false}));
-			_opPasswordText.clear();
-			_opRequested = true;
 		}
 	}
 	else if (_settingsTab == TAB_SERVER)
@@ -3593,6 +3596,8 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(debugLines(), 20.0f);
 	if (!_menuWorld)
 		drawNameTags();
+	if (!_menuWorld && _screen == SCREEN_GAME)
+		drawChat();
 	if (!_menuWorld && _screen == SCREEN_GAME && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
 		drawPlayerList();
 	drawLoadingCover();
@@ -3600,21 +3605,54 @@ void StoneEngine::renderOverlayAndUI()
 	_ui.endFrame();
 }
 
+namespace {
+// Greedy word wrap to at most maxWidth pixels per line, maxLines lines ("..." past them).
+std::vector<std::string> wrapText(UI &ui, const std::string &text, float px, float maxWidth, size_t maxLines)
+{
+	std::vector<std::string> lines(1);
+	std::istringstream in(text);
+	for (std::string word; in >> word;)
+	{
+		const std::string joined = lines.back().empty() ? word : lines.back() + " " + word;
+		if (lines.back().empty() || ui.textWidth(joined, UI::REGULAR, px) <= maxWidth)
+			lines.back() = joined;
+		else
+			lines.push_back(word);
+	}
+	for (std::string &line : lines) // one long word
+		while (line.size() > 1 && ui.textWidth(line, UI::REGULAR, px) > maxWidth)
+			line.pop_back();
+	if (lines.size() > maxLines)
+	{
+		lines.resize(maxLines);
+		lines.back() += "...";
+	}
+	return lines;
+}
+}
+
 // Each other player's name above its head, drawn on the screen so it always faces
 // the camera; its size follows the distance like a sign 0.4 blocks tall would.
-// Seen through walls, as players need to find each other.
+// Seen through walls, as players need to find each other. Above it, the player's
+// last chat line for BUBBLE_S (the local player's too, in third person).
 void StoneEngine::drawNameTags()
 {
+	constexpr double BUBBLE_S = 8.0, BUBBLE_FADE_S = 1.0;
 	const glm::mat4 viewProj = projectionMatrix * viewRotation();
 	const float w = float(_ui.width()), h = float(_ui.height());
-	for (size_t i = 1; i < _world->entities.size(); ++i)
+	const double now = glfwGetTime();
+	for (size_t i = _thirdPerson ? 0 : 1; i < _world->entities.size(); ++i)
 	{
 		const Entity &e = _world->entities[i];
+		const uint32_t id = i == 0 ? _world->playerId : e.id;
 		std::string name;
-		for (const auto &p : _world->players.players)
-			if (p.id == e.id)
-				name = p.name;
-		if (name.empty())
+		if (i != 0)
+			for (const auto &p : _world->players.players)
+				if (p.id == id)
+					name = p.name;
+		const auto bubble = _world->bubbles.find(id);
+		const bool talking = bubble != _world->bubbles.end() && now - bubble->second.time < BUBBLE_S;
+		if (name.empty() && !talking)
 			continue;
 		const glm::vec4 clip = viewProj * glm::vec4(e.position + glm::vec3(0.0f, 2.35f, 0.0f) - _viewPos, 1.0f);
 		if (clip.w <= 0.05f)
@@ -3624,10 +3662,86 @@ void StoneEngine::drawNameTags()
 			continue;
 		const float x = (ndc.x * 0.5f + 0.5f) * w, y = (0.5f - ndc.y * 0.5f) * h;
 		const float px = std::clamp(0.4f * projectionMatrix[1][1] * h * 0.5f / clip.w, 16.0f, 48.0f);
-		const float tw = _ui.textWidth(name, UI::REGULAR, px), pad = px * 0.25f;
-		_ui.rect(x - tw * 0.5f - pad, y - px * 0.6f - pad * 0.5f, tw + pad * 2.0f, px * 1.2f + pad, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
-		_ui.text(name, x, y, UI::REGULAR, px, glm::vec4(1.0f), UI::CENTER);
+		const float pad = px * 0.25f;
+		if (!name.empty())
+		{
+			const float tw = _ui.textWidth(name, UI::REGULAR, px);
+			_ui.rect(x - tw * 0.5f - pad, y - px * 0.6f - pad * 0.5f, tw + pad * 2.0f, px * 1.2f + pad, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
+			_ui.text(name, x, y, UI::REGULAR, px, glm::vec4(1.0f), UI::CENTER);
+		}
+		if (!talking)
+			continue;
+		const float bpx = px * 0.9f, line = bpx * 1.25f;
+		const std::vector<std::string> lines = wrapText(_ui, bubble->second.text, bpx, bpx * 14.0f, 4);
+		float bw = 0.0f;
+		for (const std::string &l : lines)
+			bw = std::max(bw, _ui.textWidth(l, UI::REGULAR, bpx));
+		const float bh = line * float(lines.size()) + pad * 2.0f;
+		const float bottom = name.empty() ? y + px * 0.6f : y - px * 0.6f - pad * 2.0f; // over the name tag, if any
+		_ui.setAlpha(float(std::min(1.0, (BUBBLE_S - (now - bubble->second.time)) / BUBBLE_FADE_S)));
+		_ui.rect(x - bw * 0.5f - pad * 2.0f, bottom - bh, bw + pad * 4.0f, bh, glm::vec4(1.0f, 1.0f, 1.0f, 0.85f));
+		_ui.rect(x - pad * 0.6f, bottom, pad * 1.2f, pad * 0.8f, glm::vec4(1.0f, 1.0f, 1.0f, 0.85f)); // the tail
+		for (size_t k = 0; k < lines.size(); ++k)
+			_ui.text(lines[k], x, bottom - bh + pad + line * (float(k) + 0.5f), UI::REGULAR, bpx, glm::vec4(0.1f, 0.1f, 0.1f, 1.0f), UI::CENTER);
+		_ui.setAlpha(1.0f);
 	}
+}
+
+void StoneEngine::openChat(bool open)
+{
+	_chatOpen = open;
+	_chatJustOpened = open;
+	_chatText.clear();
+	if (open)
+	{
+		_world->player.releaseKeys();
+		_ui.focus("chat");
+	}
+	applyMouseCapture();
+}
+
+// Bottom left: the last lines for CHAT_S after they came, all of the last ones
+// while typing, and the line being typed (Enter sends, Escape cancels).
+void StoneEngine::drawChat()
+{
+	constexpr double CHAT_S = 10.0, CHAT_FADE_S = 1.0;
+	constexpr size_t SHOWN = 10;
+	const float s = _ui.scale(), px = 26.0f * s, row = 34.0f * s, left = 20.0f * s, width = 900.0f * s;
+	const float fieldH = 50.0f * s, fieldY = float(_ui.height()) - 30.0f * s - fieldH * 0.5f;
+	const double now = glfwGetTime();
+	if (_chatOpen)
+	{
+		_ui.focus("chat");
+		const bool sent = _ui.textField("chat", _chatText, left + width * 0.5f, fieldY, width, fieldH,
+			net::Chat::MAX_TEXT, [](char c) { return c >= ' ' && c <= '~'; });
+		if (sent && !_chatJustOpened)
+		{
+			if (!_chatText.empty())
+				_world->link->send(net::encode(net::Chat{0, "", _chatText}));
+			openChat(false);
+		}
+		_chatJustOpened = false;
+	}
+	float y = fieldY - fieldH * 0.5f - row * 0.5f - 10.0f * s;
+	const auto &chat = _world->chat;
+	for (size_t k = 0; k < std::min(SHOWN, chat.size()); ++k)
+	{
+		const World::ChatLine &l = chat[chat.size() - 1 - k];
+		const double age = now - l.time;
+		if (!_chatOpen && age >= CHAT_S)
+			break;
+		const std::string text = l.name.empty() ? l.text : "<" + l.name + "> " + l.text;
+		const std::vector<std::string> lines = wrapText(_ui, text, px, width - 20.0f * s, 3);
+		_ui.setAlpha(_chatOpen ? 1.0f : float(std::min(1.0, (CHAT_S - age) / CHAT_FADE_S)));
+		for (size_t j = lines.size(); j-- > 0;)
+		{
+			_ui.rect(left, y - row * 0.5f, width, row, glm::vec4(0.0f, 0.0f, 0.0f, 0.40f));
+			_ui.text(lines[j], left + 10.0f * s, y, UI::REGULAR, px,
+				l.name.empty() ? glm::vec4(1.0f, 0.9f, 0.4f, 1.0f) : glm::vec4(1.0f));
+			y -= row;
+		}
+	}
+	_ui.setAlpha(1.0f);
 }
 
 // Held Tab: everyone on the server with ping and position (sent every second).
@@ -3740,7 +3854,7 @@ void StoneEngine::updatePlayerEntity(float dt)
 	const fvec2 angles = _world->camera.getAngles();
 	e.headYaw = angles.x;
 	e.headPitch = angles.y;
-	e.flying = !gravity;
+	e.flying = !_world->player.hasGravity();
 	e.swimming = _world->player.isSwimming();
 	e.crawling = _world->player.isCrawling();
 	e.hideHead = !_thirdPerson;
@@ -4120,6 +4234,8 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	{
 		if (_ui.closePopup())
 			return;
+		if (_chatOpen)
+			return openChat(false);
 		if (_screen == SCREEN_SETTINGS)
 			setScreen(_settingsReturn); // Cancel
 		else if (_screen == SCREEN_GAME && _world->shown)
@@ -4144,8 +4260,10 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		saveSettings();
 	}
 	// Menus take no game keys (text goes to the UI through the char callback).
-	if (_screen != SCREEN_GAME)
+	if (_screen != SCREEN_GAME || _chatOpen)
 		return;
+	if (action == GLFW_PRESS && (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && _world->shown && _world->link)
+		return openChat(true);
 	if (action == GLFW_PRESS && key == GLFW_KEY_F)
 		playerLightEnabled = !playerLightEnabled;
 	if (action == GLFW_PRESS && key == GLFW_KEY_C)
@@ -4158,9 +4276,11 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		_zoomHeld = action == GLFW_PRESS;
 	if (action == GLFW_PRESS && key == GLFW_KEY_G)
 	{
-		net::Rules r = rules();
-		r.gravity = !r.gravity;
-		changeRules(r);
+		// Only this player; the Gravity rule (Settings > Server) is everyone's.
+		if (_world->isOp || !_world->link)
+			_world->player.toggleGravity();
+		else
+			_ui.toast("Only ops can fly");
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F4)
 		showTriangleMesh = !showTriangleMesh;

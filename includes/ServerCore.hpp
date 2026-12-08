@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,7 +26,6 @@ struct ServerConfig {
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
 	std::string saveDir;           // a saved world (WorldSave.hpp), loaded at start; empty: nothing saved
-	std::string opPassword;        // players who send it become op; empty: only the host is
 };
 
 class ServerCore {
@@ -43,6 +43,12 @@ public:
 	static constexpr size_t MAX_DEFERRED = 64;
 	// A peer that has not said Hello by then is dropped.
 	static constexpr std::chrono::seconds HANDSHAKE_TIMEOUT{10};
+	// Chat lines a player may send in a burst, then one more per second.
+	static constexpr float CHAT_BURST = 5.0f;
+	// Commands of the console and of ops in the chat (runCommand). stop and reload
+	// belong to the dedicated server: takeHostCommands hands them over.
+	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
+		"time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>, reload, stop";
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -56,8 +62,13 @@ public:
 	uint16_t listeningPort() const { return _listeningPort; }
 	// Thread-safe: drops that player at the next tick with `reason`.
 	void kick(const std::string &name, const std::string &reason);
+	// Thread-safe: runs a console command at the next tick; its output is logged.
+	void command(const std::string &line);
+	// Thread-safe: stop and reload lines that ops typed in the chat, for the
+	// dedicated server to run (a hosted world has none of these).
+	std::vector<std::string> takeHostCommands();
 	// Thread-safe: takes the live settings of `next` (rules, max players, player
-	// distance, op password) at the next tick; rules go to every player.
+	// distance) at the next tick; rules go to every player.
 	void reload(const ServerConfig &next);
 	// Thread-safe: sets the time of day at the next tick and sends it to everyone.
 	void setTime(int32_t time);
@@ -85,7 +96,8 @@ private:
 		uint32_t pingSequence = 0;
 		Clock::time_point pingSent;
 		uint16_t pingMs = 0;
-		Clock::time_point nextOpTry; // one password guess per second
+		float chatTokens = CHAT_BURST;
+		Clock::time_point chatTime = Clock::now();
 		std::vector<std::pair<net::EditRequest, Clock::time_point>> deferred; // waiting for their column, until
 	};
 	ServerConfig _config;
@@ -105,6 +117,10 @@ private:
 	std::optional<int32_t> _setTime;                        // under _pendingMutex
 	struct Teleport { std::string name, toName; glm::vec3 to; };
 	std::vector<Teleport> _teleports;                       // under _pendingMutex
+	std::vector<std::string> _commands;                     // console lines, under _pendingMutex
+	std::vector<std::string> _hostCommands;                 // for takeHostCommands, under _pendingMutex
+	bool _hostTakesCommands = false;                        // takeHostCommands was called; under _pendingMutex
+	std::set<std::string> _ops;                             // names, saved in the world's ops.txt; server thread
 	std::atomic<int32_t> _time{0};
 	mutable std::mutex _snapshotMutex;
 	net::PlayerList _snapshot;
@@ -119,6 +135,15 @@ private:
 	bool handle(Client &client, net::Msg type, const std::vector<uint8_t> &payload);
 	bool join(Client &client, const net::Hello &hello);
 	void onState(Client &client, net::EntityState state);
+	void onChat(Client &client, std::string text);
+	// from: the op who typed it in the chat; null: the console.
+	void runCommand(const std::string &line, Client *from);
+	void reply(Client *to, const std::string &line); // to the chat of `to`, or the log
+	void doTeleport(const Teleport &t, Client *from);
+	void setOp(const std::string &name, bool op, Client *from);
+	Client *findPlayer(const std::string &name);
+	void loadOps();
+	void saveOps() const;
 	void onEdit(Client &client, const net::EditRequest &request);
 	void retryDeferred(Client &client);
 	void edit(ivec3 pos, BlockType block); // applies it and queues it for subscribers

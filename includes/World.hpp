@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -81,7 +82,11 @@ public:
 	std::unique_ptr<Connection> link;
 	net::Framer linkFramer;
 	uint32_t playerId = 0; // from Welcome
-	bool isOp = false;     // may change the rules (the host always; others with the op password)
+	bool isOp = false;     // rules, G to fly, server commands (the host always; others when opped)
+	// Chat (Enter): the latest lines, and each player's last line as a bubble over its head.
+	struct ChatLine { std::string name, text; double time; }; // empty name: the server
+	std::deque<ChatLine> chat;
+	std::unordered_map<uint32_t, ChatLine> bubbles; // by player id
 	RemoteEntities remotes;  // other players, appended to `entities` each frame
 	net::PlayerList players; // everyone on the server, for the Tab list
 	std::chrono::steady_clock::time_point stateSent{};

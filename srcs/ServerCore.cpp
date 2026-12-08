@@ -2,7 +2,9 @@
 #include "WorldSave.hpp"
 #include <algorithm>
 #include <ctime>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 
 using namespace net;
 
@@ -37,6 +39,7 @@ ServerCore::ServerCore(const ServerConfig &config, ServerWorld *world) : _config
 		_world = _ownWorld.get();
 	}
 	load();
+	loadOps();
 	_thread = std::thread([this] { run(); });
 }
 
@@ -123,6 +126,21 @@ void ServerCore::teleport(const std::string &name, const std::string &toName, gl
 	_teleports.push_back({name, toName, to});
 }
 
+void ServerCore::command(const std::string &line)
+{
+	std::lock_guard<std::mutex> lock(_pendingMutex);
+	_commands.push_back(line);
+}
+
+std::vector<std::string> ServerCore::takeHostCommands()
+{
+	std::lock_guard<std::mutex> lock(_pendingMutex);
+	_hostTakesCommands = true;
+	std::vector<std::string> lines;
+	lines.swap(_hostCommands);
+	return lines;
+}
+
 void ServerCore::kick(const std::string &name, const std::string &reason)
 {
 	std::lock_guard<std::mutex> lock(_pendingMutex);
@@ -172,34 +190,11 @@ void ServerCore::run()
 				_config.rules = r;
 				_config.maxPlayers = _reload->maxPlayers;
 				_config.playerDistance = _reload->playerDistance;
-				_config.opPassword = _reload->opPassword;
 				_reload.reset();
 				if (rulesChanged) broadcast(encode(_config.rules));
 				log("Settings reloaded");
 			}
-			for (const Teleport &t : _teleports) {
-				auto find = [&](const std::string &name) -> Client * {
-					for (auto &client : _clients)
-						if (client->joined && client->name == name) return client.get();
-					return nullptr;
-				};
-				Client *who = find(t.name);
-				const Client *target = t.toName.empty() ? nullptr : find(t.toName);
-				if (!who) { log("tp: no player named " + t.name); continue; }
-				if (!t.toName.empty() && (!target || !target->hasState)) { log("tp: no player named " + t.toName + " in game"); continue; }
-				const glm::vec3 to = target ? target->state.position : t.to;
-				who->state.id = who->id;
-				who->state.position = to;
-				who->state.velocity = glm::vec3(0.0f);
-				who->hasState = true;
-				who->stateTime = Clock::now();
-				// Its own id: the client moves there, as for a refused move. States it sent
-				// before getting this fail the speed check and are snapped back here.
-				who->conn->send(encode(who->state));
-				log("Teleported " + who->name + " to " + (target ? target->name + " " : "") + "("
-					+ std::to_string(int(std::floor(to.x))) + ", " + std::to_string(int(std::floor(to.y))) + ", "
-					+ std::to_string(int(std::floor(to.z))) + ")");
-			}
+			for (const Teleport &t : _teleports) doTeleport(t, nullptr);
 			_teleports.clear();
 			if (_setTime) {
 				_config.time = (*_setTime % 86400 + 86400) % 86400;
@@ -208,6 +203,12 @@ void ServerCore::run()
 				log("Time set to " + std::to_string(_config.time));
 			}
 		}
+		std::vector<std::string> commands;
+		{
+			std::lock_guard<std::mutex> lock(_pendingMutex);
+			commands.swap(_commands);
+		}
+		for (const std::string &line : commands) runCommand(line, nullptr);
 		for (auto &client : _clients) {
 			if (!client->deferred.empty()) retryDeferred(*client);
 			receive(*client);
@@ -339,19 +340,10 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 				std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - client.pingSent).count()));
 		return true;
 	}
-	case Msg::Op: {
-		Op m;
+	case Msg::Chat: {
+		Chat m;
 		if (!decode(payload, m)) return false;
-		const auto now = Clock::now();
-		if (!client.op && now >= client.nextOpTry && !_config.opPassword.empty()) {
-			client.nextOpTry = now + std::chrono::seconds(1);
-			// Every byte compared, so the time taken does not tell how much matched.
-			unsigned diff = unsigned(m.password.size() ^ _config.opPassword.size());
-			for (size_t i = 0; i < m.password.size(); ++i)
-				diff |= unsigned(uint8_t(m.password[i]) ^ uint8_t(_config.opPassword[i % _config.opPassword.size()]));
-			client.op = diff == 0;
-		}
-		client.conn->send(encode(Op{"", client.op}));
+		onChat(client, m.text);
 		return true;
 	}
 	case Msg::EditRequest: {
@@ -386,6 +378,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.joined = true;
 	client.id = _nextId++;
 	client.name = hello.username;
+	client.op = client.host || _ops.count(client.name);
 	++_playerCount;
 	Welcome welcome{_config.seed, client.id};
 	if (!_config.saveDir.empty())
@@ -396,7 +389,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 			welcome.pitch = saved->pitch;
 		}
 	client.conn->send(encode(welcome));
-	if (client.op) client.conn->send(encode(Op{"", true}));
+	if (client.op) client.conn->send(encode(Op{true}));
 	client.conn->send(encode(_config.rules));
 	client.conn->send(encode(Time{_config.time}));
 	broadcast(encode(playerList()));
@@ -543,6 +536,175 @@ PlayerList ServerCore::playerList() const
 		if (c->joined && !c->conn->closed())
 			list.players.push_back({c->id, c->name, c->pingMs, c->state.position});
 	return list;
+}
+
+// Printable ASCII only (the game's fonts), trimmed, at most Chat::MAX_TEXT.
+void ServerCore::onChat(Client &client, std::string text)
+{
+	const auto now = Clock::now();
+	client.chatTokens = std::min(CHAT_BURST, client.chatTokens + std::chrono::duration<float>(now - client.chatTime).count());
+	client.chatTime = now;
+	text.erase(std::remove_if(text.begin(), text.end(), [](char c) { return c < ' ' || c > '~'; }), text.end());
+	text.erase(0, text.find_first_not_of(' '));
+	text.erase(text.find_last_not_of(' ') + 1);
+	if (text.size() > Chat::MAX_TEXT) text.resize(Chat::MAX_TEXT);
+	if (text.empty()) return;
+	if (client.chatTokens < 1.0f) return reply(&client, "You are sending messages too fast");
+	client.chatTokens -= 1.0f;
+	if (text[0] == '/') {
+		if (!client.op) return reply(&client, "Only ops can use commands");
+		log(client.name + " ran " + text);
+		return runCommand(text.substr(1), &client);
+	}
+	log("<" + client.name + "> " + text);
+	broadcast(encode(Chat{client.id, client.name, text}));
+}
+
+void ServerCore::reply(Client *to, const std::string &line)
+{
+	if (to) to->conn->send(encode(Chat{0, "", line}));
+	else log(line);
+}
+
+ServerCore::Client *ServerCore::findPlayer(const std::string &name)
+{
+	for (auto &client : _clients)
+		if (client->joined && !client->conn->closed() && client->name == name) return client.get();
+	return nullptr;
+}
+
+void ServerCore::runCommand(const std::string &line, Client *from)
+{
+	std::istringstream in(line);
+	std::vector<std::string> words;
+	for (std::string w; in >> w;) words.push_back(w);
+	if (words.empty()) return;
+	const std::string &cmd = words[0];
+	const std::string by = from ? from->name : "the server";
+	auto number = [](const std::string &text, float &out) {
+		try {
+			size_t used = 0;
+			out = std::stof(text, &used);
+			return used == text.size() && std::isfinite(out) && std::abs(out) < 1e7f;
+		} catch (const std::exception &) { return false; }
+	};
+	if (cmd == "list") {
+		reply(from, std::to_string(_playerCount) + "/" + std::to_string(_config.maxPlayers) + " players");
+		for (const auto &c : _clients)
+			if (c->joined && !c->conn->closed())
+				reply(from, "  " + c->name + (c->op ? " (op)" : "") + "  " + std::to_string(c->pingMs) + " ms  ("
+					+ std::to_string(int(std::floor(c->state.position.x))) + ", " + std::to_string(int(std::floor(c->state.position.y)))
+					+ ", " + std::to_string(int(std::floor(c->state.position.z))) + ")");
+	} else if (cmd == "say" && words.size() > 1) {
+		const std::string text = line.substr(line.find("say") + 4);
+		log("[" + by + "] " + text);
+		broadcast(encode(Chat{0, "", "[" + by + "] " + text}));
+	} else if (cmd == "kick" && words.size() == 2) {
+		Client *who = findPlayer(words[1]);
+		if (!who) return reply(from, "No player named " + words[1]);
+		if (who->host) return reply(from, "The host cannot be kicked");
+		const std::string reason = "Kicked by " + by;
+		who->leaveReason = "kicked: " + reason;
+		who->conn->send(encode(Refuse{reason}));
+		who->conn->close();
+		if (from) reply(from, "Kicked " + who->name);
+	} else if ((cmd == "op" || cmd == "deop") && words.size() == 2) {
+		setOp(words[1], cmd == "op", from);
+	} else if (cmd == "fly" && words.size() == 2) {
+		Client *who = findPlayer(words[1]);
+		if (!who) return reply(from, "No player named " + words[1]);
+		const bool on = !(who->state.flags & EntityState::FLAG_FLYING);
+		who->conn->send(encode(Fly{on}));
+		log(by + (on ? " made " : " stopped ") + who->name + (on ? " fly" : " flying"));
+		if (from && from != who) reply(from, who->name + (on ? " can fly" : " no longer flies"));
+	} else if (cmd == "time" && (words.size() == 1 || (words.size() == 2 && words[1] == "get"))) {
+		const int32_t t = _config.time;
+		reply(from, "Time " + std::to_string(t) + " (" + (t >= 42000 ? "day" : "night") + "; 0 sunset, 21000 midnight, 42000 sunrise, 64200 noon)");
+	} else if (cmd == "time" && words.size() == 3 && words[1] == "set") {
+		// The client's cycle (DayNightCycle.hpp): "day" is a new world's morning.
+		const std::string &arg = words[2];
+		int32_t t = -1;
+		if (arg == "day") t = 52000;
+		else if (arg == "night") t = 21000;
+		else if (arg.size() <= 5 && arg.find_first_not_of("0123456789") == std::string::npos) t = std::stoi(arg);
+		if (t < 0 || t >= 86400) return reply(from, "Usage: time set day|night|<0-86399>");
+		_config.time = t;
+		_time = t;
+		broadcast(encode(Time{t}));
+		log("Time set to " + std::to_string(t) + " by " + by);
+		if (from) reply(from, "Time set to " + std::to_string(t));
+	} else if (cmd == "tp" && words.size() == 3) {
+		doTeleport({words[1], words[2], {}}, from);
+	} else if (cmd == "tp" && words.size() == 5) {
+		glm::vec3 to;
+		if (!number(words[2], to.x) || !number(words[3], to.y) || !number(words[4], to.z))
+			return reply(from, "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>");
+		doTeleport({words[1], "", to}, from);
+	} else if ((cmd == "stop" || cmd == "reload") && words.size() == 1 && from) {
+		std::lock_guard<std::mutex> lock(_pendingMutex);
+		if (!_hostTakesCommands) return reply(from, cmd + " works on a dedicated server only");
+		_hostCommands.push_back(cmd);
+		reply(from, cmd == "stop" ? "Stopping the server" : "Reloading server.cfg");
+	} else
+		reply(from, "Commands: " + std::string(COMMANDS));
+}
+
+void ServerCore::doTeleport(const Teleport &t, Client *from)
+{
+	Client *who = findPlayer(t.name);
+	const Client *target = t.toName.empty() ? nullptr : findPlayer(t.toName);
+	if (!who) return reply(from, "tp: no player named " + t.name);
+	if (!t.toName.empty() && (!target || !target->hasState)) return reply(from, "tp: no player named " + t.toName + " in game");
+	const glm::vec3 to = target ? target->state.position : t.to;
+	who->state.id = who->id;
+	who->state.position = to;
+	who->state.velocity = glm::vec3(0.0f);
+	who->hasState = true;
+	who->stateTime = Clock::now();
+	// Its own id: the client moves there, as for a refused move. States it sent
+	// before getting this fail the speed check and are snapped back here.
+	who->conn->send(encode(who->state));
+	const std::string where = (target ? target->name + " " : "") + "(" + std::to_string(int(std::floor(to.x))) + ", "
+		+ std::to_string(int(std::floor(to.y))) + ", " + std::to_string(int(std::floor(to.z))) + ")";
+	log("Teleported " + who->name + " to " + where + (from ? " (by " + from->name + ")" : ""));
+	if (from) reply(from, "Teleported " + who->name + " to " + where);
+}
+
+// Ops are kept by name, also for players who are not here.
+void ServerCore::setOp(const std::string &name, bool op, Client *from)
+{
+	if (!validUsername(name)) return reply(from, "Invalid name: " + name);
+	Client *who = findPlayer(name);
+	if (!op && who && who->host) return reply(from, "The host is always op");
+	if (op) _ops.insert(name);
+	else _ops.erase(name);
+	saveOps();
+	if (who && who->op != op) {
+		who->op = op;
+		who->conn->send(encode(Op{op}));
+		who->conn->send(encode(Chat{0, "", op ? "You are now op" : "You are no longer op"}));
+	}
+	const std::string by = from ? " by " + from->name : "";
+	log(name + (op ? " is now op" : " is no longer op") + by);
+	if (from) reply(from, name + (op ? " is now op" : " is no longer op"));
+}
+
+void ServerCore::loadOps()
+{
+	if (_config.saveDir.empty()) return;
+	std::ifstream in(_config.saveDir + "/ops.txt");
+	for (std::string name; std::getline(in, name);) {
+		if (!name.empty() && name.back() == '\r') name.pop_back();
+		if (validUsername(name)) _ops.insert(name);
+	}
+}
+
+void ServerCore::saveOps() const
+{
+	if (_config.saveDir.empty()) return;
+	std::string text;
+	for (const std::string &name : _ops) text += name + "\n";
+	save::writeFile(_config.saveDir + "/ops.txt", text);
 }
 
 void ServerCore::log(const std::string &line) const

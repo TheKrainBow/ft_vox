@@ -13,7 +13,7 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 2;
+constexpr uint16_t PROTOCOL_VERSION = 3;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 1;
@@ -21,7 +21,7 @@ constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
-	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op };
+	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
 inline bool validUsername(const std::string &name)
@@ -124,12 +124,27 @@ struct Ping {
 	uint32_t sequence = 0;
 };
 
-// Client -> server: the op password. Server -> client: whether this player is op
-// (also sent at join to the host, who always is).
+// Server -> client: whether this player is op (at join and on op/deop). Ops change
+// the rules, fly with G and run server commands from the chat.
 struct Op {
 	static constexpr Msg TYPE = Msg::Op;
-	std::string password;
 	bool granted = false;
+};
+
+// Client -> server: a line typed in the chat (id and name ignored); one starting
+// with / is a server command. Server -> client: a player's line (its id and name),
+// or the server's (id 0, empty name).
+struct Chat {
+	static constexpr Msg TYPE = Msg::Chat;
+	static constexpr size_t MAX_TEXT = 200;
+	uint32_t id = 0;
+	std::string name, text;
+};
+
+// Server -> client: start or stop flying (the fly command).
+struct Fly {
+	static constexpr Msg TYPE = Msg::Fly;
+	bool on = false;
 };
 
 // Each message's fields, once, for both Writer and Reader.
@@ -149,7 +164,9 @@ template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m
 template <class IO> void io(IO &x, Edits::Cell &m) { x(m.x); x(m.z); x(m.y); x(m.block); }
 template <class IO> void io(IO &x, Edits &m) { x(m.x); x(m.z); x(m.version); x(m.cells); }
 template <class IO> void io(IO &x, Ping &m) { x(m.sequence); }
-template <class IO> void io(IO &x, Op &m) { x(m.password); x(m.granted); }
+template <class IO> void io(IO &x, Op &m) { x(m.granted); }
+template <class IO> void io(IO &x, Chat &m) { x(m.id); x(m.name); x(m.text); }
+template <class IO> void io(IO &x, Fly &m) { x(m.on); }
 
 struct Writer {
 	std::vector<uint8_t> bytes;

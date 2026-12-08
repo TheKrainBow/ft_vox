@@ -39,13 +39,13 @@ Targets: up to 32 trusted players, render distance up to 63 chunks with LOD, Lin
 - The Tab list (held) shows every player's name, ping and position (positions sent to all at 1 Hz, even beyond the player distance).
 
 ### Persistence
-- `worlds/<name>/world.cfg` (seed, generator version, rules, time, ops password hash), `worlds/<name>/regions/r.<rx>.<rz>.bin` (per 32x32 columns: each edited column's version and edits), `worlds/<name>/players/<username>.cfg` (last position and look).
+- `worlds/<name>/world.cfg` (seed, generator version, rules, time), `worlds/<name>/ops.txt` (op names, one per line), `worlds/<name>/regions/r.<rx>.<rz>.bin` (per 32x32 columns: each edited column's version and edits), `worlds/<name>/players/<username>.cfg` (last position and look).
 - Saved every 2 minutes and on stop, through a temp file and a rename. A Worlds menu (create, play, delete) replaces the bare seed screen.
 - Modified columns no longer have to stay in memory: their edits are on disk.
 
 ### Servers and discovery
-- Dedicated `server.cfg` (key=value, written with defaults on first run): port, max players, world name, seed, rules, distances, LAN broadcast on/off, `opPassword`. `--port` and `--seed` override it. Console commands on stdin: `stop`, `list`, `kick <name>`.
-- Ops unlock their rights with the op password in game; the host of a hosted world is always op. Ops can change the Server tab rules.
+- Dedicated `server.cfg` (key=value, written with defaults on first run): port, max players, world name, seed, rules, distances, LAN broadcast on/off. `--port` and `--seed` override it. Console commands on stdin (`ServerCore::COMMANDS`).
+- Ops are named by the server (`op <name>` / `deop <name>`, from the console or by another op), kept in `ops.txt`; the host of a hosted world is always op. Ops see and change the Server tab rules, fly with G (only themselves), and run every console command from the chat with a `/`. Changed 2026-12-08: this replaces the op password, which non-ops could guess and which travelled in clear over TCP.
 - LAN: each server broadcasts (UDP, fixed discovery port) its world name, players/max and TCP port about every 1.5 s. Clients listen with `SO_REUSEADDR`; servers are keyed by sender IP + TCP port, so several servers share a network. Saved servers live in `servers.cfg`; the join screen also takes IP:port.
 
 ## Consequences
