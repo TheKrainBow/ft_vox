@@ -61,6 +61,9 @@ public:
 	void reload(const ServerConfig &next);
 	// Thread-safe: sets the time of day at the next tick and sends it to everyone.
 	void setTime(int32_t time);
+	// Thread-safe: at the next tick, moves player `name` to `to`, or to player
+	// `toName` when it is not empty. The server logs the result.
+	void teleport(const std::string &name, const std::string &toName, glm::vec3 to);
 	// Thread-safe: the time of day (0..86399) as of the last tick.
 	int32_t time() const { return _time; }
 	// Thread-safe: the players as of the last second.
@@ -100,6 +103,8 @@ private:
 	std::vector<std::pair<std::string, std::string>> _kicks; // name, reason; under _pendingMutex
 	std::optional<ServerConfig> _reload;                    // under _pendingMutex
 	std::optional<int32_t> _setTime;                        // under _pendingMutex
+	struct Teleport { std::string name, toName; glm::vec3 to; };
+	std::vector<Teleport> _teleports;                       // under _pendingMutex
 	std::atomic<int32_t> _time{0};
 	mutable std::mutex _snapshotMutex;
 	net::PlayerList _snapshot;

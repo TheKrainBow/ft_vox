@@ -117,6 +117,12 @@ void ServerCore::setTime(int32_t time)
 	_setTime = time;
 }
 
+void ServerCore::teleport(const std::string &name, const std::string &toName, glm::vec3 to)
+{
+	std::lock_guard<std::mutex> lock(_pendingMutex);
+	_teleports.push_back({name, toName, to});
+}
+
 void ServerCore::kick(const std::string &name, const std::string &reason)
 {
 	std::lock_guard<std::mutex> lock(_pendingMutex);
@@ -171,6 +177,30 @@ void ServerCore::run()
 				if (rulesChanged) broadcast(encode(_config.rules));
 				log("Settings reloaded");
 			}
+			for (const Teleport &t : _teleports) {
+				auto find = [&](const std::string &name) -> Client * {
+					for (auto &client : _clients)
+						if (client->joined && client->name == name) return client.get();
+					return nullptr;
+				};
+				Client *who = find(t.name);
+				const Client *target = t.toName.empty() ? nullptr : find(t.toName);
+				if (!who) { log("tp: no player named " + t.name); continue; }
+				if (!t.toName.empty() && (!target || !target->hasState)) { log("tp: no player named " + t.toName + " in game"); continue; }
+				const glm::vec3 to = target ? target->state.position : t.to;
+				who->state.id = who->id;
+				who->state.position = to;
+				who->state.velocity = glm::vec3(0.0f);
+				who->hasState = true;
+				who->stateTime = Clock::now();
+				// Its own id: the client moves there, as for a refused move. States it sent
+				// before getting this fail the speed check and are snapped back here.
+				who->conn->send(encode(who->state));
+				log("Teleported " + who->name + " to " + (target ? target->name + " " : "") + "("
+					+ std::to_string(int(std::floor(to.x))) + ", " + std::to_string(int(std::floor(to.y))) + ", "
+					+ std::to_string(int(std::floor(to.z))) + ")");
+			}
+			_teleports.clear();
 			if (_setTime) {
 				_config.time = (*_setTime % 86400 + 86400) % 86400;
 				_setTime.reset();

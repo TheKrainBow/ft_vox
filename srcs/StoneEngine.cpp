@@ -3553,6 +3553,11 @@ ivec2 StoneEngine::getChunkPos(vec2 camPosXZ)
 void StoneEngine::updateMovement()
 {
 	vec3 oldPos = _world->camera.getWorldPosition();
+	// Ground not loaded under the player yet (teleported, or a fast flight): wait
+	// there, or gravity takes them down through terrain that is not there.
+	const ivec2 column = _world->camera.getChunkPosition(CHUNK_SIZE);
+	if (_world->player.hasGravity() && !_world->chunkMgr.loader().fullyLoaded(column))
+		return;
 	_world->player.updateMovement();
 	vec3 newPos = _world->camera.getWorldPosition();
 	if (newPos != oldPos)

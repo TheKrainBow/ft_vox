@@ -14,6 +14,7 @@
 #include <iostream>
 #include <mutex>
 #include <random>
+#include <sstream>
 #include <thread>
 
 bool isWSL() { return false; } // only the client's window code asks
@@ -21,7 +22,7 @@ bool isWSL() { return false; } // only the client's window code asks
 namespace {
 
 constexpr const char *CONFIG_FILE = "server.cfg";
-constexpr const char *COMMANDS = "stop, list, kick <name>, reload, time get, time set day|night|<0-86399>";
+constexpr const char *COMMANDS = "stop, list, kick <name>, reload, time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>";
 // Times of day of the client's cycle (DayNightCycle.hpp): 0 sunset, 21000 midnight,
 // 42000 sunrise, 64200 noon. "day" is a new world's morning.
 constexpr int32_t DAY = 52000, NIGHT = 21000;
@@ -106,6 +107,16 @@ bool parsePort(const std::string &text, int &port)
 	if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos) return false;
 	port = std::stoi(text);
 	return port >= 1 && port <= 65535;
+}
+
+// The whole word as a finite number.
+bool parseCoordinate(const std::string &text, float &out)
+{
+	try {
+		size_t used = 0;
+		out = std::stof(text, &used);
+		return used == text.size() && std::isfinite(out) && std::abs(out) < 1e7f;
+	} catch (const std::exception &) { return false; }
 }
 
 int usage(const char *name)
@@ -224,6 +235,15 @@ int main(int argc, char **argv)
 				if (next.simulationDistance != fromFile.simulationDistance) restart += " simulationDistance";
 				std::cout << "Reloaded " << CONFIG_FILE << ": rules, maxPlayers, playerDistance, opPassword" << std::endl;
 				if (!restart.empty()) std::cout << "Changed, applied at the next start:" << restart << std::endl;
+			} else if (line.rfind("tp ", 0) == 0) {
+				std::istringstream in(line.substr(3));
+				std::vector<std::string> words;
+				for (std::string w; in >> w;) words.push_back(w);
+				glm::vec3 to(0.0f);
+				if (words.size() == 2) server.teleport(words[0], words[1], to);
+				else if (words.size() == 4 && parseCoordinate(words[1], to.x) && parseCoordinate(words[2], to.y) && parseCoordinate(words[3], to.z))
+					server.teleport(words[0], "", to);
+				else std::cout << "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>" << std::endl;
 			} else if (line == "time get" || line == "time") {
 				const int32_t t = server.time();
 				std::cout << "Time " << t << " (" << (t >= 42000 ? "day" : "night") << "; 0 sunset, 21000 midnight, 42000 sunrise, 64200 noon)" << std::endl;

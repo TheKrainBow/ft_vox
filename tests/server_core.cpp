@@ -132,6 +132,19 @@ int main() {
 	for (int i = 0; i < 100 && (server.time() < 86399 && server.time() > 100); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	assert(server.time() >= 86399 || server.time() < 100);
 
+	// The console's `tp`: to a position, then dave to alice; each gets its own id.
+	alice.got.clear();
+	server.teleport("alice", "", {40.5f, 90.0f, -3.0f});
+	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position == glm::vec3(40.5f, 90.0f, -3.0f); }));
+	server.teleport("dave", "alice", {});
+	assert(dave.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == daveId && e.position.x == 40.5f; }));
+	// From there, a step is a normal move (no snap back).
+	dave.got.clear();
+	dave.send(at({41.0f, 90.0f, -3.0f}));
+	assert(dave.never<EntityState>([&](const EntityState &e) { return e.id == daveId; }));
+	server.teleport("nobody", "", {});
+	server.teleport("alice", "nobody", {});
+
 	// A malformed message drops the peer; the list follows.
 	std::vector<uint8_t> junk = encode(Time{1});
 	junk.pop_back(); junk[0] -= 1; // a Time with a 3-byte payload
@@ -140,5 +153,5 @@ int main() {
 	bob.conn->send(junk);
 	assert(alice.waitFor<PlayerList>(l, [](const PlayerList &p) { return p.players.size() == 2; }));
 	assert(bob.conn->closed() && server.playerCount() == 2);
-	std::cout << "Server core handshake, relay, range, speed check, op rules, time and list checks passed" << std::endl;
+	std::cout << "Server core handshake, relay, range, speed check, op rules, time, tp and list checks passed" << std::endl;
 }
