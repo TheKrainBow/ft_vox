@@ -121,13 +121,14 @@ int main(int argc, char **argv)
 	Entity hitter;
 	startSwing(hitter);
 	const glm::vec3 hand(-0.34f, 0.75f, 0.0f);
-	for (int i = 0; i < 8; ++i) animateEntity(hitter, 0.016f); // about half way
+	const int halfSwing = int(SWING_SECONDS / 2.0f / 0.016f);
+	for (int i = 0; i < halfSwing; ++i) animateEntity(hitter, 0.016f); // about half way
 	poseEntity(player, hitter, pose);
 	const glm::vec3 raised = apply(pose[size_t(player.partIndex("arm_r"))], hand);
 	assert(raised.z > 0.4f && raised.y > 1.2f);
 	startSwing(hitter, false); // already playing: not restarted
 	assert(hitter.swing > 0.4f);
-	for (int i = 0; i < 10; ++i) animateEntity(hitter, 0.016f);
+	for (int i = 0; i < halfSwing + 2; ++i) animateEntity(hitter, 0.016f);
 	assert(hitter.swing < 0.0f);
 	poseEntity(player, hitter, pose);
 	assert(near(apply(pose[size_t(player.partIndex("arm_r"))], hand), hand));
