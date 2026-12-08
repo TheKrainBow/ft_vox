@@ -230,6 +230,8 @@ class StoneEngine {
 		std::string _usernameText, _addressText;
 		std::string _portText;                     // pause menu: port to open a hosted world on
 		std::string _refuseReason;                 // the server's last Refuse, shown when the link closes
+		std::string _opPasswordText;               // Settings > Server of a joined world
+		bool _opRequested = false;                 // the answer to it gets a toast
 
 		// Client settings: applied, and edited on the Settings screen until Apply.
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";

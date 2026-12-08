@@ -52,7 +52,7 @@ Targets: up to 32 trusted players, render distance up to 63 chunks with LOD, Lin
 - Generation output changes once (trees, small biome shifts) for existing seeds.
 - Generation and meshing must be split (`ft_vox.hpp`, `SubChunk`, `Chunk`, `ChunkLoader`) so the server builds without GL.
 - Clients can compute the whole world from the seed (x-ray is possible). Accepted: players are trusted.
-- When a client hosts, the server core shares the client's chunk store (`HostWorld` over its `ChunkLoader`) instead of generating its own: the world is generated and kept once. The host's edits are trusted (it owns the server) and recorded as they are; liquids flow in the client's store, stepped by the server's tick. Columns around remote players far from the host must then be loaded by the host's loader too. (Amended 2026-12-08: first built with a second copy, which starved at large render distances.)
+- When a client hosts, the server core shares the client's chunk store (`HostWorld` over its `ChunkLoader`) instead of generating its own: the world is generated and kept once. The host's edits are trusted (it owns the server) and recorded as they are; liquids flow in the client's store, stepped by the server's tick. Columns around remote players far from the host are loaded by the host's loader too (pinned, not drawn). (Amended 2026-12-08: first built with a second copy, which starved at large render distances.)
 
 ## Work order
 One commit per step on `feat/multiplayer`, single-player working after each:

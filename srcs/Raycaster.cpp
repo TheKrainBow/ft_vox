@@ -9,15 +9,6 @@ static inline bool isSolidDeletable(BlockType b) {
 	return (b != AIR && !isLiquid(b) && b != BEDROCK);
 }
 
-// Billboarded, non-solid plants rendered via the flower pipeline
-static inline bool isFlower(BlockType b) {
-	return (b == FLOWER_POPPY
-		 || b == FLOWER_DANDELION
-		 || b == FLOWER_CYAN
-		 || b == FLOWER_SHORT_GRASS
-		 || b == FLOWER_DEAD_BUSH);
-}
-
 // Any plant-like block that obeys the flowerPlaceCondition rules
 static inline bool isPlantPlaceable(BlockType b) {
 	return isFlower(b) || b == CACTUS;

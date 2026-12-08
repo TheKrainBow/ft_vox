@@ -200,6 +200,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		config.seed = seed;
 		config.rules = rules();
 		config.time = _world->timeValue;
+		config.simulationDistance = _settings.simulationDistance;
 		if (!worldName.empty())
 		{
 			// The saved rules, time and the player's last position and look.
@@ -220,7 +221,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 			}
 		}
 		// The server shares this client's blocks: the world is generated and kept once.
-		_world->hostWorld = std::make_unique<HostWorld>(_world->chunkMgr.loader());
+		_world->hostWorld = std::make_unique<HostWorld>(_world->chunkMgr.loader(), config.simulationDistance);
 		_world->server = std::make_unique<ServerCore>(config, _world->hostWorld.get());
 		auto [serverEnd, clientEnd] = memoryPipe();
 		_world->server->addConnection(std::move(serverEnd), /*host=*/true);
@@ -398,8 +399,6 @@ void StoneEngine::applyRules(const net::Rules &r)
 }
 
 // Messages from this world's server.
-// shortcut: received edits do not add or remove flower render instances; the local
-// player's own are handled where they click. Step 6 (remote players) must.
 void StoneEngine::pollServer()
 {
 	if (!_world->link) return;
@@ -418,7 +417,15 @@ void StoneEngine::pollServer()
 		net::Edits edits;
 		net::Ping ping;
 		net::PlayerList list;
-		if (type == net::Msg::PlayerList && net::decode(payload, list))
+		net::Op op;
+		if (type == net::Msg::Op && net::decode(payload, op))
+		{
+			if (_opRequested)
+				_ui.toast(op.granted ? "You are op: you can change the rules" : "Wrong op password");
+			_opRequested = false;
+			_world->isOp = op.granted;
+		}
+		else if (type == net::Msg::PlayerList && net::decode(payload, list))
 		{
 			_world->remotes.keep(list);
 			_world->players = std::move(list);
@@ -1532,6 +1539,20 @@ void StoneEngine::drawSettings()
 			distances[i].value = int(std::lround(value));
 		}
 	}
+	else if (_settingsTab == TAB_SERVER && !_world->isOp)
+	{
+		// shortcut: the field shows the password as typed; mask it if players share screens.
+		_ui.text("Only ops change the rules. Op password:", cx, row(0), UI::REGULAR, 28.0f * s, glm::vec4(0.85f, 0.85f, 0.85f, 1.0f), UI::CENTER);
+		const bool submitted = _ui.textField("settings.oppassword", _opPasswordText, cx, row(1), 600.0f * s, rowH, 64,
+			[](char c) { return c > ' ' && c <= '~'; });
+		if ((_ui.button("settings.unlock", "Unlock", cx, row(2), 420.0f * s, rowH, !_opPasswordText.empty() && !_opRequested) || submitted)
+			&& !_opPasswordText.empty() && !_opRequested)
+		{
+			_world->link->send(net::encode(net::Op{_opPasswordText, false}));
+			_opPasswordText.clear();
+			_opRequested = true;
+		}
+	}
 	else if (_settingsTab == TAB_SERVER)
 	{
 		net::Rules &server = _pendingServer;
@@ -1548,14 +1569,14 @@ void StoneEngine::drawSettings()
 			[](float v) { return "Tick rate: " + std::to_string(int(std::lround(v))) + " ticks/s"; },
 			cx, row(2), colW * 2 + colGap, rowH);
 		server.tickRate = uint16_t(std::lround(rate));
-		_ui.text("Rules of this world for its host, saved with it.",
+		_ui.text("Rules of this world, saved with it.",
 			cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
 	}
 
 	const float bw = 320.0f * s, bh = 70.0f * s;
 	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
 	{
-		if (serverTabVisible())
+		if (serverTabVisible() && _world->isOp)
 			changeRules(_pendingServer);
 		applySettings(_pendingSettings);
 		setScreen(_settingsReturn);
@@ -2439,6 +2460,27 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 				_world->flowersBySub[cpos][subY].push_back(inst);
 			}
 			_world->flowersDirty = true;
+		}
+	}
+	{
+		// Plants changed by the server, other players or liquids: the cell's instance is
+		// redone (removing first also drops the one a local click already added).
+		std::vector<std::pair<ivec3, BlockType>> edits;
+		_world->chunkMgr.fetchFlowerEdits(edits);
+		static std::mt19937 rng{std::random_device{}()};
+		std::uniform_real_distribution<float> rotD(-0.26f, 0.26f);
+		std::uniform_real_distribution<float> scaD(0.95f, 1.05f);
+		for (auto &[cell, bt] : edits)
+		{
+			removeFlowerAtCell(cell);
+			if (!isFlower(bt))
+				continue;
+			const int layer = bt == FLOWER_POPPY ? _layerPoppy : bt == FLOWER_DANDELION ? _layerDandelion
+				: bt == FLOWER_CYAN ? _layerCyan : bt == FLOWER_SHORT_GRASS ? flowerShortGrassLayer : _layerDeadBush;
+			glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
+			if (bt == FLOWER_POPPY)
+				center.y -= 0.1f;
+			addFlower(center, std::max(layer, 0), rotD(rng), scaD(rng), 1.0f);
 		}
 	}
 	// Rebuilt only when plants, the displayed layers or the player's chunk change:

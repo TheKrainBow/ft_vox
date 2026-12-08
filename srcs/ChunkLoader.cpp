@@ -232,10 +232,9 @@ void ChunkLoader::applyPendingFor(const ivec2& pos) {
 }
 
 // Single chunk loader
-Chunk *ChunkLoader::loadChunk(int x, int z, int render, const ivec2 &chunkPos, int resolution)
+Chunk *ChunkLoader::ensureChunk(ivec2 pos, int resolution)
 {
 	Chunk *chunk = nullptr;
-	ivec2 pos = {chunkPos.x - render / 2 + x, chunkPos.y - render / 2 + z};
 
 	// First, try to find an existing chunk quickly
 	{
@@ -291,6 +290,57 @@ Chunk *ChunkLoader::loadChunk(int x, int z, int render, const ivec2 &chunkPos, i
 			applyPendingFor(pos);
 		}
 	}
+	return chunk;
+}
+
+void ChunkLoader::loadHidden(ivec2 pos)
+{
+	if (!getIsRunning()) return;
+	ensureChunk(pos, 1);
+	enforceCountBudget();
+}
+
+std::vector<ivec2> ChunkLoader::setPlayerCenters(const std::vector<ivec2> &centers, int radius)
+{
+	std::vector<std::pair<int, ivec2>> byDistance;
+	std::unordered_set<ivec2, ivec2_hash> pins;
+	for (ivec2 c : centers)
+		for (int dz = -radius; dz <= radius; ++dz)
+			for (int dx = -radius; dx <= radius; ++dx)
+				if (pins.insert(c + ivec2(dx, dz)).second) byDistance.push_back({std::max(std::abs(dx), std::abs(dz)), c + ivec2(dx, dz)});
+	std::sort(byDistance.begin(), byDistance.end(), [](auto &a, auto &b) { return a.first < b.first; });
+	{
+		std::lock_guard<std::mutex> lock(_centersMutex);
+		_playerCenters = centers;
+		_playerRadius = radius;
+		_pinned = std::move(pins);
+	}
+	std::vector<ivec2> out;
+	for (auto &[d, c] : byDistance) out.push_back(c);
+	return out;
+}
+
+bool ChunkLoader::pinned(ivec2 column)
+{
+	std::lock_guard<std::mutex> lock(_centersMutex);
+	return _pinned.count(column) != 0;
+}
+
+// Within `range` columns of the camera or of a server player.
+bool ChunkLoader::nearCenter(ivec2 c, int range)
+{
+	const ivec2 cam = _camera.getChunkPosition(CHUNK_SIZE);
+	if (std::max(std::abs(c.x - cam.x), std::abs(c.y - cam.y)) <= range) return true;
+	std::lock_guard<std::mutex> lock(_centersMutex);
+	for (ivec2 p : _playerCenters)
+		if (std::max(std::abs(c.x - p.x), std::abs(c.y - p.y)) <= std::min(range, _playerRadius)) return true;
+	return false;
+}
+
+Chunk *ChunkLoader::loadChunk(int x, int z, int render, const ivec2 &chunkPos, int resolution)
+{
+	ivec2 pos = {chunkPos.x - render / 2 + x, chunkPos.y - render / 2 + z};
+	Chunk *chunk = ensureChunk(pos, resolution);
 
 	bool displayInserted = false;
 	{
@@ -1287,6 +1337,20 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
 
 	// Only player actions count as modifications for eviction protection UI
 	if (byPlayer && !chunk->getModified()) { chunk->setAsModified(); ++_modifiedCount; }
+	if (isFlower(previous) || isFlower(value)) {
+		// Columns not displayed get their plants from the scan when they are.
+		// shortcut: a displayed layer not scanned yet can get its plant twice (edit, then
+		// scan); a flower edit in the frames a column takes to show is rare.
+		bool displayed;
+		{
+			std::lock_guard<std::mutex> lk(_displayedChunksMutex);
+			displayed = _displayedChunks.count(chunkPos) != 0;
+		}
+		if (displayed) {
+			std::lock_guard<std::mutex> lk(_flowersMutex);
+			_flowerEdits.push_back({worldPos, BlockType(value)});
+		}
+	}
 	markBlockDirty(worldPos);
 	queueWater(worldPos);
 	return true;
@@ -1431,6 +1495,11 @@ void ChunkLoader::enforceCountBudget() {
 		for (auto &kv : _displayedChunks) displayedSnapshot.insert(kv.first);
 	}
 
+	std::unordered_set<ivec2, ivec2_hash> pins;
+	{
+		std::lock_guard<std::mutex> lock(_centersMutex);
+		pins = _pinned;
+	}
 	int modifiedCount = 0;
 	{
 		std::lock_guard<std::mutex> ck(_chunksMutex);
@@ -1441,8 +1510,8 @@ void ChunkLoader::enforceCountBudget() {
 				++modifiedCount;
 				continue; // never evict modified: their edits exist only here
 			}
-			// Prefer to only evict non-displayed chunks
-			if (displayedSnapshot.find(kv.first) != displayedSnapshot.end())
+			// Prefer to only evict non-displayed chunks; never the server's players' (HOST)
+			if (displayedSnapshot.find(kv.first) != displayedSnapshot.end() || pins.count(kv.first))
 				continue;
 			// Chebyshev distance on chunk grid
 			int dx = std::abs(kv.first.x - camChunk.x);
@@ -1452,7 +1521,7 @@ void ChunkLoader::enforceCountBudget() {
 		}
 	}
 
-	const int requiredBudget = renderCells + _countBudget + modifiedCount;
+	const int requiredBudget = renderCells + _countBudget + modifiedCount + int(pins.size());
 	if (_chunksCount <= requiredBudget) return;
 
 	// Evict farthest first
@@ -1504,8 +1573,9 @@ bool ChunkLoader::evictChunkAtLocked(const ivec2& candidate) {
 	}
 	if (!chunk) return false;
 
-	// Skip chunks being built, or modified (their edits exist only here, unless a server keeps them)
-	if (chunk->isBuilding() || (chunk->getModified() && !serverLinked())) return false;
+	// Skip chunks being built, or modified (their edits exist only here, unless a server keeps them),
+	// or kept for the server's players (HOST)
+	if (chunk->isBuilding() || (chunk->getModified() && !serverLinked()) || pinned(candidate)) return false;
 
 	// Also skip if displayed
 	{
@@ -1642,6 +1712,13 @@ void ChunkLoader::fetchAndClearDiscoveredFlowers(std::vector<std::tuple<glm::ive
 	_discoveredFlowers.clear();
 }
 
+void ChunkLoader::fetchFlowerEdits(std::vector<std::pair<ivec3, BlockType>>& out)
+{
+	std::lock_guard<std::mutex> lk(_flowersMutex);
+	out.swap(_flowerEdits);
+	_flowerEdits.clear();
+}
+
 void ChunkLoader::getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out)
 {
 	std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
@@ -1671,8 +1748,7 @@ void ChunkLoader::rescanFlowersForChunk(const glm::ivec2& cpos)
 }
 
 bool ChunkLoader::nearPlayer(WaterPos p) {
-    const ivec2 c = _camera.getChunkPosition(CHUNK_SIZE);
-    return std::max(std::abs(floor_div(p[0], CHUNK_SIZE) - c.x), std::abs(floor_div(p[2], CHUNK_SIZE) - c.y)) <= 2;
+    return nearCenter({floor_div(p[0], CHUNK_SIZE), floor_div(p[2], CHUNK_SIZE)}, 2);
 }
 
 void ChunkLoader::queueWater(const glm::ivec3& p) {
@@ -1800,14 +1876,20 @@ void ChunkLoader::stepWater(bool deferWhenBusy, std::vector<std::pair<ivec3, Blo
     };
     const ivec2 center = _camera.getChunkPosition(CHUNK_SIZE);
     const int range = _simulationDistance.load();
-    auto inRange = [&](ivec2 cp) { return std::max(std::abs(cp.x - center.x), std::abs(cp.y - center.y)) <= range; };
+    auto inRange = [&](ivec2 cp) { return nearCenter(cp, range); };
+    std::vector<ivec2> players;
+    {
+        std::lock_guard<std::mutex> lock(_centersMutex);
+        players = _playerCenters;
+    }
     std::vector<WaterPos> batch;
     {
         std::lock_guard<std::mutex> lock(_waterMutex);
-        // The player changed column (or the setting): wake the columns now in range.
-        if (center != _waterCenter || range != _waterCenterDistance) {
+        // A player changed column (or the setting): wake the columns now in range.
+        if (center != _waterCenter || range != _waterCenterDistance || players != _waterPlayerCenters) {
             _waterCenter = center;
             _waterCenterDistance = range;
+            _waterPlayerCenters = players;
             for (auto it = _waterDormant.begin(); it != _waterDormant.end();) {
                 if (!inRange({it->first[0], it->first[1]})) { ++it; continue; }
                 for (auto p : it->second) {

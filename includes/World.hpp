@@ -81,6 +81,7 @@ public:
 	std::unique_ptr<Connection> link;
 	net::Framer linkFramer;
 	uint32_t playerId = 0; // from Welcome
+	bool isOp = false;     // may change the rules (the host always; others with the op password)
 	RemoteEntities remotes;  // other players, appended to `entities` each frame
 	net::PlayerList players; // everyone on the server, for the Tab list
 	std::chrono::steady_clock::time_point stateSent{};

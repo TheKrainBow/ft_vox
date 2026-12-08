@@ -183,6 +183,7 @@ private:
 	// Flowers discovered in world data (by subchunk), staged for the renderer
 	// Map: chunk -> subY -> list of (cell, type)
 	std::unordered_map<glm::ivec2, std::unordered_map<int, std::vector<std::pair<glm::ivec3, BlockType>>>, ivec2_hash> _discoveredFlowers;
+	std::vector<std::pair<ivec3, BlockType>> _flowerEdits; // under _flowersMutex
 	// Guard for discovered flower structures
 	std::mutex _flowersMutex;
 	// Track which sublayers have been scanned to avoid re-scanning/duplicating
@@ -293,12 +294,28 @@ public:
 	void stepLiquids(std::vector<std::pair<ivec3, BlockType>> &changed);
 	// The column is loaded at full resolution with its blocks.
 	bool fullyLoaded(ivec2 column);
+	// HOST: the server's players (columns). The columns within `radius` of one are
+	// pinned: never evicted, and liquids flow there as around the camera. Returns them,
+	// nearest a player first, for the caller to load (loadHidden).
+	std::vector<ivec2> setPlayerCenters(const std::vector<ivec2> &centers, int radius);
+	bool pinned(ivec2 column);
+	// Loads the column at full resolution without drawing it. Blocks for its generation:
+	// call it from its own thread, never a pool task (generation waits on the pool).
+	void loadHidden(ivec2 column);
 private:
 	ServerLink _server;
 	std::mutex _subscribedMutex;
 	std::unordered_set<ivec2, ivec2_hash> _subscribed;
 	void reportLoaded(Chunk &chunk);
 	void reportEvicted(ivec2 column);
+	std::mutex _centersMutex;
+	std::vector<ivec2> _playerCenters;
+	int _playerRadius = 0;
+	std::unordered_set<ivec2, ivec2_hash> _pinned;
+	std::vector<ivec2> _waterPlayerCenters; // what stepWater last woke dormant liquids for
+	bool nearCenter(ivec2 column, int range);
+	// Finds or generates the column at `resolution` (finer only); not displayed.
+	Chunk *ensureChunk(ivec2 pos, int resolution);
 public:
 	ChunkLoader(
 		int seed,
@@ -364,6 +381,9 @@ public:
 	void scanAndRecordFlowersFor(const glm::ivec2& cpos, int subY, class SubChunk* sc, int resolution);
 	// Flowers: fetch and clear all staged flower cells
 	void fetchAndClearDiscoveredFlowers(std::vector<std::tuple<glm::ivec2,int,glm::ivec3,BlockType>>& out);
+	// Flower cells that setBlock changed in displayed columns (server edits, other
+	// players, liquids washing plants away): their render instances are redone.
+	void fetchFlowerEdits(std::vector<std::pair<ivec3, BlockType>>& out);
 
 	// Visible subchunks snapshot for external culling (e.g., flower instances)
 	void getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out);

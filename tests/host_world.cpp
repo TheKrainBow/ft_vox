@@ -11,9 +11,10 @@ bool isWSL() { return false; }
 
 struct HostWorldTest {
 	static Chunk *load(ChunkLoader &loader, ivec2 p) { return loader.loadChunk(0, 0, 0, p, 1); }
+	static bool evict(ChunkLoader &loader, ivec2 p) { return loader.evictChunkAt(p); }
 
 	static void run(ChunkLoader &loader) {
-		HostWorld host(loader);
+		HostWorld host(loader, 0);
 		std::vector<std::pair<ivec3, BlockType>> reported;
 		ChunkLoader::ServerLink link;
 		link.mode = ChunkLoader::ServerLink::HOST;
@@ -69,7 +70,7 @@ static void streamed(ThreadPool &pool) {
 	Chrono chrono;
 	World world(42, pool, chrono);
 	world.chunkMgr.setRenderDistance(5);
-	world.hostWorld = std::make_unique<HostWorld>(world.chunkMgr.loader());
+	world.hostWorld = std::make_unique<HostWorld>(world.chunkMgr.loader(), 0);
 	const ivec3 cobble{3, 120, 4}, hole{5, 130, 5}; // under the surface of column (0, 0)
 	world.hostWorld->restore({0, 0}, 2, {{cobble, COBBLE}, {hole, AIR}});
 	ChunkLoader::ServerLink link;
@@ -89,6 +90,51 @@ static void streamed(ThreadPool &pool) {
 	world.stop();
 }
 
+// A remote player far from the host: the host's loader keeps the columns around it
+// loaded (not drawn, not evicted), and liquids flow there.
+static void remoteCenter(ThreadPool &pool) {
+	Chrono chrono;
+	World world(42, pool, chrono);
+	world.chunkMgr.setRenderDistance(5);
+	world.chunkMgr.setSimulationDistance(4);
+	world.hostWorld = std::make_unique<HostWorld>(world.chunkMgr.loader(), 1);
+	ChunkLoader::ServerLink link;
+	link.mode = ChunkLoader::ServerLink::HOST;
+	link.edit = [](ivec3, BlockType) {};
+	HostWorld *host = world.hostWorld.get();
+	link.editsOf = [host](ivec2 c) { return host->edits(c); };
+	world.chunkMgr.setServerLink(std::move(link));
+	world.camera.setPos(-8.5f, -200.0f, -8.5f);
+	world.start(false);
+	auto &loader = world.chunkMgr.loader();
+	const ivec2 far{40, 0};
+	host->setCenters({{0, 0}, far});
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	for (int dz = -1; dz <= 1; ++dz)
+		for (int dx = -1; dx <= 1; ++dx)
+			while (!host->isReady(far + ivec2(dx, dz))) {
+				assert(std::chrono::steady_clock::now() < deadline && "the remote player's columns did not load");
+				std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			}
+	std::vector<ivec2> shown;
+	loader.getDisplayedChunksSnapshot(shown);
+	assert(std::find(shown.begin(), shown.end(), far) == shown.end() && "a remote player's column is drawn on the host");
+	assert(!HostWorldTest::evict(loader, far) && loader.fullyLoaded(far));
+
+	// Water dropped in the air there falls, though far from the host's camera.
+	const ivec3 drop{far.x * CHUNK_SIZE + 5, 250, 5};
+	host->setBlock(drop, WATER);
+	bool flowed = false;
+	for (int tick = 0; tick < 400 && !flowed; ++tick)
+		for (auto &[p, b] : host->stepLiquids()) flowed = flowed || (p.x == drop.x && p.z == drop.z && p.y < drop.y);
+	assert(flowed && "liquids do not flow around a remote player");
+
+	// Gone: the columns may go again.
+	host->setCenters({{0, 0}});
+	assert(!loader.pinned(far));
+	world.stop();
+}
+
 int main() {
 	nearFirst();
 	Camera camera;
@@ -100,5 +146,6 @@ int main() {
 	ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent);
 	HostWorldTest::run(loader);
 	streamed(pool);
-	std::cout << "Host world: reported edits, near liquids first, liquids on the server tick, recorded flow, edits back after eviction and on streamed columns passed\n";
+	remoteCenter(pool);
+	std::cout << "Host world: reported edits, near liquids first, liquids on the server tick, recorded flow, edits back after eviction and on streamed columns, remote players' columns kept with flowing liquids passed\n";
 }

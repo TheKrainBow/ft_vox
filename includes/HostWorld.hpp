@@ -6,16 +6,34 @@
 // remote players get them on Subscribe. Outlives the ServerCore that uses it.
 #include "ChunkLoader.hpp"
 #include "ServerWorld.hpp"
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 
 class HostWorld final : public ServerWorld {
 public:
-	explicit HostWorld(ChunkLoader &loader) : _loader(loader) {}
+	// radius: the server's simulation distance, in columns around each player.
+	HostWorld(ChunkLoader &loader, int radius) : _loader(loader), _radius(radius), _worker([this] { run(); }) {}
+	~HostWorld() override {
+		{
+			std::lock_guard<std::mutex> lock(_loadMutex);
+			_stop = true;
+		}
+		_wake.notify_all();
+		_worker.join();
+	}
 
-	// shortcut: the host's loader only loads around the host; remote players far
-	// from it need their columns loaded there too (step 6).
-	void setCenters(const std::vector<ivec2> &) override {}
+	// The host's loader keeps the columns around every player, remote ones far from
+	// the host included, loaded (not drawn) on this object's thread.
+	void setCenters(const std::vector<ivec2> &centers) override {
+		std::vector<ivec2> columns = _loader.setPlayerCenters(centers, _radius);
+		{
+			std::lock_guard<std::mutex> lock(_loadMutex);
+			_toLoad = std::move(columns);
+		}
+		_wake.notify_one();
+	}
 	bool isReady(ivec2 c) override { return _loader.fullyLoaded(c); }
 	BlockType getBlock(ivec3 p) override { return _loader.getBlock(columnOf(p), p); }
 	void setBlock(ivec3 p, BlockType block) override {
@@ -60,8 +78,34 @@ private:
 		uint32_t version = 0;
 	};
 	ChunkLoader &_loader;
+	const int _radius;
 	std::mutex _mutex;
 	std::unordered_map<ivec2, Column, ivec2_hash> _columns;
+	std::mutex _loadMutex;
+	std::condition_variable _wake;
+	std::vector<ivec2> _toLoad; // nearest a player first
+	bool _stop = false;
+	std::thread _worker; // last: starts once the rest is built
+
+	// Generation waits on the pool, so it runs here, never in a pool task.
+	void run() {
+		std::unique_lock<std::mutex> lock(_loadMutex);
+		for (;;) {
+			_wake.wait(lock, [this] { return _stop || !_toLoad.empty(); });
+			if (_stop) return;
+			std::vector<ivec2> todo;
+			todo.swap(_toLoad);
+			lock.unlock();
+			for (ivec2 c : todo) {
+				{
+					std::lock_guard<std::mutex> check(_loadMutex);
+					if (_stop || !_toLoad.empty()) break; // newer centers: start over from those
+				}
+				if (_loader.pinned(c) && !_loader.fullyLoaded(c)) _loader.loadHidden(c);
+			}
+			lock.lock();
+		}
+	}
 
 	static ivec2 columnOf(ivec3 p) { return {int(std::floor(p.x / float(CHUNK_SIZE))), int(std::floor(p.z / float(CHUNK_SIZE)))}; }
 	void record(ivec3 p, BlockType block) {

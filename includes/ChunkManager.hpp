@@ -165,6 +165,7 @@ public:
 
 	// Flowers
 	void fetchAndClearDiscoveredFlowers(std::vector<std::tuple<glm::ivec2,int,glm::ivec3,BlockType>>& out);
+	void fetchFlowerEdits(std::vector<std::pair<ivec3, BlockType>>& out) { _chunkLoader.fetchFlowerEdits(out); }
 	template <class F> void withDisplaySnapshot(F&& read) { _chunkLoader.withDisplaySnapshot(std::forward<F>(read)); }
 	uint64_t displaySetRevision() const { return _chunkLoader.displaySetRevision(); }
 	uint64_t drawnRevealRevision() const;

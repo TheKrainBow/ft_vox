@@ -15,10 +15,6 @@ std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, Blo
 		cells.push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
 	return cells;
 }
-bool isFlower(BlockType b)
-{
-	return b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH;
-}
 // What a player may place: building blocks, plants and liquid sources.
 bool placeable(BlockType b)
 {
