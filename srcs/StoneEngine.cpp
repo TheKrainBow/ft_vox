@@ -397,7 +397,7 @@ void StoneEngine::applyRules(const net::Rules &r)
 	}
 }
 
-// Messages from this world's server. Other players and the list wait for step 6.
+// Messages from this world's server.
 // shortcut: received edits do not add or remove flower render instances; the local
 // player's own are handled where they click. Step 6 (remote players) must.
 void StoneEngine::pollServer()
@@ -417,7 +417,13 @@ void StoneEngine::pollServer()
 		net::Refuse refuse;
 		net::Edits edits;
 		net::Ping ping;
-		if (type == net::Msg::Ping && net::decode(payload, ping))
+		net::PlayerList list;
+		if (type == net::Msg::PlayerList && net::decode(payload, list))
+		{
+			_world->remotes.keep(list);
+			_world->players = std::move(list);
+		}
+		else if (type == net::Msg::Ping && net::decode(payload, ping))
 			_world->link->send(net::encode(ping)); // the server measures the round trip
 		else if (type == net::Msg::Edits && net::decode(payload, edits))
 		{
@@ -432,8 +438,13 @@ void StoneEngine::pollServer()
 			applyRules(r);
 		else if (type == net::Msg::Time && net::decode(payload, time) && !_timeAccelerating)
 			_world->timeValue = time.value;
-		else if (type == net::Msg::EntityState && net::decode(payload, state) && state.id == _world->playerId)
-			_world->player.setPosition(state.position); // refused move: back to the last accepted spot
+		else if (type == net::Msg::EntityState && net::decode(payload, state))
+		{
+			if (state.id == _world->playerId)
+				_world->player.setPosition(state.position); // refused move: back to the last accepted spot
+			else
+				_world->remotes.receive(state, glfwGetTime());
+		}
 		else if (type == net::Msg::Refuse && net::decode(payload, refuse))
 			_refuseReason = refuse.reason;
 	}
@@ -3364,9 +3375,34 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(helpLines(), 20.0f);
 	else if (showDebugInfo)
 		drawTextLines(debugLines(), 20.0f);
+	if (!_menuWorld && _screen == SCREEN_GAME && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
+		drawPlayerList();
 	drawLoadingCover();
 	drawMenus();
 	_ui.endFrame();
+}
+
+// Held Tab: everyone on the server with ping and position (sent every second).
+void StoneEngine::drawPlayerList()
+{
+	const auto &players = _world->players.players;
+	const float s = _ui.scale(), px = 26.0f * s, row = 36.0f * s;
+	const float w = 760.0f * s, h = row * float(players.size() + 1) + 20.0f * s;
+	const float x = float(_ui.width()) * 0.5f - w * 0.5f, top = 60.0f * s;
+	_ui.rect(x, top, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 0.55f));
+	const glm::vec4 head(0.75f, 0.75f, 0.75f, 1.0f), body(1.0f);
+	float y = top + 10.0f * s + row * 0.5f;
+	_ui.text("Player", x + 20.0f * s, y, UI::REGULAR, px, head);
+	_ui.text("Ping", x + 330.0f * s, y, UI::REGULAR, px, head);
+	_ui.text("Position", x + 470.0f * s, y, UI::REGULAR, px, head);
+	for (const auto &p : players)
+	{
+		y += row;
+		const glm::ivec3 at = glm::ivec3(glm::floor(p.position));
+		_ui.text(p.name, x + 20.0f * s, y, UI::REGULAR, px, p.id == _world->playerId ? glm::vec4(1.0f, 0.9f, 0.4f, 1.0f) : body);
+		_ui.text(std::to_string(p.pingMs) + " ms", x + 330.0f * s, y, UI::MONO, px, body);
+		_ui.text(std::to_string(at.x) + " " + std::to_string(at.y) + " " + std::to_string(at.z), x + 470.0f * s, y, UI::MONO, px, body);
+	}
 }
 
 // Covers the played world for LOADING_HOLD_S after it loads and until the shadow
@@ -3590,6 +3626,8 @@ void StoneEngine::update()
 	_world->player.updateMovement();
 	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
+	_world->entities.resize(1);
+	_world->remotes.update(glfwGetTime(), float(delta.count()) / 1000.0f, _world->entities);
 	sendPlayerState();
 	perf::mark("movement");
 	updateBiomeData();

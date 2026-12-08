@@ -596,6 +596,13 @@ test-host-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 
 test: test-host-world
 
+.PHONY: test-remote-entities
+test-remote-entities: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/remote_entities.cpp -o /tmp/ft_vox-remote-entities-test
+	/tmp/ft_vox-remote-entities-test
+
+test: test-remote-entities
+
 .PHONY: test-remote-world
 test-remote-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/remote_world.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-remote-world-test $(LDFLAGS)

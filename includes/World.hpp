@@ -9,6 +9,7 @@
 #include "Player.hpp"
 #include "HostWorld.hpp"
 #include "ServerCore.hpp"
+#include "RemoteEntities.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -80,6 +81,8 @@ public:
 	std::unique_ptr<Connection> link;
 	net::Framer linkFramer;
 	uint32_t playerId = 0; // from Welcome
+	RemoteEntities remotes;  // other players, appended to `entities` each frame
+	net::PlayerList players; // everyone on the server, for the Tab list
 	std::chrono::steady_clock::time_point stateSent{};
 	// Set by a render distance change: the chunk thread reruns the loading pass.
 	std::atomic_bool passRequested{false};
