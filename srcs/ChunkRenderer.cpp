@@ -194,6 +194,7 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 	}
 
 	runGpuCulling(false, occlusionPhase1 ? 1 : 0);
+	if (occlusionPhase1) perf::mark("solid-cull"); // main view only: the other passes keep their totals
 
 	// Bind per-pass SSBOs (single-buffer path)
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _solidPosSSBO);
