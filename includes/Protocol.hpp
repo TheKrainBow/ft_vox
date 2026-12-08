@@ -139,6 +139,7 @@ struct Chat {
 	static constexpr size_t MAX_TEXT = 200;
 	uint32_t id = 0;
 	std::string name, text;
+	bool op = false; // the sender was op (its name shows in red)
 };
 
 // Server -> client: start or stop flying (the fly command).
@@ -165,7 +166,7 @@ template <class IO> void io(IO &x, Edits::Cell &m) { x(m.x); x(m.z); x(m.y); x(m
 template <class IO> void io(IO &x, Edits &m) { x(m.x); x(m.z); x(m.version); x(m.cells); }
 template <class IO> void io(IO &x, Ping &m) { x(m.sequence); }
 template <class IO> void io(IO &x, Op &m) { x(m.granted); }
-template <class IO> void io(IO &x, Chat &m) { x(m.id); x(m.name); x(m.text); }
+template <class IO> void io(IO &x, Chat &m) { x(m.id); x(m.name); x(m.text); x(m.op); }
 template <class IO> void io(IO &x, Fly &m) { x(m.on); }
 
 struct Writer {

@@ -557,7 +557,7 @@ void ServerCore::onChat(Client &client, std::string text)
 		return runCommand(text.substr(1), &client);
 	}
 	log("<" + client.name + "> " + text);
-	broadcast(encode(Chat{client.id, client.name, text}));
+	broadcast(encode(Chat{client.id, client.name, text, client.op}));
 }
 
 void ServerCore::reply(Client *to, const std::string &line)

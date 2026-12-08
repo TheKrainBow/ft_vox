@@ -38,8 +38,8 @@ int main() {
 	assert(roundTrip(Ping{42}).sequence == 42);
 	Op op2 = roundTrip(Op{true});
 	assert(op2.granted);
-	Chat chat = roundTrip(Chat{7, "alice", "hello world"});
-	assert(chat.id == 7 && chat.name == "alice" && chat.text == "hello world");
+	Chat chat = roundTrip(Chat{7, "alice", "hello world", true});
+	assert(chat.id == 7 && chat.name == "alice" && chat.text == "hello world" && chat.op);
 	assert(roundTrip(Fly{true}).on && !roundTrip(Fly{false}).on);
 	assert(w2.seed == w.seed && w2.playerId == 7);
 

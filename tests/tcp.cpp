@@ -145,7 +145,7 @@ int main() {
 	alice.got.clear();
 	alice.conn->send(encode(Chat{0, "", "  hello\x01 bob  "}));
 	Chat said;
-	assert(bob.waitFor(said, [](const Chat &c) { return c.name == "alice"; }) && said.text == "hello bob" && said.id != 0);
+	assert(bob.waitFor(said, [](const Chat &c) { return c.name == "alice"; }) && said.text == "hello bob" && said.id != 0 && !said.op);
 	alice.conn->send(encode(Chat{0, "", "/time set 0"}));
 	Chat answer;
 	assert(alice.waitFor(answer, [](const Chat &c) { return c.id == 0; }) && answer.text == "Only ops can use commands");
@@ -155,6 +155,8 @@ int main() {
 	Op op;
 	assert(alice.waitFor(op) && op.granted);
 	assert(fs::exists(fs::path(dir) / "ops.txt"));
+	alice.conn->send(encode(Chat{0, "", "now op"}));
+	assert(bob.waitFor(said, [](const Chat &c) { return c.text == "now op"; }) && said.op); // red name
 	// Ops run commands from the chat: fly toggles bob's flight.
 	alice.conn->send(encode(Chat{0, "", "/fly bob"}));
 	Fly fly;

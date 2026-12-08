@@ -233,6 +233,8 @@ class StoneEngine {
 		bool _chatOpen = false;                    // Enter: typing a chat line
 		bool _chatJustOpened = false;              // the Enter that opened it is not a send
 		std::string _chatText;
+		std::string _tabPrefix, _tabResult;        // Tab completion: the typed start, the last completed text
+		size_t _tabIndex = 0;                      // next match to show on another Tab
 
 		// Client settings: applied, and edited on the Settings screen until Apply.
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";
@@ -385,6 +387,7 @@ class StoneEngine {
 		void drawNameTags();
 		void drawChat();
 		void openChat(bool open);
+		void completeName();
 		void sendPlayerState();
 		void updateViewPosition(float dt);
 };

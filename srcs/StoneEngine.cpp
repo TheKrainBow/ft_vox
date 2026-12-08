@@ -11,6 +11,8 @@
 #include <fstream>
 #include <string>
 #include <sstream>
+#include <cctype>
+#include <algorithm>
 
 #if defined(__linux__)
 #endif
@@ -554,7 +556,7 @@ void StoneEngine::pollServer()
 			_world->isOp = op.granted;
 		else if (type == net::Msg::Chat && net::decode(payload, chat))
 		{
-			const World::ChatLine line{chat.name, chat.text, glfwGetTime()};
+			const World::ChatLine line{chat.name, chat.text, glfwGetTime(), chat.op};
 			_world->chat.push_back(line);
 			while (_world->chat.size() > 50)
 				_world->chat.pop_front();
@@ -3598,7 +3600,7 @@ void StoneEngine::renderOverlayAndUI()
 		drawNameTags();
 	if (!_menuWorld && _screen == SCREEN_GAME)
 		drawChat();
-	if (!_menuWorld && _screen == SCREEN_GAME && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
+	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
 		drawPlayerList();
 	drawLoadingCover();
 	drawMenus();
@@ -3700,6 +3702,35 @@ void StoneEngine::openChat(bool open)
 	applyMouseCapture();
 }
 
+// Tab in the chat: completes the last word with the names of the players whose
+// name starts with it (any case); Tab again shows the next one.
+void StoneEngine::completeName()
+{
+	const size_t start = _chatText.find_last_of(' ') + 1; // 0 when there is no space
+	if (_chatText != _tabResult)
+	{
+		_tabPrefix = _chatText.substr(start);
+		_tabIndex = 0;
+	}
+	auto lower = [](std::string s) {
+		for (char &c : s)
+			c = char(std::tolower(static_cast<unsigned char>(c)));
+		return s;
+	};
+	const std::string prefix = lower(_tabPrefix);
+	std::vector<std::string> matches;
+	for (const auto &p : _world->players.players)
+		if (lower(p.name).compare(0, prefix.size(), prefix) == 0)
+			matches.push_back(p.name);
+	if (matches.empty())
+		return;
+	std::sort(matches.begin(), matches.end());
+	const std::string next = _chatText.substr(0, start) + matches[_tabIndex++ % matches.size()];
+	if (next.size() > net::Chat::MAX_TEXT)
+		return;
+	_chatText = _tabResult = next;
+}
+
 // Bottom left: the last lines for CHAT_S after they came, all of the last ones
 // while typing, and the line being typed (Enter sends, Escape cancels).
 void StoneEngine::drawChat()
@@ -3730,14 +3761,22 @@ void StoneEngine::drawChat()
 		const double age = now - l.time;
 		if (!_chatOpen && age >= CHAT_S)
 			break;
-		const std::string text = l.name.empty() ? l.text : "<" + l.name + "> " + l.text;
-		const std::vector<std::string> lines = wrapText(_ui, text, px, width - 20.0f * s, 3);
+		const std::string tag = l.name.empty() ? "" : "<" + l.name + "> ";
+		const std::vector<std::string> lines = wrapText(_ui, tag + l.text, px, width - 20.0f * s, 3);
 		_ui.setAlpha(_chatOpen ? 1.0f : float(std::min(1.0, (CHAT_S - age) / CHAT_FADE_S)));
+		const glm::vec4 color = l.name.empty() ? glm::vec4(1.0f, 0.9f, 0.4f, 1.0f) : glm::vec4(1.0f);
 		for (size_t j = lines.size(); j-- > 0;)
 		{
 			_ui.rect(left, y - row * 0.5f, width, row, glm::vec4(0.0f, 0.0f, 0.0f, 0.40f));
-			_ui.text(lines[j], left + 10.0f * s, y, UI::REGULAR, px,
-				l.name.empty() ? glm::vec4(1.0f, 0.9f, 0.4f, 1.0f) : glm::vec4(1.0f));
+			const float x = left + 10.0f * s;
+			// The first line starts with the tag: an op's name in red.
+			if (j == 0 && l.op && !tag.empty() && lines[0].compare(0, tag.size(), tag) == 0)
+			{
+				_ui.text(tag, x, y, UI::REGULAR, px, glm::vec4(1.0f, 0.3f, 0.3f, 1.0f));
+				_ui.text(lines[0].substr(tag.size()), x + _ui.textWidth(tag, UI::REGULAR, px), y, UI::REGULAR, px, color);
+			}
+			else
+				_ui.text(lines[j], x, y, UI::REGULAR, px, color);
 			y -= row;
 		}
 	}
@@ -4260,6 +4299,8 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		saveSettings();
 	}
 	// Menus take no game keys (text goes to the UI through the char callback).
+	if (_screen == SCREEN_GAME && _chatOpen && key == GLFW_KEY_TAB && action != GLFW_RELEASE)
+		return completeName();
 	if (_screen != SCREEN_GAME || _chatOpen)
 		return;
 	if (action == GLFW_PRESS && (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && _world->shown && _world->link)
