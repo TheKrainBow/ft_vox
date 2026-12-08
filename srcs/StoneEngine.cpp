@@ -912,6 +912,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		"",
 		"Mouse Left:  Hold to break blocks",
 		"Mouse Right: Place block",
+		"Mouse Middle: Pick block; flying: hold to fly where you look",
 		"Mouse Middle: Pick block",
 		"Z (hold):    Zoom",
 	};
@@ -3176,6 +3177,8 @@ void StoneEngine::update()
 	if (_world->player.isPlacing())
 		startSwing(_world->entities[0], false); // keeps swinging while held
 	_world->player.updatePlayerDirection();
+	_world->player.setFlyForward(!gravity && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
+		&& glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
 	perf::mark("placing");
 	_world->player.updateMovement();
 	updateViewPosition(float(delta.count()) / 1000.0f);
@@ -3335,7 +3338,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE && selectedBlock != AIR)
 		_world->player.setPlacing(false);
-	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS)
+	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && gravity) // flying: held to fly forward (update)
 	{
 		// Ray origin and direction in WORLD space
 		glm::vec3 origin = _world->camera.getWorldPosition();

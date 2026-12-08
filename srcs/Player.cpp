@@ -396,7 +396,12 @@ void Player::updateMovement()
 			tryMoveStepwise(moveY, stepSize);
 	}
 	else
+	{
+		// Flying forward: along the look direction, so looking up climbs (legacy offsets are sign-flipped).
+		if (_flyForward)
+			moveVec -= _cam.getDirection() * _moveSpeed;
 		setPosition(_position + legacyToWorld(moveVec));
+	}
 }
 
 bool Player::updatePlacing()

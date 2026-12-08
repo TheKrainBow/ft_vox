@@ -53,7 +53,7 @@ Basic Controls
 - Jump: Space (with gravity on) 
 - Fly up/down: Space / Left Shift (with gravity off) 
 - Sprint: Left Ctrl (toggle when gravity on; hold for fast fly when off) 
-- Break / Place / Pick block: Mouse Left / Right / Middle 
+- Break / Place / Pick block: Mouse Left / Right / Middle (while flying, hold Middle to fly where you look) 
 - Zoom: hold Z (a quarter of the FOV setting, like a spyglass)
 - Fullscreen: F11 
  
