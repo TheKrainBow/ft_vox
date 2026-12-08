@@ -7,6 +7,7 @@
 #include "Chrono.hpp"
 #include "ChunkManager.hpp"
 #include "HiZ.hpp"
+#include "EntityRenderer.hpp"
 #include "Raycaster.hpp"
 #include "Player.hpp"
 #include "DayNightCycle.hpp"
@@ -177,6 +178,7 @@ class StoneEngine {
 		// Selected block for placement
 		block_types	selectedBlockDebug;
 
+		EntityRenderer _entityRenderer;
 		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
 
 
@@ -295,6 +297,8 @@ class StoneEngine {
 		void finalizeFrame();
 		void renderTransparentObjects();
 		void renderSolidObjects();
+		void renderEntities();
+		glm::mat4 viewRotation();
 		void renderFlowers();
 		void resolveMsaaToFbo(FBODatas &destinationFBO, bool resolveDepth);
 		void prepareRenderPipeline();
@@ -331,4 +335,5 @@ class StoneEngine {
 		void update();
 		void updateGameTick();
 		void updateMovement();
+		void updatePlayerEntity(float dt);
 };

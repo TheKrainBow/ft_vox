@@ -19,3 +19,4 @@ dist_win/
 ft_vox-windows.zip
 # Per-machine client settings (Settings screen)
 settings.cfg
+*.blend1

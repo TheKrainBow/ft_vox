@@ -1,16 +1,11 @@
 #include "ft_vox.hpp"
+#include "ShaderSource.hpp"
 
 GLuint compileShader(const char* filePath, GLenum shaderType)
 {
-	std::ifstream shaderFile(filePath);
-	if (!shaderFile.is_open()) {
-		std::cerr << "Error: Shader file could not be opened: " << filePath << std::endl;
+	std::string shaderCode;
+	if (!loadShaderSource(filePath, shaderCode))
 		return 0;
-	}
-
-	std::stringstream shaderStream;
-	shaderStream << shaderFile.rdbuf();
-	std::string shaderCode = shaderStream.str();
 	const char* shaderSource = shaderCode.c_str();
 
 	GLuint shader = glCreateShader(shaderType);
@@ -22,22 +17,16 @@ GLuint compileShader(const char* filePath, GLenum shaderType)
 	if (!success) {
 		char infoLog[512];
 		glGetShaderInfoLog(shader, 512, NULL, infoLog);
-		std::cerr << "Error: Shader compilation failed\n" << infoLog << std::endl;
+		std::cerr << "Error: Shader compilation failed: " << filePath << "\n" << infoLog << std::endl;
 	}
 	return shader;
 }
 
 GLuint compileComputeShader(const char* src)
 {
-	std::ifstream shaderFile(src);
-	if (!shaderFile.is_open()) {
-		std::cerr << "Error: Shader file could not be opened: " << src << std::endl;
+	std::string shaderCode;
+	if (!loadShaderSource(src, shaderCode))
 		return 0;
-	}
-
-	std::stringstream shaderStream;
-	shaderStream << shaderFile.rdbuf();
-	std::string shaderCode = shaderStream.str();
 	const char* shaderSource = shaderCode.c_str();
 
 	GLuint s = glCreateShader(GL_COMPUTE_SHADER);

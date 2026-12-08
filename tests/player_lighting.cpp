@@ -5,6 +5,7 @@
 #include <EGL/eglext.h>
 #include <cmath>
 #include "LavaLighting.hpp"
+#include "ShaderSource.hpp"
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -70,12 +71,11 @@ void main() {
     Normal = vec3(0, 1, 0);
     FragPos = vec3(0);
 })GLSL";
-	std::ifstream file("shaders/render/terrain.frag");
-	require(file.is_open(), "Run this test from the repository root");
-	std::stringstream source;
-	source << file.rdbuf();
+	// Loaded like the game does (ShaderSource.hpp): terrain.frag includes lighting.glsl.
+	std::string source;
+	require(loadShaderSource("shaders/render/terrain.frag", source), "Run this test from the repository root");
 	GLuint vs = compile(GL_VERTEX_SHADER, vertex);
-	GLuint fs = compile(GL_FRAGMENT_SHADER, source.str());
+	GLuint fs = compile(GL_FRAGMENT_SHADER, source);
 	GLuint program = glCreateProgram();
 	glAttachShader(program, vs);
 	glAttachShader(program, fs);

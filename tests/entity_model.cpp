@@ -1,0 +1,106 @@
+// Entity models (EntityModel.hpp) load from the Blender export and reject broken
+// files without crashing; posing (Entity.hpp) turns the head and swings the limbs.
+// Optional argument: the .ftm to load (default models/player.ftm).
+#include "Entity.hpp"
+#include <cassert>
+#include <iostream>
+#include <sstream>
+
+static bool parses(const std::string &text, std::string &error)
+{
+	std::istringstream in(text);
+	EntityModel m;
+	return parseEntityModel(in, m, error);
+}
+
+static glm::vec3 apply(const glm::mat4 &m, const glm::vec3 &p) { return glm::vec3(m * glm::vec4(p, 1.0f)); }
+static bool near(const glm::vec3 &a, const glm::vec3 &b) { return glm::length(a - b) < 1e-3f; }
+
+int main(int argc, char **argv)
+{
+	const std::string path = argc > 1 ? argv[1] : "models/player.ftm";
+	EntityModel player;
+	std::string error;
+	if (!loadEntityModel(path, player, error)) { std::cerr << path << ": " << error << std::endl; return 1; }
+
+	// The humanoid's parts, parents first, joints where the limbs attach.
+	for (const char *name : {"body", "head", "arm_l", "arm_r", "leg_l", "leg_r"})
+		assert(player.partIndex(name) >= 0);
+	const EntityModel::Part &body = player.parts[size_t(player.partIndex("body"))];
+	const EntityModel::Part &head = player.parts[size_t(player.partIndex("head"))];
+	assert(body.parent == -1 && head.parent == player.partIndex("body"));
+	for (size_t i = 0; i < player.parts.size(); ++i)
+		assert(player.parts[i].parent < int(i) && player.parts[i].count % 3 == 0);
+	assert(player.texture == "player.png");
+	// Feet on the ground, about player height, the face (darker texel) toward +Z.
+	float minY = 1e9f, maxY = -1e9f;
+	for (const EntityModel::Vertex &v : player.vertices) { minY = std::min(minY, v.pos.y); maxY = std::max(maxY, v.pos.y); }
+	assert(std::abs(minY) < 1e-3f && maxY > 1.7f && maxY < 1.9f);
+	bool faceFront = false;
+	for (int i = head.first; i < head.first + head.count; ++i)
+		if (player.vertices[size_t(i)].normal.z > 0.9f) faceFront = std::abs(player.vertices[size_t(i)].uv.x - 0.375f) < 1e-3f;
+	assert(faceFront);
+
+	// Broken files: an error with the line, never a crash.
+	const std::string ok = "ftm 1\ntexture t.png\npart a - 0 0 0 3\n0 0 0 0 1 0 0 0\n1 0 0 0 1 0 0 0\n0 1 0 0 1 0 0 0\n";
+	assert(parses(ok, error));
+	assert(parses("ftm 1\r\ntexture t.png\r\npart a - 0 0 0 3\r\n0 0 0 0 1 0 0 0\r\n1 0 0 0 1 0 0 0\r\n0 1 0 0 1 0 0 0\r\n", error));
+	assert(!parses("", error));
+	assert(!parses("obj 1\n", error));
+	assert(!parses("ftm 2\ntexture t.png\n", error) && error.find("version") != std::string::npos);
+	assert(!parses("ftm 1\ntexture ../secret.png\n" + ok.substr(20), error));
+	assert(!parses("ftm 1\ntexture t.png\n", error)); // no part
+	assert(!parses("ftm 1\ntexture t.png\npart a b 0 0 0 3\n", error) && error.find("parent") != std::string::npos);
+	assert(!parses("ftm 1\ntexture t.png\npart a - 0 0 0 4\n", error));
+	assert(!parses("ftm 1\ntexture t.png\npart a - 0 0 0 -3\n", error));
+	assert(!parses("ftm 1\ntexture t.png\npart a - 0 0 0 3\n0 0 0 0 1 0 0 0\n", error) && error.find("missing") != std::string::npos);
+	assert(!parses("ftm 1\ntexture t.png\npart a - 0 0 0 3\n0 0 0 0 1 0 0\n1 0 0 0 1 0 0 0\n0 1 0 0 1 0 0 0\n", error) && error.find("line 4") == 0);
+	assert(!parses("ftm 1\ntexture t.png\npart a - nan 0 0 3\n", error));
+	assert(!parses(ok + ok.substr(20), error) && error.find("duplicate") != std::string::npos);
+
+	// Standing still and looking ahead: the rest pose.
+	Entity e;
+	std::vector<glm::mat4> pose;
+	animateEntity(e, 0.016f);
+	poseEntity(player, e, pose);
+	for (const glm::mat4 &m : pose) assert(near(apply(m, {0.3f, 1.0f, 0.2f}), {0.3f, 1.0f, 0.2f}));
+
+	// The head turns and pitches around its joint, the body follows past 50 degrees.
+	e.headYaw = 30.0f;
+	e.headPitch = 45.0f;
+	animateEntity(e, 0.016f);
+	assert(e.bodyYaw > 0.5f && e.bodyYaw < 2.0f); // eases toward the head
+	poseEntity(player, e, pose);
+	const glm::mat4 &h = pose[size_t(player.partIndex("head"))];
+	assert(near(apply(h, head.joint), head.joint));
+	const glm::vec3 face = apply(h, head.joint + glm::vec3(0, 0, 1)) - head.joint;
+	assert(face.y > 0.6f && face.x > 0.3f); // looks up and turns toward +X (yaw grows like the camera's)
+	e.headYaw = 90.0f;
+	animateEntity(e, 0.016f);
+	assert(e.bodyYaw >= 40.0f && e.bodyYaw < 42.0f); // snapped to 50 degrees off, then eased
+	e.headYaw = -170.0f; e.bodyYaw = 170.0f; // across the wrap: 20 degrees apart
+	animateEntity(e, 0.016f);
+	assert(e.bodyYaw > 170.0f && e.bodyYaw < 171.0f);
+	for (int i = 0; i < 300; ++i) animateEntity(e, 0.016f); // standing still: catches up
+	assert(std::abs(wrapDegrees(e.bodyYaw - e.headYaw)) < 0.5f);
+
+	// Walking: the legs swing opposite ways; the arms follow their parent body.
+	Entity w;
+	w.velocity = {4.0f, 0.0f, 0.0f};
+	for (int i = 0; i < 30; ++i) animateEntity(w, 0.016f);
+	assert(w.walkAmount > 0.9f);
+	poseEntity(player, w, pose);
+	const glm::vec3 footL = apply(pose[size_t(player.partIndex("leg_l"))], {0.125f, 0.0f, 0.0f});
+	const glm::vec3 footR = apply(pose[size_t(player.partIndex("leg_r"))], {-0.125f, 0.0f, 0.0f});
+	assert(footL.z * footR.z < 0.0f);
+
+	// Placement: model front (+Z) faces where the camera yaw looks (-sin a, 0, -cos a).
+	Entity p;
+	p.position = {100.0f, 64.0f, -50.0f};
+	p.bodyYaw = 90.0f;
+	const glm::mat4 place = entityMatrix(p, glm::vec3(100.0f, 64.0f, -50.0f), false);
+	assert(near(apply(place, {0, 0, 1}), {-1, 0, 0}));
+	p.drawBack = 0.25f;
+	assert(near(apply(entityMatrix(p, p.position, true), {0, 0, 0}), {0.25f, 0, 0}));
+	std::cout << "entity model: loads, rejects broken files, poses" << std::endl;
+}
