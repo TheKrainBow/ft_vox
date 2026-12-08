@@ -25,6 +25,8 @@ uniform vec2 viewport; // pixels
 uniform vec3 camPos;   // world-space camera position
 uniform float chunkSize;
 uniform uint  numDraws;
+uniform bool  cullFaces; // solid pass with a perspective eye
+uniform vec3  faceEye;   // world-space eye of the view being drawn
 
 // Debug output buffers (only used when debugLogOcclusion == true)
 layout(std430, binding=9)  writeonly buffer CullDebugIDs { uint culledIDs[]; };
@@ -136,6 +138,21 @@ bool aabbOccluded(vec3 mn, vec3 mx) {
 	return true; // all samples closer than the nearest part of the box -> occluded
 }
 
+// A draw holds one face direction of one layer (Direction in ft_vox.hpp:
+// NORTH -z, SOUTH +z, WEST -x, EAST +x, DOWN -y, UP +y). Each face lies inside the
+// layer's box, so with the eye past the box on the opposite side, all of them
+// face away and back-face culling would drop every triangle anyway.
+// A rising column (reveal bits set) is drawn up to 12 blocks lower (Reveal.hpp).
+bool facesAway(uint dir, vec3 mn, vec3 mx, bool rising) {
+	if (dir == 0u) return faceEye.z >= mx.z;
+	if (dir == 1u) return faceEye.z <= mn.z;
+	if (dir == 2u) return faceEye.x >= mx.x;
+	if (dir == 3u) return faceEye.x <= mn.x;
+	if (dir == 4u) return faceEye.y >= mx.y;
+	if (dir == 5u) return faceEye.y <= mn.y - (rising ? 12.0 : 0.0);
+	return false;
+}
+
 void main() {
 	uint i = gl_GlobalInvocationID.x;
 	if (i >= numDraws) return;
@@ -148,6 +165,7 @@ void main() {
 
 	// Frustum test (conservative)
 	if (aabbOutsideFrustum(mn, mx)) return;
+	if (cullFaces && facesAway(metaIn[i] & 0x7u, mn, mx, (metaIn[i] >> 4) != 0u)) return;
 
 	// Optional previous-frame occlusion test with temporal hysteresis
 	bool occl = aabbOccluded(mn, mx);

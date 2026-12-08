@@ -395,6 +395,8 @@ void ChunkRenderer::initGpuCulling() {
 	_locDebugLogOcclu = glGetUniformLocation(_cullProgram, "debugLogOcclusion");
 	_locHystThreshold = glGetUniformLocation(_cullProgram, "hystThreshold");
 	_locRevealThreshold = glGetUniformLocation(_cullProgram, "revealThreshold");
+	_locCullFaces = glGetUniformLocation(_cullProgram, "cullFaces");
+	_locFaceEye   = glGetUniformLocation(_cullProgram, "faceEye");
 
 	// Frustum UBO (6 vec4)
 	glCreateBuffers(1, &_frustumUBO);
@@ -471,6 +473,9 @@ void ChunkRenderer::runGpuCulling(bool transparent) {
 	if (_locUseOcclu >= 0) glUniform1i(_locUseOcclu, _occAvailable ? 1 : 0);
 	if (_locHystThreshold >= 0) glUniform1ui(_locHystThreshold, 2u);
 	if (_locRevealThreshold >= 0) glUniform1ui(_locRevealThreshold, 2u);
+	// Leaves and water draw both sides: only solid faces can be culled by direction.
+	if (_locCullFaces >= 0) glUniform1i(_locCullFaces, !transparent && _cullFaces ? 1 : 0);
+	if (_locFaceEye >= 0)   glUniform3fv(_locFaceEye, 1, glm::value_ptr(_faceEye));
 
 	// Disable Hi-Z debug recording to avoid GPU-CPU sync stalls
 	if (_locDebugLogOcclu >= 0) glUniform1i(_locDebugLogOcclu, 0);

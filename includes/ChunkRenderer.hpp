@@ -75,6 +75,12 @@ private:
 	GLint                                      _locDebugLogOcclu = -1;
 	GLint                                      _locHystThreshold = -1;
 	GLint                                      _locRevealThreshold = -1;
+	GLint                                      _locCullFaces = -1;
+	GLint                                      _locFaceEye = -1;
+	// Eye of the current perspective view: solid draws of directions facing away
+	// from it are skipped. Off for orthographic views (shadow pass).
+	bool                                       _cullFaces = false;
+	glm::vec3                                  _faceEye{0.0f};
 
 	// Previous-frame depth context for occlusion
 	GLuint                                      _occDepthTex = 0;
@@ -186,6 +192,7 @@ public:
 
 	// Control optional GPU sync after draw (avoid buffer races across passes)
 	void setSyncAfterDraw(bool enabled) { _syncAfterDraw = enabled; }
+	void setFaceCulling(bool enabled, const glm::vec3& eye) { _cullFaces = enabled; _faceEye = eye; }
 private:
 	// GPU side frustum culling helpers
 	void initGpuCulling();

@@ -104,6 +104,8 @@ void ChunkManager::setViewProj(const glm::mat4& view, const glm::mat4& proj, boo
 	for (int i = 0; i < 6; ++i)
 		planes[i] = glm::vec4(f.p[i].n, f.p[i].d);
 	_chunkRenderer.setViewProj(planes);
+	// proj[3][3] is 0 for a perspective projection, 1 for an orthographic one.
+	_chunkRenderer.setFaceCulling(proj[3][3] == 0.0f, glm::vec3(glm::inverse(view)[3]));
 	if (generationView) _chunkLoader.setViewProj(f);
 }
 
