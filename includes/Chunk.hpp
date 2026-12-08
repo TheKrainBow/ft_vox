@@ -1,9 +1,7 @@
 #pragma once
 
-#include "ft_vox.hpp"
+#include "Core.hpp"
 #include "NoiseGenerator.hpp"
-#include "ChunkLoader.hpp"
-#include "TextureManager.hpp"
 #include "SubChunk.hpp"
 #include "Chrono.hpp"
 

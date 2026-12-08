@@ -1,5 +1,5 @@
 #pragma once
-#include "ft_vox.hpp"
+#include "Core.hpp"
 #include <functional>
 
 // Background CPU work (generation, meshing) yields to the render thread, so a

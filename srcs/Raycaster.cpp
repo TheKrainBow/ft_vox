@@ -1,4 +1,5 @@
 #include "Raycaster.hpp"
+#include "ChunkLoader.hpp"
 
 Raycaster::Raycaster(ChunkLoader &chunkLoader, Camera &camera) : _chunkLoader(chunkLoader), _camera(camera) { }
 Raycaster::~Raycaster() { }

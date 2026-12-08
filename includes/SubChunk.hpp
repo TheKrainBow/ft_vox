@@ -1,11 +1,14 @@
 #pragma once
 
 #include "NoiseGenerator.hpp"
-#include "ft_vox.hpp"
-#include "TextureManager.hpp"
+#include "Core.hpp"
+#include "TextureType.hpp"
 #include "define.hpp"
 #include "Chrono.hpp"
-#include "ChunkLoader.hpp"
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <vector>
 #include <bitset>
 #include <cstdint>
 
@@ -134,6 +137,8 @@ class SubChunk
 		void addWestFace(BlockType block, ivec3 position, TextureType texture, bool isTransparent);
 	
 		uint32_t waterCorners(ivec3 position, bool lava = false);
+		// On: this thread's getBlock on this subchunk reads a copy taken now (see SubChunk.cpp).
+		void setMeshSnapshot(bool on);
 		void processFaces(bool isTransparent);
 		void processUpVertex(std::vector<Face> *faces, std::vector<int> *vertexData);
 		void processDownVertex(std::vector<Face> *faces, std::vector<int> *vertexData);

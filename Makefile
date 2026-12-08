@@ -50,6 +50,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				Camera.cpp				\
 				TextureManager.cpp		\
 				Chunk.cpp				\
+				Chunk_display.cpp		\
 				SubChunk.cpp			\
 				SubChunk_faces.cpp		\
 				NoiseGenerator.cpp		\

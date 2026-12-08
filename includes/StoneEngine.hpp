@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SubChunk.hpp"
+#include "TextureManager.hpp"
 #include "UI.hpp"
 #include "ClientSettings.hpp"
 #include "define.hpp"
