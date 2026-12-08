@@ -165,7 +165,7 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 			glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _indirectBuffer);
 			glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
 			glMultiDrawArraysIndirect(
-				GL_TRIANGLE_STRIP, nullptr, _lastGoodSolidCount,
+				GL_TRIANGLES, nullptr, _lastGoodSolidCount,
 				sizeof(DrawArraysIndirectCommand)
 			);
 			glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
@@ -185,7 +185,7 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 		glBindVertexArray(_vao);
 		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _templIndirectBuffer);
 		glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
-		glMultiDrawArraysIndirect(GL_TRIANGLE_STRIP, nullptr, _solidDrawCount,
+		glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, _solidDrawCount,
 								   sizeof(DrawArraysIndirectCommand));
 		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 		glBindVertexArray(0);
@@ -218,14 +218,14 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 		if (dc > 0) {
 			_lastGoodSolidCount = (GLsizei)dc;
 			glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
-			glMultiDrawArraysIndirect(GL_TRIANGLE_STRIP, nullptr, (GLsizei)dc,
+			glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, (GLsizei)dc,
 									   sizeof(DrawArraysIndirectCommand));
 			glBindBuffer(GL_PARAMETER_BUFFER_ARB, _solidParamsBuf);
 			usedExplicit = true;
 		}
 	}
 	if (!usedExplicit) {
-		glMultiDrawArraysIndirectCount(GL_TRIANGLE_STRIP, /*indirect*/ nullptr,
+		glMultiDrawArraysIndirectCount(GL_TRIANGLES, /*indirect*/ nullptr,
 									   /*drawcount*/ 0, /*maxcount*/ _solidDrawCount,
 									   sizeof(DrawArraysIndirectCommand));
 	}
@@ -287,7 +287,7 @@ int ChunkRenderer::renderTransparentBlocks()
 	glDisable(GL_CULL_FACE);
 	glBindVertexArray(_transparentVao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transpTemplIndirectBuffer);
-	glMultiDrawArraysIndirect(GL_TRIANGLE_STRIP, nullptr, _transpDrawCount,
+	glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, _transpDrawCount,
 							  sizeof(DrawArraysIndirectCommand));
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
@@ -326,7 +326,7 @@ int ChunkRenderer::renderTransparentBlocksNoCullForShadow()
 	glDisable(GL_CULL_FACE);
 	glBindVertexArray(_transparentVao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transpTemplIndirectBuffer);
-	glMultiDrawArraysIndirect(GL_TRIANGLE_STRIP, nullptr, _transpDrawCount,
+	glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, _transpDrawCount,
 							 sizeof(DrawArraysIndirectCommand));
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
@@ -457,7 +457,7 @@ void ChunkRenderer::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int 
 	glBindVertexArray(_vao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _occIndirectBuffer);
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _occParamsBuf);
-	glMultiDrawArraysIndirectCount(GL_TRIANGLE_STRIP, nullptr, 0, _solidDrawCount, sizeof(DrawArraysIndirectCommand));
+	glMultiDrawArraysIndirectCount(GL_TRIANGLES, nullptr, 0, _solidDrawCount, sizeof(DrawArraysIndirectCommand));
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
@@ -472,7 +472,7 @@ void ChunkRenderer::initGLBuffer()
 
 	glGenVertexArrays(1, &_vao);
 	glGenBuffers(1, &_vbo);
-	glGenBuffers(1, &_indirectBuffer);
+	glCreateBuffers(1, &_indirectBuffer); // Create, not Gen: filled with glNamedBufferData before any bind
 
 	// Static quad strip
 	GLint vertices[] = { 0,0,0, 1,0,0, 0,1,0, 1,1,0 };
@@ -482,17 +482,15 @@ void ChunkRenderer::initGLBuffer()
 	glBindBuffer(GL_ARRAY_BUFFER, _vbo);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
 	glVertexAttribIPointer(0, 3, GL_INT, 3 * sizeof(GLint), (void*)0);
-	glEnableVertexAttribArray(0);
 	glBindVertexArray(0);
 
 	// Transparent VAO
 	glGenVertexArrays(1, &_transparentVao);
-	glGenBuffers(1, &_transparentIndirectBuffer);
+	glCreateBuffers(1, &_transparentIndirectBuffer);
 
 	glBindVertexArray(_transparentVao);
 	glBindBuffer(GL_ARRAY_BUFFER, _vbo);
 	glVertexAttribIPointer(0, 3, GL_INT, 3 * sizeof(GLint), (void*)0);
-	glEnableVertexAttribArray(0);
 	glBindVertexArray(0);
 
 	// Create template SSBOs for compute inputs
@@ -507,6 +505,17 @@ void ChunkRenderer::initGLBuffer()
 	glNamedBufferData(_transpParamsBuf, sizeof(GLuint), nullptr, GL_DYNAMIC_DRAW);
 	initGpuCulling();
 	_hasBufferInitialized = true;
+}
+
+// The commands as the GPU draws them (vertex pulling, terrain.vert): 6 vertices per
+// face in one instance, from 6 * the first face. baseInstance stays the first face:
+// the culling shader keys visibility on it.
+static std::vector<DrawArraysIndirectCommand> gpuCommands(const std::vector<DrawArraysIndirectCommand> &cmds)
+{
+	std::vector<DrawArraysIndirectCommand> out(cmds.size());
+	for (size_t i = 0; i < cmds.size(); ++i)
+		out[i] = {cmds[i].instanceCount * 6, 1, cmds[i].baseInstance * 6, cmds[i].baseInstance};
+	return out;
 }
 
 // Helper to send vertices to GPU before rendering stage
@@ -582,10 +591,9 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 	if (!_transpPosSrcSSBO) glCreateBuffers(1, &_transpPosSrcSSBO); // SOURCE (uploaded here)
 
 		// Upload template + out commands (as before)
-		ensureCapacityAndUpload(_transpTemplIndirectBuffer, _capTemplTranspCmd, bytesCmd,
-			_transparentDrawData->indirectBufferData.data(), GL_STATIC_DRAW);
-		ensureCapacityAndUpload(_transparentIndirectBuffer, _capOutTranspCmd, bytesCmd,
-			_transparentDrawData->indirectBufferData.data(), GL_DYNAMIC_DRAW);
+		const auto cmds = gpuCommands(_transparentDrawData->indirectBufferData);
+		ensureCapacityAndUpload(_transpTemplIndirectBuffer, _capTemplTranspCmd, bytesCmd, cmds.data(), GL_STATIC_DRAW);
+		ensureCapacityAndUpload(_transparentIndirectBuffer, _capOutTranspCmd, bytesCmd, cmds.data(), GL_DYNAMIC_DRAW);
 
 		// Upload instance SSBO (binding=4)
 	uploadInstances(_transpInstSSBO, _capTranspInst, bytesInst, *_transparentDrawData);
@@ -623,10 +631,9 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		if (!_solidPosSrcSSBO) glCreateBuffers(1, &_solidPosSrcSSBO);  // SOURCE
 
 		// Upload template and out command buffers
-		ensureCapacityAndUpload(_templIndirectBuffer, _capTemplSolidCmd, bytesCmd,
-			_solidDrawData->indirectBufferData.data(), GL_STATIC_DRAW);
-		ensureCapacityAndUpload(_indirectBuffer, _capOutSolidCmd, bytesCmd,
-			_solidDrawData->indirectBufferData.data(), GL_DYNAMIC_DRAW);
+		const auto cmds = gpuCommands(_solidDrawData->indirectBufferData);
+		ensureCapacityAndUpload(_templIndirectBuffer, _capTemplSolidCmd, bytesCmd, cmds.data(), GL_STATIC_DRAW);
+		ensureCapacityAndUpload(_indirectBuffer, _capOutSolidCmd, bytesCmd, cmds.data(), GL_DYNAMIC_DRAW);
 
 		// Upload instance SSBO (binding=4)
 	uploadInstances(_solidInstSSBO, _capSolidInst, bytesInst, *_solidDrawData);

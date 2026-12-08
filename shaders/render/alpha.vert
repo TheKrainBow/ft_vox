@@ -1,7 +1,12 @@
 #version 460 core
 
 #extension GL_ARB_shader_draw_parameters : require
-layout(location = 0) in ivec3 aPos;
+// Vertex pulling: each face is 6 vertices of one draw (ChunkRenderer::gpuCommands),
+// not a 4-vertex instance; tiny instances left most of an AMD wave idle.
+// Corners in the order of the old triangle strip.
+const ivec3 QUAD_CORNERS[4] = ivec3[4](ivec3(0, 0, 0), ivec3(1, 0, 0), ivec3(0, 1, 0), ivec3(1, 1, 0));
+const int QUAD_TRIANGLES[6] = int[6](0, 1, 2, 2, 1, 3);
+#define aPos QUAD_CORNERS[QUAD_TRIANGLES[gl_VertexID % 6]]
 
 uniform mat4 model;
 uniform mat4 view;
@@ -36,7 +41,7 @@ void main()
 	vec4 ssboValue = ssbo[gl_DrawID];
 	float res = ssboValue.w;
 
-	int instanceData = inst[gl_BaseInstance + gl_InstanceID];
+	int instanceData = inst[gl_VertexID / 6];
 
 	int x = (instanceData >>  0) & 0x1F;
 	int y = (instanceData >>  5) & 0x1F;

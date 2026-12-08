@@ -105,7 +105,7 @@ void main() {
 	if (i >= numDraws) return;
 
 	DrawCmd t = templ[i];
-	if (t.instanceCount == 0u) return; // nothing to draw
+	if (t.count == 0u) return; // nothing to draw
 
 	vec3 mn = posRes[i].xyz;
 	vec3 mx = mn + vec3(chunkSize);
