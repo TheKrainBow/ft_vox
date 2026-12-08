@@ -43,6 +43,7 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - Code generation: none.
 
 ## Gotchas
+- Saved worlds go to `worlds/<name>/` under the working directory (git-ignored, like `settings.cfg`).
 - Shaders, textures and models are opened by relative paths (`"shaders/..."`, `"textures/..."`, `"models/..."`), so the binary must run from the repo root.
 - `glslangValidator` has no `#include`: test targets inline includes first with the Makefile's `expand_glsl`.
 - `make fclean` also deletes the fetched deps (`glm/`, `third_party/`, `lib64/`, stb and GLEW headers). The next build downloads them again and needs network access.

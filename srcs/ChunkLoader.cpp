@@ -394,6 +394,7 @@ Chunk* ChunkLoader::prepareStreamingChunk(ivec2 pos, int resolution) {
 		std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 		chunk->updateResolution(resolution, none);
 	}
+	reportLoaded(*chunk); // before its layers generate: the server's edits wait for them
 	bool redisplayed;
 	{
 		std::lock_guard<std::mutex> lock(_displayedChunksMutex);
@@ -590,6 +591,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 			PerlinMap* shared = _perlinGenerator.adoptPerlinMap(*it->second.map);
 			chunk->adoptResolution(it->second.resolution, shared, it->second.layers);
 			for (auto& [worldPos, value] : chunk->endUpgrade()) setBlock(chunk->getPosition(), worldPos, value, false);
+			reportLoaded(*chunk); // full resolution now: the server's edits apply below
 			const size_t after = chunk->getMemorySize();
 			if (after > before) _chunksMemoryUsage.fetch_add(after - before);
 			else _chunksMemoryUsage.fetch_sub(before - after);

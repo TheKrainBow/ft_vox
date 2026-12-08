@@ -3,6 +3,7 @@
 // reported, liquids flow on the server's tick and are recorded as edits, and an
 // edited column evicted and loaded again gets its recorded edits back.
 #include "HostWorld.hpp"
+#include "World.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -62,6 +63,32 @@ static void nearFirst() {
 	assert(found && "a near update waited behind the backlog");
 }
 
+// The game streams columns through the layer queue (prepareStreamingChunk), not
+// loadChunk: a saved edit must come back there too.
+static void streamed(ThreadPool &pool) {
+	Chrono chrono;
+	World world(42, pool, chrono);
+	world.chunkMgr.setRenderDistance(5);
+	world.hostWorld = std::make_unique<HostWorld>(world.chunkMgr.loader());
+	const ivec3 cobble{3, 120, 4}, hole{5, 130, 5}; // under the surface of column (0, 0)
+	world.hostWorld->restore({0, 0}, 2, {{cobble, COBBLE}, {hole, AIR}});
+	ChunkLoader::ServerLink link;
+	link.mode = ChunkLoader::ServerLink::HOST;
+	link.edit = [](ivec3, BlockType) {};
+	HostWorld *host = world.hostWorld.get();
+	link.editsOf = [host](ivec2 c) { return host->edits(c); };
+	world.chunkMgr.setServerLink(std::move(link));
+	world.camera.setPos(-8.5f, -200.0f, -8.5f);
+	world.start(false);
+	auto &loader = world.chunkMgr.loader();
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	while (!(loader.getBlock({0, 0}, cobble) == COBBLE && loader.getBlock({0, 0}, hole) == AIR)) {
+		assert(std::chrono::steady_clock::now() < deadline && "saved edits did not come back on a streamed column");
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+	world.stop();
+}
+
 int main() {
 	nearFirst();
 	Camera camera;
@@ -72,5 +99,6 @@ int main() {
 	std::queue<DisplayData *> solids, transparent;
 	ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent);
 	HostWorldTest::run(loader);
-	std::cout << "Host world: reported edits, near liquids first, liquids on the server tick, recorded flow, edits back after eviction passed\n";
+	streamed(pool);
+	std::cout << "Host world: reported edits, near liquids first, liquids on the server tick, recorded flow, edits back after eviction and on streamed columns passed\n";
 }

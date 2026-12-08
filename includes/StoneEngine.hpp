@@ -194,15 +194,22 @@ class StoneEngine {
 		bool _menuWorld = false;
 
 		// Menus
-		enum Screen { SCREEN_MAIN, SCREEN_SEED, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS };
+		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS };
 		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_SERVER, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU };
 		static constexpr int DEFAULT_SEED = 42;
+		static constexpr const char *PLAYER_NAME = "Player"; // shortcut: until step 6 asks for a name
 		Screen _screen = SCREEN_MAIN;
 		Screen _prevScreen = SCREEN_MAIN;
 		double _screenTime = -1.0;
 		PendingAction _pendingAction = ACTION_NONE;
 		int _pendingSeed = 0;
+		std::string _pendingWorld; // empty: a world that is not saved (./ft_vox <seed>)
+		// Worlds screen: saved worlds, last played first.
+		std::vector<std::string> _worlds;
+		int _selectedWorld = -1, _worldsScroll = 0;
+		bool _confirmDelete = false;
+		std::string _worldNameText;
 		std::optional<int> _cliSeed;
 		std::string _seedText;
 		std::mt19937 _rng{std::random_device{}()};
@@ -273,7 +280,11 @@ class StoneEngine {
 		std::vector<std::string> helpLines();
 		void	drawTextLines(const std::vector<std::string> &lines, float px);
 		void	destroyWorld();
-		void	startWorld(int seed, bool menuBackground);
+		// worldName: a saved world (worlds/<name>), loaded and saved by its server.
+		void	startWorld(int seed, bool menuBackground, const std::string &worldName = {});
+		void	openWorlds();
+		void	playWorld(const std::string &name);
+		void	createWorld();
 		int		randomSeed();
 		bool	wantCapture() const;
 		void	applyMouseCapture();

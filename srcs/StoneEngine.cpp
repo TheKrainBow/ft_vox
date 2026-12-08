@@ -1,4 +1,6 @@
 #include "StoneEngine.hpp"
+#include "WorldSave.hpp"
+#include <filesystem>
 #include "PerfLog.hpp"
 #include "Reveal.hpp"
 #include "Seed.hpp"
@@ -135,7 +137,7 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 	_glReady = true;
 }
 
-void StoneEngine::startWorld(int seed, bool menuBackground)
+void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &worldName)
 {
 	destroyWorld();
 	_world = std::make_unique<World>(seed, _pool, chronoHelper);
@@ -168,12 +170,32 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 		_world->camera.setPos(0.0f, -float(OCEAN_HEIGHT), 0.0f);
 		gravity = GRAVITY;
 	}
+	bool placeOnGround = !menuBackground;
 	if (!menuBackground)
 	{
 		ServerConfig config;
 		config.seed = seed;
 		config.rules = rules();
 		config.time = _world->timeValue;
+		if (!worldName.empty())
+		{
+			// The saved rules, time and the player's last position and look.
+			save::WorldInfo info;
+			config.saveDir = save::worldDir(worldName);
+			if (save::readWorld(config.saveDir, info))
+			{
+				config.rules = info.rules;
+				config.time = _world->timeValue = info.time;
+				applyRules(info.rules);
+			}
+			if (auto player = save::readPlayer(config.saveDir, PLAYER_NAME))
+			{
+				const glm::vec3 eye = player->position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+				_world->camera.setPos(-eye);
+				*_world->camera.getAnglesPtr() = {player->yaw, player->pitch};
+				placeOnGround = false;
+			}
+		}
 		// The server shares this client's blocks: the world is generated and kept once.
 		_world->hostWorld = std::make_unique<HostWorld>(_world->chunkMgr.loader());
 		_world->server = std::make_unique<ServerCore>(config, _world->hostWorld.get());
@@ -189,10 +211,44 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 		serverLink.editsOf = [host](ivec2 c) { return host->edits(c); };
 		_world->chunkMgr.setServerLink(std::move(serverLink));
 		net::Hello hello;
-		hello.username = "Player"; // shortcut: fixed name until the join screen (step 6) asks for one
+		hello.username = PLAYER_NAME; // shortcut: fixed name until the join screen (step 6) asks for one
 		_world->link->send(net::encode(hello));
 	}
-	_world->start(!menuBackground);
+	_world->start(placeOnGround);
+}
+
+void StoneEngine::openWorlds()
+{
+	_worlds = save::listWorlds();
+	_selectedWorld = _worlds.empty() ? -1 : 0;
+	_worldsScroll = 0;
+	_confirmDelete = false;
+	setScreen(SCREEN_WORLDS);
+}
+
+void StoneEngine::playWorld(const std::string &name)
+{
+	save::WorldInfo info;
+	if (!save::readWorld(save::worldDir(name), info))
+		return _ui.toast("Cannot read the world " + name);
+	if (info.generator != net::GENERATOR_VERSION)
+		return _ui.toast(name + " was made by another version of ft_vox");
+	_pendingSeed = int(info.seed);
+	_pendingWorld = name;
+	_pendingAction = ACTION_PLAY;
+}
+
+// Writes world.cfg at once, so the world is listed even if the game stops early.
+void StoneEngine::createWorld()
+{
+	save::WorldInfo info;
+	info.seed = _seedText.empty() ? randomSeed() : parseSeed(_seedText).value_or(DEFAULT_SEED);
+	info.rules.gravity = GRAVITY;
+	info.rules.generation = ENABLE_WORLD_GENERATION;
+	info.rules.tickRate = uint16_t(TICK_RATE);
+	if (!save::writeWorld(save::worldDir(_worldNameText), info))
+		return _ui.toast("Cannot create the world " + _worldNameText);
+	playWorld(_worldNameText);
 }
 
 net::Rules StoneEngine::rules() const
@@ -483,7 +539,7 @@ void StoneEngine::run()
 		// World swaps wait for the end of the frame: the frame used the old world.
 		if (_pendingAction == ACTION_PLAY)
 		{
-			startWorld(_pendingSeed, false);
+			startWorld(_pendingSeed, false, _pendingWorld);
 			setScreen(SCREEN_GAME);
 		}
 		else if (_pendingAction == ACTION_MENU)
@@ -1049,10 +1105,7 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 	{
 		drawTitle("ft_vox", y(300.0f), 130.0f * s);
 		if (_ui.button("main.single", "Singleplayer", cx, y(540.0f), bw, bh))
-		{
-			setScreen(SCREEN_SEED);
-			_ui.focus("seed");
-		}
+			openWorlds();
 		if (_ui.button("main.multi", "Multiplayer", cx, y(630.0f), bw, bh))
 			_ui.toast("Not implemented yet");
 		if (_ui.button("main.settings", "Settings", cx, y(720.0f), bw, bh))
@@ -1060,24 +1113,83 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 		if (_ui.button("main.quit", "Quit Game", cx, y(810.0f), bw, bh))
 			glfwSetWindowShouldClose(_window, GLFW_TRUE);
 	}
-	else if (screen == SCREEN_SEED)
+	else if (screen == SCREEN_WORLDS)
 	{
-		drawTitle("Create World", y(300.0f), 90.0f * s);
-		_ui.text("Seed", cx - 250.0f * s, y(455.0f), UI::REGULAR, 30.0f * s, glm::vec4(0.85f, 0.85f, 0.85f, 1.0f));
-		const bool submitted = _ui.textField("seed", _seedText, cx - 60.0f * s, y(510.0f), 380.0f * s, bh, 11, isSeedChar);
-		if (_ui.button("seed.random", "Random", cx + 195.0f * s, y(510.0f), 110.0f * s, bh))
+		drawTitle("Singleplayer", y(200.0f), 90.0f * s);
+		constexpr int ROWS = 6;
+		const float listW = 700.0f * s, rowH = 60.0f * s, gap = 70.0f * s;
+		const int count = int(_worlds.size());
+		if (count == 0)
+			_ui.text("No worlds yet", cx, y(450.0f), UI::REGULAR, 30.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
+		for (int i = 0; i < ROWS && _worldsScroll + i < count; ++i)
+		{
+			const int index = _worldsScroll + i;
+			const std::string &name = _worlds[index];
+			const bool selected = index == _selectedWorld;
+			if (_ui.button("worlds.row." + name, selected ? "> " + name + " <" : name, cx, y(330.0f) + gap * i, listW, rowH))
+			{
+				if (selected)
+					playWorld(name); // a second click plays it
+				_selectedWorld = index;
+				_confirmDelete = false;
+			}
+		}
+		const float arrowX = cx + listW * 0.5f + 50.0f * s;
+		if (_worldsScroll > 0 && _ui.button("worlds.up", "<", arrowX, y(330.0f), 60.0f * s, rowH))
+			--_worldsScroll;
+		if (_worldsScroll + ROWS < count && _ui.button("worlds.down", ">", arrowX, y(330.0f) + gap * (ROWS - 1), 60.0f * s, rowH))
+			++_worldsScroll;
+
+		const bool hasSelection = _selectedWorld >= 0 && _selectedWorld < count;
+		const float halfW = (bw - 20.0f * s) * 0.5f, halfOff = (halfW + 20.0f * s) * 0.5f;
+		if (_ui.button("worlds.play", "Play", cx - halfOff, y(800.0f), halfW, bh, hasSelection))
+			playWorld(_worlds[_selectedWorld]);
+		if (_ui.button("worlds.create", "Create New", cx + halfOff, y(800.0f), halfW, bh))
+		{
+			_worldNameText = "New World";
+			for (int n = 2; std::filesystem::exists(save::worldDir(_worldNameText)); ++n)
+				_worldNameText = "New World " + std::to_string(n);
+			_seedText.clear();
+			setScreen(SCREEN_CREATE);
+			_ui.focus("worldname");
+		}
+		if (_ui.button("worlds.delete", _confirmDelete ? "Really delete?" : "Delete", cx - halfOff, y(890.0f), halfW, bh, hasSelection))
+		{
+			if (!_confirmDelete)
+				_confirmDelete = true;
+			else
+			{
+				if (!save::deleteWorld(_worlds[_selectedWorld]))
+					_ui.toast("Cannot delete " + _worlds[_selectedWorld]);
+				openWorlds();
+			}
+		}
+		if (_ui.button("worlds.back", "Back", cx + halfOff, y(890.0f), halfW, bh))
+			setScreen(SCREEN_MAIN);
+	}
+	else if (screen == SCREEN_CREATE)
+	{
+		drawTitle("Create World", y(250.0f), 90.0f * s);
+		const glm::vec4 label(0.85f, 0.85f, 0.85f, 1.0f);
+		_ui.text("World name", cx - 250.0f * s, y(375.0f), UI::REGULAR, 30.0f * s, label);
+		const bool nameSubmitted = _ui.textField("worldname", _worldNameText, cx, y(430.0f), bw, bh, 32, [](char c) {
+			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
+		});
+		_ui.text("Seed (empty: random)", cx - 250.0f * s, y(525.0f), UI::REGULAR, 30.0f * s, label);
+		const bool seedSubmitted = _ui.textField("seed", _seedText, cx - 60.0f * s, y(580.0f), 380.0f * s, bh, 11, isSeedChar);
+		if (_ui.button("seed.random", "Random", cx + 195.0f * s, y(580.0f), 110.0f * s, bh))
 		{
 			_seedText = std::to_string(randomSeed());
 			_ui.focus("seed");
 		}
-		const std::optional<int> seed = parseSeed(_seedText);
-		if ((_ui.button("seed.create", "Create World", cx, y(620.0f), bw, bh, seed.has_value()) || submitted) && seed)
-		{
-			_pendingSeed = *seed;
-			_pendingAction = ACTION_PLAY;
-		}
-		if (_ui.button("seed.back", "Back", cx, y(710.0f), bw, bh))
-			setScreen(SCREEN_MAIN);
+		const bool exists = std::filesystem::exists(save::worldDir(_worldNameText));
+		const bool valid = save::validWorldName(_worldNameText) && !exists && (_seedText.empty() || parseSeed(_seedText));
+		if (exists)
+			_ui.text("A world has this name", cx, y(640.0f), UI::REGULAR, 24.0f * s, glm::vec4(1.0f, 0.6f, 0.6f, 1.0f), UI::CENTER);
+		if ((_ui.button("create.create", "Create World", cx, y(710.0f), bw, bh, valid) || nameSubmitted || seedSubmitted) && valid)
+			createWorld();
+		if (_ui.button("create.back", "Back", cx, y(800.0f), bw, bh))
+			setScreen(SCREEN_WORLDS);
 	}
 	else if (screen == SCREEN_PAUSE)
 	{
@@ -1238,7 +1350,7 @@ void StoneEngine::drawSettings()
 			[](float v) { return "Tick rate: " + std::to_string(int(std::lround(v))) + " ticks/s"; },
 			cx, row(2), colW * 2 + colGap, rowH);
 		server.tickRate = uint16_t(std::lround(rate));
-		_ui.text("Rules of this world for its host. Not saved: a new world starts from the defaults.",
+		_ui.text("Rules of this world for its host, saved with it.",
 			cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
 	}
 
@@ -3536,8 +3648,10 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 			setScreen(SCREEN_PAUSE);
 		else if (_screen == SCREEN_PAUSE)
 			setScreen(SCREEN_GAME);
-		else if (_screen == SCREEN_SEED)
+		else if (_screen == SCREEN_WORLDS)
 			setScreen(SCREEN_MAIN);
+		else if (_screen == SCREEN_CREATE)
+			setScreen(SCREEN_WORLDS);
 		return;
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F11)
