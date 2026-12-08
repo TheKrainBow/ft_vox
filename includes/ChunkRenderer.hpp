@@ -87,12 +87,6 @@ private:
 	GLuint									_occMetaSSBO = 0;
 	GLuint									_occParamsBuf = 0;
 	GLsizeiptr								_capOccCmd = 0, _capOccPos = 0, _capOccMeta = 0;
-	// Face pass (face_cull.glsl, drawCompactFaces): the kept faces of the main and
-	// the phase 2 draws, each listed with its layer; `draws` holds the counts and commands.
-	struct FaceList { GLuint faces = 0, layers = 0, draws = 0; GLsizeiptr capFaces = 0, capDraws = 0; };
-	GLuint									_faceProgram = 0;
-	GLint									_locFaceMode = -1, _locFaceEyeUniform = -1, _locChunkFaces = -1, _locMaxChunks = -1;
-	FaceList								_faceMain, _faceOcc;
 	GLuint									_visibleSSBO = 0;  // binding=11, one bit per solid instance slot
 	GLsizeiptr								_capVisible = 0;
 	bool									_visibleReset = true; // new instance buffer: draw all of it in phase 1
@@ -191,9 +185,6 @@ private:
 	// GPU side frustum culling helpers
 	void initGpuCulling();
 	void runGpuCulling(bool transparent, int phase = 0);
-	// Draws the faces of the layers runGpuCulling kept that face the eye, when the
-	// bound program reads them (terrain.vert compactFaces). False: nothing drawn.
-	bool drawCompactFaces(bool occ);
 
     // Warmup frames after data upload that draw using the
 	// template indirect buffer + SOURCE positions to avoid any

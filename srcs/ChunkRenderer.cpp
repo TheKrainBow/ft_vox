@@ -38,11 +38,6 @@ void ChunkRenderer::shutdownGL()
 {
 	// Delete GL programs and buffers created by ChunkRenderer
 	if (_cullProgram) { glDeleteProgram(_cullProgram); _cullProgram = 0; }
-	if (_faceProgram) { glDeleteProgram(_faceProgram); _faceProgram = 0; }
-	for (FaceList* l : {&_faceMain, &_faceOcc}) {
-		for (GLuint* b : {&l->faces, &l->layers, &l->draws}) if (*b) { glDeleteBuffers(1, b); *b = 0; }
-		l->capFaces = l->capDraws = 0;
-	}
 	if (_vao) { glDeleteVertexArrays(1, &_vao); _vao = 0; }
 	if (_transparentVao) { glDeleteVertexArrays(1, &_transparentVao); _transparentVao = 0; }
 
@@ -215,8 +210,8 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 	// Robust path for small draw lists: avoid IndirectCount on some drivers
 	// that may drop draws when the count is small. Read the count and use
 	// glMultiDrawArraysIndirect explicitly.
-	bool usedExplicit = drawCompactFaces(false);
-	if (!usedExplicit && _solidDrawCount <= 32) {
+	bool usedExplicit = false;
+	if (_solidDrawCount <= 32) {
 		GLuint* mapped = (GLuint*)glMapNamedBufferRange(
 			_solidParamsBuf, 0, sizeof(GLuint), GL_MAP_READ_BIT);
 		GLuint dc = 0;
@@ -351,11 +346,6 @@ void ChunkRenderer::initGpuCulling() {
 	_locHizLevels  = glGetUniformLocation(_cullProgram, "hizLevels");
 	_locCullFaces = glGetUniformLocation(_cullProgram, "cullFaces");
 	_locFaceEye   = glGetUniformLocation(_cullProgram, "faceEye");
-	_faceProgram  = compileComputeShader("shaders/compute/face_cull.glsl");
-	_locFaceMode       = glGetUniformLocation(_faceProgram, "mode");
-	_locFaceEyeUniform = glGetUniformLocation(_faceProgram, "eye");
-	_locChunkFaces     = glGetUniformLocation(_faceProgram, "chunkFaces");
-	_locMaxChunks      = glGetUniformLocation(_faceProgram, "maxChunks");
 
 	// Frustum UBO (6 vec4)
 	glCreateBuffers(1, &_frustumUBO);
@@ -435,76 +425,6 @@ void ChunkRenderer::runGpuCulling(bool transparent, int phase) {
 	glUseProgram(prev ? (GLuint)prev : 0);
 }
 
-// Faces per draw of the face pass: its quad index buffer stays 1.5 MB.
-static constexpr uint32_t FACE_CHUNK = 65536;
-
-bool ChunkRenderer::drawCompactFaces(bool occ)
-{
-	GLint prog = 0;
-	glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
-	const GLint loc = prog ? glGetUniformLocation(GLuint(prog), "compactFaces") : -1;
-	// Orthographic views (shadows) have no eye to face; their shader keeps the layer draws.
-	if (!_cullFaces || loc < 0 || !_faceProgram || _solidDrawCount <= 0) return false;
-
-	FaceList& l = occ ? _faceOcc : _faceMain;
-	const GLsizeiptr faces = std::max<GLsizeiptr>(_capSolidInst / GLsizeiptr(sizeof(int)), 1);
-	const GLsizeiptr chunks = (faces + FACE_CHUNK - 1) / FACE_CHUNK;
-	if (!l.faces) { glCreateBuffers(1, &l.faces); glCreateBuffers(1, &l.layers); glCreateBuffers(1, &l.draws); }
-	if (l.capFaces < faces) {
-		glNamedBufferData(l.faces, faces * GLsizeiptr(sizeof(int)), nullptr, GL_DYNAMIC_DRAW);
-		glNamedBufferData(l.layers, faces * GLsizeiptr(sizeof(GLuint)), nullptr, GL_DYNAMIC_DRAW);
-		l.capFaces = faces;
-	}
-	const GLsizeiptr drawBytes = 2 * GLsizeiptr(sizeof(GLuint)) + chunks * GLsizeiptr(sizeof(DrawElementsIndirectCommand));
-	if (l.capDraws < drawBytes) {
-		glNamedBufferData(l.draws, drawBytes, nullptr, GL_DYNAMIC_DRAW);
-		l.capDraws = drawBytes;
-	}
-	ensureQuadIndices(FACE_CHUNK);
-	glClearNamedBufferSubData(l.draws, GL_R32UI, 0, 2 * sizeof(GLuint), GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
-
-	glUseProgram(_faceProgram);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, occ ? _occIndirectBuffer : _indirectBuffer);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, occ ? _occParamsBuf : _solidParamsBuf);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, occ ? _occPosSSBO : _solidPosSSBO);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, occ ? _occMetaSSBO : _solidMetaSSBO);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _solidInstSSBO);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, l.layers);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 10, l.faces);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 12, l.draws);
-	glBindBufferBase(GL_UNIFORM_BUFFER, 3, _frustumUBO);
-	glUniform3fv(_locFaceEyeUniform, 1, glm::value_ptr(_faceEye));
-	glUniform1ui(_locChunkFaces, FACE_CHUNK);
-	glUniform1ui(_locMaxChunks, GLuint(chunks));
-	glUniform1i(_locFaceMode, 0);
-	glDispatchCompute(GLuint(std::min<GLsizei>(_solidDrawCount, 65535)), 1, 1); // the shader loops past 65535 layers
-	glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-	glUniform1i(_locFaceMode, 1);
-	glDispatchCompute(1, 1, 1);
-	glMemoryBarrier(GL_COMMAND_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
-	glUseProgram(GLuint(prog));
-
-	glUniform1i(loc, 1);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, occ ? _occPosSSBO : _solidPosSSBO);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, l.faces);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, occ ? _occMetaSSBO : _solidMetaSSBO);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 9, l.layers);
-	glBindVertexArray(_vao);
-	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, l.draws);
-	glBindBuffer(GL_PARAMETER_BUFFER_ARB, l.draws);
-	glMultiDrawElementsIndirectCount(GL_TRIANGLES, GL_UNSIGNED_INT, (const void*)(2 * sizeof(GLuint)),
-		GLintptr(sizeof(GLuint)), GLsizei(chunks), sizeof(DrawElementsIndirectCommand));
-	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
-	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
-	glBindVertexArray(0);
-	glUniform1i(loc, 0);
-	if (occ) {
-		if (_uploadGuard) { glDeleteSync(_uploadGuard); _uploadGuard = 0; }
-		_uploadGuard = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-	}
-	return true;
-}
-
 // Phase 2 of the main view: draws hidden last frame that the depth pyramid
 // of this frame's phase 1 shows now. Nothing is read back to the CPU.
 void ChunkRenderer::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int width, int height, const glm::mat4& viewProj)
@@ -531,7 +451,6 @@ void ChunkRenderer::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int 
 	if (!_occParamsBuf) glCreateBuffers(1, &_occParamsBuf);
 
 	runGpuCulling(false, 2);
-	if (drawCompactFaces(true)) return;
 
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _occPosSSBO);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _solidInstSSBO);
