@@ -116,8 +116,11 @@ private:
 	void closeLocked()
 	{
 		if (_closed) return;
-		flushLocked(); // a Refuse queued just before closing should still go out
-		_closed = true;
+		_closed = true; // first: a failing flush calls this again
+		// A Refuse queued just before closing should still go out: one try, the peer may be gone.
+		if (_outStart < _out.size())
+			::send(Sock(_socket), reinterpret_cast<const char *>(_out.data() + _outStart),
+				int(std::min<size_t>(_out.size() - _outStart, 1 << 20)), MSG_NOSIGNAL);
 #ifdef _WIN32
 		shutdown(Sock(_socket), SD_SEND);
 #else

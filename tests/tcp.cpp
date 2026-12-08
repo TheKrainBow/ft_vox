@@ -121,6 +121,27 @@ int main() {
 	for (int i = 0; i < 200 && server.players().size() != 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	assert(server.players().size() == 2);
 
+	// A player who quits while the server still sends to it (alice's states, the
+	// list, ping): the failed sends close the connection, the server keeps running.
+	{
+		Peer carol{tcpConnect("127.0.0.1:" + std::to_string(port), DEFAULT_PORT, error), {}, {}};
+		hello.username = "carol";
+		carol.conn->send(encode(hello));
+		assert(carol.waitFor(welcome));
+		EntityState near; near.position = {11.0f, 80.0f, -5.0f};
+		carol.conn->send(encode(near));
+		// Unread data (time, list, ping) when it closes: its system resets the
+		// connection, so the server's next send to it fails.
+		std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+	} // closed here
+	for (int i = 0; i < 40; ++i) {
+		s.position = {10.0f, 80.0f, -5.0f + 0.01f * float(i)};
+		alice.conn->send(encode(s));
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+	for (int i = 0; i < 200 && server.playerCount() != 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	assert(server.playerCount() == 2);
+
 	// Op: a wrong password is refused, then one guess per second; the right one grants.
 	alice.got.clear();
 	alice.conn->send(encode(Op{"wrong", false}));
@@ -148,6 +169,6 @@ int main() {
 	assert(server.playerCount() == 1);
 
 	fs::remove_all(root);
-	std::cout << "TCP: addresses, busy port, handshake with saved position, 2 MB message, relay, ping, op password, kick passed" << std::endl;
+	std::cout << "TCP: addresses, busy port, handshake with saved position, 2 MB message, relay, ping, a player quitting mid-stream, op password, kick passed" << std::endl;
 	return 0;
 }
