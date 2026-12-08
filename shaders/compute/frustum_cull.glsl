@@ -74,7 +74,9 @@ bool occluded(vec3 mn, vec3 mx) {
 	int level = 0;
 	while (level < hizLevels - 1 && any(greaterThan((p1 >> level) - (p0 >> level), ivec2(1)))) ++level;
 	ivec2 a = p0 >> level;
-	ivec2 b = min(p1 >> level, textureSize(hiz, level) - 1);
+	// Level sizes as HiZ.cpp allocates them (not textureSize: some drivers get it wrong).
+	ivec2 b = min(p1 >> level, max((ivec2(screenSize) + 1 >> 1) >> level, ivec2(1)) - 1);
+	if (any(greaterThan(a, b))) return false; // nothing of the box on screen to compare
 	float farthest = 0.0;
 	for (int y = a.y; y <= b.y; ++y)
 	for (int x = a.x; x <= b.x; ++x)
