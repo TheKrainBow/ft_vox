@@ -119,6 +119,53 @@ void install() {
 }
 }
 
+// FT_VOX_PERF: what the GPU processed for the main solid draw (pipeline
+// statistics, GL 4.6), read FRAMES later like the timers, averaged per second.
+namespace solidStats {
+constexpr int FRAMES = 4, N = 4;
+const GLenum TARGETS[N] = {GL_VERTICES_SUBMITTED, GL_VERTEX_SHADER_INVOCATIONS, GL_CLIPPING_OUTPUT_PRIMITIVES, GL_FRAGMENT_SHADER_INVOCATIONS};
+GLuint queries[FRAMES][N];
+bool pending[FRAMES];
+int current = 0, counted = 0;
+double sums[N];
+perf::Clock::time_point windowStart;
+
+void begin() {
+	if (!perf::enabled()) return;
+	static bool made = false;
+	if (!made) { glGenQueries(FRAMES * N, &queries[0][0]); made = true; windowStart = perf::Clock::now(); }
+	for (int i = 0; i < N; ++i) glBeginQuery(TARGETS[i], queries[current][i]);
+}
+
+void end() {
+	if (!perf::enabled()) return;
+	for (int i = 0; i < N; ++i) glEndQuery(TARGETS[i]);
+	pending[current] = true;
+	current = (current + 1) % FRAMES;
+	if (pending[current]) {
+		GLint available = 0;
+		glGetQueryObjectiv(queries[current][N - 1], GL_QUERY_RESULT_AVAILABLE, &available);
+		if (available) {
+			for (int i = 0; i < N; ++i) {
+				GLuint64 v = 0;
+				glGetQueryObjectui64v(queries[current][i], GL_QUERY_RESULT, &v);
+				sums[i] += double(v);
+			}
+			++counted;
+		}
+		pending[current] = false;
+	}
+	const auto now = perf::Clock::now();
+	if (now - windowStart < std::chrono::seconds(1)) return;
+	windowStart = now;
+	if (counted > 0)
+		std::printf("[perf]         solid-last-visible per frame: vertices %.0fk, vertex shader runs %.0fk, triangles after clipping %.0fk, pixel shader runs %.0fk\n",
+			sums[0] / counted / 1e3, sums[1] / counted / 1e3, sums[2] / counted / 1e3, sums[3] / counted / 1e3);
+	for (double &s : sums) s = 0.0;
+	counted = 0;
+}
+}
+
 float mapRange(float x, float in_min, float in_max, float out_min, float out_max)
 {
 	return out_max - (x - in_min) * (out_max - out_min) / (in_max - in_min);
@@ -3351,7 +3398,9 @@ void StoneEngine::renderSolidObjects()
 
 	// Two-phase occlusion: what was visible last frame, then the rest that its
 	// depth does not hide (ChunkRenderer::renderSolidBlocksOccluded).
+	solidStats::begin();
 	drawnTriangles = _world->chunkMgr.renderSolidBlocks(true);
+	solidStats::end();
 	perf::mark("solid-last-visible");
 	_hiz.build(msaaFBO.fbo, windowWidth, windowHeight);
 	perf::mark("depth-pyramid");
