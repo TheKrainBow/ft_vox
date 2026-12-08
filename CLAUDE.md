@@ -8,13 +8,14 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 ## Architecture
 - `srcs/main.cpp`: entry point. It parses an optional seed (`./ft_vox <seed>` skips the menu), creates the `ThreadPool` and runs `StoneEngine`.
 - `srcs/StoneEngine.cpp`: lives for the whole process. It owns the window, GL context, input, main loop, render passes, post-processing and the menus (main, seed, pause screens). It swaps `World`s, at the end of a frame.
+- `srcs/Player.cpp`: player physics on a PLAYER_WIDTH x PLAYER_HEIGHT hitbox. `Player` owns the position (feet) and sets the camera to the eye after each move; chunk streaming and rendering read the camera. The movement math still uses the old camera offset units (sign-flipped, x10), converted in `legacyToWorld`.
 - `srcs/World.cpp`: one generated world, everything that depends on the seed (camera, noise, `ChunkManager`, player, time of day, flowers, lava light worker, chunk streaming thread). Destroying it stops its threads; the `ThreadPool` outlives it.
 - `srcs/UI.cpp`: 2D UI in one shader pass (`shaders/ui/`): rectangles, stb_truetype text, and immediate-mode widgets (buttons, text field, toast). Sizes scale with the window height from a 1080p base.
 - `srcs/Chunk*.cpp`, `SubChunk*.cpp`: chunk data, loading/streaming (`ChunkLoader`, `ChunkManager`), meshing and GPU rendering (`ChunkRenderer`).
 - `srcs/*Generator.cpp`: terrain noise, caves, cave water and lava generation.
 - `srcs/MouseCapture.cpp`: mouse capture. On Linux it adds X11 pointer confinement (`#if __linux__`).
 - `includes/`: headers. Several are header-only logic (`Water.hpp`, `Lava*.hpp`, `GenerationPriority.hpp`…).
-- `includes/Entity.hpp`, `EntityModel.hpp`, `srcs/EntityRenderer.cpp`: entities (players now, mobs later) drawn with rigid-part models. `World::entities[0]` is the local player, copied from the camera each frame; the procedural walk and head turn are in `Entity.hpp`. Entities cast into their own small shadow map around the camera.
+- `includes/Entity.hpp`, `EntityModel.hpp`, `srcs/EntityRenderer.cpp`: entities (players now, mobs later) drawn with rigid-part models. `World::entities[0]` is the local player, copied from `Player` each frame; the procedural walk and head turn are in `Entity.hpp`. Entities cast into their own small shadow map around the camera.
 - `models/`: entity models (`<name>.ftm` text + `<name>.png`), exported from Blender by `tools/blender/export_ftvox_model.py` (format and conventions in its header). `player.blend` is the placeholder's scene, rebuilt by `tools/blender/make_placeholder_player.py`.
 - `shaders/`: GLSL (`render/`, `postProcess/`, `compute/`, `ui/`), loaded at runtime. `#include "file"` (path relative to the shader) is expanded by the loader (`ShaderSource.hpp`); `render/lighting.glsl` is the scene lighting shared by terrain and entities.
 - `textures/`: textures and fonts, loaded at runtime.

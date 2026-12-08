@@ -10,6 +10,62 @@ Player::~Player()
 {
 }
 
+// Movement math still uses the camera's legacy offsets: sign-flipped and scaled by
+// Camera's movementspeed. shortcut: kept so speeds feel the same; convert the speed
+// constants to blocks per second when movement gets tuned.
+static constexpr float LEGACY_MOVE_SCALE = 10.0f;
+static glm::vec3 legacyToWorld(const glm::vec3 &offset) { return -offset * LEGACY_MOVE_SCALE; }
+
+// Hitbox: PLAYER_WIDTH wide, PLAYER_HEIGHT tall, centered on the feet.
+static constexpr float HALF_WIDTH = PLAYER_WIDTH * 0.5f;
+
+void Player::setPosition(const glm::vec3 &feet)
+{
+	_position = feet;
+	const glm::vec3 eye = eyePosition();
+	_cam.setPos(-eye);
+}
+
+static int chunkOf(int block) { return int(std::floor(float(block) / float(CHUNK_SIZE))); }
+
+static bool passable(BlockType b)
+{
+	return b == AIR || isLiquid(b) || b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH;
+}
+
+// True if no solid block overlaps the hitbox standing at feet.
+bool Player::boxFits(const glm::vec3 &feet)
+{
+	const int x0 = int(std::floor(feet.x - HALF_WIDTH)), x1 = int(std::floor(feet.x + HALF_WIDTH - 1e-4f));
+	const int z0 = int(std::floor(feet.z - HALF_WIDTH)), z1 = int(std::floor(feet.z + HALF_WIDTH - 1e-4f));
+	const int y0 = int(std::floor(feet.y + EPS)), y1 = int(std::floor(feet.y + PLAYER_HEIGHT - EPS));
+	for (int x = x0; x <= x1; ++x)
+	for (int z = z0; z <= z1; ++z)
+	{
+		const ivec2 chunkPos(chunkOf(x), chunkOf(z));
+		for (int y = y0; y <= y1; ++y)
+			if (!passable(_chunkMgr.getBlock(chunkPos, {x, y, z})))
+				return false;
+	}
+	return true;
+}
+
+// Highest ground under the hitbox's footprint (up to 4 columns), searched down from the eye.
+TopBlock Player::groundUnder(const glm::vec3 &eye)
+{
+	TopBlock best;
+	bool found = false;
+	const int y = int(std::floor(eye.y));
+	for (float dx : {-HALF_WIDTH, HALF_WIDTH - 1e-4f})
+	for (float dz : {-HALF_WIDTH, HALF_WIDTH - 1e-4f})
+	{
+		const int x = int(std::floor(eye.x + dx)), z = int(std::floor(eye.z + dz));
+		const TopBlock t = _chunkMgr.findBlockUnderPlayer({chunkOf(x), chunkOf(z)}, {x, y, z});
+		if (!found || t.height > best.height) { best = t; found = true; }
+	}
+	return best;
+}
+
 void Player::updateNow(std::chrono::steady_clock::time_point &now)
 {
 	_now = now;
@@ -40,7 +96,7 @@ bool Player::liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec
 
 void Player::updateWaterImmersion()
 {
-	vec3 worldPos = _cam.getWorldPosition();
+	vec3 worldPos = eyePosition();
 	// Underwater effects follow the visible surface, including shallow slopes.
 	_underwaterSurfaceHeight = worldPos.y;
 	char fluid=AIR;
@@ -51,7 +107,7 @@ void Player::updateWaterImmersion()
 
 void Player::updatePlayerStates()
 {
-	vec3 worldPos = _cam.getWorldPosition();
+	vec3 worldPos = eyePosition();
 	updateWaterImmersion();
 	_waterCurrent = glm::vec3(0.0f);
 	if (!_gravity) {
@@ -61,14 +117,8 @@ void Player::updatePlayerStates()
 		return;
 	}
 
-	int worldX = static_cast<int>(std::floor(worldPos.x));
-	int worldZ = static_cast<int>(std::floor(worldPos.z));
-	ivec2 chunkPos = {
-		static_cast<int>(std::floor(double(worldX) / CHUNK_SIZE)),
-		static_cast<int>(std::floor(double(worldZ) / CHUNK_SIZE))};
 	int footCell = static_cast<int>(std::floor(worldPos.y - EYE_HEIGHT + EPS));
-	_camTopBlock = _chunkMgr.findBlockUnderPlayer(chunkPos,
-		{worldX, static_cast<int>(std::floor(worldPos.y)), worldZ});
+	_camTopBlock = groundUnder(worldPos);
 
 	// Keep the original surface pulses, lowering their exit height in shallow flow.
 	bool inWater = false;
@@ -95,14 +145,11 @@ void Player::updatePlayerStates()
 	if (!inWater) _currentVelocity = glm::vec3(0.0f);
 
 	_ascending = _fallSpeed > 0.0f;
-	if (_ascending)
+	// Rising into a ceiling: the hitbox one step higher would not fit.
+	if (_ascending && !boxFits(_position + glm::vec3(0.0f, 0.1f, 0.0f)))
 	{
-		BlockType overhead = _chunkMgr.getBlock(chunkPos, {worldX, footCell + 2, worldZ});
-		if (!isLiquid(overhead) && overhead != AIR)
-		{
-			_falling = false;
-			_fallSpeed = 0.0;
-		}
+		_falling = false;
+		_fallSpeed = 0.0;
 	}
 	updateFalling(worldPos, _camTopBlock.height);
 	updateSwimming(inWater ? (_swimmingInLava ? LAVA : WATER) : AIR);
@@ -114,28 +161,7 @@ bool Player::canMove(const glm::vec3& offset, float extra)
 	glm::vec3 probe = offset;
 	if (glm::length(probe) > 0.0f)
 		probe = glm::normalize(probe) * (glm::length(probe) + extra);
-
-	vec3 nextCamPos = _cam.moveCheck(probe);
-	float nextEyeY = -nextCamPos.y;
-	int footCell = static_cast<int>(std::floor(nextEyeY - EYE_HEIGHT + EPS));
-	int worldX = static_cast<int>(std::floor(-nextCamPos.x));
-	int worldZ = static_cast<int>(std::floor(-nextCamPos.z));
-	ivec3 worldPosFeet = {worldX, footCell, worldZ};
-	ivec3 worldPosTorso = {worldX, footCell + 1, worldZ};
-
-	// Derive chunk from integer world cell to avoid float-boundary errors
-	ivec2 chunkPos = {
-		static_cast<int>(std::floor(static_cast<float>(worldX) / static_cast<float>(CHUNK_SIZE))),
-		static_cast<int>(std::floor(static_cast<float>(worldZ) / static_cast<float>(CHUNK_SIZE)))};
-
-	// Check both the block in front of the legs and the upper body
-	BlockType blockFeet = _chunkMgr.getBlock(chunkPos, worldPosFeet);
-	BlockType blockTorso = _chunkMgr.getBlock(chunkPos, worldPosTorso);
-	auto passable = [](BlockType b)
-	{
-		return (b == AIR || isLiquid(b) || b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH);
-	};
-	return (passable(blockFeet) && passable(blockTorso));
+	return boxFits(_position + legacyToWorld(probe));
 }
 
 // Divides every move into smaller steps if necessary typically if the player goes very
@@ -159,7 +185,7 @@ bool Player::tryMoveStepwise(const glm::vec3 &moveVec, float stepSize)
 		if (!canMove(offset, 0.04f))
 			return false;
 
-		_cam.move(offset);
+		setPosition(_position + legacyToWorld(offset));
 		moved += step;
 	}
 	return true;
@@ -239,20 +265,19 @@ void Player::updateFalling(vec3 &worldPos, int &blockHeight)
 
 		// Predict next camera world Y using the same scaling as Camera::move via moveCheck
 		glm::vec3 offset(0.0f, -(_fallSpeed * _deltaTime), 0.0f);
-		vec3 nextPosInternal = _cam.moveCheck(offset);
-		float nextEyeY = -nextPosInternal.y;
+		float nextEyeY = worldPos.y + legacyToWorld(offset).y;
 
 		// If next step would cross the ground, snap this frame and stop falling
 		if (nextEyeY <= eyeTarget + EPS)
 		{
 			_falling = false;
 			_fallSpeed = 0.0f;
-			_cam.setPos({-worldPos.x, -eyeTarget, -worldPos.z});
+			setPosition({worldPos.x, eyeTarget - EYE_HEIGHT, worldPos.z});
 			return;
 		}
 
 		// Otherwise integrate normally this frame
-		_cam.move(offset);
+		setPosition(_position + legacyToWorld(offset));
 		return;
 	}
 
@@ -261,11 +286,11 @@ void Player::updateFalling(vec3 &worldPos, int &blockHeight)
 	{
 		_falling = false;
 		_fallSpeed = 0.0f;
-		_cam.setPos({-worldPos.x, -eyeTarget, -worldPos.z});
+		setPosition({worldPos.x, eyeTarget - EYE_HEIGHT, worldPos.z});
 	}
 
 	// Integrate vertical position
-	_cam.move({0.0f, -(_fallSpeed * _deltaTime)*(_swimmingInLava ? LAVA_SWIM_SPEED_FACTOR : 1.0f), 0.0f});
+	setPosition(_position + legacyToWorld({0.0f, -(_fallSpeed * _deltaTime)*(_swimmingInLava ? LAVA_SWIM_SPEED_FACTOR : 1.0f), 0.0f}));
 }
 
 void Player::updateSwimming(BlockType block)
@@ -325,8 +350,8 @@ void Player::updateMovement()
 			resistSwimmingCurrent(worldX, worldZ, _waterCurrent.x, _waterCurrent.z);
 			moveVec.x = -worldX;
 			moveVec.z = -worldZ;
-			// Camera offsets have the opposite sign and a legacy speed scale.
-			float scale = std::max(glm::length(_cam.moveCheck({1, 0, 0}) - _cam.getPosition()), 0.001f);
+			// Legacy offsets have the opposite sign and a speed scale.
+			const float scale = LEGACY_MOVE_SCALE;
 			moveVec.x -= advanceCurrent(_waterCurrent.x * SWIM_HORIZONTAL_CURRENT_SPEED,
 				_deltaTime, _currentVelocity.x) / scale;
 			moveVec.z -= advanceCurrent(_waterCurrent.z * SWIM_HORIZONTAL_CURRENT_SPEED,
@@ -349,7 +374,7 @@ void Player::updateMovement()
 			tryMoveStepwise(moveY, stepSize);
 	}
 	else
-		_cam.move(moveVec);
+		setPosition(_position + legacyToWorld(moveVec));
 }
 
 bool Player::updatePlacing()
@@ -357,7 +382,7 @@ bool Player::updatePlacing()
 	if (_placing && _now > _placeCooldown)
 	{
 		// Ray origin and direction in WORLD space
-		glm::vec3 origin = _cam.getWorldPosition();
+		glm::vec3 origin = eyePosition();
 		glm::vec3 dir = _cam.getDirection();
 
 		// Place block 5 block range

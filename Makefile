@@ -526,3 +526,10 @@ test-blender-export: test-entity-model
 	/tmp/ft_vox-entity-model-test /tmp/ft_vox-blender/player.ftm
 
 test: test-blender-export
+
+.PHONY: test-player-hitbox
+test-player-hitbox: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/player_hitbox.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-player-hitbox-test $(LDFLAGS)
+	/tmp/ft_vox-player-hitbox-test
+
+test: test-player-hitbox

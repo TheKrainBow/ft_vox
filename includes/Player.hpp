@@ -9,6 +9,7 @@
 class Player
 {
 	friend struct WaterIntegrationTest;
+	friend struct PlayerHitboxTest;
 private:
 	// References
 	Camera			&_cam;
@@ -53,7 +54,14 @@ private:
 
 	// Game info
 	TopBlock _camTopBlock;
+
+	// Feet, world. The camera follows it (eye = feet + EYE_HEIGHT), so chunk
+	// streaming and rendering keep reading the camera.
+	glm::vec3 _position{0.0f};
 public:
+	glm::vec3 position() const { return _position; }
+	glm::vec3 eyePosition() const { return _position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f); }
+	void setPosition(const glm::vec3 &feet);
 		// Forget held keys, so a key released while a menu was open does not stick.
 		void releaseKeys() { std::fill(std::begin(keyStates), std::end(keyStates), false); _placing = false; }
 	Player(Camera &cam, ChunkManager &chunkMgr);
@@ -88,6 +96,8 @@ private:
 	// Movement check
 	bool liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec3* current = nullptr, bool columnSurface = false, char* fluid = nullptr);
 	bool canMove(const glm::vec3& offset, float extra);
+	bool boxFits(const glm::vec3 &feet);
+	TopBlock groundUnder(const glm::vec3 &eye);
 
 	// Udate player states
 	void updateFalling(vec3 &worldPos, int &blockHeight);
