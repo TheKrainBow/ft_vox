@@ -126,6 +126,11 @@ int main() {
 	bob.got.clear();
 	std::this_thread::sleep_for(std::chrono::milliseconds(1100));
 	assert(bob.waitFor<Time>(t) && t.value > 1000);
+	// The console's `time set`: wrapped into a day, sent to everyone.
+	server.setTime(-1);
+	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value >= 86399 || x.value < 100; }));
+	for (int i = 0; i < 100 && (server.time() < 86399 && server.time() > 100); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	assert(server.time() >= 86399 || server.time() < 100);
 
 	// A malformed message drops the peer; the list follows.
 	std::vector<uint8_t> junk = encode(Time{1});

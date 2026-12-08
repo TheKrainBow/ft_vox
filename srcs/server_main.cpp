@@ -21,7 +21,10 @@ bool isWSL() { return false; } // only the client's window code asks
 namespace {
 
 constexpr const char *CONFIG_FILE = "server.cfg";
-constexpr const char *COMMANDS = "stop, list, kick <name>, reload";
+constexpr const char *COMMANDS = "stop, list, kick <name>, reload, time get, time set day|night|<0-86399>";
+// Times of day of the client's cycle (DayNightCycle.hpp): 0 sunset, 21000 midnight,
+// 42000 sunrise, 64200 noon. "day" is a new world's morning.
+constexpr int32_t DAY = 52000, NIGHT = 21000;
 std::atomic_bool stopRequested{false};
 
 int genHash(int seed)
@@ -221,6 +224,18 @@ int main(int argc, char **argv)
 				if (next.simulationDistance != fromFile.simulationDistance) restart += " simulationDistance";
 				std::cout << "Reloaded " << CONFIG_FILE << ": rules, maxPlayers, playerDistance, opPassword" << std::endl;
 				if (!restart.empty()) std::cout << "Changed, applied at the next start:" << restart << std::endl;
+			} else if (line == "time get" || line == "time") {
+				const int32_t t = server.time();
+				std::cout << "Time " << t << " (" << (t >= 42000 ? "day" : "night") << "; 0 sunset, 21000 midnight, 42000 sunrise, 64200 noon)" << std::endl;
+			} else if (line.rfind("time set ", 0) == 0) {
+				const std::string arg = line.substr(9);
+				int32_t t = -1;
+				if (arg == "day") t = DAY;
+				else if (arg == "night") t = NIGHT;
+				else if (!arg.empty() && arg.size() <= 5 && arg.find_first_not_of("0123456789") == std::string::npos)
+					t = std::stoi(arg);
+				if (t < 0 || t >= 86400) std::cout << "Usage: time set day|night|<0-86399>" << std::endl;
+				else server.setTime(t); // logged by the server at the next tick
 			} else if (!line.empty())
 				std::cout << "Unknown command. Commands: " << COMMANDS << std::endl;
 		}

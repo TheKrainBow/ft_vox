@@ -59,6 +59,10 @@ public:
 	// Thread-safe: takes the live settings of `next` (rules, max players, player
 	// distance, op password) at the next tick; rules go to every player.
 	void reload(const ServerConfig &next);
+	// Thread-safe: sets the time of day at the next tick and sends it to everyone.
+	void setTime(int32_t time);
+	// Thread-safe: the time of day (0..86399) as of the last tick.
+	int32_t time() const { return _time; }
 	// Thread-safe: the players as of the last second.
 	std::vector<net::PlayerList::Entry> players() const;
 
@@ -95,6 +99,8 @@ private:
 	std::atomic<uint16_t> _listeningPort{0};
 	std::vector<std::pair<std::string, std::string>> _kicks; // name, reason; under _pendingMutex
 	std::optional<ServerConfig> _reload;                    // under _pendingMutex
+	std::optional<int32_t> _setTime;                        // under _pendingMutex
+	std::atomic<int32_t> _time{0};
 	mutable std::mutex _snapshotMutex;
 	net::PlayerList _snapshot;
 	std::vector<std::unique_ptr<Client>> _clients; // server thread only

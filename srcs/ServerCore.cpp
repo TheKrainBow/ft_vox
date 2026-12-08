@@ -30,6 +30,7 @@ bool placeable(BlockType b)
 
 ServerCore::ServerCore(const ServerConfig &config, ServerWorld *world) : _config(config), _world(world)
 {
+	_time = _config.time;
 	if (!_world) {
 		_ownPool = std::make_unique<ThreadPool>(std::max(2u, std::thread::hardware_concurrency()));
 		_ownWorld = std::make_unique<ServerChunks>(uint64_t(_config.seed), *_ownPool, _config.simulationDistance);
@@ -110,6 +111,12 @@ void ServerCore::reload(const ServerConfig &next)
 	_reload = next;
 }
 
+void ServerCore::setTime(int32_t time)
+{
+	std::lock_guard<std::mutex> lock(_pendingMutex);
+	_setTime = time;
+}
+
 void ServerCore::kick(const std::string &name, const std::string &reason)
 {
 	std::lock_guard<std::mutex> lock(_pendingMutex);
@@ -164,6 +171,12 @@ void ServerCore::run()
 				if (rulesChanged) broadcast(encode(_config.rules));
 				log("Settings reloaded");
 			}
+			if (_setTime) {
+				_config.time = (*_setTime % 86400 + 86400) % 86400;
+				_setTime.reset();
+				broadcast(encode(Time{_config.time}));
+				log("Time set to " + std::to_string(_config.time));
+			}
 		}
 		for (auto &client : _clients) {
 			if (!client->deferred.empty()) retryDeferred(*client);
@@ -196,6 +209,7 @@ void ServerCore::run()
 
 		if (!_config.rules.pauseTime)
 			_config.time = (_config.time + 6) % 86400; // the client's day cycle step per tick
+		_time = _config.time;
 		const auto now = Clock::now();
 		if (now >= nextSecond || _clients.size() != before) {
 			broadcast(encode(Time{_config.time}));
