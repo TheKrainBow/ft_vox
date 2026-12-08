@@ -54,6 +54,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				SubChunk.cpp			\
 				SubChunk_faces.cpp		\
 				ServerChunks.cpp		\
+				ServerCore.cpp			\
 				NoiseGenerator.cpp		\
 				UI.cpp					\
 				SplineInterpolator.cpp	\
@@ -78,7 +79,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o Chunk.o SubChunk.o NoiseGenerator.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o Chunk.o SubChunk.o NoiseGenerator.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -585,3 +586,10 @@ test-protocol: | deps
 	/tmp/ft_vox-protocol-test
 
 test: test-protocol
+
+.PHONY: test-server-core
+test-server-core: $(OBJ_PATH)ServerCore.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/server_core.cpp $(OBJ_PATH)ServerCore.o -o /tmp/ft_vox-server-core-test -pthread
+	timeout 60s /tmp/ft_vox-server-core-test
+
+test: test-server-core

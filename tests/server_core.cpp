@@ -1,0 +1,139 @@
+// ServerCore over memory pipes: handshake and refusals, entity relay within the
+// player distance, the speed check's snap-back, op-only rules and time, time of
+// day ticking, the player list, and dropping a peer that breaks the protocol.
+#include "ServerCore.hpp"
+#include <cassert>
+#include <chrono>
+#include <functional>
+#include <iostream>
+#include <thread>
+
+using namespace net;
+
+struct TestClient {
+	std::unique_ptr<Connection> conn;
+	Framer framer;
+	std::vector<std::pair<Msg, std::vector<uint8_t>>> got;
+
+	void pump() {
+		std::vector<uint8_t> bytes;
+		conn->receive(bytes);
+		framer.push(bytes.data(), bytes.size());
+		Msg type; std::vector<uint8_t> payload;
+		while (framer.next(type, payload) == Framer::MESSAGE) got.push_back({type, payload});
+	}
+	template <class T> void send(const T &m) { conn->send(encode(m)); }
+	// Last message of type T matching `pred`, waiting up to 3 s.
+	template <class T> bool waitFor(T &out, std::function<bool(const T &)> pred = [](const T &) { return true; }) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+		do {
+			pump();
+			for (auto it = got.rbegin(); it != got.rend(); ++it)
+				if (it->first == T::TYPE && decode(it->second, out) && pred(out)) return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		} while (std::chrono::steady_clock::now() < deadline);
+		return false;
+	}
+	template <class T> bool never(std::function<bool(const T &)> pred, int ms = 300) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+		pump();
+		T m;
+		for (auto &g : got) if (g.first == T::TYPE && decode(g.second, m) && pred(m)) return false;
+		return true;
+	}
+};
+
+static TestClient connect(ServerCore &server, bool host, Hello hello) {
+	auto [serverEnd, clientEnd] = memoryPipe();
+	server.addConnection(std::move(serverEnd), host);
+	TestClient c{std::move(clientEnd), {}, {}};
+	c.send(hello);
+	return c;
+}
+
+static Hello named(const std::string &name) { Hello h; h.username = name; return h; }
+
+static EntityState at(glm::vec3 p) { EntityState s; s.position = p; return s; }
+
+int main() {
+	ServerConfig config;
+	config.seed = 42;
+	config.playerDistance = 100.0f;
+	config.rules.tickRate = 20;
+	ServerCore server(config);
+
+	TestClient alice = connect(server, true, named("alice"));
+	Welcome w; Rules r; Time t; PlayerList l;
+	assert(alice.waitFor(w) && w.seed == 42);
+	const uint32_t aliceId = w.playerId;
+	assert(alice.waitFor(r) && r.tickRate == 20 && alice.waitFor(t));
+	assert(alice.waitFor<PlayerList>(l, [](const PlayerList &p) { return p.players.size() == 1 && p.players[0].name == "alice"; }));
+
+	// Refusals: taken name, bad name, wrong version.
+	Refuse refuse;
+	TestClient dup = connect(server, false, named("alice"));
+	assert(dup.waitFor(refuse) && refuse.reason.find("already") != std::string::npos);
+	TestClient bad = connect(server, false, named("no spaces"));
+	assert(bad.waitFor(refuse));
+	Hello old = named("carol"); old.protocol = PROTOCOL_VERSION + 1;
+	TestClient wrong = connect(server, false, old);
+	assert(wrong.waitFor(refuse) && refuse.reason.find("Version") != std::string::npos);
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
+	assert(dup.conn->closed() && bad.conn->closed() && wrong.conn->closed());
+
+	TestClient bob = connect(server, false, named("bob"));
+	assert(bob.waitFor(w));
+	const uint32_t bobId = w.playerId;
+	assert(bobId != aliceId);
+	assert(server.playerCount() == 2);
+
+	// Relay within range, with the sender's real id whatever it claims.
+	alice.send(at({0, 100, 0}));
+	EntityState claimed = at({10, 100, 0}); claimed.id = aliceId;
+	bob.send(claimed);
+	EntityState s;
+	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == bobId && e.position.x == 10; }));
+	alice.send(at({1, 100, 0}));
+	assert(bob.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position.x == 1; }));
+
+	// Out of range: a third player far away sees nobody, and nobody sees it.
+	TestClient dave = connect(server, false, named("dave"));
+	assert(dave.waitFor(w));
+	const uint32_t daveId = w.playerId;
+	dave.send(at({1000, 100, 0}));
+	alice.send(at({2, 100, 0}));
+	assert(alice.never<EntityState>([&](const EntityState &e) { return e.id == daveId; }));
+	assert(dave.never<EntityState>([&](const EntityState &e) { return e.id == aliceId; }));
+
+	// Speed check: a 500-block jump is refused and the sender snapped back.
+	alice.send(at({502, 100, 0}));
+	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position.x == 2; }));
+	assert(bob.never<EntityState>([&](const EntityState &e) { return e.position.x == 502; }));
+
+	// Rules and time: only ops change them.
+	Rules change; change.pauseTime = true; change.gravity = false; change.tickRate = 500;
+	bob.send(change);
+	assert(bob.never<Rules>([](const Rules &x) { return x.pauseTime; }));
+	alice.send(change);
+	assert(bob.waitFor<Rules>(r, [](const Rules &x) { return x.pauseTime && !x.gravity; }) && r.tickRate == Rules::MAX_TICK_RATE);
+	alice.send(Time{1000});
+	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value == 1000; }));
+	// Paused: the next per-second Time is still 1000.
+	bob.got.clear();
+	assert(bob.waitFor<Time>(t) && t.value == 1000);
+	Rules run; run.tickRate = 20;
+	alice.send(run);
+	bob.got.clear();
+	std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+	assert(bob.waitFor<Time>(t) && t.value > 1000);
+
+	// A malformed message drops the peer; the list follows.
+	std::vector<uint8_t> junk = encode(Time{1});
+	junk.pop_back(); junk[0] -= 1; // a Time with a 3-byte payload
+	alice.pump();
+	alice.got.clear();
+	bob.conn->send(junk);
+	assert(alice.waitFor<PlayerList>(l, [](const PlayerList &p) { return p.players.size() == 2; }));
+	assert(bob.conn->closed() && server.playerCount() == 2);
+	std::cout << "Server core handshake, relay, range, speed check, op rules, time and list checks passed" << std::endl;
+}
