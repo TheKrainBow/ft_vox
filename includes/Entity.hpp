@@ -40,7 +40,7 @@ struct Entity {
 
 constexpr float WALK_SPEED = 5.0f;    // blocks per second (MOVEMENT_SPEED in world units)
 constexpr float SPRINT_SPEED = 10.0f;
-constexpr float SWING_SECONDS = 0.25f;
+constexpr float SWING_SECONDS = 0.45f; // long enough to see the arm come up
 
 // Starts the arm swing (hitting or placing). Without restart, a swing already
 // playing finishes first: holding the button loops it.
