@@ -3,10 +3,10 @@
 
 // Vertex pulling: each face is 6 vertices of one draw (ChunkRenderer::gpuCommands),
 // not a 4-vertex instance; tiny instances left most of an AMD wave idle.
-// Corners in the order of the old triangle strip.
-const ivec3 QUAD_CORNERS[4] = ivec3[4](ivec3(0, 0, 0), ivec3(1, 0, 0), ivec3(0, 1, 0), ivec3(1, 1, 0));
-const int QUAD_TRIANGLES[6] = int[6](0, 1, 2, 2, 1, 3);
-#define aPos QUAD_CORNERS[QUAD_TRIANGLES[gl_VertexID % 6]]
+// Corner of the old triangle strip (0, 1, 2, 2, 1, 3) by arithmetic: a constant
+// table indexed by gl_VertexID can land in per-thread scratch memory on AMD.
+int quadCorner() { int v = gl_VertexID % 6; return v < 3 ? v : (v == 5 ? 3 : 5 - v); }
+#define aPos ivec3(quadCorner() & 1, quadCorner() >> 1, 0)
 
 layout(std430, binding = 3) readonly buffer ssbo1 {
 	vec4 ssbo[]; // per-draw subchunk origin (xyz) + res (w)
