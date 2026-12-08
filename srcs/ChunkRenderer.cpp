@@ -378,7 +378,7 @@ void ChunkRenderer::runGpuCulling(bool transparent, int phase) {
 		if (_capVisible < bytes) {
 			GLsizeiptr cap = std::max<GLsizeiptr>(_capVisible, 4096);
 			while (cap < bytes) cap *= 2;
-			glNamedBufferData(_visibleSSBO, cap, nullptr, GL_DYNAMIC_DRAW);
+			glNamedBufferData(_visibleSSBO, cap, nullptr, GL_DYNAMIC_COPY);
 			_capVisible = cap;
 			_visibleReset = true;
 		}
@@ -441,7 +441,7 @@ void ChunkRenderer::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int 
 		if (cap >= bytes) return;
 		GLsizeiptr c = std::max<GLsizeiptr>(cap, 4096);
 		while (c < bytes) c *= 2;
-		glNamedBufferData(buf, c, nullptr, GL_DYNAMIC_DRAW);
+		glNamedBufferData(buf, c, nullptr, GL_DYNAMIC_COPY);
 		cap = c;
 	};
 	const GLsizeiptr n = _solidDrawCount;
@@ -587,8 +587,10 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		cap = neededBytes;
 	};
 
+	// Hints pick the memory on AMD: DYNAMIC_DRAW buffers stayed in system RAM and the
+	// terrain draw read them over PCIe. Uploaded data is STATIC, GPU-written is COPY.
 	auto uploadInstances = [&](GLuint buf, GLsizeiptr& cap, GLsizeiptr bytes, DisplayData& d) {
-		if (d.fullInstances) { ensureCapacityAndUpload(buf, cap, bytes, d.vertexData.data(), GL_DYNAMIC_DRAW); return; }
+		if (d.fullInstances) { ensureCapacityAndUpload(buf, cap, bytes, d.vertexData.data(), GL_STATIC_DRAW); return; }
 		for (const auto& patch : d.patches) {
 			const GLsizeiptr offset = GLsizeiptr(patch.offset) * GLsizeiptr(sizeof(int));
 			const GLsizeiptr size = GLsizeiptr(patch.count) * GLsizeiptr(sizeof(int));
@@ -615,25 +617,25 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		const auto cmds = gpuCommands(_transparentDrawData->indirectBufferData, maxFaces);
 		ensureQuadIndices(maxFaces);
 		ensureCapacityAndUpload(_transpTemplIndirectBuffer, _capTemplTranspCmd, bytesCmd, cmds.data(), GL_STATIC_DRAW);
-		ensureCapacityAndUpload(_transparentIndirectBuffer, _capOutTranspCmd, bytesCmd, cmds.data(), GL_DYNAMIC_DRAW);
+		ensureCapacityAndUpload(_transparentIndirectBuffer, _capOutTranspCmd, bytesCmd, cmds.data(), GL_DYNAMIC_COPY);
 
 		// Upload instance SSBO (binding=4)
 	uploadInstances(_transpInstSSBO, _capTranspInst, bytesInst, *_transparentDrawData);
 
 		// Upload SOURCE pos SSBO (binding=0 for compute)
 	ensureCapacityAndUpload(_transpPosSrcSSBO, _capTranspSSBOSrc, bytesSSBO,
-		_transparentDrawData->ssboData.data(), GL_DYNAMIC_DRAW);
+		_transparentDrawData->ssboData.data(), GL_STATIC_DRAW);
 
 	// Upload SOURCE meta (compute reads), ensure DEST meta (compute writes)
 	if (!_transpMetaSrcSSBO) glCreateBuffers(1, &_transpMetaSrcSSBO);
 	ensureCapacityAndUpload(_transpMetaSrcSSBO, _capTranspMetaSrc, bytesMeta,
-		_transparentDrawData->drawMeta.data(), GL_DYNAMIC_DRAW);
+		_transparentDrawData->drawMeta.data(), GL_STATIC_DRAW);
 	if (!_transpMetaSSBO) glCreateBuffers(1, &_transpMetaSSBO);
-	ensureCapacityOnly(_transpMetaSSBO, _capTranspMeta, bytesMeta, GL_DYNAMIC_DRAW);
+	ensureCapacityOnly(_transpMetaSSBO, _capTranspMeta, bytesMeta, GL_DYNAMIC_COPY);
 
 		// Ensure DESTINATION pos SSBO (binding=6 for compute, later bound for draw)
 		// No SubData upload; compute shader fills it.
-		ensureCapacityOnly(_transpPosSSBO, _capTranspSSBO, bytesSSBO, GL_DYNAMIC_DRAW);
+		ensureCapacityOnly(_transpPosSSBO, _capTranspSSBO, bytesSSBO, GL_DYNAMIC_COPY);
 
 		_transpDrawCount = (GLsizei)nCmd;
 		perf::counters().transparentDraws = nCmd;
@@ -658,24 +660,24 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		const auto cmds = gpuCommands(_solidDrawData->indirectBufferData, maxFaces);
 		ensureQuadIndices(maxFaces);
 		ensureCapacityAndUpload(_templIndirectBuffer, _capTemplSolidCmd, bytesCmd, cmds.data(), GL_STATIC_DRAW);
-		ensureCapacityAndUpload(_indirectBuffer, _capOutSolidCmd, bytesCmd, cmds.data(), GL_DYNAMIC_DRAW);
+		ensureCapacityAndUpload(_indirectBuffer, _capOutSolidCmd, bytesCmd, cmds.data(), GL_DYNAMIC_COPY);
 
 		// Upload instance SSBO (binding=4)
 	uploadInstances(_solidInstSSBO, _capSolidInst, bytesInst, *_solidDrawData);
 
 		// Upload SOURCE pos SSBO (binding=0 for compute)
 	ensureCapacityAndUpload(_solidPosSrcSSBO, _capSolidSSBOSrc, bytesSSBO,
-		_solidDrawData->ssboData.data(), GL_DYNAMIC_DRAW);
+		_solidDrawData->ssboData.data(), GL_STATIC_DRAW);
 
 	// Upload SOURCE meta (compute reads), ensure DEST meta
 	if (!_solidMetaSrcSSBO) glCreateBuffers(1, &_solidMetaSrcSSBO);
 	ensureCapacityAndUpload(_solidMetaSrcSSBO, _capSolidMetaSrc, bytesMeta,
-		_solidDrawData->drawMeta.data(), GL_DYNAMIC_DRAW);
+		_solidDrawData->drawMeta.data(), GL_STATIC_DRAW);
 	if (!_solidMetaSSBO) glCreateBuffers(1, &_solidMetaSSBO);
-	ensureCapacityOnly(_solidMetaSSBO, _capSolidMeta, bytesMeta, GL_DYNAMIC_DRAW);
+	ensureCapacityOnly(_solidMetaSSBO, _capSolidMeta, bytesMeta, GL_DYNAMIC_COPY);
 
 		// Ensure DESTINATION pos SSBO (binding=6 for compute, later bound for draw)
-		ensureCapacityOnly(_solidPosSSBO, _capSolidSSBO, bytesSSBO, GL_DYNAMIC_DRAW);
+		ensureCapacityOnly(_solidPosSSBO, _capSolidSSBO, bytesSSBO, GL_DYNAMIC_COPY);
 
 		_solidDrawCount = (GLsizei)nCmd;
 		perf::counters().solidDraws = nCmd;
