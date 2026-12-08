@@ -227,6 +227,26 @@ $(WIN_ZIP): ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt $(sh
 	cd $(dir $(WIN_DIST)) && zip -qr ../$@ $(notdir $(WIN_DIST))
 	@echo "$(GREEN)$@ ready ✅ $(EOC)"
 
+#----------launcher and updates (launcher/launcher.cpp)---------#
+# `make publish` puts the Windows build in UPDATES_DIR for ft_vox-launcher.exe;
+# `make serve-updates` serves that folder over HTTP (behind the reverse proxy).
+UPDATES_DIR		?=	$(HOME)/ft_vox-updates
+UPDATES_PORT	?=	8090
+.PHONY: launcher publish serve-updates test-launcher
+launcher: ft_vox-launcher.exe
+ft_vox-launcher.exe: launcher/launcher.cpp launcher/Update.hpp
+	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp -o $@ -mwindows -static -lwinhttp -lbcrypt
+
+publish: $(WIN_ZIP) ft_vox-launcher.exe
+	scripts/publish-update.sh $(WIN_DIST) $(UPDATES_DIR) ft_vox-launcher.exe
+
+serve-updates:
+	python3 -m http.server --bind 0.0.0.0 --directory $(UPDATES_DIR) $(UPDATES_PORT)
+
+test-launcher:
+	$(CC) $(CFLAGS) -Ilauncher tests/launcher_update.cpp -o /tmp/ft_vox-launcher-test
+	/tmp/ft_vox-launcher-test
+
 clean:
 	@echo "$(CYAN)♻  Cleaning obj files ♻ $(WHITE)"
 	rm -rf $(OBJ_PATH)

@@ -1,0 +1,123 @@
+#pragma once
+
+// The launcher's update manifest (launcher/launcher.cpp, scripts/publish-update.sh)
+// and what an update changes. Portable: tests/launcher_update.cpp runs it on Linux.
+//
+// manifest.txt:
+//   version <n>
+//   file <sha256, 64 lowercase hex> <size> <relative path, '/'-separated>
+// Each file is served at files/<sha256>.
+#include <cctype>
+#include <cstdint>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace update {
+
+struct File {
+	std::string hash;
+	uint64_t size = 0;
+	bool operator==(const File &o) const { return hash == o.hash && size == o.size; }
+};
+
+struct Manifest {
+	int version = 0;
+	std::map<std::string, File> files; // by path
+};
+
+// The manifest comes from the network: a path may only name a file inside the
+// game folder. Segments of letters, digits, space, '.', '_' and '-', never "." or "..".
+inline bool safePath(const std::string &path)
+{
+	if (path.empty() || path.size() > 200 || path.front() == '/' || path.back() == '/') return false;
+	std::string segment;
+	for (size_t i = 0; i <= path.size(); ++i) {
+		const char c = i < path.size() ? path[i] : '/';
+		if (c == '/') {
+			if (segment.empty() || segment == "." || segment == ".." || segment.back() == ' ' || segment.back() == '.')
+				return false; // Windows drops a trailing space or dot: "a." would be "a"
+			segment.clear();
+		} else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == ' ')
+			segment += c;
+		else
+			return false;
+	}
+	return true;
+}
+
+inline bool isHash(const std::string &h)
+{
+	if (h.size() != 64) return false;
+	for (char c : h)
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+	return true;
+}
+
+// False on any line it does not understand, an unsafe path, or a path twice.
+// Paths are compared without case: Windows sees "A.png" and "a.png" as one file.
+inline bool parse(const std::string &text, Manifest &out)
+{
+	out = Manifest();
+	std::istringstream in(text);
+	std::map<std::string, bool> lower;
+	bool versioned = false;
+	for (std::string line; std::getline(in, line);) {
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (line.empty()) continue;
+		if (line.rfind("version ", 0) == 0) {
+			const std::string n = line.substr(8);
+			if (versioned || n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos) return false;
+			out.version = std::stoi(n);
+			versioned = true;
+			continue;
+		}
+		if (line.rfind("file ", 0) != 0) return false;
+		const size_t a = 5, b = line.find(' ', a), c = b == std::string::npos ? b : line.find(' ', b + 1);
+		if (c == std::string::npos) return false;
+		File f;
+		f.hash = line.substr(a, b - a);
+		const std::string size = line.substr(b + 1, c - b - 1);
+		const std::string path = line.substr(c + 1);
+		if (!isHash(f.hash) || size.empty() || size.size() > 12 || size.find_first_not_of("0123456789") != std::string::npos || !safePath(path))
+			return false;
+		f.size = std::stoull(size);
+		std::string key = path;
+		for (char &ch : key) ch = char(std::tolower((unsigned char)ch));
+		if (lower.count(key)) return false;
+		lower[key] = true;
+		out.files[path] = f;
+	}
+	return versioned;
+}
+
+inline std::string write(const Manifest &m)
+{
+	std::ostringstream out;
+	out << "version " << m.version << "\n";
+	for (const auto &[path, f] : m.files) out << "file " << f.hash << " " << f.size << " " << path << "\n";
+	return out.str();
+}
+
+struct Plan {
+	std::vector<std::string> download; // paths of `latest` to fetch
+	std::vector<std::string> remove;   // installed by an earlier update, gone from `latest`
+};
+
+// `present(path, size)`: the file is on disk with that size. A file the installed
+// manifest already lists with the latest hash is kept if it is still there.
+template <class Present>
+Plan plan(const Manifest &installed, const Manifest &latest, Present present)
+{
+	Plan p;
+	for (const auto &[path, f] : latest.files) {
+		auto it = installed.files.find(path);
+		if (it == installed.files.end() || !(it->second == f) || !present(path, f.size)) p.download.push_back(path);
+	}
+	for (const auto &[path, f] : installed.files)
+		if (!latest.files.count(path)) p.remove.push_back(path);
+	return p;
+}
+
+}
