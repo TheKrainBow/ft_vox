@@ -1385,6 +1385,19 @@ std::vector<std::string> StoneEngine::helpLines()
 	};
 }
 
+// The published version the launcher installed: the first line of the manifest
+// it writes next to the game (launcher/Update.hpp). "dev" for any other build.
+// shortcut: the update counter, not x.y.z; replace when versions are named.
+static const std::string &gameVersion()
+{
+	static const std::string version = [] {
+		std::ifstream in("launcher-manifest.txt");
+		std::string word, n;
+		return in >> word >> n && word == "version" && n.find_first_not_of("0123456789") == std::string::npos ? n : std::string("dev");
+	}();
+	return version;
+}
+
 void StoneEngine::drawTitle(const std::string &title, float y, float px)
 {
 	const float cx = _ui.width() * 0.5f, shadow = std::max(2.0f, std::round(4.0f * _ui.scale()));
@@ -1413,6 +1426,10 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 			openSettings();
 		if (_ui.button("main.quit", "Quit Game", cx, y(810.0f), bw, bh))
 			glfwSetWindowShouldClose(_window, GLFW_TRUE);
+		const std::string version = "Version " + gameVersion();
+		const float px = 24.0f * s, margin = 16.0f * s;
+		_ui.text(version, w - margin - _ui.textWidth(version, UI::REGULAR, px), h - margin - px * 0.5f,
+			UI::REGULAR, px, glm::vec4(1.0f, 1.0f, 1.0f, 0.7f));
 	}
 	else if (screen == SCREEN_WORLDS)
 	{
