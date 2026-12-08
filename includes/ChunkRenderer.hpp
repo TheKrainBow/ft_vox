@@ -176,6 +176,12 @@ public:
 	void updateDrawData();
 	// Reveal revision of the solid data being drawn: changes when new columns appear.
 	uint64_t drawnRevealRevision() const { return _drawnRevealRevision; }
+	// Whether a newer world mesh waits for updateDrawData, and if it holds a player edit.
+	bool hasStagedData(bool &urgent) {
+		std::lock_guard<std::mutex> lock(_solidDrawDataMutex);
+		urgent = !_solidStagedDataQueue.empty() && _solidStagedDataQueue.back()->urgent;
+		return !_solidStagedDataQueue.empty() || !_transparentStagedDataQueue.empty();
+	}
 	float furthestLoadedDistance(const glm::vec3& eye) const;
 
 	// Control optional GPU sync after draw (avoid buffer races across passes)

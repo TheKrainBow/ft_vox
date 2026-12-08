@@ -68,6 +68,8 @@ struct DisplayData {
 	std::vector<uint32_t>                   drawMeta;
 	// Bumped each time a build reveals new columns: the shadow map redraws for it.
 	uint64_t                                revealRevision = 0;
+	// Holds a player edit: swapped in at once, not at the next throttled shadow redraw.
+	bool                                    urgent = false;
 };
 
 const float rectangleVertices[] =

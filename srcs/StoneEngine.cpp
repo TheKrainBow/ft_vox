@@ -1304,6 +1304,10 @@ void StoneEngine::activateRenderShader()
 
 void StoneEngine::renderShadowMap()
 {
+	// New world meshes are swapped in only here, so the shadow map and the frame
+	// always draw the same geometry: a remeshed column (LOD change) lit by the old
+	// shape's shadow flashed dark for a frame.
+	if (!shadowShaderProgram || !_settings.shadows) _world->chunkMgr.updateDrawData();
 	if (!shadowShaderProgram) return;
 	if (shadowMap == 0 || shadowFBO == 0)
 		rebuildShadowResources(RENDER_DISTANCE);
@@ -1385,21 +1389,25 @@ void StoneEngine::renderShadowMap()
 	float degDelta   = glm::degrees(std::acos(cosDelta));
 	const float SUN_ANGLE_EPS = 0.25f;  // update only if sun rotated > 0.25°
 
-	// New columns: redraw (unanimated) during their hidden delay, so they never pop in unshadowed.
+	// New meshes: swap them in with a shadow redraw, at most every
+	// REVEAL_SHADOW_INTERVAL_MS (new columns stay hidden longer, so they never pop
+	// in unshadowed); player edits at once.
 	uint64_t &shadowedReveal = cache.shadowedReveal;
 	uint32_t &lastRevealShadowMs = cache.lastRevealShadowMs;
-	const uint64_t drawnReveal = _world->chunkMgr.drawnRevealRevision();
 	const uint32_t nowMs = revealClockMs();
-	bool newColumns = drawnReveal != shadowedReveal
-		&& revealClockDiff(nowMs, lastRevealShadowMs) >= int32_t(REVEAL_SHADOW_INTERVAL_MS);
+	bool urgentMesh = false;
+	const bool staged = _world->chunkMgr.hasStagedData(urgentMesh);
+	bool newMeshes = staged && (urgentMesh
+		|| revealClockDiff(nowMs, lastRevealShadowMs) >= int32_t(REVEAL_SHADOW_INTERVAL_MS));
 
-	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !newColumns) {
+	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !newMeshes) {
 		// Reuse previous shadow map contents without rebuilding this frame.
 		return;
 	}
+	if (staged) _world->chunkMgr.updateDrawData();
 
 	// Commit stabilized parameters
-	shadowedReveal     = drawnReveal;
+	shadowedReveal     = _world->chunkMgr.drawnRevealRevision();
 	lastRevealShadowMs = nowMs;
 	inited             = true;
 	cachedCenter       = center;
@@ -2631,7 +2639,6 @@ void StoneEngine::renderPlanarReflection()
 
 	glm::mat4 prevView = this->viewMatrix;
 	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, false); // <- use oblique for culling too
-	_world->chunkMgr.updateDrawData();
 	_world->chunkMgr.renderSolidBlocks();
 
 	// Also render masked alpha (leaves) into planar reflection
@@ -2708,7 +2715,6 @@ void StoneEngine::prepareRenderPipeline()
 void StoneEngine::renderSolidObjects()
 {
 	activateRenderShader();
-	_world->chunkMgr.updateDrawData();
 	_world->chunkMgr.setViewProj(viewMatrix, projectionMatrix);
 	// Provide previous-frame depth to enable conservative occlusion culling
 	// Skip when geometry just changed or the camera moved/zoomed a lot

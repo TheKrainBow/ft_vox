@@ -83,8 +83,9 @@ struct MeshOnceTest {
 		std::cout << "An installed LOD layer is meshed\n";
 	}
 
-	// LOD turned off or the player came closer: the column is rebuilt finer, then
-	// queued for the display worker (the old mesh shows until then).
+	// LOD turned off or the player came closer: the column is rebuilt finer, and
+	// it and its neighbors are remeshed before any display pass publishes, so a
+	// neighbor never stays culled against the old coarse blocks (sky through seams).
 	static void lodUpgrade() {
 		Camera camera;
 		ThreadPool pool(2);
@@ -93,19 +94,21 @@ struct MeshOnceTest {
 		std::mutex drawMutex;
 		std::queue<DisplayData*> solids, transparent;
 		ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent);
-		Chunk* chunk = loader.prepareStreamingChunk({0, 0}, 2);
 		const int layer = 2;
+		Chunk* chunk = loader.prepareStreamingChunk({0, 0}, 2);
+		Chunk* neighbor = loader.prepareStreamingChunk({1, 0}, 2);
 		{
 			std::lock_guard<std::recursive_mutex> lock(loader._blockEditMutex);
 			chunk->installLayer(layer, chunk->generateLayer(layer));
+			neighbor->installLayer(layer, neighbor->generateLayer(layer));
 		}
 		loader.flushDirtyChunks();
+		neighbor->getSubChunk(layer)->clearFaces(); // stands for a mesh built against the old blocks
 		loader.upgradeColumns({{chunk, 1}});
 		assert(chunk->getResolution() == 1);
-		assert(dirty(loader, {0, 0}, layer) && dirty(loader, {1, 0}, layer)); // neighbors share borders
-		loader.flushDirtyChunks(true);
-		assert(chunk->getSubChunk(layer)->hasMesh());
-		std::cout << "An upgraded LOD column is rebuilt finer and meshed\n";
+		assert(chunk->getSubChunk(layer)->hasMesh() && neighbor->getSubChunk(layer)->hasMesh());
+		assert(!dirty(loader, {0, 0}, layer) && !dirty(loader, {1, 0}, layer));
+		std::cout << "An upgraded LOD column and its neighbors are remeshed together\n";
 	}
 
 	// Real pass cancelled by movement: no layer may stay waiting afterwards.

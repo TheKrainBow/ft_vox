@@ -158,4 +158,5 @@ public:
 	void getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out);
 	void getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out);
 	uint64_t drawnRevealRevision() const;
+	bool hasStagedData(bool &urgent) { return _chunkRenderer.hasStagedData(urgent); }
 };

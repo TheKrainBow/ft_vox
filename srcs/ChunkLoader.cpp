@@ -303,7 +303,27 @@ void ChunkLoader::upgradeColumns(const std::vector<std::pair<Chunk*, int>>& colu
 		Chunk* chunk = columns[i].first;
 		if (chunk->getMemorySize() > before[i])
 			_chunksMemoryUsage.fetch_add(chunk->getMemorySize() - before[i]);
-		waterChunkLoaded(*chunk); // marks it and its neighbors dirty; the old mesh shows until then
+		waterChunkLoaded(*chunk);
+	}
+	// Mesh the columns and their face neighbors now, before any display pass can
+	// publish: a neighbor still culled against the old coarse blocks would show
+	// the sky through faces that became visible.
+	std::unordered_set<ivec2, ivec2_hash> positions;
+	for (auto [chunk, resolution] : columns)
+		for (ivec2 d : {ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)})
+			positions.insert(chunk->getPosition() + d);
+	std::vector<std::future<void>> meshes;
+	for (ivec2 pos : positions)
+		if (Chunk* chunk = getChunk(pos); chunk && chunk->hasBlockData())
+			meshes.push_back(_threadPool.enqueue([chunk] { chunk->sendFacesToDisplay(); }));
+	for (auto& mesh : meshes) mesh.wait();
+	{
+		// Those full meshes cover the marks the rebuild just left (edits wait for editLock).
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		for (ivec2 pos : positions) {
+			_dirtyChunks.erase(pos);
+			_dirtyLayers.erase(pos);
+		}
 	}
 	scheduleDisplayUpdate();
 }
@@ -644,7 +664,9 @@ void ChunkLoader::updateFillData(bool incremental)
 	{
 		std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
 		// Replace stale staged snapshots so edits are visible on the next upload.
+		fillData->urgent = urgent;
 		while (!_solidStagedDataQueue.empty()) {
+			fillData->urgent = fillData->urgent || _solidStagedDataQueue.front()->urgent; // keep a replaced edit urgent
 			delete _solidStagedDataQueue.front(); _solidStagedDataQueue.pop();
 		}
 		while (!_transparentStagedDataQueue.empty()) {
