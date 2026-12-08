@@ -1,3 +1,4 @@
+#include "DetMath.hpp"
 #include "CaveWaterGenerator.hpp"
 #include <algorithm>
 #include <array>
@@ -65,8 +66,8 @@ std::vector<CaveWaterPos> pocket(CaveWaterPos air, int radius, int depth, uint64
 		std::unordered_set<CaveWaterPos,Hash> shape;
 		for (int z=-radius; z<=radius; ++z) for (int x=-radius; x<=radius; ++x)
 		for (int y=0; y<depth; ++y) {
-			float dx = x + 0.22f*std::sin(z*1.7f + float(hash%31));
-			float dz = z + 0.22f*std::sin(x*1.3f + float(hash%23));
+			float dx = x + 0.22f*detmath::sinf(z*1.7f + float(hash%31));
+			float dz = z + 0.22f*detmath::sinf(x*1.3f + float(hash%23));
 			float taper = 1.0f - 0.25f * float(y) / depth;
 			if ((dx*dx + dz*dz) > radius*radius*taper) continue;
 			auto p = CaveWaterPos{center.x+x, center.y-y, center.z+z};

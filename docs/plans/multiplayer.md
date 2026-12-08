@@ -8,8 +8,8 @@ Design: `docs/adr/0001-multiplayer.md` (read it first). Branch: `feat/multiplaye
 3. The "Notes" under each step record facts found while working (file:line), so they need not be searched again.
 
 ## Step 1: deterministic generation
-- [ ] 1a. Own math: `detSin`/`detCos` (range reduction + polynomial, + and * only) in a header (e.g. `includes/DetMath.hpp`); replace `sin`/`cos` at `NoiseGenerator.cpp:230,231,240`, `sinf` at `CaveWaterGenerator.cpp:68-69`, `LavaGenerator.cpp:118`.
-- [ ] 1b. Own shuffle: Fisher-Yates driven by a splitmix64 hash of the seed, replacing `std::mt19937`+`std::shuffle` (`NoiseGenerator.cpp:6-9`) and `std::default_random_engine` (`Noise3DGenerator.cpp:9-10`).
+- [x] 1a. Own math: `detSin`/`detCos` (range reduction + polynomial, + and * only) in a header (e.g. `includes/DetMath.hpp`); replace `sin`/`cos` at `NoiseGenerator.cpp:230,231,240`, `sinf` at `CaveWaterGenerator.cpp:68-69`, `LavaGenerator.cpp:118`.
+- [x] 1b. Own shuffle: Fisher-Yates driven by a splitmix64 hash of the seed, replacing `std::mt19937`+`std::shuffle` (`NoiseGenerator.cpp:6-9`) and `std::default_random_engine` (`Noise3DGenerator.cpp:9-10`).
 - [ ] 1c. Pure trees: tree spots chosen by a local-maximum test of `treeP` over world coordinates (not clamped to the chunk, `SubChunk.cpp:586-657`); ground and cave checks from noise, not from `_chunkLoader.getBlock`; each subchunk writes the parts of every tree rooted within 2 blocks outside its X/Z edges and up to 13 blocks below it. Remove the neighbour reads (`SubChunk.cpp:167-236`) and the tree spills into other chunks.
 - [ ] 1d. Fix the LOD tree-map read of uninitialized memory (`NoiseGenerator.cpp:583-590` fills every `resolution`-th cell, `SubChunk.cpp:643-651` reads all).
 - [ ] 1e. `make test-determinism`: generate a fixed set of full-resolution columns (several biomes, caves, trees) in two orders and with neighbours loaded or not, compare per-column hashes, and compare with a golden hash in the test. Also `--gen-hash <seed>` output later in `ft_vox_server` (step 2) for the Windows check.

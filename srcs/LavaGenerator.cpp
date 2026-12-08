@@ -1,3 +1,4 @@
+#include "DetMath.hpp"
 #include "LavaGenerator.hpp"
 #include <algorithm>
 #include <cmath>
@@ -115,7 +116,7 @@ std::vector<LavaPlacement> LavaGenerator::surface(CaveWaterPos min,CaveWaterPos 
             if (!valid) return plan;
             auto shapeAt=[&](int x,int z) {
                 return float(x*x)/(radius*radius)+float(z*z)/(radius*radius*0.8f*0.8f)
-                    +0.06f*std::sin(x*1.1f+z*0.8f+float(h%31));
+                    +0.06f*detmath::sinf(x*1.1f+z*0.8f+float(h%31));
             };
             // Dilating the actual shoreline gives a complete two-block bank,
             // including concave corners, rather than a thin elliptical outline.

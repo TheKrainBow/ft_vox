@@ -1,4 +1,5 @@
 #include "Noise3DGenerator.hpp"
+#include "DetMath.hpp"
 
 Noise3DGenerator::Noise3DGenerator(unsigned int seed = 42) {
 	// Initialize permutation vector with 0..255
@@ -6,8 +7,7 @@ Noise3DGenerator::Noise3DGenerator(unsigned int seed = 42) {
 	std::iota(p.begin(), p.end(), 0);
 
 	// Shuffle using given seed
-	std::default_random_engine engine(seed);
-	std::shuffle(p.begin(), p.end(), engine);
+	detmath::shuffle(p.begin(), p.end(), seed);
 
 	// Duplicate the permutation vector
 	p.insert(p.end(), p.begin(), p.end());

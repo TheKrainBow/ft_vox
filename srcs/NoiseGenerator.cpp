@@ -1,12 +1,12 @@
 #include "NoiseGenerator.hpp"
+#include "DetMath.hpp"
 
 NoiseGenerator::NoiseGenerator(size_t seed): _seed(seed)
 {
 	// Initialize permutation table
-	std::mt19937 generator(seed);
 	std::vector<int> p(256);
 	for (int i = 0; i < 256; i++) p[i] = i;
-	std::shuffle(p.begin(), p.end(), generator);
+	detmath::shuffle(p.begin(), p.end(), seed);
 	_permutation.resize(512);
 	for (int i = 0; i < 512; i++) _permutation[i] = p[i % 256];
 
@@ -227,8 +227,8 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 	double alt01 = std::clamp((height - (double)OCEAN_HEIGHT) / (double)(MOUNT_HEIGHT - OCEAN_HEIGHT), 0.0, 1.0);
 
 	// Latitudinal bands (very low frequency): use trigs to create belts
-	double latS = std::sin(pos.x * 0.00003);
-	double latC = std::cos(pos.y * 0.000008);
+	double latS = detmath::sin(pos.x * 0.00003);
+	double latC = detmath::cos(pos.y * 0.000008);
 
 	// Continentalness: interiors tend to be drier
 	double continental = getContinentalNoise(pos); // [-1, 1]
@@ -237,7 +237,7 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 	double tempBias = (latS * 0.6) + (latC * 0.2) - (alt01 * 0.8);
 	double humidBias = (-continental * 0.5)              // wetter near coasts (low continentalness)
 						+ ((1.0 - alt01) * 0.2)             // more humidity at low elevations
-						+ (std::cos(pos.y * 0.00002) * 0.3); // tropical/rain belts
+						+ (detmath::cos(pos.y * 0.00002) * 0.3); // tropical/rain belts
 
 	temp = std::clamp(temp + tempBias, -1.0, 1.0);
 	humidity = std::clamp(humidity + humidBias, -1.0, 1.0);
