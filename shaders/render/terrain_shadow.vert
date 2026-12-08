@@ -17,6 +17,7 @@ layout(std430, binding = 4) readonly buffer instBuf {
 layout(std430, binding = 7) readonly buffer drawMetaBuf { uint drawMeta[]; };
 
 uniform mat4 lightSpaceMatrix;
+uniform bool solidFaces; // solid faces carry their direction (SubChunk::addTextureVertex)
 
 out vec2 TexCoord;
 flat out int TextureID;
@@ -32,11 +33,11 @@ void main() {
 	int x         = (instanceData >>  0) & 0x1F;
 	int y         = (instanceData >>  5) & 0x1F;
 	int z         = (instanceData >> 10) & 0x1F;
-	int direction = int(drawMeta[gl_DrawID] & 0x7u);
+	int direction = solidFaces ? (instanceData >> 29) & 0x7 : int(drawMeta[gl_DrawID] & 0x7u);
 	int lengthX   = (instanceData >> 15) & 0x1F;
 	int lengthY   = (instanceData >> 20) & 0x1F;
-	int textureID = (instanceData >> 25) & 0x7F;
-	if (textureID == 6 || (textureID >= 14 && textureID <= 23) || (uint(instanceData) & 0x80000000u) != 0u) {
+	int textureID = solidFaces ? (instanceData >> 25) & 0xF : (instanceData >> 25) & 0x7F;
+	if (!solidFaces && (textureID == 6 || (textureID >= 14 && textureID <= 23) || (uint(instanceData) & 0x80000000u) != 0u)) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 		TexCoord = vec2(0.0); TextureID = 6;
 		return;
