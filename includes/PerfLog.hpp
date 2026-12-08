@@ -25,6 +25,7 @@ inline double secondsSinceStart() {
 
 struct Counters {
 	std::atomic<long long> uploads{0}, uploadBytes{0}, uploadUs{0}, uploadMaxUs{0};
+	std::atomic<long long> solidDraws{0}, transparentDraws{0}; // draw commands of the current world mesh, before culling
 	long long frameTicksUs = 0, frameUploadUs = 0, frameInputUs = 0; // render thread only: current frame
 };
 // Render thread: named phases of the current frame, filled by mark().
@@ -97,10 +98,11 @@ inline void frame() {
 	long long uploads = c.uploads.exchange(0), bytes = c.uploadBytes.exchange(0);
 	long long uploadUs = c.uploadUs.exchange(0), uploadMaxUs = c.uploadMaxUs.exchange(0);
 	double seconds = std::chrono::duration<double>(now - windowStart).count();
-	std::printf("[perf] %6.1fs fps %5.1f | frame avg %5.1f max %6.1f ms (ticks %.1f, uploads %.1f, rest %.1f) | GPU uploads %lld, %.1f MB, avg %.2f max %.2f ms\n",
+	std::printf("[perf] %6.1fs fps %5.1f | frame avg %5.1f max %6.1f ms (ticks %.1f, uploads %.1f, rest %.1f) | GPU uploads %lld, %.1f MB, avg %.2f max %.2f ms | draws solid %lld transparent %lld\n",
 		secondsSinceStart(), frames / seconds, totalUs / 1000.0 / frames, maxUs / 1000.0,
 		maxTicksUs / 1000.0, maxUploadUs / 1000.0, (maxUs - maxTicksUs - maxUploadUs) / 1000.0,
-		uploads, bytes / 1e6, uploads ? uploadUs / 1000.0 / uploads : 0.0, uploadMaxUs / 1000.0);
+		uploads, bytes / 1e6, uploads ? uploadUs / 1000.0 / uploads : 0.0, uploadMaxUs / 1000.0,
+		c.solidDraws.load(), c.transparentDraws.load());
 	// The slowest frame's three longest phases (uploads count inside the render phases).
 	std::printf("[perf]         slowest frame phases (input callbacks %.1f ms inside events):", maxInputUs / 1000.0);
 	for (int shown = 0; shown < 3 && shown < worst.count; ++shown) {
