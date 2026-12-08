@@ -82,6 +82,8 @@
 #endif
 // Radius of the sun shadow map; terrain past it is lit.
 constexpr int SHADOW_DISTANCE_CHUNKS = 32;
+// Radius of lava light on nearby blocks; lava itself glows at any distance.
+constexpr int LAVA_LIGHT_CHUNKS = 4;
 
 # define AIR 0
 # define STONE 'S'

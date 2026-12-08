@@ -71,10 +71,16 @@ public:
 
 	// Plants stored per chunk/subchunk for visibility lifetime
 	std::unordered_map<glm::ivec2, std::unordered_map<int, std::vector<FlowerInstance>>, ivec2_hash> flowersBySub;
+	// The flower buffer is rebuilt only when plants or the displayed set change.
+	bool flowersDirty = true;
+	uint64_t flowersBuiltRevision = 0;
 
 	// Declared after chunkMgr: destroyed first, it reads the world.
 	std::unique_ptr<LavaLightWorker> lavaLightWorker;
 	std::shared_ptr<const LavaLightGrid> uploadedLavaGrid;
+	// Lava light follows the player in steps of 2 chunks (StoneEngine::updateLavaLighting).
+	glm::ivec2 lavaLightCenter{0};
+	uint64_t lavaLightRecenters = 0;
 
 	ShadowCache shadowCache;
 	// Fixed tick clock (day/night and water)

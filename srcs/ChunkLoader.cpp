@@ -965,6 +965,7 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 	// Publish the freshly built visible subchunk snapshot atomically
 	{
 		std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
+		if (nextDisplayedSubY != _lastDisplayedSubY || nextRevealMs != _lastRevealMs) ++_displaySetRevision;
 		_lastDisplayedSubY.swap(nextDisplayedSubY);
 		_lastRevealMs.swap(nextRevealMs);
 	}
@@ -1606,12 +1607,6 @@ void ChunkLoader::getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, s
 	out = _lastDisplayedSubY;
 }
 
-void ChunkLoader::getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out)
-{
-	std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
-	out = _lastRevealMs;
-}
-
 void ChunkLoader::clearFlowerScanMarksFor(const glm::ivec2& cpos)
 {
 	std::lock_guard<std::mutex> lk(_flowersMutex);
@@ -1859,7 +1854,7 @@ void ChunkLoader::waterDebugSlice(glm::ivec3 center, std::array<std::string,17>&
     }
 }
 
-std::vector<LavaEmitter> ChunkLoader::lavaEmitters() {
+std::vector<LavaEmitter> ChunkLoader::lavaEmitters(glm::ivec2 center, int radius) {
     std::lock_guard<std::recursive_mutex> lock(_blockEditMutex);
     std::vector<LavaEmitter> emitters;
     auto read=[&](WaterPos p) {
@@ -1869,6 +1864,8 @@ std::vector<LavaEmitter> ChunkLoader::lavaEmitters() {
         return getBlock(cp,{p[0],p[1],p[2]});
     };
     for (auto p:_lavaBlocks) {
+        // Far lava is skipped before any block read: the scan holds the edit lock.
+        if (std::max(std::abs(floor_div(p[0],CHUNK_SIZE)-center.x),std::abs(floor_div(p[2],CHUNK_SIZE)-center.y))>radius) continue;
         char block=read(p);
         if (!isLava(block)) continue;
         float height=isLava(read({p[0],p[1]+1,p[2]})) ? 1.0f : lavaHeight(block)/15.0f;

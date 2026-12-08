@@ -138,6 +138,7 @@ private:
 	std::atomic_int _perfUpgrades{0}; // resolution upgrades in the current pass
 	// Rise animation (Reveal.hpp): bumped when a build reveals columns; first load not animated.
 	std::atomic<uint64_t> _revealRevision{0};
+	std::atomic<uint64_t> _displaySetRevision{0};
 	std::atomic_bool _animateReveals{false};
 	std::atomic_bool _riseAnimation{true};
 	std::atomic_int _lodDistance{LOD_THRESHOLD};
@@ -307,7 +308,8 @@ public:
 	const LavaGenerator& getLavaGenerator() const { return _lavaGen; }
 	uint64_t lavaLightRevision() const { return _lavaLightRevision.load(); }
 	bool firstPassPublished() const { return _firstPassPublished.load(); }
-	std::vector<LavaEmitter> lavaEmitters();
+	// Exposed lava faces of columns within `radius` chunks of `center` (all by default).
+	std::vector<LavaEmitter> lavaEmitters(glm::ivec2 center = {0, 0}, int radius = std::numeric_limits<int>::max());
 	void			getDisplayedChunksSnapshot(std::vector<glm::ivec2>& out);
 	bool			hasRenderableChunks();
 
@@ -324,7 +326,14 @@ public:
 
 	// Visible subchunks snapshot for external culling (e.g., flower instances)
 	void getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out);
-	void getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out);
+	// Reads the last published layers and rise starts in place (no copy), under their lock.
+	template <class F> void withDisplaySnapshot(F&& read) {
+		std::lock_guard<std::mutex> lk(_sharedDrawDataMutex);
+		read(_lastDisplayedSubY, _lastRevealMs);
+	}
+	// Changes when the displayed columns, their layers or rise starts change
+	// (not on a remesh of the same layers).
+	uint64_t displaySetRevision() const { return _displaySetRevision.load(); }
 
 	// Debug shared data getters and prints
 	size_t	*getMemorySizePtr();

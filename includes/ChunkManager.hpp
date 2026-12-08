@@ -113,7 +113,7 @@ public:
 	void updateWaterTick();
 	uint64_t lavaLightRevision() const { return _chunkLoader.lavaLightRevision(); }
 	bool firstPassPublished() const { return _chunkLoader.firstPassPublished(); }
-	std::vector<LavaEmitter> lavaEmitters() { return _chunkLoader.lavaEmitters(); }
+	std::vector<LavaEmitter> lavaEmitters(glm::ivec2 center, int radius) { return _chunkLoader.lavaEmitters(center, radius); }
 	void waterDebugSlice(glm::ivec3 p, std::array<std::string,17>& rows) { _chunkLoader.waterDebugSlice(p,rows); }
 
 	// Mesh rendering methods
@@ -155,8 +155,8 @@ public:
 
 	// Flowers
 	void fetchAndClearDiscoveredFlowers(std::vector<std::tuple<glm::ivec2,int,glm::ivec3,BlockType>>& out);
-	void getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out);
-	void getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out);
+	template <class F> void withDisplaySnapshot(F&& read) { _chunkLoader.withDisplaySnapshot(std::forward<F>(read)); }
+	uint64_t displaySetRevision() const { return _chunkLoader.displaySetRevision(); }
 	uint64_t drawnRevealRevision() const;
 	bool hasStagedData(bool &urgent) { return _chunkRenderer.hasStagedData(urgent); }
 };

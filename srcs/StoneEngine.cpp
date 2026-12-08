@@ -1222,9 +1222,20 @@ void StoneEngine::calculateFps()
 
 void StoneEngine::updateLavaLighting()
 {
+	// Only lava near the player lights blocks. The worker gathers 2 chunks more
+	// than LAVA_LIGHT_CHUNKS around the player, so it re-gathers after 2 chunks of walking.
+	const glm::ivec2 here = _world->camera.getChunkPosition(CHUNK_SIZE);
+	const glm::ivec2 moved = glm::abs(here - _world->lavaLightCenter);
+	if (_world->lavaLightRecenters == 0 || std::max(moved.x, moved.y) >= 2)
+	{
+		_world->lavaLightCenter = here;
+		++_world->lavaLightRecenters;
+	}
 	if (!_world->lavaLightWorker)
-		_world->lavaLightWorker=std::make_unique<LavaLightWorker>([this] { return _world->chunkMgr.lavaEmitters(); });
-	_world->lavaLightWorker->request(_world->chunkMgr.lavaLightRevision());
+		_world->lavaLightWorker=std::make_unique<LavaLightWorker>([world = _world.get()] {
+			return world->chunkMgr.lavaEmitters(world->camera.getChunkPosition(CHUNK_SIZE), LAVA_LIGHT_CHUNKS + 2);
+		});
+	_world->lavaLightWorker->request(_world->chunkMgr.lavaLightRevision() + (_world->lavaLightRecenters << 40));
 	auto ready=_world->lavaLightWorker->takeReady();
 	auto nextGrid=ready ? std::move(ready->grid) : _world->uploadedLavaGrid;
 	// Bind valid empty storage while the first background snapshot is pending.
@@ -1767,12 +1778,12 @@ void StoneEngine::initFlowerResources()
 	glEnableVertexAttribArray(1);
 	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)(3 * sizeof(float)));
 
-	// Instance buffer: vec4 (xyz pos, rot), vec2 (scale, heightScale), int typeId
+	// Instance buffer: vec4 (xyz pos, rot), vec2 (scale, heightScale), int typeId, uint rise start
 	glGenBuffers(1, &flowerInstanceVBO);
 	glBindBuffer(GL_ARRAY_BUFFER, flowerInstanceVBO);
 	glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
 
-	GLsizei fStride = (GLsizei)(sizeof(float) * 6 + sizeof(int));
+	GLsizei fStride = (GLsizei)(sizeof(float) * 6 + sizeof(int) + sizeof(uint32_t));
 	glEnableVertexAttribArray(2);
 	glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, fStride, (void *)0);
 	glVertexAttribDivisor(2, 1);
@@ -1782,6 +1793,9 @@ void StoneEngine::initFlowerResources()
 	glEnableVertexAttribArray(4);
 	glVertexAttribIPointer(4, 1, GL_INT, fStride, (void *)(6 * sizeof(float)));
 	glVertexAttribDivisor(4, 1);
+	glEnableVertexAttribArray(5);
+	glVertexAttribIPointer(5, 1, GL_UNSIGNED_INT, fStride, (void *)(6 * sizeof(float) + sizeof(int)));
+	glVertexAttribDivisor(5, 1);
 
 	glBindVertexArray(0);
 
@@ -1984,74 +1998,55 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 				FlowerInstance inst{center, rotD(rng), scaD(rng), 1.0f, typeId};
 				_world->flowersBySub[cpos][subY].push_back(inst);
 			}
+			_world->flowersDirty = true;
 		}
 	}
-	std::vector<glm::ivec2> chunks;
-	_world->chunkMgr.getDisplayedChunksSnapshot(chunks);
-	std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash> visibleSub;
-	_world->chunkMgr.getDisplayedSubchunksSnapshot(visibleSub);
-	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> reveals;
-	_world->chunkMgr.getRevealSnapshot(reveals);
-	const uint32_t nowMs = revealClockMs();
+	// Rebuilt only when plants or the displayed layers change: rising columns
+	// animate in flower.vert, so a remesh or the rise needs no new buffer.
+	const uint64_t revision = _world->chunkMgr.displaySetRevision();
+	if (!_world->flowersDirty && revision == _world->flowersBuiltRevision)
+		return;
+	_world->flowersDirty = false;
+	_world->flowersBuiltRevision = revision;
 
 	// Prune cached flower instances for chunks that are no longer displayed
 	// to avoid unbounded memory growth when roaming far.
+	std::vector<glm::ivec2> chunks;
+	_world->chunkMgr.getDisplayedChunksSnapshot(chunks);
 	if (!chunks.empty())
 	{
-		std::unordered_set<glm::ivec2, ivec2_hash> keep;
-		keep.reserve(chunks.size());
-		for (const auto &c : chunks) keep.insert(c);
+		std::unordered_set<glm::ivec2, ivec2_hash> keep(chunks.begin(), chunks.end());
 		for (auto it = _world->flowersBySub.begin(); it != _world->flowersBySub.end(); )
 		{
 			if (keep.find(it->first) == keep.end()) it = _world->flowersBySub.erase(it);
 			else ++it;
 		}
 	}
-	_visibleFlowers.clear();
-	for (const auto &c : chunks)
+	// Per instance: pos xyz, rot, scale, heightScale, typeId, rise start (Reveal.hpp).
+	struct Packed { float v[6]; int typeId; uint32_t reveal; };
+	std::vector<Packed> buffer;
+	_world->chunkMgr.withDisplaySnapshot([&](const auto &visibleSub, const auto &reveals)
 	{
-		auto it = _world->flowersBySub.find(c);
-		if (it == _world->flowersBySub.end())
-			continue;
-		auto visIt = visibleSub.find(c);
-		// Only render flowers for sublayers that are actually displayed.
-		// If there is no snapshot yet for this chunk, skip for now to avoid
-		// flowers appearing before terrain meshes.
-		if (visIt == visibleSub.end() || visIt->second.empty())
-			continue;
-		// Flowers rise with their column (same curve as the terrain shaders).
-		auto revIt = reveals.find(c);
-		bool hidden = false;
-		const float rise = revIt == reveals.end() ? 0.0f : revealOffset(revIt->second, nowMs, hidden);
-		if (hidden)
-			continue;
-		const size_t firstOfColumn = _visibleFlowers.size();
-		const auto &allowed = visIt->second;
-		for (auto &kv : it->second)
+		for (const auto &[column, layers] : _world->flowersBySub)
 		{
-			int subY = kv.first;
-			if (allowed.find(subY) == allowed.end())
+			// Only layers the terrain shows: no flowers before their ground.
+			auto visIt = visibleSub.find(column);
+			if (visIt == visibleSub.end() || visIt->second.empty())
 				continue;
-			auto &vec = kv.second;
-			_visibleFlowers.insert(_visibleFlowers.end(), vec.begin(), vec.end());
+			auto revIt = reveals.find(column);
+			const uint32_t reveal = revIt == reveals.end() ? 0u : revIt->second;
+			for (const auto &[subY, flowers] : layers)
+			{
+				if (!visIt->second.count(subY))
+					continue;
+				for (const auto &f : flowers)
+					buffer.push_back({{f.pos.x, f.pos.y, f.pos.z, f.rot, f.scale, f.heightScale}, f.typeId, reveal});
+			}
 		}
-		for (size_t i = firstOfColumn; i < _visibleFlowers.size(); ++i)
-			_visibleFlowers[i].pos.y -= rise;
-	}
-	flowerInstanceCount = (GLsizei)_visibleFlowers.size();
-	std::vector<unsigned char> buffer;
-	buffer.resize(_visibleFlowers.size() * (sizeof(float) * 6 + sizeof(int)));
-	unsigned char *ptr = buffer.data();
-	for (const auto &f : _visibleFlowers)
-	{
-		float tmp[6] = {f.pos.x, f.pos.y, f.pos.z, f.rot, f.scale, f.heightScale};
-		memcpy(ptr, tmp, sizeof(tmp));
-		ptr += sizeof(tmp);
-		memcpy(ptr, &f.typeId, sizeof(int));
-		ptr += sizeof(int);
-	}
+	});
+	flowerInstanceCount = (GLsizei)buffer.size();
 	glBindBuffer(GL_ARRAY_BUFFER, flowerInstanceVBO);
-	glBufferData(GL_ARRAY_BUFFER, buffer.size(), buffer.data(), GL_DYNAMIC_DRAW);
+	glBufferData(GL_ARRAY_BUFFER, buffer.size() * sizeof(Packed), buffer.data(), GL_DYNAMIC_DRAW);
 }
 
 void StoneEngine::renderFlowers()
@@ -2111,6 +2106,7 @@ void StoneEngine::addFlower(glm::vec3 pos, int typeId, float rotJitter, float sc
 		(int)std::floor(pos.z / (float)CHUNK_SIZE));
 	int subY = (int)std::floor(pos.y / (float)CHUNK_SIZE);
 	_world->flowersBySub[cpos][subY].push_back(inst);
+	_world->flowersDirty = true;
 }
 
 void StoneEngine::removeFlowerAtCell(const glm::ivec3 &cell)
@@ -2127,6 +2123,7 @@ void StoneEngine::removeFlowerAtCell(const glm::ivec3 &cell)
 		return;
 	glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
 	auto &vec = itS->second;
+	_world->flowersDirty = true;
 	vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const FlowerInstance &f)
 							 { return (fabs(f.pos.x - center.x) < 0.51f && fabs(f.pos.z - center.z) < 0.51f && fabs(f.pos.y - center.y) < 0.51f); }),
 			  vec.end());
@@ -2201,7 +2198,7 @@ void StoneEngine::display()
 
 	// Rise clock for newly displayed columns (Reveal.hpp); the shadow pass stays unanimated.
 	const GLuint revealNow = revealClockMs();
-	for (GLuint program : {shaderProgram, waterShaderProgram, alphaShaderProgram})
+	for (GLuint program : {shaderProgram, waterShaderProgram, alphaShaderProgram, flowerProgram})
 		glProgramUniform1ui(program, glGetUniformLocation(program, "revealNowMs"), revealNow);
 	// Settings > Shaders toggles read by the shaders.
 	for (GLuint program : {alphaShaderProgram, flowerProgram})

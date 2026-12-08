@@ -90,7 +90,6 @@ class StoneEngine {
 		int _layerDeadBush = -1;
 		using FlowerInstance = World::FlowerInstance;
 		// Rebuilt each frame for visible chunks
-		std::vector<FlowerInstance> _visibleFlowers;
 
 		std::map<ShaderType, PostProcessShader> postProcessShaders;
 		

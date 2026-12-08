@@ -217,16 +217,6 @@ void ChunkManager::fetchAndClearDiscoveredFlowers(std::vector<std::tuple<glm::iv
 	_chunkLoader.fetchAndClearDiscoveredFlowers(out);
 }
 
-void ChunkManager::getDisplayedSubchunksSnapshot(std::unordered_map<glm::ivec2, std::unordered_set<int>, ivec2_hash>& out)
-{
-	_chunkLoader.getDisplayedSubchunksSnapshot(out);
-}
-
-void ChunkManager::getRevealSnapshot(std::unordered_map<glm::ivec2, uint32_t, ivec2_hash>& out)
-{
-	_chunkLoader.getRevealSnapshot(out);
-}
-
 uint64_t ChunkManager::drawnRevealRevision() const
 {
 	return _chunkRenderer.drawnRevealRevision();

@@ -7,6 +7,7 @@ layout(location = 1) in vec2 aUV;    // base mesh UV (0..1)
 layout(location = 2) in vec4 iPosRot;      // xyz = block/world pos (meters), w = rot radians
 layout(location = 3) in vec2 iScaleHeights; // x = scale jitter (0.9..1.1), y = heightScale (1 or 2)
 layout(location = 4) in int  iType;        // flower type (texture layer)
+layout(location = 5) in uint iReveal;      // column rise start on revealClockMs(), 0 = none
 
 uniform mat4 model;
 uniform mat4 view;        // rotation-only view (camera-relative)
@@ -15,6 +16,17 @@ uniform vec3 cameraPos;   // world-space camera position
 uniform float time;       // seconds
 uniform bool  foliageSway; // Settings > Shaders
 uniform int   timeValue;  // world time (day/night like terrain)
+uniform uint  revealNowMs; // revealClockMs(); same rise as terrain.vert (Reveal.hpp)
+
+// x = downward offset (blocks), y = 1 while the column is still hidden.
+vec2 revealRise(uint reveal) {
+	if (reveal == 0u) return vec2(0.0);
+	uint age = (revealNowMs - reveal) & 0x0FFFFFFFu;
+	if (age > 0x07FFFFFFu) return vec2(0.0, 1.0); // not started yet
+	if (age >= 500u) return vec2(0.0);
+	float t = 1.0 - float(age) / 500.0;
+	return vec2(12.0 * t * t * t, 0.0);
+}
 
 out vec2 vUV;
 flat out int vType;
@@ -49,7 +61,9 @@ void main() {
 
 	// Camera-relative to match terrain path
 	vec3 relP = worldP - cameraPos;
-	gl_Position = projection * view * model * vec4(relP, 1.0);
+	vec2 rise = revealRise(iReveal);
+	relP.y -= rise.x;
+	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * view * model * vec4(relP, 1.0);
 	// Flip V to match texture orientation (image origin at top-left)
 	vUV = vec2(aUV.x, 1.0 - aUV.y);
 	vType = iType;
