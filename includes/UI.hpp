@@ -74,7 +74,7 @@ public:
 
 private:
 	struct Vertex { float x, y, u, v, r, g, b, a; };
-	struct BakedFont { GLuint texture = 0; int size = 0; std::vector<stbtt_bakedchar> chars; };
+	struct BakedFont { GLuint texture = 0; int size = 0; std::vector<stbtt_packedchar> chars; };
 	struct WidgetState { float hover = 0.0f; float press = 0.0f; };
 
 	GLuint _program = 0, _vao = 0, _vbo = 0;

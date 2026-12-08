@@ -7,6 +7,8 @@
 #include <iostream>
 #include <iterator>
 
+#include "Utf8.hpp"
+
 static const char *FONT_PATHS[UI::FONT_COUNT] = {
 	"textures/TAHOMA.TTF",
 	"textures/TAHOMABD.TTF",
@@ -14,6 +16,24 @@ static const char *FONT_PATHS[UI::FONT_COUNT] = {
 };
 
 static float smooth(float t) { return t * t * (3.0f - 2.0f * t); }
+
+// Glyphs baked per font size: ASCII and Latin-1 (French accents, guillemets), then
+// a few more that French text uses.
+static const int EXTRA_GLYPHS[] = {0x152, 0x153, 0x178, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026, 0x20AC};
+static constexpr int LATIN_COUNT = 256 - 32, EXTRA_COUNT = int(sizeof(EXTRA_GLYPHS) / sizeof(EXTRA_GLYPHS[0]));
+
+// Index of a code point's glyph in BakedFont::chars, -1 if not baked.
+static int glyphIndex(int32_t cp)
+{
+	if (cp >= 32 && cp < 127)
+		return cp - 32;
+	if (cp >= 0xA0 && cp < 256)
+		return cp - 32;
+	for (int k = 0; k < EXTRA_COUNT; ++k)
+		if (EXTRA_GLYPHS[k] == cp)
+			return LATIN_COUNT + k;
+	return -1;
+}
 
 bool UI::init()
 {
@@ -68,8 +88,8 @@ void UI::onMouseButton(int button, int action)
 
 void UI::onChar(unsigned int codepoint)
 {
-	if (codepoint >= 32 && codepoint < 127)
-		_typed += char(codepoint);
+	if (glyphIndex(int32_t(codepoint)) >= 0)
+		utf8::append(_typed, codepoint);
 }
 
 void UI::onKey(int key, int action)
@@ -124,7 +144,7 @@ const UI::BakedFont &UI::baked(Font font, float px)
 		_baked.clear();
 	}
 	BakedFont &out = _baked[key];
-	out.chars.resize(96);
+	out.chars.resize(LATIN_COUNT + EXTRA_COUNT);
 	if (_fontFiles[font].empty())
 		return out;
 	std::vector<unsigned char> bitmap;
@@ -132,7 +152,21 @@ const UI::BakedFont &UI::baked(Font font, float px)
 	for (; dim <= 4096; dim *= 2)
 	{
 		bitmap.assign(size_t(dim) * dim, 0);
-		if (stbtt_BakeFontBitmap(_fontFiles[font].data(), 0, float(size), bitmap.data(), dim, dim, 32, 96, out.chars.data()) > 0)
+		stbtt_pack_context pack;
+		if (!stbtt_PackBegin(&pack, bitmap.data(), dim, dim, 0, 1, nullptr))
+			continue;
+		stbtt_pack_range ranges[2] = {};
+		ranges[0].font_size = float(size);
+		ranges[0].first_unicode_codepoint_in_range = 32;
+		ranges[0].num_chars = LATIN_COUNT;
+		ranges[0].chardata_for_range = out.chars.data();
+		ranges[1].font_size = float(size);
+		ranges[1].array_of_unicode_codepoints = EXTRA_GLYPHS;
+		ranges[1].num_chars = EXTRA_COUNT;
+		ranges[1].chardata_for_range = out.chars.data() + LATIN_COUNT;
+		const bool packed = stbtt_PackFontRanges(&pack, _fontFiles[font].data(), 0, ranges, 2) != 0;
+		stbtt_PackEnd(&pack);
+		if (packed)
 			break;
 	}
 	if (dim > 4096)
@@ -208,12 +242,13 @@ void UI::textBaseline(const std::string &str, float x, float baseline, Font font
 	if (!f.texture)
 		return;
 	float penX = std::round(x), penY = std::round(baseline);
-	for (char ch : str)
+	for (size_t i = 0; i < str.size();)
 	{
-		if (ch < 32 || ch >= 127)
+		const int index = glyphIndex(utf8::next(str, i));
+		if (index < 0)
 			continue;
 		stbtt_aligned_quad q;
-		stbtt_GetBakedQuad(f.chars.data(), f.size, f.size, ch - 32, &penX, &penY, &q, 1);
+		stbtt_GetPackedQuad(f.chars.data(), f.size, f.size, index, &penX, &penY, &q, 1);
 		quad(q.x0, q.y0, q.x1, q.y1, q.s0, q.t0, q.s1, q.t1, color, f.texture);
 	}
 }
@@ -230,9 +265,12 @@ float UI::textWidth(const std::string &str, Font font, float px)
 {
 	const BakedFont &f = baked(font, px);
 	float width = 0.0f;
-	for (char ch : str)
-		if (ch >= 32 && ch < 127)
-			width += f.chars[ch - 32].xadvance;
+	for (size_t i = 0; i < str.size();)
+	{
+		const int index = glyphIndex(utf8::next(str, i));
+		if (index >= 0)
+			width += f.chars[size_t(index)].xadvance;
+	}
 	return width;
 }
 
@@ -293,10 +331,16 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 	{
 		const size_t before = value.size();
 		for (int i = 0; i < _backspaces && !value.empty(); ++i)
-			value.pop_back();
-		for (char ch : _typed)
-			if (value.size() < maxLength && accept(ch))
-				value += ch;
+			utf8::popBack(value);
+		// Whole code points; accept sees the first byte (>= 0x80 for non-ASCII).
+		for (size_t i = 0; i < _typed.size();)
+		{
+			const size_t start = i;
+			utf8::next(_typed, i);
+			const std::string one = _typed.substr(start, i - start);
+			if (value.size() + one.size() <= maxLength && accept(one[0]))
+				value += one;
+		}
 		if (value.size() != before || _backspaces)
 			_caretTime = _time;
 		submitted = _enter;

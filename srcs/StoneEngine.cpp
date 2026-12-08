@@ -11,6 +11,7 @@
 #include <fstream>
 #include <string>
 #include <sstream>
+#include "Utf8.hpp"
 #include <cctype>
 #include <algorithm>
 
@@ -3623,7 +3624,7 @@ std::vector<std::string> wrapText(UI &ui, const std::string &text, float px, flo
 	}
 	for (std::string &line : lines) // one long word
 		while (line.size() > 1 && ui.textWidth(line, UI::REGULAR, px) > maxWidth)
-			line.pop_back();
+			utf8::popBack(line);
 	if (lines.size() > maxLines)
 	{
 		lines.resize(maxLines);
@@ -3744,7 +3745,7 @@ void StoneEngine::drawChat()
 	{
 		_ui.focus("chat");
 		const bool sent = _ui.textField("chat", _chatText, left + width * 0.5f, fieldY, width, fieldH,
-			net::Chat::MAX_TEXT, [](char c) { return c >= ' ' && c <= '~'; });
+			net::Chat::MAX_TEXT, [](char c) { return c >= ' ' || static_cast<unsigned char>(c) >= 0x80; }); // accents too
 		if (sent && !_chatJustOpened)
 		{
 			if (!_chatText.empty())

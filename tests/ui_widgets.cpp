@@ -103,6 +103,36 @@ static void dropdowns(UI &ui)
 	require(menu(ui, selected, 960, 380, {true, true}), "button blocked after closePopup");
 }
 
+// Typed text is UTF-8: French accents reach a field that takes them, Backspace
+// removes a whole character, ASCII-only fields drop them, and the glyphs exist.
+static void accents(UI &ui)
+{
+	auto type = [&](const std::string &id, std::string &value, bool (*accept)(char), std::vector<unsigned> chars, int backspaces = 0) {
+		ui.focus(id);
+		for (unsigned c : chars)
+			ui.onChar(c);
+		for (int i = 0; i < backspaces; ++i)
+			ui.onKey(GLFW_KEY_BACKSPACE, GLFW_PRESS);
+		ui.beginFrame(1920, 1080, 0, 0);
+		ui.textField(id, value, 960, 540, 600, 60, 200, accept);
+		ui.endFrame();
+	};
+	auto any = [](char c) { return c >= ' ' || static_cast<unsigned char>(c) >= 0x80; };
+	auto ascii = [](char c) { return c >= 'a' && c <= 'z'; };
+	std::string chat;
+	// "ça été œuvre €", then a CJK character the fonts do not hold.
+	type("chat", chat, any, {0xE7, 'a', ' ', 0xE9, 't', 0xE9, ' ', 0x153, 'u', 'v', 'r', 'e', ' ', 0x20AC, 0x4E2D});
+	require(chat == "\xC3\xA7" "a \xC3\xA9t\xC3\xA9 \xC5\x93uvre \xE2\x82\xAC", "accented text was not typed as UTF-8");
+	type("chat", chat, any, {}, 2);
+	require(chat == "\xC3\xA7" "a \xC3\xA9t\xC3\xA9 \xC5\x93uvre", "Backspace did not remove a whole character");
+	std::string name;
+	type("name", name, ascii, {'a', 0xE9, 'b'});
+	require(name == "ab", "an ASCII-only field took an accent");
+	for (const char *glyph : {"\xC3\xA9", "\xC3\xA7", "\xC3\xA0", "\xC5\x93", "\xE2\x82\xAC", "\xC2\xAB"})
+		require(ui.textWidth(glyph, UI::REGULAR, 30.0f) > 5.0f, "an accented glyph has no width");
+	require(ui.textWidth("\xE4\xB8\xAD", UI::REGULAR, 30.0f) == 0.0f, "an unbaked character takes room");
+}
+
 int main()
 {
 	// The UI shaders are GLSL 460; Mesa's software renderer needs the override.
@@ -165,10 +195,11 @@ int main()
 
 		sliders(ui);
 		dropdowns(ui);
+		accents(ui);
 		ui.shutdownGL();
 	}
 	eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 	eglDestroyContext(display, context);
 	eglTerminate(display);
-	std::cout << "UI button, slider and dropdown tests passed" << std::endl;
+	std::cout << "UI button, slider, dropdown and accented text tests passed" << std::endl;
 }

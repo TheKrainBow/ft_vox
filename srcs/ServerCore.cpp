@@ -1,4 +1,5 @@
 #include "ServerCore.hpp"
+#include "Utf8.hpp"
 #include "WorldSave.hpp"
 #include <algorithm>
 #include <ctime>
@@ -538,16 +539,15 @@ PlayerList ServerCore::playerList() const
 	return list;
 }
 
-// Printable ASCII only (the game's fonts), trimmed, at most Chat::MAX_TEXT.
+// Valid UTF-8 without control characters, trimmed, at most Chat::MAX_TEXT bytes.
 void ServerCore::onChat(Client &client, std::string text)
 {
 	const auto now = Clock::now();
 	client.chatTokens = std::min(CHAT_BURST, client.chatTokens + std::chrono::duration<float>(now - client.chatTime).count());
 	client.chatTime = now;
-	text.erase(std::remove_if(text.begin(), text.end(), [](char c) { return c < ' ' || c > '~'; }), text.end());
+	text = utf8::clean(text, Chat::MAX_TEXT);
 	text.erase(0, text.find_first_not_of(' '));
 	text.erase(text.find_last_not_of(' ') + 1);
-	if (text.size() > Chat::MAX_TEXT) text.resize(Chat::MAX_TEXT);
 	if (text.empty()) return;
 	if (client.chatTokens < 1.0f) return reply(&client, "You are sending messages too fast");
 	client.chatTokens -= 1.0f;
