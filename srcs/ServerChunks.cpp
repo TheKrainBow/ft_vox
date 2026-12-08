@@ -106,6 +106,16 @@ std::vector<std::pair<ivec3, BlockType>> ServerChunks::edits(ivec2 c)
 	return {it->second.edits.begin(), it->second.edits.end()};
 }
 
+uint64_t ServerChunks::areaHash(ivec2 center, int radius)
+{
+	uint64_t h = 1469598103934665603ull;
+	for (int cz = center.y - radius; cz <= center.y + radius; ++cz)
+	for (int cx = center.x - radius; cx <= center.x + radius; ++cx)
+	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) for (int y = 0; y < 320; ++y)
+		h = (h ^ (uint8_t)getBlock({cx * CHUNK_SIZE + x, y, cz * CHUNK_SIZE + z})) * 1099511628211ull;
+	return h;
+}
+
 void ServerChunks::spillBlock(ivec2 c, ivec3 p, BlockType block)
 {
 	std::lock_guard<std::mutex> lock(_mutex);

@@ -39,6 +39,9 @@ public:
 	void setBlock(ivec3 worldPos, BlockType block);
 	uint32_t version(ivec2 column);
 	std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column);
+	// FNV-1a of the blocks of the columns within `radius` of `center`, y 0..319,
+	// in the order of tests/determinism.cpp (same golden hash). Wait for isReady first.
+	uint64_t areaHash(ivec2 center, int radius);
 
 	bool getIsRunning() override { return _running; }
 	NoiseGenerator &getNoiseGenerator() override { return _noise; }

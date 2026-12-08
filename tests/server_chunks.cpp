@@ -13,15 +13,6 @@ bool isWSL() { return false; }
 
 static const int RADIUS = 4; // same area and golden hash as tests/determinism.cpp
 
-static uint64_t hashBlocks(ServerChunks &world, ivec2 center) {
-	uint64_t h = 1469598103934665603ull;
-	for (int cz = center.y - RADIUS; cz <= center.y + RADIUS; ++cz)
-	for (int cx = center.x - RADIUS; cx <= center.x + RADIUS; ++cx)
-	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) for (int y = 0; y < 320; ++y)
-		h = (h ^ (uint8_t)world.getBlock({cx * CHUNK_SIZE + x, y, cz * CHUNK_SIZE + z})) * 1099511628211ull;
-	return h;
-}
-
 template <class F> static void waitFor(F done, const char *what) {
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
 	while (!done()) {
@@ -53,7 +44,7 @@ int main() {
 	world.setCenters({center});
 	waitReady(world, center);
 	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-	uint64_t h = hashBlocks(world, center);
+	uint64_t h = world.areaHash(center, RADIUS);
 	std::cout << std::hex << "server hash " << h << std::dec << " (" << wantedCount << " columns in " << seconds << " s)" << std::endl;
 	assert(h == golden);
 
@@ -68,7 +59,7 @@ int main() {
 		assert(!world.isReady(edge) && world.isReady(edge + dir * 2)); // so edge + dir is generated
 		world.setCenters({center});
 		waitReady(world, center);
-		assert(hashBlocks(world, center) == golden);
+		assert(world.areaHash(center, RADIUS) == golden);
 	}
 
 	// Edits: kept across eviction, versioned.

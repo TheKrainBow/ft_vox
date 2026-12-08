@@ -3,6 +3,7 @@ ft_vox
 .vscode
 obj
 ft_voxDebug
+ft_vox_server
 debug_obj
 logs.txt
 # Fetched header-only deps

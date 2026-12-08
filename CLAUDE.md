@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 ## Project
-The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject ("Pimp My World"), the follow-up to ft_vox. It is a real-time voxel world: procedural terrain, caves, water and lava, chunk streaming on worker threads, OpenGL 4.6 rendering at steady frame times, and in-game menus. The subject's hard requirements: 1080p or higher, never below 25 FPS on its reference machine, and any crash (uncaught exception, segfault, abort) disqualifies the project. Multiplayer is required by the subject but not built yet.
+The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject ("Pimp My World"), the follow-up to ft_vox. It is a real-time voxel world: procedural terrain, caves, water and lava, chunk streaming on worker threads, OpenGL 4.6 rendering at steady frame times, and in-game menus. The subject's hard requirements: 1080p or higher, never below 25 FPS on its reference machine, and any crash (uncaught exception, segfault, abort) disqualifies the project. Multiplayer is required by the subject and in progress on `feat/multiplayer` (`docs/plans/multiplayer.md`).
 
 **Stack**: C++17 (`g++`), OpenGL 4.3/4.6 (compute shader culling, `glMultiDrawArraysIndirectCount`), GLFW 3.4+ (`glfwGetPlatform`), GLEW, GLM, stb_image/stb_truetype. Built with a GNU `Makefile`. Tests are standalone C++ programs compiled by `make test-*` targets. No CI.
 
@@ -13,6 +13,8 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - `srcs/UI.cpp`: 2D UI in one shader pass (`shaders/ui/`): rectangles, stb_truetype text, and immediate-mode widgets (buttons, text field, toast). Sizes scale with the window height from a 1080p base.
 - `srcs/Chunk*.cpp`, `SubChunk*.cpp`: chunk data, loading/streaming (`ChunkLoader`, `ChunkManager`), meshing and GPU rendering (`ChunkRenderer`).
 - `srcs/*Generator.cpp`: terrain noise, caves, cave water and lava generation.
+- Generation vs display: `SubChunk.cpp`/`Chunk.cpp` generate and are GL-free; `SubChunk_faces.cpp`/`Chunk_display.cpp` mesh and are client-only. Generation reaches its owner through `GenerationHost` (`ChunkLoader` on the client, `ServerChunks` on the server).
+- `srcs/ServerChunks.cpp`, `srcs/server_main.cpp`: the headless server (`ft_vox_server`, no GL): full-resolution columns around the players, edits per column (`docs/adr/0001-multiplayer.md`).
 - `srcs/MouseCapture.cpp`: mouse capture. On Linux it adds X11 pointer confinement (`#if __linux__`).
 - `includes/`: headers. Several are header-only logic (`Water.hpp`, `Lava*.hpp`, `GenerationPriority.hpp`…).
 - `includes/Entity.hpp`, `EntityModel.hpp`, `srcs/EntityRenderer.cpp`: entities (players now, mobs later) drawn with rigid-part models. `World::entities[0]` is the local player, copied from `Player` each frame; the procedural walk and head turn are in `Entity.hpp`. Entities cast into their own small shadow map around the camera.
@@ -31,6 +33,7 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 ## Commands
 - Build: `make` (optimized, `./ft_vox`), `make debug` (`./ft_voxDebug`). Ubuntu deps: `build-essential libgl1-mesa-dev libglu1-mesa-dev libglew-dev libglfw3-dev libglm-dev` (README). GLFW must be 3.4+: older distros (Debian 12: 3.3.8) build it from source into `/usr/local` (README).
 - Windows: `make windows` cross-compiles with MinGW-w64 (`g++-mingw-w64-x86-64-posix`) into `ft_vox.exe` (no console), `ft_voxDebug.exe` (same build with a console) and `ft_vox-windows.zip` (both exes, `shaders/`, `textures/`, `windows/README.txt`). It fetches prebuilt GLFW 3.4 and GLEW 2.2.0 sources into `third_party/`. Smoke-test it on a real Windows PC.
+- Server: `make server` builds `./ft_vox_server` (no GL); `./ft_vox_server --gen-hash <seed>` prints the generation hash (`make windows` also builds `ft_vox_server.exe` for the same check on Windows).
 - Run: `./ft_vox` (main menu) or `./ft_vox <seed>` (plays that seed at once), from the repo root.
 - Without a GPU: Mesa's software renderer runs it under Xvfb with `MESA_GL_VERSION_OVERRIDE=4.6COMPAT MESA_GLSL_VERSION_OVERRIDE=460 LIBGL_ALWAYS_SOFTWARE=1`. Expect well under 1 FPS at the default render distance (about 3 FPS at `RENDER_DISTANCE 3`); the window only renders while focused, so give it X input focus. Good for checking menus and overlays, not performance.
 - Tests: `make test` (all) or one `make test-<name>`. Some need `xvfb-run` and `libXtst` (`test-mouse-capture`), EGL (`test-player-light`, `test-water-lighting`) or `glslangValidator`. `test-blender-export` needs Blender (headless, no GPU; `BLENDER=/path/to/blender` if not on `PATH`) and prints SKIP without it.
@@ -50,4 +53,5 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - OpenGL 4.6 is required, so macOS (capped at 4.1) cannot run it. Supported platforms: Linux and Windows.
 - Windows threads (main included) get a 1 MB stack, against 8 MB on Linux: keep large objects (`StoneEngine` is ~6 MB) on the heap.
 - Windows build: POSIX-only calls are guarded with `#ifdef _WIN32` where they are used (`setenv` in `main.cpp`; X11 confinement in `MouseCapture.cpp` is `__linux__`). Use standard C++ instead of POSIX (`std::memset`, not `bzero`). If the guards pile up, move them into a small platform header.
-- World generation must stay a pure function of (seed, position) (multiplayer, `docs/adr/0001-multiplayer.md`): no libm trig or `std::` random engines/shuffle in generation (use `DetMath.hpp`), no reads of loaded neighbour chunks. `make test-determinism` checks it against a golden hash; update the hash only when generation changes on purpose.
+- World generation must stay a pure function of (seed, position) (multiplayer, `docs/adr/0001-multiplayer.md`): no libm trig or `std::` random engines/shuffle in generation (use `DetMath.hpp`), no reads of loaded neighbour chunks. `make test-determinism` checks it against a golden hash; update the hash only when generation changes on purpose, in all three places: `tests/determinism.cpp`, `tests/server_chunks.cpp`, `test-server` in the `Makefile` (and `windows/README.txt`).
+- `Chunk::loadBlocks` waits on jobs it puts on the `ThreadPool`: never call it from a pool thread (`ServerChunks` uses its own thread).

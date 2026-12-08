@@ -76,6 +76,13 @@ OBJ_NAME	=	$(SRC_NAME:.cpp=.o)
 OBJ		=	$(addprefix $(OBJ_PATH), $(OBJ_NAME))
 DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
+# Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
+SERVER_NAME		=	ft_vox_server
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o Chunk.o SubChunk.o NoiseGenerator.o \
+					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
+					CaveWaterGenerator.o LavaGenerator.o ThreadPool.o Chrono.o
+SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
+
 #----------colors---------#
 BLACK		=	\033[1;30m
 RED			=	\033[1;31m
@@ -138,6 +145,14 @@ $(OBJ_PATH)%.o: $(SRC_PATH)%.cpp | deps
 
 -include $(OBJ:%.o=%.d)
 
+.PHONY: server
+server: $(SERVER_NAME)
+
+$(SERVER_NAME): $(SERVER_OBJ)
+	$(CC) $(CFLAGS) $(INCLUDES) $(SERVER_OBJ) -o $@ -pthread
+
+-include $(OBJ_PATH)server_main.d
+
 debug: $(DEBUG_NAME)
 
 $(DEBUG_NAME): $(DEBUG_OBJ)
@@ -196,10 +211,15 @@ ft_vox.exe: $(WIN_OBJ)
 ft_voxDebug.exe: $(WIN_OBJ)
 	$(WIN_CXX) $(WIN_OBJ) -o $@ $(WIN_LDFLAGS)
 
-$(WIN_ZIP): ft_vox.exe ft_voxDebug.exe windows/README.txt $(shell find shaders textures models -type f)
+ft_vox_server.exe: $(addprefix $(WIN_OBJ_PATH), $(SERVER_OBJ_NAME))
+	$(WIN_CXX) $^ -o $@ -static
+
+-include $(WIN_OBJ_PATH)server_main.d
+
+$(WIN_ZIP): ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt $(shell find shaders textures models -type f)
 	rm -rf $(WIN_DIST) $@
 	mkdir -p $(WIN_DIST)/models
-	cp -r ft_vox.exe ft_voxDebug.exe windows/README.txt shaders textures $(WIN_DIST)
+	cp -r ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt shaders textures $(WIN_DIST)
 	cp models/*.ftm models/*.png $(WIN_DIST)/models
 	cd $(dir $(WIN_DIST)) && zip -qr ../$@ $(notdir $(WIN_DIST))
 	@echo "$(GREEN)$@ ready ✅ $(EOC)"
@@ -549,3 +569,12 @@ test-server-chunks: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 600s /tmp/ft_vox-server-chunks-test
 
 test: test-server-chunks
+
+# The server links no GL and generates what the client does (golden hash of test-determinism).
+.PHONY: test-server
+test-server: $(SERVER_NAME)
+	! ldd ./$(SERVER_NAME) | grep -iE 'libGL|glfw|X11'
+	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 474ab5bc0d94902b
+	@echo "Server builds without GL and matches the golden hash passed"
+
+test: test-server
