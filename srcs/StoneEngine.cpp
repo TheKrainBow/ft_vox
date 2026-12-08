@@ -149,6 +149,8 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
 	selectedBlockDebug = air;
+	_thirdPerson = false;
+	_viewDistance = 0.0f;
 	if (menuBackground)
 	{
 		// Hover above a random spot, looking slightly down, gravity off.
@@ -716,8 +718,8 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	glm::mat4 view(1.0f);
 	view = glm::rotate(view,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
 	view = glm::rotate(view,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
-	view = glm::translate(view,_world->camera.getPosition());
-	drawCelestialBodies(_world->camera.getWorldPosition(),view,projectionMatrix);
+	view = glm::translate(view,-_viewPos);
+	drawCelestialBodies(_viewPos,view,projectionMatrix);
 }
 
 void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
@@ -900,7 +902,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("H:      Help / Keybinds ") + onoff(showHelp),
 		std::string("F1:     UI ") + onoff(showUI),
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
-		"F5:     Invert Camera",
+		"F5:     Third person view",
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
 		std::string("G:      Gravity ") + onoff(gravity),
 		std::string("F:      Player Light (10 blocks) ") + onoff(playerLightEnabled),
@@ -1321,7 +1323,7 @@ void StoneEngine::activateRenderShader()
 
 	// Build full view (with translation)
 	mat4 viewFull = viewRot;
-	viewFull = translate(viewFull, vec3(_world->camera.getPosition()));
+	viewFull = translate(viewFull, -_viewPos);
 
 	this->viewMatrix = viewFull;
 	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix);
@@ -1335,7 +1337,7 @@ void StoneEngine::activateRenderShader()
 	glUniform3fv(glGetUniformLocation(shaderProgram, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 
 	// Pass camera world position explicitly for camera-relative rendering
-	vec3 camWorld = _world->camera.getWorldPosition();
+	vec3 camWorld = _viewPos;
 	glUniform3fv(glGetUniformLocation(shaderProgram, "cameraPos"), 1, value_ptr(camWorld));
 
 
@@ -1530,7 +1532,7 @@ void StoneEngine::renderChunkGrid()
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1, 0, 0));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0, -1, 0));
 
-	glm::vec3 camW = _world->camera.getWorldPosition();
+	glm::vec3 camW = _viewPos;
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
@@ -1598,12 +1600,12 @@ void StoneEngine::activateTransparentShader()
 
 	// Full view for culling
 	mat4 viewFull = viewRot;
-	viewFull = translate(viewFull, vec3(_world->camera.getPosition()));
+	viewFull = translate(viewFull, -_viewPos);
 
 	this->viewMatrix = viewFull;
 	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix);
 
-	vec3 viewPos = _world->camera.getWorldPosition();
+	vec3 viewPos = _viewPos;
 
 	glUseProgram(waterShaderProgram);
 	setLightingUniforms(waterShaderProgram);
@@ -1662,7 +1664,7 @@ void StoneEngine::activateTransparentShader()
 		viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 		viewRotMirror = glm::rotate(viewRotMirror, radX, glm::vec3(0.0f, -1.0f, 0.0f));
 
-		glm::vec3 camW = _world->camera.getWorldPosition();
+		glm::vec3 camW = _viewPos;
 		glm::vec3 camMir = glm::vec3(camW.x, 2.0f * waterY - camW.y, camW.z);
 
 		glm::mat4 viewFullMirror = viewRotMirror;
@@ -2104,7 +2106,7 @@ void StoneEngine::renderFlowers()
 	glUniformMatrix4fv(glGetUniformLocation(flowerProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(flowerProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniformMatrix4fv(glGetUniformLocation(flowerProgram, "model"), 1, GL_FALSE, glm::value_ptr(glm::mat4(1.0f)));
-	glUniform3fv(glGetUniformLocation(flowerProgram, "cameraPos"), 1, glm::value_ptr(_world->camera.getWorldPosition()));
+	glUniform3fv(glGetUniformLocation(flowerProgram, "cameraPos"), 1, glm::value_ptr(_viewPos));
 	glUniform1f(glGetUniformLocation(flowerProgram, "time"), (float)glfwGetTime());
 
 	glActiveTexture(GL_TEXTURE3);
@@ -2230,7 +2232,7 @@ void StoneEngine::display()
 	{
 		static const std::vector<Entity> none;
 		_entityRenderer.renderShadows(_menuWorld ? none : _world->entities,
-			_world->camera.getWorldPosition(), computeSunDirection(_world->timeValue));
+			_viewPos, computeSunDirection(_world->timeValue));
 		glViewport(0, 0, windowWidth, windowHeight);
 	}
 	perf::mark("shadow");
@@ -2436,7 +2438,7 @@ void StoneEngine::renderAimHighlight()
 
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
-	glm::vec3 camW = _world->camera.getWorldPosition();
+	glm::vec3 camW = _viewPos;
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "worldOffset"), 1, glm::value_ptr(bboxOffset));
 	glUniform3f(glGetUniformLocation(_wireProgram, "color"), 0.06f, 0.06f, 0.06f);
@@ -2526,12 +2528,12 @@ void StoneEngine::postProcessFog()
 	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _world->player.isUnderWater());
 	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_world->player.isUnderLava());
 	glUniform1f(glGetUniformLocation(shader.program, "waterHeight"), _world->player.underwaterSurfaceHeight());
-	glUniform3fv(glGetUniformLocation(shader.program, "viewPos"), 1, glm::value_ptr(_world->camera.getWorldPosition()));
+	glUniform3fv(glGetUniformLocation(shader.program, "viewPos"), 1, glm::value_ptr(_viewPos));
 	setLightingUniforms(shader.program);
 
 
 	glUniform1f(glGetUniformLocation(shader.program, "loadedDistance"),
-		_world->chunkMgr.furthestLoadedDistance(_world->camera.getWorldPosition()));
+		_world->chunkMgr.furthestLoadedDistance(_viewPos));
 	const glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "inverseProjection"),
 		1, GL_FALSE, glm::value_ptr(inverseProjection));
@@ -2601,9 +2603,9 @@ void StoneEngine::postProcessGodRays()
 	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
 	viewMatrix = glm::rotate(viewMatrix, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewMatrix = glm::rotate(viewMatrix, radX, glm::vec3(0.0f, -1.0f, 0.0f));
-	viewMatrix = glm::translate(viewMatrix, _world->camera.getPosition());
+	viewMatrix = glm::translate(viewMatrix, -_viewPos);
 
-	vec3 camPos = _world->camera.getWorldPosition();
+	vec3 camPos = _viewPos;
 	// Match the same far distance used by the sun sprite so positions coincide
 	glm::vec3 sunPos = camPos + computeSunDirection(_world->timeValue) * 6000.0f;
 
@@ -2634,7 +2636,7 @@ void StoneEngine::renderPlanarReflection()
 		return;
 
 	const float waterY = OCEAN_HEIGHT + 2.0f;
-	glm::vec3 camPos = _world->camera.getWorldPosition();
+	glm::vec3 camPos = _viewPos;
 	const float verticalDistance = glm::abs(camPos.y - waterY);
 	const float planarUpdateMaxDistance = 256.0f;
 
@@ -2809,7 +2811,7 @@ void StoneEngine::renderEntities()
 	glUseProgram(program);
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
-	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _world->camera.getWorldPosition());
+	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos);
 }
 
 void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)
@@ -2866,10 +2868,10 @@ void StoneEngine::renderTransparentObjects()
 		viewRot = rotate(viewRot, radY, vec3(-1.0f, 0.0f, 0.0f));
 		viewRot = rotate(viewRot, radX, vec3(0.0f, -1.0f, 0.0f));
 		mat4 viewFull = viewRot;
-		viewFull = translate(viewFull, vec3(_world->camera.getPosition()));
+		viewFull = translate(viewFull, -_viewPos);
 		this->viewMatrix = viewFull;
 		_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix);
-		vec3 viewPos = _world->camera.getWorldPosition();
+		vec3 viewPos = _viewPos;
 		glUseProgram(alphaShaderProgram);
 		setLightingUniforms(alphaShaderProgram);
 		glUniformMatrix4fv(glGetUniformLocation(alphaShaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
@@ -3032,6 +3034,9 @@ void StoneEngine::updateMovement()
 // First person: the body is drawn this far behind the eye, so looking down shows
 // the legs and feet in front instead of the top of the shoulders (tunable).
 static constexpr float FIRST_PERSON_BODY_BACK = 0.3f;
+static constexpr float THIRD_PERSON_DISTANCE = 4.0f;
+static constexpr float THIRD_PERSON_WALL_GAP = 0.3f; // keeps the near plane out of walls
+static constexpr float THIRD_PERSON_HIDE_DISTANCE = 1.0f;
 
 void StoneEngine::updatePlayerEntity(float dt)
 {
@@ -3042,9 +3047,32 @@ void StoneEngine::updatePlayerEntity(float dt)
 	const fvec2 angles = _world->camera.getAngles();
 	e.headYaw = angles.x;
 	e.headPitch = angles.y;
-	e.hideHead = true;
-	e.drawBack = FIRST_PERSON_BODY_BACK;
+	e.hideHead = !_thirdPerson;
+	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
+	// A camera pulled in close to the head would only show the inside of the model.
+	e.visible = !_thirdPerson || _viewDistance > THIRD_PERSON_HIDE_DISTANCE;
 	animateEntity(e, dt);
+}
+
+void StoneEngine::updateViewPosition(float dt)
+{
+	const glm::vec3 eye = _world->camera.getWorldPosition();
+	if (!_thirdPerson || _menuWorld)
+	{
+		_viewDistance = 0.0f;
+		_viewPos = eye;
+		return;
+	}
+	// Pulled in at once when terrain gets between the eye and the camera, eased back out.
+	// shortcut: one ray from the eye, so a corner can still clip the view's edges; cast
+	// a few rays around it if that shows.
+	const glm::vec3 back = -_world->camera.getDirection();
+	float target = THIRD_PERSON_DISTANCE;
+	glm::ivec3 hit;
+	if (_world->chunkMgr.raycastHit(eye, back, THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP, hit))
+		target = std::max(0.0f, rayEntryDistance(eye, back, hit) - THIRD_PERSON_WALL_GAP);
+	_viewDistance = followDistance(_viewDistance, target, dt);
+	_viewPos = eye + back * _viewDistance;
 }
 
 void StoneEngine::updateGameTick()
@@ -3147,6 +3175,7 @@ void StoneEngine::update()
 	_world->player.updatePlayerDirection();
 	perf::mark("placing");
 	_world->player.updateMovement();
+	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
 	perf::mark("movement");
 	updateBiomeData();
@@ -3437,7 +3466,7 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		mouseCaptureToggle = !mouseCaptureToggle;
 		applyMouseCapture();
 	}
-	if (action == GLFW_PRESS && (key == GLFW_KEY_F5)) _world->camera.invert();
+	if (action == GLFW_PRESS && key == GLFW_KEY_F5) _thirdPerson = !_thirdPerson;
 	if (action == GLFW_PRESS && (key == GLFW_KEY_P)) _world->pauseTime = !_world->pauseTime;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F6) {
 		_gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);

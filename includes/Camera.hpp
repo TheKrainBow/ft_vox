@@ -42,7 +42,6 @@ class Camera {
 		e_direction *getDirectionPtr();
 		float *getYPtr();
 		void rotate(float xAngle, float yAngle, double rotationSpeed);
-		void invert();
 		void setPos(const float &x, const float &y, const float &z);
 		void setPos(const vec3&newPos);
 		vec3 getForwardVector() const;
