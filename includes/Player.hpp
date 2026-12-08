@@ -95,7 +95,8 @@ public:
 private:
 	// Movement check
 	bool liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec3* current = nullptr, bool columnSurface = false, char* fluid = nullptr);
-	bool canMove(const glm::vec3& offset, float extra);
+	bool canMove(const glm::vec3& offset);
+	bool slideIntoGap(const glm::vec3 &worldMove);
 	bool boxFits(const glm::vec3 &feet);
 	TopBlock groundUnder(const glm::vec3 &eye);
 

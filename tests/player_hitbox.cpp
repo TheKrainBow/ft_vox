@@ -1,5 +1,7 @@
 // The player's hitbox (PLAYER_WIDTH x PLAYER_HEIGHT, Player::boxFits) keeps it out
 // of walls, and it stands on a ledge while any part of its footprint is over it.
+// Walking (the real movement code) gets it through 1-wide doors, into 1x1 nooks
+// and down 1x1 holes.
 #include "ChunkLoader.hpp"
 #include "Player.hpp"
 #include <cassert>
@@ -8,6 +10,49 @@
 bool isWSL() { return false; }
 
 struct PlayerHitboxTest {
+	static void room(ChunkLoader &loader) {
+		for (int z = -12; z <= -1; ++z) for (int x = -12; x <= -1; ++x) {
+			for (int y = 27; y <= 36; ++y) assert(loader.setBlock({-1, -1}, {x, y, z}, STONE, true));
+			for (int y = 31; y <= 35; ++y) assert(loader.setBlock({-1, -1}, {x, y, z}, AIR, true));
+		}
+	}
+	// Walks toward -Z (camera yaw 0) for two seconds at 60 FPS.
+	static glm::vec3 walk(Player &p, Camera &cam, glm::vec3 start) {
+		p.setPosition(start);
+		const glm::vec2 a = cam.getAngles();
+		cam.rotate(-a.x, -a.y, 1.0);
+		p.keyStates[GLFW_KEY_W] = true;
+		for (int i = 0; i < 120; ++i) {
+			p._deltaTime = 1.0f / 60.0f;
+			p._moveSpeed = MOVEMENT_SPEED * p._deltaTime;
+			p.updatePlayerStates();
+			p.updatePlayerDirection();
+			p.updateMovement();
+		}
+		p.keyStates[GLFW_KEY_W] = false;
+		return p.position();
+	}
+	static void walking(ChunkManager &world, Camera &camera) {
+		ChunkLoader &loader = world._chunkLoader;
+		Player p(camera, world);
+		bool gravity = true;
+		p.setGravity(gravity);
+		// A wall across z=-6 with a door at x=-6 (center -5.5): straight in, or up to
+		// 0.4 off its center (slides sideways into it).
+		room(loader);
+		for (int x = -12; x <= -1; ++x) if (x != -6) for (int y = 31; y <= 35; ++y)
+			assert(loader.setBlock({-1, -1}, {x, y, -6}, STONE, true));
+		for (float x : {-5.5f, -5.1f, -5.9f}) assert(walk(p, camera, {x, 31.0f, -3.5f}).z < -8.0f);
+		assert(walk(p, camera, {-4.8f, 31.0f, -3.5f}).z > -5.0f); // too far off: blocked
+		// A 1x1 nook in that wall: the box gets all the way in.
+		for (int z : {-7, -8}) for (int y = 31; y <= 35; ++y) assert(loader.setBlock({-1, -1}, {-6, y, z}, STONE, true));
+		assert(walk(p, camera, {-5.5f, 31.0f, -3.5f}).z < -5.6f);
+		// A 1x1 hole two deep: walking over it drops in.
+		room(loader);
+		for (int y : {29, 30}) assert(loader.setBlock({-1, -1}, {-6, y, -6}, AIR, true));
+		const glm::vec3 end = walk(p, camera, {-5.5f, 31.0f, -3.5f});
+		assert(std::abs(end.y - 29.0f) < 1e-3f && end.z < -5.0f && end.z > -6.0f);
+	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
 		loader.loadChunk(0, 0, 0, {-1, -1}, 1);
@@ -50,5 +95,6 @@ int main() {
 	std::atomic_bool running(true);
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows" << std::endl;
+	PlayerHitboxTest::walking(world, camera);
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes" << std::endl;
 }
