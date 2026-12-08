@@ -1367,7 +1367,10 @@ void StoneEngine::renderShadowMap()
 	);
 
 	// ---------- Resolve world extent and quantize to texel steps ----------
-	const float worldExtentRaw  = std::max<float>(128.0f, float(_settings.renderDistance * CHUNK_SIZE));
+	// Shadows stop at SHADOW_DISTANCE_CHUNKS (the shaders fade to lit past it):
+	// drawing the whole world into the map cost the square of the render distance.
+	const int shadowChunks = std::min(_settings.renderDistance, SHADOW_DISTANCE_CHUNKS);
+	const float worldExtentRaw  = std::max<float>(128.0f, float(shadowChunks * CHUNK_SIZE));
 	const float halfWorldRaw    = worldExtentRaw;
 	const float texelWorldRaw   = (2.0f * halfWorldRaw) / float(shadowMapSize);
 	const float N               = 8.0f;                         // change extent only in N-texel steps

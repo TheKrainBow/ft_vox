@@ -65,7 +65,10 @@ float computeShadow(vec3 fragPos, vec3 normal, vec3 lightDir)
 	vec3 proj = fragPosLightSpace.xyz / fragPosLightSpace.w;
 	proj = proj * 0.5 + 0.5;
 
-	if (proj.z < 0.0 || proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0)
+	// Past the map (SHADOW_DISTANCE_CHUNKS): lit, faded in over its outer rim.
+	float rim = max(abs(proj.x - 0.5), abs(proj.y - 0.5)) * 2.0;
+	if (rim >= 1.0) return 0.0;
+	if (proj.z < 0.0 || proj.z > 1.0)
 		return 1.0;
 
 	vec3 n = normalize(normal);
@@ -83,7 +86,7 @@ float computeShadow(vec3 fragPos, vec3 normal, vec3 lightDir)
 		vec2 offset = vec2(float(x), float(y)) * texelSize;
 		samples += 1.0 - texture(shadowMap, vec3(proj.xy + offset, proj.z - biasDepth));
 	}
-	return samples / 9.0;
+	return samples / 9.0 * (1.0 - smoothstep(0.85, 1.0, rim));
 }
 
 // Sparse world-space light field rebuilt when lava geometry changes. Entries

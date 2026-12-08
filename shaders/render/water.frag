@@ -119,7 +119,10 @@ float celestialVisibility(vec3 worldPos, vec3 normal) {
 	if (!shadowsEnabled) return 1.0;
 	vec4 clip = lightSpaceMatrix * vec4(worldPos, 1.0);
 	vec3 p = clip.xyz / clip.w * 0.5 + 0.5;
-	if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) return 0.0;
+	// Past the map (SHADOW_DISTANCE_CHUNKS): lit, faded in over its outer rim.
+	float rim = max(abs(p.x - 0.5), abs(p.y - 0.5)) * 2.0;
+	if (rim >= 1.0) return 1.0;
+	if (p.z < 0.0 || p.z > 1.0) return 0.0;
 	float ndotl = max(dot(normalize(normal), normalize(sunDir.y >= 0.0 ? sunDir : -sunDir)), 0.0);
 	float bias = max((shadowBiasConstant + shadowBiasSlope * (1.0-ndotl)) * shadowTexelWorld, 0.0005);
 	bias /= max(shadowFar-shadowNear, 0.0001);
@@ -127,7 +130,7 @@ float celestialVisibility(vec3 worldPos, vec3 normal) {
 	float visible = 0.0;
 	for (int x=-1; x<=1; ++x) for (int y=-1; y<=1; ++y)
 		visible += texture(shadowMap, vec3(p.xy + vec2(x,y)*texel, p.z-bias));
-	return visible / 9.0;
+	return mix(visible / 9.0, 1.0, smoothstep(0.85, 1.0, rim));
 }
 
 float calculatePlayerLight(vec3 worldPos) {

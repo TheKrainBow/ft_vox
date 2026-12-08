@@ -80,6 +80,8 @@
 #ifndef FAR_PLANE
 # define FAR_PLANE 9600.0f
 #endif
+// Radius of the sun shadow map; terrain past it is lit.
+constexpr int SHADOW_DISTANCE_CHUNKS = 32;
 
 # define AIR 0
 # define STONE 'S'
