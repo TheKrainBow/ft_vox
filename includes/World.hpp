@@ -7,6 +7,7 @@
 #include "LavaLightWorker.hpp"
 #include "NoiseGenerator.hpp"
 #include "Player.hpp"
+#include "ServerCore.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -69,6 +70,14 @@ public:
 	static constexpr int MIN_TICK_RATE = 1, MAX_TICK_RATE = 100;
 	bool pauseTime = false;
 	int tickRate = int(TICK_RATE); // game ticks per second: water, lava, day cycle
+	// Single-player: this world's server, reached through a memory pipe; null for the
+	// menu's background world, which keeps its rules locally (docs/adr/0001-multiplayer.md).
+	// Declared before link: the pipe end closes before the server stops.
+	std::unique_ptr<ServerCore> server;
+	std::unique_ptr<Connection> link;
+	net::Framer linkFramer;
+	uint32_t playerId = 0; // from Welcome
+	std::chrono::steady_clock::time_point stateSent{};
 	// Set by a render distance change: the chunk thread reruns the loading pass.
 	std::atomic_bool passRequested{false};
 	std::atomic_bool generationEnabled{ENABLE_WORLD_GENERATION};

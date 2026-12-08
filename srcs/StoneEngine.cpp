@@ -168,7 +168,98 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 		_world->camera.setPos(0.0f, -float(OCEAN_HEIGHT), 0.0f);
 		gravity = GRAVITY;
 	}
+	if (!menuBackground)
+	{
+		ServerConfig config;
+		config.seed = seed;
+		config.rules = rules();
+		config.time = _world->timeValue;
+		_world->server = std::make_unique<ServerCore>(config);
+		auto [serverEnd, clientEnd] = memoryPipe();
+		_world->server->addConnection(std::move(serverEnd), /*host=*/true);
+		_world->link = std::move(clientEnd);
+		net::Hello hello;
+		hello.username = "Player"; // shortcut: fixed name until the join screen (step 6) asks for one
+		_world->link->send(net::encode(hello));
+	}
 	_world->start(!menuBackground);
+}
+
+net::Rules StoneEngine::rules() const
+{
+	net::Rules r;
+	r.pauseTime = _world->pauseTime;
+	r.gravity = gravity;
+	r.generation = _world->generationEnabled;
+	r.tickRate = uint16_t(_world->tickRate);
+	return r;
+}
+
+void StoneEngine::changeRules(const net::Rules &r)
+{
+	if (_world->link) _world->link->send(net::encode(r));
+	else applyRules(r);
+}
+
+void StoneEngine::applyRules(const net::Rules &r)
+{
+	_world->pauseTime = r.pauseTime;
+	_world->generationEnabled = r.generation;
+	_world->tickRate = r.tickRate;
+	if (gravity != r.gravity)
+	{
+		gravity = r.gravity;
+		_world->player.toggleGravity();
+	}
+}
+
+// Messages from this world's server. Other players and the list wait for step 6.
+void StoneEngine::pollServer()
+{
+	if (!_world->link) return;
+	std::vector<uint8_t> bytes;
+	_world->link->receive(bytes);
+	_world->linkFramer.push(bytes.data(), bytes.size());
+	net::Msg type;
+	std::vector<uint8_t> payload;
+	while (_world->linkFramer.next(type, payload) == net::Framer::MESSAGE)
+	{
+		net::Welcome welcome;
+		net::Rules r;
+		net::Time time;
+		net::EntityState state;
+		net::Refuse refuse;
+		if (type == net::Msg::Welcome && net::decode(payload, welcome))
+			_world->playerId = welcome.playerId;
+		else if (type == net::Msg::Rules && net::decode(payload, r))
+			applyRules(r);
+		else if (type == net::Msg::Time && net::decode(payload, time) && !_timeAccelerating)
+			_world->timeValue = time.value;
+		else if (type == net::Msg::EntityState && net::decode(payload, state) && state.id == _world->playerId)
+			_world->player.setPosition(state.position); // refused move: back to the last accepted spot
+		else if (type == net::Msg::Refuse && net::decode(payload, refuse))
+			std::cerr << "Server refused: " << refuse.reason << std::endl;
+	}
+}
+
+// The local player, 20 times a second.
+void StoneEngine::sendPlayerState()
+{
+	if (!_world->link || !_world->playerId) return;
+	const auto now = std::chrono::steady_clock::now();
+	if (now - _world->stateSent < std::chrono::milliseconds(50)) return;
+	_world->stateSent = now;
+	const Entity &e = _world->entities[0];
+	net::EntityState s;
+	s.id = _world->playerId;
+	s.position = e.position;
+	s.velocity = e.velocity;
+	s.bodyYaw = e.bodyYaw;
+	s.headYaw = e.headYaw;
+	s.headPitch = e.headPitch;
+	s.flags = (e.flying ? s.FLAG_FLYING : 0) | (e.swimming ? s.FLAG_SWIMMING : 0) | (e.crawling ? s.FLAG_CRAWLING : 0);
+	s.swing = e.swing;
+	_world->link->send(net::encode(s));
 }
 
 int StoneEngine::randomSeed()
@@ -988,7 +1079,7 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 void StoneEngine::openSettings()
 {
 	_pendingSettings = _settings;
-	_pendingServer = {_world->pauseTime, gravity, _world->generationEnabled, _world->tickRate};
+	_pendingServer = rules();
 	_settingsReturn = _screen;
 	_settingsTab = TAB_VIDEO;
 	setScreen(SCREEN_SETTINGS);
@@ -1113,7 +1204,7 @@ void StoneEngine::drawSettings()
 	}
 	else if (_settingsTab == TAB_SERVER)
 	{
-		ServerSettings &server = _pendingServer;
+		net::Rules &server = _pendingServer;
 		const float colW = 420.0f * s, colGap = 20.0f * s;
 		const float left = cx - (colW + colGap) * 0.5f, right = cx + (colW + colGap) * 0.5f;
 		if (_ui.button("settings.pausetime", "Pause time: " + onoff(server.pauseTime), left, row(0), colW, rowH))
@@ -1126,7 +1217,7 @@ void StoneEngine::drawSettings()
 		_ui.slider("settings.tickrate", rate, float(World::MIN_TICK_RATE), float(World::MAX_TICK_RATE), 1.0f,
 			[](float v) { return "Tick rate: " + std::to_string(int(std::lround(v))) + " ticks/s"; },
 			cx, row(2), colW * 2 + colGap, rowH);
-		server.tickRate = int(std::lround(rate));
+		server.tickRate = uint16_t(std::lround(rate));
 		_ui.text("Rules of this world for its host. Not saved: a new world starts from the defaults.",
 			cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
 	}
@@ -1135,13 +1226,7 @@ void StoneEngine::drawSettings()
 	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
 	{
 		if (serverTabVisible())
-		{
-			_world->pauseTime = _pendingServer.pauseTime;
-			_world->generationEnabled = _pendingServer.generation;
-			_world->tickRate = _pendingServer.tickRate;
-			gravity = _pendingServer.gravity;
-			_world->player.setGravity(gravity);
-		}
+			changeRules(_pendingServer);
 		applySettings(_pendingSettings);
 		setScreen(_settingsReturn);
 	}
@@ -3132,6 +3217,8 @@ void StoneEngine::update()
 	_timeAccelerating = (accelPlus || accelMinus);
 	if (accelPlus)  { _world->timeValue += 50; }
 	if (accelMinus) { _world->timeValue -= 50; }
+	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
+	pollServer();
 
 	_world->player.findMoveRotationSpeed();
 	// Get current time
@@ -3184,6 +3271,7 @@ void StoneEngine::update()
 	_world->player.updateMovement();
 	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
+	sendPlayerState();
 	perf::mark("movement");
 	updateBiomeData();
 	perf::mark("biome");
@@ -3444,13 +3532,18 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	if (action == GLFW_PRESS && key == GLFW_KEY_F)
 		playerLightEnabled = !playerLightEnabled;
 	if (action == GLFW_PRESS && key == GLFW_KEY_C)
-		_world->generationEnabled = !_world->generationEnabled;
+	{
+		net::Rules r = rules();
+		r.generation = !r.generation;
+		changeRules(r);
+	}
 	if (key == GLFW_KEY_Z && action != GLFW_REPEAT)
 		_zoomHeld = action == GLFW_PRESS;
 	if (action == GLFW_PRESS && key == GLFW_KEY_G)
 	{
-		gravity = !gravity;
-		_world->player.toggleGravity();
+		net::Rules r = rules();
+		r.gravity = !r.gravity;
+		changeRules(r);
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F4)
 		showTriangleMesh = !showTriangleMesh;
@@ -3478,7 +3571,12 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		applyMouseCapture();
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F5) _thirdPerson = !_thirdPerson;
-	if (action == GLFW_PRESS && (key == GLFW_KEY_P)) _world->pauseTime = !_world->pauseTime;
+	if (action == GLFW_PRESS && (key == GLFW_KEY_P))
+	{
+		net::Rules r = rules();
+		r.pauseTime = !r.pauseTime;
+		changeRules(r);
+	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F6) {
 		_gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
 	}

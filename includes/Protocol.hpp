@@ -43,7 +43,7 @@ struct Refuse {
 // entities in range, or the client's own id to snap it back.
 struct EntityState {
 	static constexpr Msg TYPE = Msg::EntityState;
-	enum Flag : uint8_t { FLYING = 1, SWIMMING = 2, CRAWLING = 4 };
+	enum Flag : uint8_t { FLAG_FLYING = 1, FLAG_SWIMMING = 2, FLAG_CRAWLING = 4 };
 	uint32_t id = 0;
 	uint8_t type = 0; // 0 player
 	glm::vec3 position{0.0f}, velocity{0.0f}; // feet, world; blocks per second

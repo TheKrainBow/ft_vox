@@ -214,10 +214,7 @@ class StoneEngine {
 		int _settingsTab = TAB_VIDEO;
 		std::string _distanceText; // render distance typed in Settings, applied on Enter or focus loss
 		// Settings > Server: the host's world rules, edited until Apply.
-		struct ServerSettings {
-			bool pauseTime, gravity, generation;
-			int tickRate;
-		} _pendingServer{};
+		net::Rules _pendingServer{};
 		bool serverTabVisible() const { return _settingsReturn == SCREEN_PAUSE && !_menuWorld; }
 		Screen _settingsReturn = SCREEN_MAIN;
 
@@ -343,5 +340,11 @@ class StoneEngine {
 		void updateGameTick();
 		void updateMovement();
 		void updatePlayerEntity(float dt);
+		// The world's rules: asked of its server, applied when the server sends them.
+		net::Rules rules() const;
+		void changeRules(const net::Rules &rules);
+		void applyRules(const net::Rules &rules);
+		void pollServer();
+		void sendPlayerState();
 		void updateViewPosition(float dt);
 };

@@ -37,7 +37,7 @@ int main() {
 	assert(w2.seed == w.seed && w2.playerId == 7);
 
 	EntityState e; e.id = 3; e.position = {1.5f, -64.25f, 1e6f}; e.velocity = {0, -9.8f, 0};
-	e.bodyYaw = 90; e.headYaw = -45; e.headPitch = 12.5f; e.flags = EntityState::FLYING | EntityState::CRAWLING; e.swing = 0.3f;
+	e.bodyYaw = 90; e.headYaw = -45; e.headPitch = 12.5f; e.flags = EntityState::FLAG_FLYING | EntityState::FLAG_CRAWLING; e.swing = 0.3f;
 	EntityState e2 = roundTrip(e);
 	assert(e2.id == 3 && e2.position == e.position && e2.velocity == e.velocity && e2.bodyYaw == 90
 		&& e2.headYaw == -45 && e2.headPitch == 12.5f && e2.flags == e.flags && e2.swing == 0.3f);
