@@ -3172,6 +3172,8 @@ void StoneEngine::update()
 
 	// Update player data
 	_world->player.updatePlacing();
+	if (_world->player.isPlacing())
+		startSwing(_world->entities[0], false); // keeps swinging while held
 	_world->player.updatePlayerDirection();
 	perf::mark("placing");
 	_world->player.updateMovement();
@@ -3219,6 +3221,8 @@ void StoneEngine::updateBlockBreaking()
 		return;
 	}
 	const double now = glfwGetTime();
+	if (_breakingBlocks)
+		startSwing(_world->entities[0], false); // keeps swinging while held
 	if (_breakingBlocks && now >= _nextBlockBreakTime)
 	{
 		_nextBlockBreakTime = now + BLOCK_BREAK_INTERVAL;
@@ -3280,6 +3284,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		_breakingBlocks = true;
 		_nextBlockBreakTime = glfwGetTime() + BLOCK_BREAK_INTERVAL;
 		breakTargetedBlock();
+		startSwing(_world->entities[0]);
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
 	{
@@ -3322,6 +3327,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			}
 		}
 		_world->player.setPlacing(true);
+		startSwing(_world->entities[0]);
 
 		// Start cooldown immediately to avoid a second place on the same frame
 		_world->player.setPlaceCd();

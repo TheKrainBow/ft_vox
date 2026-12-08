@@ -25,7 +25,20 @@ struct Entity {
 	// Animation state (animateEntity)
 	float walkPhase = 0.0f;
 	float walkAmount = 0.0f;  // 0 standing .. 1 full stride
+	float strideAmount = 0.0f; // 0 walking .. 1 sprinting: longer, wider strides
+	float swing = -1.0f;      // right arm hit/place swing: 0..1 while playing, -1 idle
 };
+
+constexpr float WALK_SPEED = 5.0f;    // blocks per second (MOVEMENT_SPEED in world units)
+constexpr float SPRINT_SPEED = 10.0f;
+constexpr float SWING_SECONDS = 0.25f;
+
+// Starts the arm swing (hitting or placing). Without restart, a swing already
+// playing finishes first: holding the button loops it.
+inline void startSwing(Entity &e, bool restart = true)
+{
+	if (restart || e.swing < 0.0f) e.swing = 0.0f;
+}
 
 inline float wrapDegrees(float a)
 {
@@ -45,7 +58,12 @@ inline void animateEntity(Entity &e, float dt)
 
 	const float target = std::min(speed / 4.0f, 1.0f);
 	e.walkAmount += (target - e.walkAmount) * std::min(1.0f, dt * 10.0f);
-	e.walkPhase = std::fmod(e.walkPhase + dt * speed * 2.6f, 2.0f * float(M_PI));
+	const float stride = std::clamp((speed - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED), 0.0f, 1.0f);
+	e.strideAmount += (stride - e.strideAmount) * std::min(1.0f, dt * 5.0f);
+	// Steps per block shrink as strides lengthen: sprinting cadence stays close to walking.
+	const float radiansPerBlock = 2.6f + (1.5f - 2.6f) * e.strideAmount;
+	e.walkPhase = std::fmod(e.walkPhase + dt * speed * radiansPerBlock, 2.0f * float(M_PI));
+	if (e.swing >= 0.0f && (e.swing += dt / SWING_SECONDS) >= 1.0f) e.swing = -1.0f;
 
 	float diff = wrapDegrees(e.headYaw - e.bodyYaw);
 	if (diff > MAX_HEAD_TURN) e.bodyYaw = e.headYaw - MAX_HEAD_TURN;
@@ -66,10 +84,13 @@ inline glm::mat4 entityMatrix(const Entity &e, const glm::vec3 &origin, bool wit
 }
 
 // Model-space matrix of each part (parents come first in a model). Parts are
-// animated by name: head, arm_l, arm_r, leg_l, leg_r; others stay in rest pose.
+// animated by name: head, arm_l, arm_r (also the hit swing), leg_l, leg_r; others
+// stay in rest pose.
 inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<glm::mat4> &out)
 {
-	const float swing = std::sin(e.walkPhase) * glm::radians(40.0f) * e.walkAmount;
+	const float amplitude = glm::radians(40.0f + 30.0f * e.strideAmount);
+	const float swing = std::sin(e.walkPhase) * amplitude * e.walkAmount;
+	const float hit = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f; // up and back down
 	out.assign(model.parts.size(), glm::mat4(1.0f));
 	for (size_t i = 0; i < model.parts.size(); ++i) {
 		const EntityModel::Part &p = model.parts[i];
@@ -81,7 +102,11 @@ inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<gl
 		else if (p.name == "leg_l") r = glm::rotate(r, swing, glm::vec3(1, 0, 0));
 		else if (p.name == "leg_r") r = glm::rotate(r, -swing, glm::vec3(1, 0, 0));
 		else if (p.name == "arm_l") r = glm::rotate(r, -swing * 0.8f, glm::vec3(1, 0, 0));
-		else if (p.name == "arm_r") r = glm::rotate(r, swing * 0.8f, glm::vec3(1, 0, 0));
+		else if (p.name == "arm_r") {
+			// The hit raises the arm forward (-X rotation) and a little inward, over the walk.
+			r = glm::rotate(r, glm::radians(-15.0f * hit), glm::vec3(0, 1, 0));
+			r = glm::rotate(r, swing * 0.8f * (1.0f - hit) - glm::radians(100.0f) * hit, glm::vec3(1, 0, 0));
+		}
 		const glm::mat4 local = glm::translate(glm::mat4(1.0f), p.joint) * r * glm::translate(glm::mat4(1.0f), -p.joint);
 		out[i] = (p.parent >= 0 ? out[size_t(p.parent)] : glm::mat4(1.0f)) * local;
 	}
