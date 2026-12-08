@@ -120,9 +120,11 @@ void main()
 	// FragPos stays unanimated: lighting and shadows match the final place, no flash when the rise ends.
 	vec2 rise = revealRise(drawMeta[gl_DrawID]);
 	relPos.y -= rise.x;
-	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * view * model * vec4(relPos, 1.0);
+	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * (view * (model * vec4(relPos, 1.0)));
 	TexCoord = finalUV;
 	TextureID = textureID;
-	Normal = mat3(transpose(inverse(model))) * normal;
+	// Matrix by vector only: AMD's compiler does not hoist uniform-only math, so an
+	// inverse() or matrix product here ran for every vertex (model is a rotation at most).
+	Normal = mat3(model) * normal;
 	FragPos = worldPosition;
 }
