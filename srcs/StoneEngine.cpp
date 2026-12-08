@@ -3041,7 +3041,7 @@ static constexpr float THIRD_PERSON_HIDE_DISTANCE = 1.0f;
 void StoneEngine::updatePlayerEntity(float dt)
 {
 	Entity &e = _world->entities[0];
-	const glm::vec3 feet = _world->camera.getWorldPosition() - glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+	const glm::vec3 feet = _world->player.position();
 	if (dt > 0.0f) e.velocity = (feet - e.position) / dt;
 	e.position = feet;
 	const fvec2 angles = _world->camera.getAngles();

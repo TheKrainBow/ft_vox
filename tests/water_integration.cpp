@@ -17,27 +17,27 @@ struct WaterIntegrationTest {
         Player player(camera,world);
         bool gravity = false;
         player.setGravity(gravity);
-        camera.setPos({2.5f,-31.5f,2.5f});
+        player.setPosition({-2.5f,31.5f-EYE_HEIGHT,-2.5f});
         player.updatePlayerStates();
         assert(player.isUnderWater());
         assert(std::abs(player.underwaterSurfaceHeight()-(32.0f+13.0f/15.0f))<0.0001f);
-        camera.setPos({2.5f,-32.8f,2.5f});
+        player.setPosition({-2.5f,32.8f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(player.isUnderWater());
-        camera.setPos({2.5f,-32.95f,2.5f});
+        player.setPosition({-2.5f,32.95f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(!player.isUnderWater()); // Eyes above water, body still immersed.
         for (int z=-3; z<=-1; ++z) for (int x=-3; x<=-1; ++x)
             assert(loader.setBlock({-1,-1},{x,32,z},WATER_FLOW_3,true));
-        camera.setPos({2.5f,-32.45f,2.5f});
+        player.setPosition({-2.5f,32.45f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(player.isUnderWater());
-        camera.setPos({2.5f,-32.6f,2.5f});
+        player.setPosition({-2.5f,32.6f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(!player.isUnderWater());
         for (int z=-3; z<=-1; ++z) for (int x=-3; x<=-1; ++x)
         for (int y=31;y<=32;++y) assert(loader.setBlock({-1,-1},{x,y,z},LAVA,true));
-        camera.setPos({2.5f,-32.65f,2.5f});
+        player.setPosition({-2.5f,32.65f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(player.isUnderLava() && !player.isUnderWater());
         gravity=true;
@@ -50,7 +50,7 @@ struct WaterIntegrationTest {
         assert(std::abs(player._moveSpeed-MOVEMENT_SPEED*player._deltaTime*0.25f)<0.00001f);
         // Exercise the real vertical integration with the same swim velocity.
         auto vertical=[&](bool lava) {
-            camera.setPos({2.5f,-32.65f,2.5f});
+            player.setPosition({-2.5f,32.65f-EYE_HEIGHT,-2.5f});
             player._fallSpeed=0.5f; player._falling=true; player._swimming=true; player._swimmingInLava=lava;
             player.updateDeltaTime(dt);
             auto pos=camera.getWorldPosition();
@@ -64,17 +64,17 @@ struct WaterIntegrationTest {
         assert(!player._swimming && player.isUnderLava());
         player.findMoveRotationSpeed();
         assert(std::abs(player._moveSpeed-MOVEMENT_SPEED*player._deltaTime)<0.00001f);
-        camera.setPos({2.5f,-34,2.5f});
+        player.setPosition({-2.5f,34-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(!player.isUnderLava() && !player.isUnderWater());
         for (int z=-3;z<=-1;++z) for (int x=-3;x<=-1;++x) {
             assert(loader.setBlock({-1,-1},{x,32,z},AIR,true));
             assert(loader.setBlock({-1,-1},{x,31,z},LAVA_FLOW_7,true));
         }
-        camera.setPos({2.5f,-31.1f,2.5f});
+        player.setPosition({-2.5f,31.1f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(player.isUnderLava());
-        camera.setPos({2.5f,-31.2f,2.5f});
+        player.setPosition({-2.5f,31.2f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(!player.isUnderLava()); // Thin flows use their rendered height.
     }

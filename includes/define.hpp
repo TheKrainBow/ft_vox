@@ -60,6 +60,7 @@
 #define FALL_DAMP_PER_TICK 0.98f
 
 # define PLAYER_HEIGHT 1.8f
+# define PLAYER_WIDTH 0.6f
 # define EYE_HEIGHT 1.62f
 # define EPS 0.02f
 

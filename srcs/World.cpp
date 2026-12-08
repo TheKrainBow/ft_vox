@@ -20,6 +20,8 @@ void World::start(bool placeOnGround)
 	_running = true;
 	if (placeOnGround)
 		chunkMgr.initSpawn();
+	// The spawn is placed through the camera; from here the player owns the position.
+	player.setPosition(camera.getWorldPosition() - glm::vec3(0.0f, EYE_HEIGHT, 0.0f));
 	splashDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LOADING_SPLASH_MS);
 	// The orchestrator runs on its own thread so it doesn't consume a pool worker.
 	_chunkThread = std::thread(&World::chunkWorker, this);
