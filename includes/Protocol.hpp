@@ -23,6 +23,15 @@ constexpr size_t MAX_STRING = 1024;
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op };
 
+// 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
+inline bool validUsername(const std::string &name)
+{
+	if (name.empty() || name.size() > 16) return false;
+	for (char c : name)
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
+	return true;
+}
+
 // Client -> server, first message.
 struct Hello {
 	static constexpr Msg TYPE = Msg::Hello;

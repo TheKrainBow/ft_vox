@@ -37,6 +37,9 @@ public:
 	// Subscribed columns per client: render distance 63 is 127^2, plus the cache.
 	static constexpr size_t MAX_SUBSCRIPTIONS = 32768;
 	static constexpr std::chrono::seconds SAVE_INTERVAL{120};
+	// Edits on a column the server has not generated yet wait this long, this many per player.
+	static constexpr std::chrono::seconds DEFER_TIMEOUT{10};
+	static constexpr size_t MAX_DEFERRED = 64;
 	// A peer that has not said Hello by then is dropped.
 	static constexpr std::chrono::seconds HANDSHAKE_TIMEOUT{10};
 
@@ -71,6 +74,7 @@ private:
 		Clock::time_point pingSent;
 		uint16_t pingMs = 0;
 		Clock::time_point nextOpTry; // one password guess per second
+		std::vector<std::pair<net::EditRequest, Clock::time_point>> deferred; // waiting for their column, until
 	};
 	ServerConfig _config;
 	std::unique_ptr<ThreadPool> _ownPool;
@@ -99,6 +103,7 @@ private:
 	bool join(Client &client, const net::Hello &hello);
 	void onState(Client &client, net::EntityState state);
 	void onEdit(Client &client, const net::EditRequest &request);
+	void retryDeferred(Client &client);
 	void edit(ivec3 pos, BlockType block); // applies it and queues it for subscribers
 	void dropUnsupported(ivec3 broken);
 	void sendEdits(Client &client, ivec2 column, const std::vector<net::Edits::Cell> &cells);

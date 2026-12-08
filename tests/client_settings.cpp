@@ -14,8 +14,17 @@ int main()
 	std::stringstream file;
 	a.save(file);
 	ClientSettings b;
+	a.username = "alice_2"; a.lastServer = "[::1]:25585";
 	b.load(file);
 	assert(a == b);
+	std::stringstream named;
+	a.save(named);
+	ClientSettings n;
+	std::istringstream badName("username=../x\n");
+	n.load(badName);
+	assert(n.username == "Player"); // a name that is not a valid username keeps the default
+	n.load(named);
+	assert(n.username == "alice_2" && n.lastServer == "[::1]:25585");
 
 	// Invalid, out of range or unknown lines keep the defaults; CRLF is accepted.
 	std::istringstream bad("renderDistance=200\nfov=abc\nfullscreen=maybe\nmsaa=3\nvsync=1\r\n"

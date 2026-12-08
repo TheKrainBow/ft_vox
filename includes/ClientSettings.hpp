@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Protocol.hpp"
 #include <algorithm>
 #include <fstream>
 #include <istream>
@@ -40,6 +41,9 @@ struct ClientSettings {
 	bool foliageSway = true;
 	bool riseAnimation = true;
 	int msaa = 8; // samples, 0 = off; capped by the GPU
+	// Multiplayer (not on the Settings screen)
+	std::string username = "Player"; // also the name of this player's save in a hosted world
+	std::string lastServer;          // the Multiplayer screen's address
 
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
@@ -77,6 +81,8 @@ struct ClientSettings {
 			else if (key == "waterEffects") readBool(value, waterEffects);
 			else if (key == "foliageSway") readBool(value, foliageSway);
 			else if (key == "riseAnimation") readBool(value, riseAnimation);
+			else if (key == "username") { if (net::validUsername(value)) username = value; }
+			else if (key == "lastServer") { if (value.size() <= 255) lastServer = value; }
 			else if (key == "msaa") {
 				int samples = msaa;
 				readInt(value, samples, 0, 8);
@@ -103,7 +109,9 @@ struct ClientSettings {
 			<< "waterEffects=" << waterEffects << "\n"
 			<< "foliageSway=" << foliageSway << "\n"
 			<< "riseAnimation=" << riseAnimation << "\n"
-			<< "msaa=" << msaa << "\n";
+			<< "msaa=" << msaa << "\n"
+			<< "username=" << username << "\n"
+			<< "lastServer=" << lastServer << "\n";
 	}
 
 	void loadFile(const std::string &path) {

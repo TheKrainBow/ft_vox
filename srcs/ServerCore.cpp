@@ -146,6 +146,7 @@ void ServerCore::run()
 			_kicks.clear();
 		}
 		for (auto &client : _clients) {
+			if (!client->deferred.empty()) retryDeferred(*client);
 			receive(*client);
 			if (!client->joined && Clock::now() - client->connected > HANDSHAKE_TIMEOUT) client->conn->close();
 		}
@@ -293,14 +294,6 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	}
 }
 
-static bool validName(const std::string &name)
-{
-	if (name.empty() || name.size() > 16) return false;
-	return std::all_of(name.begin(), name.end(), [](char c) {
-		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-	});
-}
-
 // False after a refusal: the connection closes once the Refuse is queued.
 bool ServerCore::join(Client &client, const Hello &hello)
 {
@@ -308,7 +301,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	if (hello.protocol != PROTOCOL_VERSION || hello.generator != GENERATOR_VERSION)
 		reason = "Version mismatch: server protocol " + std::to_string(PROTOCOL_VERSION) + " generator "
 			+ std::to_string(GENERATOR_VERSION) + ", client " + std::to_string(hello.protocol) + " / " + std::to_string(hello.generator);
-	else if (!validName(hello.username))
+	else if (!validUsername(hello.username))
 		reason = "Invalid name: 1 to 16 letters, digits or _";
 	else if (std::any_of(_clients.begin(), _clients.end(), [&](const auto &c) { return c->joined && c->name == hello.username; }))
 		reason = "The name " + hello.username + " is already playing";
@@ -364,6 +357,25 @@ void ServerCore::onState(Client &client, EntityState state)
 // placed block touches a non-air block. Refused: the sender gets the real block back.
 // The host's edits are not checked: it owns the server, and its edit is already in
 // the blocks the server shares with it (HostWorld); it is only recorded.
+// In order; an edit whose column is still missing holds back the ones after it.
+// shortcut: one that times out is dropped and the client keeps its guess until it
+// reloads the column; only if the server cannot generate a column in 10 s.
+void ServerCore::retryDeferred(Client &client)
+{
+	const auto now = Clock::now();
+	size_t done = 0;
+	for (; done < client.deferred.size(); ++done) {
+		const auto &[m, until] = client.deferred[done];
+		if (!_world->isReady(columnOf({m.x, m.y, m.z}))) {
+			if (now < until) break;
+			continue;
+		}
+		const EditRequest request = m;
+		onEdit(client, request);
+	}
+	client.deferred.erase(client.deferred.begin(), client.deferred.begin() + done);
+}
+
 void ServerCore::onEdit(Client &client, const EditRequest &m)
 {
 	const ivec3 p{m.x, m.y, m.z};
@@ -374,9 +386,11 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		if (block == AIR) dropUnsupported(p);
 		return;
 	}
-	// shortcut: the server does not know the real block yet, so the client keeps its
-	// guess until it reloads the column; rare, as the player's own area generates first.
-	if (!_world->isReady(c)) return;
+	// Not generated here yet (a player edits right after joining): checked once it is.
+	if (!_world->isReady(c)) {
+		if (client.deferred.size() < MAX_DEFERRED) client.deferred.push_back({m, Clock::now() + DEFER_TIMEOUT});
+		return;
+	}
 	const BlockType current = _world->getBlock(p);
 	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
 	bool ok = client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;

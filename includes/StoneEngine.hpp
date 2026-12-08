@@ -16,6 +16,7 @@
 #include "LavaLightWorker.hpp"
 #include "MouseCapture.hpp"
 #include "World.hpp"
+#include "Net.hpp"
 #include <optional>
 #include <random>
 #include <cstddef>
@@ -194,11 +195,10 @@ class StoneEngine {
 		bool _menuWorld = false;
 
 		// Menus
-		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS };
+		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS, SCREEN_JOIN };
 		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_SERVER, TAB_COUNT };
-		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU };
+		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU, ACTION_JOIN };
 		static constexpr int DEFAULT_SEED = 42;
-		static constexpr const char *PLAYER_NAME = "Player"; // shortcut: until step 6 asks for a name
 		Screen _screen = SCREEN_MAIN;
 		Screen _prevScreen = SCREEN_MAIN;
 		double _screenTime = -1.0;
@@ -213,6 +213,23 @@ class StoneEngine {
 		std::optional<int> _cliSeed;
 		std::string _seedText;
 		std::mt19937 _rng{std::random_device{}()};
+		// Multiplayer screen: the TCP connect runs on its own thread (it can take
+		// seconds), then the handshake is polled each frame until Welcome or Refuse.
+		struct JoinAttempt {
+			std::mutex mutex;
+			bool done = false;
+			std::unique_ptr<Connection> conn;
+			std::string error;
+		};
+		std::shared_ptr<JoinAttempt> _joinAttempt; // dropped to cancel: the thread finishes alone
+		std::unique_ptr<Connection> _joinLink;     // connected, waiting for Welcome
+		net::Framer _joinFramer;                   // keeps what came after Welcome for the world
+		net::Welcome _joinWelcome;
+		std::string _joinStatus;
+		std::chrono::steady_clock::time_point _joinDeadline; // a peer that never answers Hello
+		std::string _usernameText, _addressText;
+		std::string _portText;                     // pause menu: port to open a hosted world on
+		std::string _refuseReason;                 // the server's last Refuse, shown when the link closes
 
 		// Client settings: applied, and edited on the Settings screen until Apply.
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";
@@ -281,7 +298,12 @@ class StoneEngine {
 		void	drawTextLines(const std::vector<std::string> &lines, float px);
 		void	destroyWorld();
 		// worldName: a saved world (worlds/<name>), loaded and saved by its server.
+		// With _joinLink set (Multiplayer screen): a world on another machine's server.
 		void	startWorld(int seed, bool menuBackground, const std::string &worldName = {});
+		void	openJoin();
+		void	connect();
+		void	updateJoin();
+		void	cancelJoin();
 		void	openWorlds();
 		void	playWorld(const std::string &name);
 		void	createWorld();

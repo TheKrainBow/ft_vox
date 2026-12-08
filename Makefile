@@ -517,7 +517,7 @@ test: test-ui-widgets
 
 .PHONY: test-client-settings
 test-client-settings:
-	$(CC) $(CFLAGS) -Iincludes tests/client_settings.cpp -o /tmp/ft_vox-client-settings-test
+	$(CC) $(CFLAGS) $(INCLUDES) tests/client_settings.cpp -o /tmp/ft_vox-client-settings-test
 	/tmp/ft_vox-client-settings-test
 
 test: test-client-settings
@@ -595,6 +595,13 @@ test-host-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 120s /tmp/ft_vox-host-world-test
 
 test: test-host-world
+
+.PHONY: test-remote-world
+test-remote-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/remote_world.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-remote-world-test $(LDFLAGS)
+	timeout 180s /tmp/ft_vox-remote-world-test
+
+test: test-remote-world
 
 .PHONY: test-world-save
 test-world-save: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))

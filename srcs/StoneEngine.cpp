@@ -171,7 +171,30 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		gravity = GRAVITY;
 	}
 	bool placeOnGround = !menuBackground;
-	if (!menuBackground)
+	if (!menuBackground && _joinLink)
+	{
+		// Joined: the server's link, with whatever followed its Welcome.
+		_world->link = std::move(_joinLink);
+		_world->linkFramer = std::move(_joinFramer);
+		_joinFramer = net::Framer();
+		_world->playerId = _joinWelcome.playerId;
+		if (_joinWelcome.saved)
+		{
+			_world->camera.setPos(-(_joinWelcome.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f)));
+			*_world->camera.getAnglesPtr() = {_joinWelcome.yaw, _joinWelcome.pitch};
+			placeOnGround = false;
+		}
+		Connection *link = _world->link.get();
+		ChunkLoader::ServerLink serverLink;
+		serverLink.mode = ChunkLoader::ServerLink::REMOTE;
+		serverLink.edit = [link](ivec3 p, BlockType b) { link->send(net::encode(net::EditRequest{p.x, p.y, p.z, uint8_t(b)})); };
+		serverLink.column = [link](ivec2 c, bool loaded) {
+			if (loaded) link->send(net::encode(net::Subscribe{c.x, c.y}));
+			else link->send(net::encode(net::Unsubscribe{c.x, c.y}));
+		};
+		_world->chunkMgr.setServerLink(std::move(serverLink));
+	}
+	else if (!menuBackground)
 	{
 		ServerConfig config;
 		config.seed = seed;
@@ -188,7 +211,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 				config.time = _world->timeValue = info.time;
 				applyRules(info.rules);
 			}
-			if (auto player = save::readPlayer(config.saveDir, PLAYER_NAME))
+			if (auto player = save::readPlayer(config.saveDir, _settings.username))
 			{
 				const glm::vec3 eye = player->position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
 				_world->camera.setPos(-eye);
@@ -211,7 +234,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		serverLink.editsOf = [host](ivec2 c) { return host->edits(c); };
 		_world->chunkMgr.setServerLink(std::move(serverLink));
 		net::Hello hello;
-		hello.username = PLAYER_NAME; // shortcut: fixed name until the join screen (step 6) asks for one
+		hello.username = _settings.username;
 		_world->link->send(net::encode(hello));
 	}
 	_world->start(placeOnGround);
@@ -249,6 +272,101 @@ void StoneEngine::createWorld()
 	if (!save::writeWorld(save::worldDir(_worldNameText), info))
 		return _ui.toast("Cannot create the world " + _worldNameText);
 	playWorld(_worldNameText);
+}
+
+void StoneEngine::openJoin()
+{
+	_usernameText = _settings.username;
+	_addressText = _settings.lastServer;
+	_joinStatus.clear();
+	setScreen(SCREEN_JOIN);
+	_ui.focus(_addressText.empty() ? "address" : "username");
+}
+
+// Off the render thread: resolving and connecting can take seconds.
+void StoneEngine::connect()
+{
+	_settings.username = _usernameText;
+	_settings.lastServer = _addressText;
+	saveSettings();
+	auto attempt = std::make_shared<JoinAttempt>();
+	_joinAttempt = attempt;
+	const std::string address = _addressText;
+	std::thread([attempt, address] {
+		std::string error;
+		auto conn = net::tcpConnect(address, net::DEFAULT_PORT, error);
+		std::lock_guard<std::mutex> lock(attempt->mutex);
+		attempt->conn = std::move(conn);
+		attempt->error = error;
+		attempt->done = true;
+	}).detach();
+	_joinStatus = "Connecting to " + address + "...";
+}
+
+// Each frame on the Multiplayer screen: the connect, then the handshake.
+void StoneEngine::updateJoin()
+{
+	if (_pendingAction == ACTION_JOIN)
+		return; // Welcome came: what follows it stays in the framer for the world
+	if (_joinAttempt)
+	{
+		std::unique_ptr<Connection> conn;
+		std::string error;
+		{
+			std::lock_guard<std::mutex> lock(_joinAttempt->mutex);
+			if (!_joinAttempt->done)
+				return;
+			conn = std::move(_joinAttempt->conn);
+			error = _joinAttempt->error;
+		}
+		_joinAttempt.reset();
+		if (!conn)
+		{
+			_joinStatus.clear();
+			return _ui.toast(error);
+		}
+		_joinLink = std::move(conn);
+		_joinFramer = net::Framer();
+		_joinDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		net::Hello hello;
+		hello.username = _settings.username;
+		_joinLink->send(net::encode(hello));
+		_joinStatus = "Joining...";
+	}
+	if (!_joinLink)
+		return;
+	std::vector<uint8_t> bytes;
+	_joinLink->receive(bytes);
+	_joinFramer.push(bytes.data(), bytes.size());
+	net::Msg type;
+	std::vector<uint8_t> payload;
+	for (net::Framer::Result r; (r = _joinFramer.next(type, payload)) != net::Framer::NONE;)
+	{
+		net::Refuse refuse;
+		if (r == net::Framer::BAD)
+			return cancelJoin(), _ui.toast("Not an ft_vox server");
+		if (type == net::Msg::Refuse && net::decode(payload, refuse))
+			return cancelJoin(), _ui.toast(refuse.reason);
+		if (type == net::Msg::Welcome && net::decode(payload, _joinWelcome))
+		{
+			_joinStatus = "Loading...";
+			_pendingAction = ACTION_JOIN;
+			return;
+		}
+	}
+	if (_joinLink->closed())
+		return cancelJoin(), _ui.toast("The server closed the connection");
+	if (std::chrono::steady_clock::now() > _joinDeadline)
+		return cancelJoin(), _ui.toast("The server did not answer");
+}
+
+void StoneEngine::cancelJoin()
+{
+	_joinAttempt.reset();
+	if (_joinLink)
+		_joinLink->close();
+	_joinLink.reset();
+	_joinStatus.clear();
 }
 
 net::Rules StoneEngine::rules() const
@@ -317,7 +435,14 @@ void StoneEngine::pollServer()
 		else if (type == net::Msg::EntityState && net::decode(payload, state) && state.id == _world->playerId)
 			_world->player.setPosition(state.position); // refused move: back to the last accepted spot
 		else if (type == net::Msg::Refuse && net::decode(payload, refuse))
-			std::cerr << "Server refused: " << refuse.reason << std::endl;
+			_refuseReason = refuse.reason;
+	}
+	// A joined world whose server went away (a hosted one's pipe never closes).
+	if (!_world->server && _world->link->closed() && _pendingAction == ACTION_NONE)
+	{
+		_ui.toast(_refuseReason.empty() ? "Disconnected from the server" : _refuseReason);
+		_refuseReason.clear();
+		_pendingAction = ACTION_MENU;
 	}
 }
 
@@ -543,6 +668,12 @@ void StoneEngine::run()
 		if (_pendingAction == ACTION_PLAY)
 		{
 			startWorld(_pendingSeed, false, _pendingWorld);
+			setScreen(SCREEN_GAME);
+		}
+		else if (_pendingAction == ACTION_JOIN)
+		{
+			startWorld(int(_joinWelcome.seed), false); // the seed is an int on every server
+			_joinStatus.clear();
 			setScreen(SCREEN_GAME);
 		}
 		else if (_pendingAction == ACTION_MENU)
@@ -1110,7 +1241,7 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 		if (_ui.button("main.single", "Singleplayer", cx, y(540.0f), bw, bh))
 			openWorlds();
 		if (_ui.button("main.multi", "Multiplayer", cx, y(630.0f), bw, bh))
-			_ui.toast("Not implemented yet");
+			openJoin();
 		if (_ui.button("main.settings", "Settings", cx, y(720.0f), bw, bh))
 			openSettings();
 		if (_ui.button("main.quit", "Quit Game", cx, y(810.0f), bw, bh))
@@ -1194,6 +1325,34 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 		if (_ui.button("create.back", "Back", cx, y(800.0f), bw, bh))
 			setScreen(SCREEN_WORLDS);
 	}
+	else if (screen == SCREEN_JOIN)
+	{
+		updateJoin();
+		drawTitle("Multiplayer", y(250.0f), 90.0f * s);
+		const glm::vec4 label(0.85f, 0.85f, 0.85f, 1.0f);
+		const bool busy = _joinAttempt || _joinLink;
+		_ui.text("Username", cx - 250.0f * s, y(375.0f), UI::REGULAR, 30.0f * s, label);
+		const bool nameSubmitted = _ui.textField("username", _usernameText, cx, y(430.0f), bw, bh, 16, [](char c) {
+			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+		});
+		_ui.text("Server address (host or host:port)", cx - 250.0f * s, y(525.0f), UI::REGULAR, 30.0f * s, label);
+		const bool addressSubmitted = _ui.textField("address", _addressText, cx, y(580.0f), bw, bh, 64, [](char c) {
+			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+				|| c == '.' || c == ':' || c == '-' || c == '_' || c == '[' || c == ']';
+		});
+		if (!_joinStatus.empty())
+			_ui.text(_joinStatus, cx, y(640.0f), UI::REGULAR, 24.0f * s, label, UI::CENTER);
+		const bool valid = net::validUsername(_usernameText) && !_addressText.empty() && !busy;
+		if ((_ui.button("join.join", "Join Server", cx, y(710.0f), bw, bh, valid) || nameSubmitted || addressSubmitted) && valid)
+			connect();
+		if (_ui.button("join.back", busy ? "Cancel" : "Back", cx, y(800.0f), bw, bh))
+		{
+			if (busy)
+				cancelJoin();
+			else
+				setScreen(SCREEN_MAIN);
+		}
+	}
 	else if (screen == SCREEN_PAUSE)
 	{
 		drawTitle("Game Paused", y(330.0f), 80.0f * s);
@@ -1205,6 +1364,31 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 			_pendingAction = ACTION_MENU;
 		if (_ui.button("pause.quit", "Quit Game", cx, y(750.0f), bw, bh))
 			glfwSetWindowShouldClose(_window, GLFW_TRUE);
+		// A hosted world can let other players in over TCP.
+		if (_world && _world->server && !_menuWorld)
+		{
+			if (const uint16_t port = _world->server->listeningPort())
+				_ui.text("Open to other players on port " + std::to_string(port), cx, y(840.0f), UI::REGULAR, 28.0f * s,
+					glm::vec4(0.85f, 0.85f, 0.85f, 1.0f), UI::CENTER);
+			else
+			{
+				if (_portText.empty())
+					_portText = std::to_string(net::DEFAULT_PORT);
+				const float portW = 150.0f * s, openW = bw - portW - 20.0f * s;
+				const bool portSubmitted = _ui.textField("pause.port", _portText, cx - bw * 0.5f + portW * 0.5f, y(840.0f), portW, bh, 5,
+					[](char c) { return c >= '0' && c <= '9'; });
+				const int wanted = _portText.empty() ? 0 : std::stoi(_portText);
+				const bool valid = wanted >= 1 && wanted <= 65535;
+				if ((_ui.button("pause.open", "Open to network", cx + bw * 0.5f - openW * 0.5f, y(840.0f), openW, bh, valid) || portSubmitted) && valid)
+				{
+					std::string error;
+					if (_world->server->listen(uint16_t(wanted), error))
+						_ui.toast("Other players can join on port " + std::to_string(wanted));
+					else
+						_ui.toast(error);
+				}
+			}
+		}
 	}
 	else if (screen == SCREEN_SETTINGS)
 		drawSettings();
@@ -3655,6 +3839,11 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 			setScreen(SCREEN_MAIN);
 		else if (_screen == SCREEN_CREATE)
 			setScreen(SCREEN_WORLDS);
+		else if (_screen == SCREEN_JOIN)
+		{
+			cancelJoin();
+			setScreen(SCREEN_MAIN);
+		}
 		return;
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F11)
