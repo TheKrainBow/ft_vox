@@ -53,6 +53,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				Chunk_display.cpp		\
 				SubChunk.cpp			\
 				SubChunk_faces.cpp		\
+				ServerChunks.cpp		\
 				NoiseGenerator.cpp		\
 				UI.cpp					\
 				SplineInterpolator.cpp	\
@@ -541,3 +542,10 @@ test-determinism: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 600s /tmp/ft_vox-determinism-test
 
 test: test-determinism
+
+.PHONY: test-server-chunks
+test-server-chunks: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/server_chunks.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-server-chunks-test $(LDFLAGS)
+	timeout 600s /tmp/ft_vox-server-chunks-test
+
+test: test-server-chunks

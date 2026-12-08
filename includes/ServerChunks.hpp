@@ -1,0 +1,76 @@
+#pragma once
+
+#include "Core.hpp"
+#include "GenerationHost.hpp"
+#include "NoiseGenerator.hpp"
+#include "CaveGenerator.hpp"
+#include "CaveWaterGenerator.hpp"
+#include "LavaGenerator.hpp"
+#include "ThreadPool.hpp"
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+class Chunk;
+
+// The server's world (docs/adr/0001-multiplayer.md): full-resolution columns
+// around the players, no LOD, no meshing. GL-free.
+//
+// Tree parts that a column writes into its neighbours (spills) are kept per
+// target column and replayed whenever that column is generated again, so a
+// column's blocks never depend on load order. A column is ready once it and its
+// 8 neighbours are generated; generation reaches one ring past the simulation
+// distance so every column inside it gets ready.
+class ServerChunks final : public GenerationHost {
+public:
+	ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance);
+	~ServerChunks();
+
+	// Column coordinates of the players. Columns no center needs are evicted.
+	void setCenters(const std::vector<ivec2> &centers);
+	bool isReady(ivec2 column);
+	size_t generatedCount();
+	// AIR when the column is not generated.
+	BlockType getBlock(ivec3 worldPos);
+	// A validated edit: kept (also across eviction) and bumps the column version.
+	void setBlock(ivec3 worldPos, BlockType block);
+	uint32_t version(ivec2 column);
+	std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column);
+
+	bool getIsRunning() override { return _running; }
+	NoiseGenerator &getNoiseGenerator() override { return _noise; }
+	CaveGenerator &getCaveGenerator() override { return _caves; }
+	const CaveWaterGenerator &getCaveWaterGenerator() const override { return _water; }
+	const LavaGenerator &getLavaGenerator() const override { return _lava; }
+	void spillBlock(ivec2 chunkPos, ivec3 worldPos, BlockType block) override;
+
+private:
+	struct Column {
+		std::unique_ptr<Chunk> chunk; // null until generated
+		std::unordered_map<ivec3, BlockType, ivec3_hash> edits;
+		uint32_t version = 0;
+	};
+	ThreadPool &_pool;
+	const int _distance;
+	NoiseGenerator _noise;
+	CaveGenerator _caves;
+	CaveWaterGenerator _water;
+	LavaGenerator _lava;
+
+	std::mutex _mutex;
+	std::condition_variable _wake;
+	std::vector<ivec2> _centers;
+	std::unordered_map<ivec2, Column, ivec2_hash> _columns;
+	std::unordered_map<ivec2, std::unordered_map<ivec3, BlockType, ivec3_hash>, ivec2_hash> _spills;
+	std::atomic_bool _running{true};
+	std::thread _worker;
+
+	void run();
+	bool wanted(ivec2 column) const;              // caller holds _mutex
+	bool generated(ivec2 column) const;           // caller holds _mutex
+	void write(Chunk &chunk, ivec3 worldPos, BlockType block); // caller holds _mutex
+	void evict();                                 // caller holds _mutex
+};

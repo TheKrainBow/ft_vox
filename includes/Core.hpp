@@ -93,3 +93,10 @@ struct ivec2_hash {
 		return h1 ^ (h2 << 1);
 	}
 };
+
+struct ivec3_hash {
+	std::size_t operator () (const ivec3 vec) const {
+		return (std::size_t(uint32_t(vec.x)) * 73856093u) ^ (std::size_t(uint32_t(vec.y)) * 19349663u)
+			^ (std::size_t(uint32_t(vec.z)) * 83492791u);
+	}
+};
