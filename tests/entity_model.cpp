@@ -152,27 +152,23 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
 	assert(flyer.flyAmount < 0.01f);
 
-	// Swimming. Treading water (still): upright, arms spread out to the sides.
+	// Swimming (not crawling): the regular upright pose; rising, the legs flutter.
 	Entity swimmer;
 	swimmer.swimming = true;
 	for (int i = 0; i < 60; ++i) animateEntity(swimmer, 0.016f);
-	assert(swimmer.tilt < 1.0f && swimmer.swimAmount > 0.99f);
 	poseEntity(player, swimmer, pose);
-	const glm::vec3 handL(0.34f, 0.75f, 0.0f);
-	assert(apply(pose[size_t(player.partIndex("arm_l"))], handL).x > 0.6f);
-	assert(apply(pose[size_t(player.partIndex("arm_r"))], hand).x < -0.6f);
-	// Breaststroke (moving): leaning forward, the head up; arms reach overhead at the
-	// start of the stroke and sweep out wide half way through.
-	swimmer.velocity = {0.0f, 0.0f, -2.5f};
-	for (int i = 0; i < 120; ++i) animateEntity(swimmer, 0.016f);
-	assert(std::abs(swimmer.tilt - 70.0f) < 1.0f && swimmer.swimMove > 0.99f);
-	swimmer.swimPhase = 0.0f;
+	const glm::vec3 handL(0.34f, 0.75f, 0.0f), soleL(0.125f, 0.0f, 0.0f);
+	assert(swimmer.tilt < 1.0f && near(apply(pose[size_t(player.partIndex("arm_l"))], handL), handL));
+	assert(near(apply(pose[size_t(player.partIndex("leg_l"))], soleL), soleL));
+	swimmer.velocity = {0.0f, 2.0f, 0.0f};
+	for (int i = 0; i < 60; ++i) animateEntity(swimmer, 0.016f);
+	assert(swimmer.tilt < 1.0f && swimmer.kickAmount > 0.99f);
+	swimmer.swimPhase = float(M_PI) / 6.0f; // flutter at its widest
 	poseEntity(player, swimmer, pose);
-	assert(apply(pose[size_t(player.partIndex("arm_l"))], handL).y > 1.8f);
-	swimmer.swimPhase = float(M_PI);
-	poseEntity(player, swimmer, pose);
-	const glm::vec3 wide = apply(pose[size_t(player.partIndex("arm_l"))], handL);
-	assert(wide.x > 0.6f && wide.z > 0.0f);
+	const float kickL = apply(pose[size_t(player.partIndex("leg_l"))], soleL).z;
+	const float kickR = apply(pose[size_t(player.partIndex("leg_r"))], {-0.125f, 0.0f, 0.0f}).z;
+	assert(std::abs(kickL) > 0.1f && kickL * kickR < 0.0f);
+	assert(near(apply(pose[size_t(player.partIndex("arm_l"))], handL), handL)); // arms stay down
 	// Front crawl: the body follows the motion (diving here), arms half a turn apart.
 	swimmer.crawling = true;
 	swimmer.velocity = {0.0f, -2.0f, -2.0f};

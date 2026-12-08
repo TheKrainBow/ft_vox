@@ -142,7 +142,13 @@ void Player::updatePlayerStates()
 		}
 	}
 	if (submerged > 0.0f) _waterCurrent /= submerged;
-	if (!inWater) _currentVelocity = glm::vec3(0.0f);
+	_submerged = submerged;
+	// The surface contact alone also held for feet on the shore beside the water:
+	// the body must really be in it (see SWIM_ENTER_DEPTH).
+	const bool onGround = !_falling && feetY <= _camTopBlock.height + 1 + 2 * EPS;
+	if (inWater && !(submerged >= SWIM_ENTER_DEPTH || (_swimming && (submerged > SWIM_EXIT_DEPTH || !onGround))))
+		inWater = false;
+	if (!inWater) { _currentVelocity = glm::vec3(0.0f); _swimmingInLava = false; }
 
 	_ascending = _fallSpeed > 0.0f;
 	// Rising into a ceiling: the hitbox one step higher would not fit.
@@ -324,7 +330,9 @@ void Player::updateSwimming(BlockType block)
 	if (_swimming && !isLiquid(block))
 	{
 		_swimming = false;
-		_fallSpeed = 0.0;
+		// Leaving upward keeps its speed, so a stroke can carry the player onto a
+		// bank one block above the water; leaving any other way stops.
+		_fallSpeed = std::max(0.0f, _fallSpeed);
 		_swimUpCooldownOnRise = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
 	}
 }

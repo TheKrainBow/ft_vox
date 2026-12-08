@@ -22,7 +22,7 @@ struct Entity {
 	bool visible = true;
 	bool hideHead = false;    // the local player in first person
 	bool flying = false;      // gravity off: superman pose while moving
-	bool swimming = false;    // breaststroke (treading water when still)
+	bool swimming = false;    // upright; the legs flutter while rising
 	bool crawling = false;    // swimming while sprinting forward: front crawl
 	float drawBack = 0.0f;    // shift backward along the body when drawn (first person)
 	// Animation state (animateEntity)
@@ -32,9 +32,8 @@ struct Entity {
 	float swing = -1.0f;      // right arm hit/place swing: 0..1 while playing, -1 idle
 	float flyAmount = 0.0f;   // 0 upright .. 1 superman pose
 	float tilt = 0.0f;        // degrees the body leans forward toward its motion (0 up, 90 level, 180 head down)
-	float swimAmount = 0.0f;  // 0 on land .. 1 in water
-	float crawlAmount = 0.0f; // 0 breaststroke .. 1 front crawl
-	float swimMove = 0.0f;    // 0 treading water .. 1 swimming forward
+	float crawlAmount = 0.0f; // 0 upright .. 1 front crawl
+	float kickAmount = 0.0f;  // leg flutter while swimming up
 	float swimPhase = 0.0f;
 };
 
@@ -75,22 +74,19 @@ inline void animateEntity(Entity &e, float dt)
 	if (e.swing >= 0.0f && (e.swing += dt / SWING_SECONDS) >= 1.0f) e.swing = -1.0f;
 
 	// Flying and front crawl: the body points along its motion (it follows the
-	// mouse); breaststroke leans forward but keeps the head up; else upright.
+	// mouse); else upright.
 	const float ease = std::min(1.0f, dt * 6.0f);
 	const float speed3 = glm::length(e.velocity);
 	const bool superman = e.flying && speed3 > 1.0f;
 	const bool crawl = e.swimming && e.crawling && speed3 > 0.5f;
 	e.flyAmount += ((superman ? 1.0f : 0.0f) - e.flyAmount) * ease;
-	e.swimAmount += ((e.swimming ? 1.0f : 0.0f) - e.swimAmount) * ease;
 	e.crawlAmount += ((e.swimming && e.crawling ? 1.0f : 0.0f) - e.crawlAmount) * ease;
-	e.swimMove += ((e.swimming && speed > 0.5f ? 1.0f : 0.0f) - e.swimMove) * ease;
+	e.kickAmount += ((e.swimming && !e.crawling && e.velocity.y > 0.5f ? 1.0f : 0.0f) - e.kickAmount) * ease;
 	const float alongMotion = speed3 > 0.0f ? glm::degrees(std::acos(std::clamp(e.velocity.y / speed3, -1.0f, 1.0f))) : 0.0f;
-	const float tiltTarget = superman || crawl ? alongMotion : e.swimming && moving ? 70.0f : 0.0f;
+	const float tiltTarget = superman || crawl ? alongMotion : 0.0f;
 	e.tilt += (tiltTarget - e.tilt) * ease;
-	// Strokes per second: slow breaststroke, faster crawl, gentle treading.
-	const float strokeHz = e.crawling ? 1.2f : moving ? 0.9f : 0.6f;
-	if (e.swimAmount > 0.0f)
-		e.swimPhase = std::fmod(e.swimPhase + dt * 2.0f * float(M_PI) * strokeHz, 2.0f * float(M_PI));
+	if (e.swimming) // crawl strokes per second
+		e.swimPhase = std::fmod(e.swimPhase + dt * 2.0f * float(M_PI) * 1.2f, 2.0f * float(M_PI));
 
 	if ((superman || crawl) && moving) {
 		// Face the horizontal motion: camera yaw a looks along (-sin a, -cos a).
@@ -141,23 +137,13 @@ inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<gl
 	const float swing = std::sin(e.walkPhase) * amplitude * e.walkAmount * (1.0f - e.flyAmount);
 	Limb pose[4] = {{-swing * 0.8f - 170.0f * deg * e.flyAmount}, {swing * 0.8f - 170.0f * deg * e.flyAmount}, {swing}, {-swing}};
 
-	if (e.swimAmount > 0.0f) {
-		const float ph = e.swimPhase;
-		// Treading water: arms sculling out to the sides, slow flutter.
-		const float scull = (40.0f + 15.0f * std::sin(ph)) * deg;
-		const Limb tread[4] = {{-30.0f * deg, scull}, {-30.0f * deg, -scull}, {15.0f * deg * std::sin(ph)}, {-15.0f * deg * std::sin(ph)}};
-		// Breaststroke: arms reach forward then sweep out and back; frog kick half a cycle later.
-		const float pull = 0.5f - 0.5f * std::cos(ph), kick = 0.5f - 0.5f * std::cos(ph + float(M_PI));
-		const Limb breast[4] = {{(-170.0f + 80.0f * pull) * deg, 60.0f * deg * pull}, {(-170.0f + 80.0f * pull) * deg, -60.0f * deg * pull},
-			{20.0f * deg * kick, 35.0f * deg * kick}, {20.0f * deg * kick, -35.0f * deg * kick}};
-		// Front crawl: arms windmill half a turn apart (back over the shoulders, pull
-		// under the chest), fast flutter kick.
-		const float flutter = 20.0f * deg * std::sin(3.0f * ph);
-		const Limb crawl[4] = {{ph + float(M_PI)}, {ph}, {flutter}, {-flutter}};
-		for (int i = 0; i < 4; ++i) {
-			const Limb strokes = mix(mix(tread[i], breast[i], e.swimMove), crawl[i], e.crawlAmount);
-			pose[i] = mix(pose[i], strokes, e.swimAmount);
-		}
+	// Front crawl: arms windmill half a turn apart (back over the shoulders, pull
+	// under the chest), fast flutter kick. Swimming up upright: a small flutter.
+	const float flutter = 20.0f * deg * std::sin(3.0f * e.swimPhase);
+	const Limb crawl[4] = {{e.swimPhase + float(M_PI)}, {e.swimPhase}, {flutter}, {-flutter}};
+	for (int i = 0; i < 4; ++i) {
+		if (i >= LEG_L) pose[i].x += (i == LEG_L ? flutter : -flutter) * 0.6f * e.kickAmount;
+		pose[i] = mix(pose[i], crawl[i], e.crawlAmount);
 	}
 	// Hit / place swing: the right arm comes up in front and back down, over any pose.
 	const float hit = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;

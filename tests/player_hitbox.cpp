@@ -99,6 +99,60 @@ struct PlayerHitboxTest {
 		// 1.25 blocks); depth follows the usual sink and Space pulses.
 		const glm::vec3 breast = swim(false);
 		assert(!p.isCrawling() && std::abs(breast.z + 1.25f) < 0.05f && std::abs(breast.x) < 1e-3f);
+		p._sprinting = false;
+		shore(world, camera, p);
+	}
+	// A sea (floor 26, water 27..30, surface about 30.87) for x >= -5, and a bank of
+	// sand up to bankTop for x <= -6.
+	static void sea(ChunkLoader &loader, int bankTop) {
+		for (int z = -12; z <= -1; ++z) for (int x = -12; x <= -1; ++x) for (int y = 25; y <= 40; ++y) {
+			BlockType b = y <= 26 ? STONE : x <= -6 ? (y <= bankTop ? SAND : AIR) : (y <= 30 ? WATER : AIR);
+			assert(loader.setBlock({-1, -1}, {x, y, z}, b, true));
+		}
+	}
+	static void frames(Player &p, int n) {
+		for (int i = 0; i < n; ++i) {
+			p._deltaTime = 1.0f / 60.0f;
+			p._moveSpeed = MOVEMENT_SPEED * p._deltaTime * (p._sprinting ? 1.5f : 1.0f) * swimmingMoveScale(true, p._swimming, false);
+			p.updatePlayerStates();
+			p.updatePlayerDirection();
+			p.updateMovement();
+			if (i % 3 == 0) p.updateSwimSpeed(); // 20 Hz ticks
+		}
+	}
+	static void shore(ChunkManager &world, Camera &camera, Player &p) {
+		ChunkLoader &loader = world._chunkLoader;
+		// On the bank's edge, the body's middle over the water: standing, not swimming.
+		sea(loader, 30);
+		for (float x : {-4.95f, -4.75f}) { // middle over the water (column -5), box still on the sand (column -6)
+			p.setPosition({x, 31.0f, -5.5f});
+			p._swimming = false;
+			frames(p, 30);
+			assert(!p.isSwimming() && std::abs(p.position().y - 31.0f) < 1e-3f);
+		}
+		// Crawling up toward the surface: it stops below it, it never lifts the body out.
+		p.setPosition({-2.5f, 27.0f, -5.5f});
+		frames(p, 10);
+		assert(p.isSwimming());
+		camera.rotate(0.0f, 60.0f - camera.getAngles().y, 1.0);
+		p._sprinting = true;
+		p.keyStates[GLFW_KEY_W] = true;
+		float highest = 0.0f;
+		for (int i = 0; i < 180; ++i) { frames(p, 1); highest = std::max(highest, p.position().y); }
+		assert(highest < 30.0f);
+		p.keyStates[GLFW_KEY_W] = false;
+		p._sprinting = false;
+		// Swimming up (Space) against a bank one block above the water, pressing toward it: out onto it.
+		sea(loader, 31);
+		p.setPosition({-3.5f, 29.5f, -5.5f});
+		frames(p, 5);
+		p._swimUpCooldownOnRise = std::chrono::steady_clock::now(); // a real-time cooldown, from earlier exits
+		camera.rotate(90.0f - camera.getAngles().x, -camera.getAngles().y, 1.0); // toward -X
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_SPACE] = true;
+		frames(p, 60);
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_SPACE] = false;
+		frames(p, 30);
+		assert(!p.isSwimming() && p.position().x < -6.0f && std::abs(p.position().y - 32.0f) < 1e-3f);
 	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
@@ -143,5 +197,5 @@ int main() {
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::walking(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl" << std::endl;
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore" << std::endl;
 }
