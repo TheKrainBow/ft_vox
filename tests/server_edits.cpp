@@ -100,7 +100,7 @@ int main() {
 		ServerConfig config;
 		config.seed = 42;
 		config.simulationDistance = 1;
-		ServerCore server(config, &pool);
+		ServerCore server(config);
 		TestClient alice = connect(server, "alice"), bob = connect(server, "bob"), carol = connect(server, "carol");
 		EntityState s; s.position = glm::vec3(ground) + glm::vec3(0.5f, 1.0f, 0.5f);
 		alice.send(s);

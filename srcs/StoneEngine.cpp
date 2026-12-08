@@ -174,19 +174,20 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 		config.seed = seed;
 		config.rules = rules();
 		config.time = _world->timeValue;
-		config.simulationDistance = _settings.simulationDistance;
-		_world->server = std::make_unique<ServerCore>(config, &_pool);
+		// The server shares this client's blocks: the world is generated and kept once.
+		_world->hostWorld = std::make_unique<HostWorld>(_world->chunkMgr.loader());
+		_world->server = std::make_unique<ServerCore>(config, _world->hostWorld.get());
 		auto [serverEnd, clientEnd] = memoryPipe();
 		_world->server->addConnection(std::move(serverEnd), /*host=*/true);
 		_world->link = std::move(clientEnd);
 		// The loader's threads stop (World::stop) before the link is destroyed.
 		Connection *link = _world->link.get();
-		_world->chunkMgr.setServerLink({
-			[link](ivec2 c, bool loaded) {
-				if (loaded) link->send(net::encode(net::Subscribe{c.x, c.y}));
-				else link->send(net::encode(net::Unsubscribe{c.x, c.y}));
-			},
-			[link](ivec3 p, BlockType b) { link->send(net::encode(net::EditRequest{p.x, p.y, p.z, uint8_t(b)})); }});
+		HostWorld *host = _world->hostWorld.get();
+		ChunkLoader::ServerLink serverLink;
+		serverLink.mode = ChunkLoader::ServerLink::HOST;
+		serverLink.edit = [link](ivec3 p, BlockType b) { link->send(net::encode(net::EditRequest{p.x, p.y, p.z, uint8_t(b)})); };
+		serverLink.editsOf = [host](ivec2 c) { return host->edits(c); };
+		_world->chunkMgr.setServerLink(std::move(serverLink));
 		net::Hello hello;
 		hello.username = "Player"; // shortcut: fixed name until the join screen (step 6) asks for one
 		_world->link->send(net::encode(hello));

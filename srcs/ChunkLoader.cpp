@@ -173,25 +173,35 @@ bool ChunkLoader::playerSetBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value
 	return setBlockOrQueue(chunkPos, worldPos, value, /*byPlayer=*/true);
 }
 
-// Only full-resolution columns subscribe: an edit written into coarse layers would be
-// lost when they refine. A column subscribes once it reaches full resolution.
+// Only full-resolution columns get edits: written into coarse layers, they would be
+// lost when those refine. Called before the blocks generate: the edits wait for them.
 void ChunkLoader::reportLoaded(Chunk &chunk) {
-	if (!_server.column || chunk.getResolution() != 1) return;
+	if (!serverLinked() || chunk.getResolution() != 1) return;
 	const ivec2 pos = chunk.getPosition();
 	{
 		std::lock_guard<std::mutex> lock(_subscribedMutex);
 		if (!_subscribed.insert(pos).second) return;
 	}
-	_server.column(pos, true);
+	if (_server.mode == ServerLink::REMOTE) _server.column(pos, true);
+	else for (auto &[p, block] : _server.editsOf(pos)) setBlockOrQueue(pos, p, block, /*byPlayer=*/true);
 }
 
 void ChunkLoader::reportEvicted(ivec2 pos) {
-	if (!_server.column) return;
+	if (!serverLinked()) return;
 	{
 		std::lock_guard<std::mutex> lock(_subscribedMutex);
 		if (!_subscribed.erase(pos)) return;
 	}
-	_server.column(pos, false);
+	if (_server.mode == ServerLink::REMOTE) _server.column(pos, false);
+}
+
+bool ChunkLoader::fullyLoaded(ivec2 pos) {
+	Chunk *chunk = getChunk(pos);
+	return chunk && chunk->getResolution() == 1 && chunk->hasBlockData();
+}
+
+void ChunkLoader::stepLiquids(std::vector<std::pair<ivec3, BlockType>> &changed) {
+	stepWater(/*deferWhenBusy=*/true, &changed);
 }
 
 // Edits (queue if chunk not ready)
@@ -1425,7 +1435,7 @@ void ChunkLoader::enforceCountBudget() {
 		for (auto &kv : _chunks) {
 			Chunk* c = kv.second;
 			if (!c) continue;
-			if (c->getModified() && !serverOwned()) {
+			if (c->getModified() && !serverLinked()) {
 				++modifiedCount;
 				continue; // never evict modified: their edits exist only here
 			}
@@ -1493,7 +1503,7 @@ bool ChunkLoader::evictChunkAtLocked(const ivec2& candidate) {
 	if (!chunk) return false;
 
 	// Skip chunks being built, or modified (their edits exist only here, unless a server keeps them)
-	if (chunk->isBuilding() || (chunk->getModified() && !serverOwned())) return false;
+	if (chunk->isBuilding() || (chunk->getModified() && !serverLinked())) return false;
 
 	// Also skip if displayed
 	{
@@ -1659,7 +1669,7 @@ void ChunkLoader::rescanFlowersForChunk(const glm::ivec2& cpos)
 }
 
 void ChunkLoader::queueWater(const glm::ivec3& p) {
-    if (serverOwned()) return; // the server flows liquids
+    if (_server.mode == ServerLink::REMOTE) return; // the server flows liquids
     std::lock_guard<std::mutex> lock(_waterMutex);
     auto schedule = [&](glm::ivec3 q) {
         glm::ivec2 cp(floor_div(q.x, CHUNK_SIZE), floor_div(q.z, CHUNK_SIZE));
@@ -1733,7 +1743,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
                     char below = getBlock(cp, p - glm::ivec3(0,1,0));
                     active = waterReplaceable(below) && !isWater(below);
                 }
-                if (active && !serverOwned()) { // the server flows liquids
+                if (active && _server.mode != ServerLink::REMOTE) { // else the server flows liquids
                     std::lock_guard<std::mutex> lock(_waterMutex);
                     _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
                 }
@@ -1760,7 +1770,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
                 char neighbor = getBlock(cp, q);
                 active = active || (waterReplaceable(neighbor) && !isWater(neighbor));
             }
-            if (active && !serverOwned()) { // the server flows liquids
+            if (active && _server.mode != ServerLink::REMOTE) { // else the server flows liquids
                 std::lock_guard<std::mutex> lock(_waterMutex);
                 _waterQueue.schedule({p.x,p.y,p.z},isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
             }
@@ -1769,8 +1779,8 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
     markDirty();
 }
 
-void ChunkLoader::stepWater(bool deferWhenBusy) {
-    if (serverOwned()) return; // the server flows liquids
+void ChunkLoader::stepWater(bool deferWhenBusy, std::vector<std::pair<ivec3, BlockType>> *changed) {
+    if (_server.mode == ServerLink::REMOTE) return; // the server flows liquids
     std::unique_lock<std::recursive_mutex> editLock(_blockEditMutex, std::defer_lock);
     // Refinement/initialization may hold this lock for a whole chunk build.
     // Leave the queue intact and retry on the next game tick instead of
@@ -1837,8 +1847,10 @@ void ChunkLoader::stepWater(bool deferWhenBusy) {
             std::lock_guard<std::mutex> lock(_waterMutex);
             for (auto cp : missing) _waterWaiting[cp].insert(p);
         } else {
-            for (auto [q,b] : changes)
+            for (auto [q,b] : changes) {
                 setBlock(chunkAt(q), {q[0],q[1],q[2]}, b, true);
+                if (changed) changed->push_back({{q[0],q[1],q[2]}, b});
+            }
         }
     }
 }
@@ -1856,7 +1868,7 @@ size_t ChunkLoader::pendingWaterUpdates() {
 // Simulation must run even when a display snapshot is waiting for the renderer.
 // The game's fixed-step accumulator calls this once for every elapsed tick.
 void ChunkLoader::updateWaterTick() {
-    stepWater(true);
+    if (_server.mode != ServerLink::HOST) stepWater(true); // HOST: the server's tick steps it
     bool dirty;
     {
         std::lock_guard<std::mutex> lock(_dirtyMutex);

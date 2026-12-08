@@ -201,6 +201,7 @@ bool Raycaster::raycastDeleteOne(const glm::vec3& originWorld,
 
 	// Try to apply immediately (falls back to queue if chunk not ready)
 	_chunkLoader.playerSetBlock(chunkPos, hit, AIR);
+	if (_chunkLoader.serverLinked()) return true; // the server drops the plants it held up
 
 	// If the broken block was a support block, handle any plant sitting above
 	if (hitTypeBefore == SAND || hitTypeBefore == DIRT || hitTypeBefore == GRASS)

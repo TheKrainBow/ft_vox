@@ -7,6 +7,7 @@
 #include "CaveWaterGenerator.hpp"
 #include "LavaGenerator.hpp"
 #include "ThreadPool.hpp"
+#include "ServerWorld.hpp"
 #include "WaterSimulation.hpp"
 #include <unordered_set>
 #include <condition_variable>
@@ -26,25 +27,25 @@ class Chunk;
 // column's blocks never depend on load order. A column is ready once it and its
 // 8 neighbours are generated; generation reaches one ring past the simulation
 // distance so every column inside it gets ready.
-class ServerChunks final : public GenerationHost {
+class ServerChunks final : public GenerationHost, public ServerWorld {
 public:
 	ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance);
 	~ServerChunks();
 
 	// Column coordinates of the players. Columns no center needs are evicted.
-	void setCenters(const std::vector<ivec2> &centers);
-	bool isReady(ivec2 column);
+	void setCenters(const std::vector<ivec2> &centers) override;
+	bool isReady(ivec2 column) override;
 	size_t generatedCount();
 	// AIR when the column is not generated.
-	BlockType getBlock(ivec3 worldPos);
+	BlockType getBlock(ivec3 worldPos) override;
 	// A validated edit: kept (also across eviction) and bumps the column version.
 	// Liquids around it wake up.
-	void setBlock(ivec3 worldPos, BlockType block);
+	void setBlock(ivec3 worldPos, BlockType block) override;
 	// One game tick of water and lava flow, which runs here only (clients never
 	// simulate): the changed blocks, already applied as edits.
-	std::vector<std::pair<ivec3, BlockType>> stepLiquids();
-	uint32_t version(ivec2 column);
-	std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column);
+	std::vector<std::pair<ivec3, BlockType>> stepLiquids() override;
+	uint32_t version(ivec2 column) override;
+	std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column) override;
 	// FNV-1a of the blocks of the columns within `radius` of `center`, y 0..319,
 	// in the order of tests/determinism.cpp (same golden hash). Wait for isReady first.
 	uint64_t areaHash(ivec2 center, int radius);

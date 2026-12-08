@@ -87,6 +87,7 @@ public:
 	void		setLodDistance(int rings) { _chunkLoader.setLodDistance(rings); }
 	void		setSimulationDistance(int rings) { _chunkLoader.setSimulationDistance(rings); }
 	void		setServerLink(ChunkLoader::ServerLink link) { _chunkLoader.setServerLink(std::move(link)); }
+	ChunkLoader	&loader() { return _chunkLoader; }
 	// A block from the server: queued until its column has generated that layer. Liquid
 	// flow is not urgent: flowing cave water would force a publish and a shadow redraw each tick.
 	void		applyServerEdit(ivec2 chunkPos, ivec3 worldPos, BlockType block) {

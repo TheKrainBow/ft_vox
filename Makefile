@@ -587,6 +587,13 @@ test-protocol: | deps
 
 test: test-protocol
 
+.PHONY: test-host-world
+test-host-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/host_world.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-host-world-test $(LDFLAGS)
+	timeout 120s /tmp/ft_vox-host-world-test
+
+test: test-host-world
+
 .PHONY: test-server-edits
 test-server-edits: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/server_edits.cpp $^ -o /tmp/ft_vox-server-edits-test -pthread

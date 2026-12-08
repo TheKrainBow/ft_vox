@@ -1,0 +1,64 @@
+// HostWorld (docs/adr/0001-multiplayer.md): when a client hosts, the server shares
+// the client's ChunkLoader instead of generating its own copy. The host's edits are
+// reported, liquids flow on the server's tick and are recorded as edits, and an
+// edited column evicted and loaded again gets its recorded edits back.
+#include "HostWorld.hpp"
+#include <cassert>
+#include <iostream>
+
+bool isWSL() { return false; }
+
+struct HostWorldTest {
+	static Chunk *load(ChunkLoader &loader, ivec2 p) { return loader.loadChunk(0, 0, 0, p, 1); }
+
+	static void run(ChunkLoader &loader) {
+		HostWorld host(loader);
+		std::vector<std::pair<ivec3, BlockType>> reported;
+		ChunkLoader::ServerLink link;
+		link.mode = ChunkLoader::ServerLink::HOST;
+		link.edit = [&](ivec3 p, BlockType b) { reported.push_back({p, b}); };
+		link.editsOf = [&](ivec2 c) { return host.edits(c); };
+		loader.setServerLink(std::move(link));
+
+		load(loader, {0, 0});
+		assert(host.isReady({0, 0}));
+		// A stone block with a channel along x at y 31, z 2; a source at its start.
+		for (int x = 0; x <= 10; ++x) for (int z = 0; z <= 4; ++z) for (int y = 29; y <= 33; ++y)
+			host.setBlock({x, y, z}, STONE);
+		for (int x = 2; x <= 8; ++x) host.setBlock({x, 31, 2}, AIR);
+		const ivec3 source{1, 31, 2};
+		assert(loader.playerSetBlock({0, 0}, source, WATER));
+		assert(reported.size() == 1 && reported[0].first == source && reported[0].second == WATER);
+		host.setBlock(source, WATER); // what ServerCore does with the host's request
+
+		// The main thread's game tick leaves liquids to the server's tick.
+		for (int tick = 0; tick < 20; ++tick) loader.updateWaterTick();
+		assert(loader.getBlock({0, 0}, {2, 31, 2}) == AIR);
+		for (int tick = 0; tick < 200 && !isWater(loader.getBlock({0, 0}, {5, 31, 2})); ++tick)
+			host.stepLiquids();
+		assert(isWater(loader.getBlock({0, 0}, {5, 31, 2})) && "water did not flow down the channel");
+		bool recorded = false;
+		for (auto &[p, b] : host.edits({0, 0})) recorded = recorded || (p == ivec3(5, 31, 2) && isWater(b));
+		assert(recorded && "the flow is not recorded as an edit");
+
+		// Edited columns may be evicted: the recorded edits come back on load.
+		loader._displayedChunks.erase({0, 0});
+		assert(loader.evictChunkAt({0, 0}));
+		load(loader, {0, 0});
+		assert(loader.getBlock({0, 0}, {0, 29, 0}) == STONE);
+		assert(loader.getBlock({0, 0}, source) == WATER);
+		assert(isWater(loader.getBlock({0, 0}, {5, 31, 2})));
+	}
+};
+
+int main() {
+	Camera camera;
+	ThreadPool pool(2);
+	Chrono chrono;
+	std::atomic_bool running(true);
+	std::mutex drawMutex;
+	std::queue<DisplayData *> solids, transparent;
+	ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent);
+	HostWorldTest::run(loader);
+	std::cout << "Host world: reported edits, liquids on the server tick, recorded flow, edits back after eviction passed\n";
+}

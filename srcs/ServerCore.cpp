@@ -21,13 +21,13 @@ bool placeable(BlockType b)
 }
 }
 
-ServerCore::ServerCore(const ServerConfig &config, ThreadPool *pool) : _config(config)
+ServerCore::ServerCore(const ServerConfig &config, ServerWorld *world) : _config(config), _world(world)
 {
-	if (!pool) {
+	if (!_world) {
 		_ownPool = std::make_unique<ThreadPool>(std::max(2u, std::thread::hardware_concurrency()));
-		pool = _ownPool.get();
+		_ownWorld = std::make_unique<ServerChunks>(uint64_t(_config.seed), *_ownPool, _config.simulationDistance);
+		_world = _ownWorld.get();
 	}
-	_world = std::make_unique<ServerChunks>(uint64_t(_config.seed), *pool, _config.simulationDistance);
 	_thread = std::thread([this] { run(); });
 }
 
@@ -42,7 +42,7 @@ void ServerCore::addConnection(std::unique_ptr<Connection> connection, bool host
 {
 	auto client = std::make_unique<Client>();
 	client->conn = std::move(connection);
-	client->op = host;
+	client->host = client->op = host;
 	std::lock_guard<std::mutex> lock(_pendingMutex);
 	_pending.push_back(std::move(client));
 }
@@ -220,11 +220,18 @@ void ServerCore::onState(Client &client, EntityState state)
 
 // Checks the request (docs/adr/0001-multiplayer.md): reach, column loaded here, a
 // placed block touches a non-air block. Refused: the sender gets the real block back.
+// The host's edits are not checked: it owns the server, and its edit is already in
+// the blocks the server shares with it (HostWorld); it is only recorded.
 void ServerCore::onEdit(Client &client, const EditRequest &m)
 {
 	const ivec3 p{m.x, m.y, m.z};
 	const BlockType block = BlockType(m.block);
 	const ivec2 c = columnOf(p);
+	if (client.host) {
+		edit(p, block);
+		if (block == AIR) dropUnsupported(p);
+		return;
+	}
 	// shortcut: the server does not know the real block yet, so the client keeps its
 	// guess until it reloads the column; rare, as the player's own area generates first.
 	if (!_world->isReady(c)) return;
@@ -244,14 +251,18 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		return;
 	}
 	edit(p, block);
-	if (block != AIR) return;
-	// Side effects, as the client's Raycaster predicts them: a cactus falls with its
-	// support, a plant with the block under it.
-	ivec3 q = p + ivec3(0, 1, 0);
+	if (block == AIR) dropUnsupported(p);
+}
+
+// Side effects of a break: a cactus column or a plant above it loses its support
+// (plants stand only on sand, dirt, grass or cactus, so no need to know what broke).
+void ServerCore::dropUnsupported(ivec3 broken)
+{
+	ivec3 q = broken + ivec3(0, 1, 0);
 	const BlockType above = _world->getBlock(q);
-	if ((current == CACTUS || current == SAND) && above == CACTUS)
+	if (above == CACTUS)
 		for (; _world->getBlock(q) == CACTUS; ++q.y) edit(q, AIR);
-	else if ((current == SAND || current == DIRT || current == GRASS) && isFlower(above))
+	else if (isFlower(above))
 		edit(q, AIR);
 }
 

@@ -7,6 +7,7 @@
 #include "LavaLightWorker.hpp"
 #include "NoiseGenerator.hpp"
 #include "Player.hpp"
+#include "HostWorld.hpp"
 #include "ServerCore.hpp"
 
 #include <atomic>
@@ -72,7 +73,9 @@ public:
 	int tickRate = int(TICK_RATE); // game ticks per second: water, lava, day cycle
 	// Single-player: this world's server, reached through a memory pipe; null for the
 	// menu's background world, which keeps its rules locally (docs/adr/0001-multiplayer.md).
-	// Declared before link: the pipe end closes before the server stops.
+	// Declared in this order: the pipe end closes before the server stops, which
+	// stops before the blocks it shares (hostWorld, over chunkMgr) go.
+	std::unique_ptr<HostWorld> hostWorld;
 	std::unique_ptr<ServerCore> server;
 	std::unique_ptr<Connection> link;
 	net::Framer linkFramer;

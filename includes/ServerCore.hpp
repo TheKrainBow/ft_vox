@@ -34,8 +34,9 @@ public:
 	// Subscribed columns per client: render distance 63 is 127^2, plus the cache.
 	static constexpr size_t MAX_SUBSCRIPTIONS = 32768;
 
-	// pool: generation threads to share (the client's); null: the server makes its own.
-	explicit ServerCore(const ServerConfig &config, ThreadPool *pool = nullptr);
+	// world: the host client's blocks (HostWorld), outliving the core; null: the
+	// core generates its own (ServerChunks, on its own pool).
+	explicit ServerCore(const ServerConfig &config, ServerWorld *world = nullptr);
 	~ServerCore();
 	// Thread-safe. host: the player of a hosted world, always op.
 	void addConnection(std::unique_ptr<Connection> connection, bool host);
@@ -46,7 +47,7 @@ private:
 	struct Client {
 		std::unique_ptr<Connection> conn;
 		net::Framer framer;
-		bool op = false, joined = false, hasState = false;
+		bool host = false, op = false, joined = false, hasState = false;
 		uint32_t id = 0;
 		std::string name;
 		net::EntityState state;
@@ -55,7 +56,8 @@ private:
 	};
 	ServerConfig _config;
 	std::unique_ptr<ThreadPool> _ownPool;
-	std::unique_ptr<ServerChunks> _world; // server thread only, after construction
+	std::unique_ptr<ServerChunks> _ownWorld;
+	ServerWorld *_world; // server thread only, after construction
 	std::vector<ivec2> _centers;
 	// Edits of this tick by column, sent to its subscribers at the end of the tick.
 	std::unordered_map<ivec2, std::vector<net::Edits::Cell>, ivec2_hash> _outbox;
@@ -74,6 +76,7 @@ private:
 	void onState(Client &client, net::EntityState state);
 	void onEdit(Client &client, const net::EditRequest &request);
 	void edit(ivec3 pos, BlockType block); // applies it and queues it for subscribers
+	void dropUnsupported(ivec3 broken);
 	void sendEdits(Client &client, ivec2 column, const std::vector<net::Edits::Cell> &cells);
 	void updateCenters();
 	void flushEdits();
