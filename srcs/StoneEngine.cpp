@@ -913,7 +913,6 @@ std::vector<std::string> StoneEngine::helpLines()
 		"Mouse Left:  Hold to break blocks",
 		"Mouse Right: Place block",
 		"Mouse Middle: Pick block; flying: hold to fly where you look",
-		"Mouse Middle: Pick block",
 		"Z (hold):    Zoom",
 	};
 }
