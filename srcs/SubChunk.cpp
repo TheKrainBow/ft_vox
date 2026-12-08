@@ -180,6 +180,10 @@ void SubChunk::plantTree(int x, int y, int z, double /*proba*/) {
 	};
 	auto isAir = [&](int wx, int wy, int wz) -> bool {
 		ivec2 cpos = chunkOf(wx, wz);
+		// An upgrading column still shows its coarse blocks (and coarse trees): count
+		// them as not generated yet, as a first load does, or most trees never plant.
+		Chunk* column = _chunkLoader.getChunk(cpos);
+		if (column && column->isUpgrading()) return true;
 		return _chunkLoader.getBlock(cpos, ivec3(wx, wy, wz)) == AIR;
 	};
 

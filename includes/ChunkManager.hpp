@@ -28,6 +28,7 @@ class ChunkLoader;
 class ChunkManager
 {
 	friend struct WaterIntegrationTest;
+	friend struct LodUpgradeTreesTest;
 private:
 	// Seed for world generation
 	int	_seed;

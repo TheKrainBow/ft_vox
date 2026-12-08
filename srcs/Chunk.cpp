@@ -78,9 +78,26 @@ void Chunk::adoptResolution(int resolution, PerlinMap *map,
 		}
 	}
 	_perlinMap = map;
-	_upgradeMap = nullptr;
 	_resolution = resolution;
 	_facesSent = false;
+}
+
+void Chunk::beginUpgrade(PerlinMap *map) {
+	std::lock_guard<std::mutex> lock(_upgradeSpillMutex);
+	_upgradeMap = map;
+}
+
+bool Chunk::deferUpgradeSpill(ivec3 worldPos, BlockType value) {
+	std::lock_guard<std::mutex> lock(_upgradeSpillMutex);
+	if (!_upgradeMap) return false;
+	_upgradeSpills.emplace_back(worldPos, value);
+	return true;
+}
+
+std::vector<std::pair<ivec3, BlockType>> Chunk::endUpgrade() {
+	std::lock_guard<std::mutex> lock(_upgradeSpillMutex);
+	_upgradeMap = nullptr;
+	return std::move(_upgradeSpills);
 }
 
 void Chunk::installLayer(int layer, std::unique_ptr<SubChunk> generated) {

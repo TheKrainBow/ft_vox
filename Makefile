@@ -406,6 +406,13 @@ test-uniform-layers: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 test: test-liquid-scan
 test: test-uniform-layers
 
+.PHONY: test-lod-upgrade-trees
+test-lod-upgrade-trees: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/lod_upgrade_trees.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-lod-upgrade-trees-test $(LDFLAGS)
+	timeout 240s /tmp/ft_vox-lod-upgrade-trees-test
+
+test: test-lod-upgrade-trees
+
 .PHONY: test-perlin-parallel
 test-perlin-parallel: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/perlin_parallel.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-perlin-parallel-test $(LDFLAGS)

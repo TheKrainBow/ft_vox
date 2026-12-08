@@ -32,6 +32,10 @@ class Chunk
 		ChunkLoader							&_chunkLoader;
 		PerlinMap							*_perlinMap;
 		PerlinMap							*_upgradeMap = nullptr; // caves follow the finer map
+		// Generated blocks that land in this column while it upgrades (tree tops,
+		// spills from neighbors): its shown layers are about to be swapped out.
+		std::mutex							_upgradeSpillMutex;
+		std::vector<std::pair<ivec3, BlockType>> _upgradeSpills;
 		Chrono								_chrono;
 		Chunk *_north;
 		Chunk *_south;
@@ -96,7 +100,12 @@ class Chunk
 		// LOD upgrade through the generation queue: beginUpgrade (before any job),
 		// layers generated at the finer resolution beside the shown ones, then
 		// adoptResolution swaps them all in at once.
-		void beginUpgrade(PerlinMap *map) { _upgradeMap = map; }
+		void beginUpgrade(PerlinMap *map);
+		// True: the write was kept for endUpgrade instead of the shown layers.
+		bool deferUpgradeSpill(ivec3 worldPos, BlockType value);
+		bool isUpgrading() { std::lock_guard<std::mutex> lock(_upgradeSpillMutex); return _upgradeMap; }
+		// After adoptResolution, or when the upgrade is dropped: the kept writes.
+		std::vector<std::pair<ivec3, BlockType>> endUpgrade();
 		std::unique_ptr<SubChunk> generateLayer(int layer, int resolution, PerlinMap *map);
 		static int maxGenerationLayer(const PerlinMap *map);
 		void adoptResolution(int resolution, PerlinMap *map,

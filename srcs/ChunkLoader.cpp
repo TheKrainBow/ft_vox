@@ -398,6 +398,16 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		std::vector<std::pair<int, std::unique_ptr<SubChunk>>> layers; };
 	std::unordered_map<ivec2, Upgrade, ivec2_hash> upgrading;
 	std::vector<Chunk*> upgradesReady;
+	// Cancelled upgrades: the shown layers stay, so the writes kept for them go there.
+	auto dropUpgrades = [&] {
+		std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
+		for (auto& entry : upgrading) {
+			Chunk* chunk = getChunk(entry.first);
+			if (!chunk) continue;
+			for (auto& [worldPos, value] : chunk->endUpgrade()) setBlock(entry.first, worldPos, value, false);
+		}
+		upgrading.clear();
+	};
 	const int lodDistance = _lodDistance.load();
 	auto ringResolution = [lodDistance](int ring) {
 		int resolution = RESOLUTION;
@@ -507,6 +517,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 				if (chunk->needsGeneration(layer)) pending.push_back(Candidate{chunk, layer});
 		}
 		if (hasMoved(chunkPos)) {
+			dropUpgrades();
 			perfPrepareMs = perfMs(perfPrepareStart);
 			if (perf::enabled() && perfMs(perfStart) > 100) perfSteps(" (cancelled while preparing: player moved)");
 			return;
@@ -540,6 +551,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 			for (const auto& entry : it->second.layers) layers.push_back(entry.first);
 			PerlinMap* shared = _perlinGenerator.adoptPerlinMap(*it->second.map);
 			chunk->adoptResolution(it->second.resolution, shared, it->second.layers);
+			for (auto& [worldPos, value] : chunk->endUpgrade()) setBlock(chunk->getPosition(), worldPos, value, false);
 			const size_t after = chunk->getMemorySize();
 			if (after > before) _chunksMemoryUsage.fetch_add(after - before);
 			else _chunksMemoryUsage.fetch_sub(before - after);
@@ -639,6 +651,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 		moved = moved || hasMoved(chunkPos);
 	}
 	if (!upgradesReady.empty() && getIsRunning()) adoptUpgrades(upgradesReady);
+	dropUpgrades();
 	{
 		// Release every layer still waiting on this pass (cancelled jobs included).
 		std::lock_guard<std::mutex> lock(_plannedMutex);
@@ -1193,6 +1206,8 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
     std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 	auto chunk = getChunk(chunkPos);
 	if (!chunk) return false;
+	// Written into the coarse layers, it would be lost when the finer ones replace them.
+	if (!byPlayer && chunk->deferUpgradeSpill(worldPos, value)) return false;
 
 	const int subY = (int)std::floor((double)worldPos.y / (double)CHUNK_SIZE);
 	SubChunk* sc = chunk->getOrCreateSubChunk(subY, /*generate=*/false);
