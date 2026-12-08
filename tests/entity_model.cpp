@@ -95,6 +95,43 @@ int main(int argc, char **argv)
 	const glm::vec3 footR = apply(pose[size_t(player.partIndex("leg_r"))], {-0.125f, 0.0f, 0.0f});
 	assert(footL.z * footR.z < 0.0f);
 
+	// Sprinting: longer, wider strides, so the legs cycle barely faster than walking.
+	auto cyclesPerSecond = [](float speed, float &amplitudeAt) {
+		Entity r;
+		r.velocity = {speed, 0.0f, 0.0f};
+		for (int i = 0; i < 200; ++i) animateEntity(r, 0.016f); // settle
+		const float before = r.walkPhase;
+		animateEntity(r, 0.01f);
+		amplitudeAt = r.strideAmount;
+		return std::fmod(r.walkPhase - before + 2.0f * float(M_PI), 2.0f * float(M_PI)) / 0.01f / (2.0f * float(M_PI));
+	};
+	float walkStride = 0.0f, sprintStride = 0.0f;
+	const float walkHz = cyclesPerSecond(WALK_SPEED, walkStride), sprintHz = cyclesPerSecond(SPRINT_SPEED, sprintStride);
+	assert(walkStride < 0.01f && sprintStride > 0.99f);
+	assert(sprintHz > walkHz && sprintHz < 1.3f * walkHz);
+	Entity sprint;
+	sprint.walkAmount = 1.0f; sprint.walkPhase = float(M_PI) / 2.0f;
+	poseEntity(player, sprint, pose);
+	const float walkReach = std::abs(apply(pose[size_t(player.partIndex("leg_l"))], {0.125f, 0.0f, 0.0f}).z);
+	sprint.strideAmount = 1.0f;
+	poseEntity(player, sprint, pose);
+	assert(std::abs(apply(pose[size_t(player.partIndex("leg_l"))], {0.125f, 0.0f, 0.0f}).z) > walkReach * 1.3f); // sin 70 / sin 40
+
+	// Hit / place swing: the right arm comes up in front, then back down; holding loops it.
+	Entity hitter;
+	startSwing(hitter);
+	const glm::vec3 hand(-0.34f, 0.75f, 0.0f);
+	for (int i = 0; i < 8; ++i) animateEntity(hitter, 0.016f); // about half way
+	poseEntity(player, hitter, pose);
+	const glm::vec3 raised = apply(pose[size_t(player.partIndex("arm_r"))], hand);
+	assert(raised.z > 0.4f && raised.y > 1.2f);
+	startSwing(hitter, false); // already playing: not restarted
+	assert(hitter.swing > 0.4f);
+	for (int i = 0; i < 10; ++i) animateEntity(hitter, 0.016f);
+	assert(hitter.swing < 0.0f);
+	poseEntity(player, hitter, pose);
+	assert(near(apply(pose[size_t(player.partIndex("arm_r"))], hand), hand));
+
 	// Placement: model front (+Z) faces where the camera yaw looks (-sin a, 0, -cos a).
 	Entity p;
 	p.position = {100.0f, 64.0f, -50.0f};
