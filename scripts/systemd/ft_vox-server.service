@@ -1,0 +1,21 @@
+# ft_vox dedicated server (installed by `make prod-install`, see scripts/prod-server.sh).
+# Runs from @PROD_DIR@ (server.cfg, worlds/). Console commands: `make prod-cmd CMD="..."`
+# writes them to the `console` FIFO; output: `make prod-log`.
+[Unit]
+Description=ft_vox dedicated server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=@PROD_DIR@
+ExecStartPre=/bin/sh -c 'test -p console || mkfifo -m 600 console'
+# Read-write open: the server's stdin never reaches end of file between commands.
+ExecStart=/bin/sh -c 'exec ./ft_vox_server <>console'
+# SIGTERM: the server saves the world and the players, then exits.
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

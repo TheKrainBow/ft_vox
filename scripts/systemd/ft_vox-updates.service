@@ -1,0 +1,13 @@
+# Serves the launcher's updates (`make publish` writes them), port @UPDATES_PORT@.
+[Unit]
+Description=ft_vox launcher update server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server --bind 0.0.0.0 --directory @UPDATES_DIR@ @UPDATES_PORT@
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

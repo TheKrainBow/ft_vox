@@ -1,0 +1,79 @@
+#!/bin/bash
+# The production dedicated server on this machine, as systemd user services that
+# start at boot (needs linger: `loginctl enable-linger $USER`). Called by the
+# Makefile's prod-* targets; build first (`make server`).
+#   install   once: create PROD_DIR (taking the repo's server.cfg and worlds/ if it
+#             has none), install the binary and both services, start them.
+#   deploy    install the freshly built binary and restart the server (players are
+#             warned in the chat, then disconnected).
+#   cmd LINE  send a console command to the running server (see `make prod-log`).
+set -euo pipefail
+
+PROD_DIR=${PROD_DIR:-$HOME/ft_vox-server}
+UPDATES_DIR=${UPDATES_DIR:-$HOME/ft_vox-updates}
+UPDATES_PORT=${UPDATES_PORT:-8090}
+UNIT_DIR=$HOME/.config/systemd/user
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+
+die() { echo "prod-server: $*" >&2; exit 1; }
+
+install_binary() {
+	[ -x "$REPO/ft_vox_server" ] || die "no $REPO/ft_vox_server: run make server first"
+	mkdir -p "$PROD_DIR"
+	# Copy then rename: the running server keeps its file until it restarts.
+	cp "$REPO/ft_vox_server" "$PROD_DIR/.ft_vox_server.new"
+	mv -f "$PROD_DIR/.ft_vox_server.new" "$PROD_DIR/ft_vox_server"
+}
+
+install_units() {
+	mkdir -p "$UNIT_DIR"
+	for unit in ft_vox-server ft_vox-updates; do
+		sed -e "s|@PROD_DIR@|$PROD_DIR|g" -e "s|@UPDATES_DIR@|$UPDATES_DIR|g" -e "s|@UPDATES_PORT@|$UPDATES_PORT|g" \
+			"$REPO/scripts/systemd/$unit.service" > "$UNIT_DIR/$unit.service"
+	done
+	systemctl --user daemon-reload
+}
+
+send() {
+	systemctl --user is-active --quiet ft_vox-server || die "ft_vox-server is not running"
+	[ -p "$PROD_DIR/console" ] || die "no console FIFO in $PROD_DIR"
+	# The server holds the FIFO open, so this does not block; the timeout covers a hang.
+	timeout 5 sh -c 'printf "%s\n" "$1" > "$2"' sh "$1" "$PROD_DIR/console" || die "the server did not take the command"
+}
+
+case "${1:-}" in
+install)
+	mkdir -p "$PROD_DIR" "$UPDATES_DIR"
+	if [ ! -e "$PROD_DIR/server.cfg" ] && [ -e "$REPO/server.cfg" ]; then
+		# The op password is gone (ops are named with `op <name>`): drop its lines.
+		grep -v -e '^opPassword=' -e '^# Players who enter it in game become op' "$REPO/server.cfg" > "$PROD_DIR/server.cfg"
+		echo "Copied server.cfg from the repo"
+	fi
+	if [ ! -e "$PROD_DIR/worlds" ] && [ -d "$REPO/worlds" ]; then
+		cp -a "$REPO/worlds" "$PROD_DIR/"
+		echo "Copied worlds/ from the repo"
+	fi
+	install_binary
+	install_units
+	systemctl --user enable --now ft_vox-updates ft_vox-server
+	systemctl --user --no-pager status ft_vox-server ft_vox-updates | grep -E '^●|Active:'
+	;;
+deploy)
+	install_binary
+	install_units
+	if systemctl --user is-active --quiet ft_vox-server; then
+		send "say Server restarting for an update" || true
+		sleep 2
+	fi
+	systemctl --user restart ft_vox-server
+	echo "ft_vox-server restarted with the new binary"
+	;;
+cmd)
+	[ -n "${2:-}" ] || die 'usage: make prod-cmd CMD="op <name>"'
+	send "$2"
+	echo "Sent. Output: make prod-log"
+	;;
+*)
+	die "usage: $0 install|deploy|cmd <line>"
+	;;
+esac

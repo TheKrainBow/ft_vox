@@ -247,6 +247,34 @@ test-launcher:
 	$(CC) $(CFLAGS) -Ilauncher tests/launcher_update.cpp -o /tmp/ft_vox-launcher-test
 	/tmp/ft_vox-launcher-test
 
+# Production on this machine (scripts/prod-server.sh): the dedicated server and the
+# update server as systemd user services, started at boot.
+#   make prod-install         once: PROD_DIR, both services, started
+#   make prod                 new version: launcher update + server binary, restart
+#   make prod-server          server binary only, restart
+#   make prod-cmd CMD="..."   console command (op <name>, list, say ..., stop)
+#   make prod-log / prod-status
+PROD_DIR		?=	$(HOME)/ft_vox-server
+PROD_ENV		=	PROD_DIR=$(PROD_DIR) UPDATES_DIR=$(UPDATES_DIR) UPDATES_PORT=$(UPDATES_PORT)
+.PHONY: prod prod-install prod-server prod-cmd prod-log prod-status
+prod-install: server
+	$(PROD_ENV) scripts/prod-server.sh install
+
+# Client and server together: a protocol change needs both.
+prod: publish prod-server
+
+prod-server: server
+	$(PROD_ENV) scripts/prod-server.sh deploy
+
+prod-cmd:
+	$(PROD_ENV) scripts/prod-server.sh cmd "$(CMD)"
+
+prod-log:
+	journalctl --user -u ft_vox-server -n 50 -f
+
+prod-status:
+	systemctl --user --no-pager status ft_vox-server ft_vox-updates
+
 clean:
 	@echo "$(CYAN)♻  Cleaning obj files ♻ $(WHITE)"
 	rm -rf $(OBJ_PATH)
