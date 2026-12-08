@@ -132,7 +132,7 @@ int main(int argc, char **argv)
 	poseEntity(player, hitter, pose);
 	assert(near(apply(pose[size_t(player.partIndex("arm_r"))], hand), hand));
 
-	// Flying (superman): the body lies along its motion, facing it, right arm overhead.
+	// Flying (superman): the body lies along its motion, facing it, arms overhead.
 	Entity flyer;
 	flyer.flying = true;
 	flyer.velocity = {-20.0f, 0.0f, 0.0f}; // toward -X: camera yaw 90
@@ -142,7 +142,8 @@ int main(int argc, char **argv)
 	const glm::vec3 top = apply(flying, {0.0f, 1.8f, 0.0f});
 	assert(top.x < -0.8f && std::abs(top.y - 0.9f) < 0.05f); // head first, level with the middle
 	poseEntity(player, flyer, pose);
-	assert(apply(pose[size_t(player.partIndex("arm_r"))], hand).y > 1.8f); // hand above the head
+	assert(apply(pose[size_t(player.partIndex("arm_r"))], hand).y > 1.8f); // both hands above the head
+	assert(apply(pose[size_t(player.partIndex("arm_l"))], {0.34f, 0.75f, 0.0f}).y > 1.8f);
 	flyer.velocity = {0.0f, 20.0f, 0.0f}; // straight up: upright again
 	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
 	assert(flyer.tilt < 2.0f);

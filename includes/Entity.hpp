@@ -127,11 +127,11 @@ inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<gl
 		}
 		else if (p.name == "leg_l") r = glm::rotate(r, swing, glm::vec3(1, 0, 0));
 		else if (p.name == "leg_r") r = glm::rotate(r, -swing, glm::vec3(1, 0, 0));
-		else if (p.name == "arm_l") r = glm::rotate(r, -swing * 0.8f + glm::radians(10.0f) * fly, glm::vec3(1, 0, 0));
+		else if (p.name == "arm_l") r = glm::rotate(r, -swing * 0.8f - glm::radians(170.0f) * fly, glm::vec3(1, 0, 0));
 		else if (p.name == "arm_r") {
 			// The hit raises the arm forward (-X rotation) and a little inward, over the walk.
 			r = glm::rotate(r, glm::radians(-15.0f * hit), glm::vec3(0, 1, 0));
-			// Flying: stretched overhead, fist first.
+			// Flying: both arms stretched overhead.
 			r = glm::rotate(r, swing * 0.8f * (1.0f - hit) - glm::radians(100.0f) * hit - glm::radians(170.0f) * fly * (1.0f - hit), glm::vec3(1, 0, 0));
 		}
 		const glm::mat4 local = glm::translate(glm::mat4(1.0f), p.joint) * r * glm::translate(glm::mat4(1.0f), -p.joint);

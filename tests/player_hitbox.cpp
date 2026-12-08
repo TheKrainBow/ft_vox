@@ -52,6 +52,20 @@ struct PlayerHitboxTest {
 		for (int y : {29, 30}) assert(loader.setBlock({-1, -1}, {-6, y, -6}, AIR, true));
 		const glm::vec3 end = walk(p, camera, {-5.5f, 31.0f, -3.5f});
 		assert(std::abs(end.y - 29.0f) < 1e-3f && end.z < -5.0f && end.z > -6.0f);
+		// Flying forward (middle button): along the look direction, here 45 degrees up.
+		gravity = false;
+		p.setGravity(gravity);
+		p.setPosition({-5.5f, 31.0f, -3.5f});
+		camera.rotate(0.0f, 45.0f - camera.getAngles().y, 1.0);
+		p.setFlyForward(true);
+		p._deltaTime = 0.1f;
+		p._moveSpeed = MOVEMENT_SPEED * p._deltaTime;
+		p.updatePlayerDirection();
+		p.updateMovement();
+		p.setFlyForward(false);
+		const glm::vec3 moved = p.position() - glm::vec3(-5.5f, 31.0f, -3.5f);
+		assert(std::abs(glm::length(moved) - MOVEMENT_SPEED * 10.0f * 0.1f) < 1e-3f); // walking speed
+		assert(moved.y > 0.3f && std::abs(moved.y + moved.z) < 1e-3f && std::abs(moved.x) < 1e-3f);
 	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
@@ -96,5 +110,5 @@ int main() {
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::walking(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes" << std::endl;
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward" << std::endl;
 }

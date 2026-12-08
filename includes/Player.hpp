@@ -39,6 +39,7 @@ private:
 	// Selected block for placement
 	BlockType	_selectedBlock;
 	bool _placing;
+	bool _flyForward = false; // fly mode: move along the look direction (middle button held)
 
 	// Player actions cooldown
 	std::chrono::steady_clock::time_point _jumpCooldown;
@@ -90,6 +91,7 @@ public:
 	bool isPlacing() const;
 	void setPlaceCd();
 	void setPlacing(bool placing);
+	void setFlyForward(bool on) { _flyForward = on; }
 	void toggleSprint();
 	void toggleGravity();
 private:
