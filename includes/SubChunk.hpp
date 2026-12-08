@@ -104,6 +104,12 @@ class SubChunk
 		void sendFacesToDisplay();
 		ivec2 getBorderWarping(double x, double z,  NoiseGenerator &noise_gen) const;
 		size_t getMemorySize();
+		// Takes the blocks and maps of the same layer generated at another resolution.
+		void adoptResolution(SubChunk& generated, PerlinMap *map);
+		// Reads the column's shared map from now on (it holds the same values).
+		void adoptMap(PerlinMap *map) {
+			_heightMap = &map->heightMap; _biomeMap = &map->biomeMap; _treeMap = &map->treeMap;
+		}
 		void clearFaces();
 		std::vector<int> &getVertices();
 		std::vector<int> &getTransparentVertices();

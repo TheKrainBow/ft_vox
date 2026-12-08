@@ -68,6 +68,9 @@ class NoiseGenerator {
 		// parallel builds each need their own NoiseGenerator.
 		PerlinMap *buildPerlinMap(ivec2 pos, int size, int resolution);
 		bool hasPerlinMap(ivec2 pos);
+		// Copies a finer map built aside into the cached map of its column, in
+		// place: every pointer into the cached map stays valid. Returns it.
+		PerlinMap *adoptPerlinMap(const PerlinMap &finer);
 		// Caches a map built elsewhere; drops it if one is already cached.
 		void insertPerlinMap(PerlinMap *map);
 		PerlinMap *getPerlinMap(ivec2 &pos, int resolution = 1);

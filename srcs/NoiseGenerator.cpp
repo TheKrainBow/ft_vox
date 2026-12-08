@@ -391,6 +391,38 @@ bool NoiseGenerator::hasPerlinMap(ivec2 pos)
 	return _perlinMaps.count(pos);
 }
 
+PerlinMap *NoiseGenerator::adoptPerlinMap(const PerlinMap &finer)
+{
+	std::lock_guard<std::mutex> lock(_perlinMutex);
+	auto it = _perlinMaps.find(finer.position);
+	if (it == _perlinMaps.end()) {
+		auto *copy = new PerlinMap();
+		it = _perlinMaps.emplace(finer.position, copy).first;
+	}
+	PerlinMap *map = it->second;
+	const size_t cells = size_t(finer.size) * finer.size;
+	auto copyArray = [cells](auto *&to, const auto *from) {
+		if (!from) return;
+		using T = std::remove_const_t<std::remove_pointer_t<decltype(from)>>;
+		if (!to) to = new T[cells];
+		std::copy(from, from + cells, to);
+	};
+	copyArray(map->heightMap, finer.heightMap);
+	copyArray(map->biomeMap, finer.biomeMap);
+	copyArray(map->treeMap, finer.treeMap);
+	copyArray(map->grassMap, finer.grassMap);
+	copyArray(map->flowerMask, finer.flowerMask);
+	copyArray(map->flowerR, finer.flowerR);
+	copyArray(map->flowerY, finer.flowerY);
+	copyArray(map->flowerB, finer.flowerB);
+	map->position = finer.position;
+	map->size = finer.size;
+	map->heighest = finer.heighest;
+	map->lowest = finer.lowest;
+	map->resolution = finer.resolution;
+	return map;
+}
+
 void NoiseGenerator::insertPerlinMap(PerlinMap *map)
 {
 	std::lock_guard<std::mutex> lock(_perlinMutex);

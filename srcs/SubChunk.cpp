@@ -895,6 +895,24 @@ void SubChunk::adoptGeneratedBlocks(SubChunk& generated)
 	_hasSentFaces = false; // a placeholder's mesh does not show the generated terrain
 }
 
+void SubChunk::adoptResolution(SubChunk& generated, PerlinMap *map)
+{
+	{
+		std::lock_guard<std::mutex> lock(_dataMutex);
+		_blocks = std::move(generated._blocks);
+		_resolution = generated._resolution;
+		_chunkSize = generated._chunkSize;
+		_memorySize = generated._memorySize;
+		adoptMap(map);
+		_surfaceLavaColumns = generated._surfaceLavaColumns;
+		liquidCells = std::move(generated.liquidCells);
+		lavaCells = std::move(generated.lavaCells);
+		liquidsScanned = generated.liquidsScanned;
+	}
+	_isFullyLoaded = true;
+	_hasSentFaces = false;
+}
+
 void SubChunk::setBlockLocal(int x, int y, int z, char block)
 {
 	// Direct write for pre-localized coordinates. Used by ChunkLoader to

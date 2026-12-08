@@ -200,6 +200,10 @@ private:
 	static constexpr int LOADING_RADIUS = 7;
 	// Columns rebuilt per upgrade batch: bounds how long edits and display passes wait.
 	static constexpr size_t UPGRADE_BATCH = 16;
+	// Columns needing finer detail are dropped and generated anew instead of
+	// upgraded in place. shortcut: the upgrade path is about 3x slower for reasons
+	// not found yet; it stays for edited columns and to be fixed later.
+	static constexpr bool REBUILD_LOD_UPGRADES = true;
 	// Until loading ends, columns past the loading area (plus the ring its edge
 	// columns wait on to mesh) generate and mesh last, so a large render distance
 	// doesn't delay the first frame.
@@ -217,6 +221,9 @@ private:
 	Chunk* prepareStreamingChunk(ivec2 pos, int resolution);
 	// Rebuilds columns at a finer resolution, many layers at once on the pool.
 	void upgradeColumns(const std::vector<std::pair<Chunk*, int>>& columns);
+	// Meshes columns and their face neighbors before any display pass can publish
+	// them apart. Callers hold the display build and edit locks.
+	void remeshWithNeighbors(const std::vector<Chunk*>& columns);
 
 	// LRU + cache budget helpers
 	void touchLRU(const ivec2& pos);

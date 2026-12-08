@@ -18,7 +18,11 @@ _isModified(false)
 }
 
 int Chunk::maxGenerationLayer() const {
-	return std::max(int(_perlinMap->heighest), OCEAN_HEIGHT) / CHUNK_SIZE + 1;
+	return maxGenerationLayer(_perlinMap);
+}
+
+int Chunk::maxGenerationLayer(const PerlinMap *map) {
+	return std::max(int(map->heighest), OCEAN_HEIGHT) / CHUNK_SIZE + 1;
 }
 
 int Chunk::lowestSurfaceLayer() const {
@@ -38,12 +42,44 @@ bool Chunk::needsGeneration(int layer) {
 }
 
 std::unique_ptr<SubChunk> Chunk::generateLayer(int layer) {
+	return generateLayer(layer, _resolution.load(), _perlinMap);
+}
+
+std::unique_ptr<SubChunk> Chunk::generateLayer(int layer, int resolution, PerlinMap *map) {
 	auto sub = std::make_unique<SubChunk>(ivec3(_position.x, layer, _position.y),
-		_perlinMap, _caveGen, *this, _chunkLoader, _resolution.load());
+		map, _caveGen, *this, _chunkLoader, resolution);
 	sub->loadHeight(0);
 	sub->loadBiome(0);
 	sub->scanLiquids();
 	return sub;
+}
+
+void Chunk::adoptResolution(int resolution, PerlinMap *map,
+	std::vector<std::pair<int, std::unique_ptr<SubChunk>>> &layers) {
+	for (auto &[layer, generated] : layers) {
+		SubChunk* existing = nullptr;
+		{
+			std::lock_guard<std::mutex> lock(_subChunksMutex);
+			auto it = _subChunks.find(layer);
+			if (it != _subChunks.end()) existing = it->second;
+			else {
+				generated->adoptMap(map);
+				_memorySize += generated->getMemorySize();
+				_subChunks.emplace(layer, generated.release());
+			}
+			_generatedLayers.insert(layer);
+		}
+		if (existing) {
+			// Same address: concurrent readers and neighbors keep their pointer.
+			_memorySize -= existing->getMemorySize();
+			existing->adoptResolution(*generated, map);
+			_memorySize += existing->getMemorySize();
+		}
+	}
+	_perlinMap = map;
+	_upgradeMap = nullptr;
+	_resolution = resolution;
+	_facesSent = false;
 }
 
 void Chunk::installLayer(int layer, std::unique_ptr<SubChunk> generated) {
@@ -85,8 +121,9 @@ void Chunk::prepareCaveColumns() {
 		for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) {
 			int i = z*CHUNK_SIZE+x;
 			auto& column = data->columns[i];
+			const PerlinMap* map = _upgradeMap ? _upgradeMap : _perlinMap;
 			column = _caveGen.prepareColumn(_position.x*CHUNK_SIZE+x,
-				_position.y*CHUNK_SIZE+z, int(_perlinMap->heightMap[i]));
+				_position.y*CHUNK_SIZE+z, int(map->heightMap[i]));
 			data->surfaceAir[i] = _caveGen.classify(column,column.surfaceY) != CaveKind::Solid;
 		}
 		_caveColumns = std::move(data);

@@ -31,6 +31,7 @@ class Chunk
 		std::atomic_bool					_isInit;
 		ChunkLoader							&_chunkLoader;
 		PerlinMap							*_perlinMap;
+		PerlinMap							*_upgradeMap = nullptr; // caves follow the finer map
 		Chrono								_chrono;
 		Chunk *_north;
 		Chunk *_south;
@@ -100,6 +101,14 @@ class Chunk
 		std::atomic_bool revealed{false};
 		std::atomic<uint32_t> revealMs{0};
 		std::unique_ptr<SubChunk> generateLayer(int layer);
+		// LOD upgrade through the generation queue: beginUpgrade (before any job),
+		// layers generated at the finer resolution beside the shown ones, then
+		// adoptResolution swaps them all in at once.
+		void beginUpgrade(PerlinMap *map) { _upgradeMap = map; }
+		std::unique_ptr<SubChunk> generateLayer(int layer, int resolution, PerlinMap *map);
+		static int maxGenerationLayer(const PerlinMap *map);
+		void adoptResolution(int resolution, PerlinMap *map,
+			std::vector<std::pair<int, std::unique_ptr<SubChunk>>> &layers);
 		void installLayer(int layer, std::unique_ptr<SubChunk> generated);
 		void unloadNeighbor(Direction dir);
 		void unloadNeighbors();
