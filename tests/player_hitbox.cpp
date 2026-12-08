@@ -153,6 +153,11 @@ struct PlayerHitboxTest {
 		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_SPACE] = false;
 		frames(p, 30);
 		assert(!p.isSwimming() && p.position().x < -6.0f && std::abs(p.position().y - 32.0f) < 1e-3f);
+		// Forward + strafe moves no faster than forward alone.
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = true;
+		p.updatePlayerDirection();
+		assert(std::abs(std::hypot(p._playerDir.forward, p._playerDir.strafe) - std::abs(p._moveSpeed)) < 1e-5f);
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = false;
 	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
@@ -197,5 +202,5 @@ int main() {
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::walking(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore" << std::endl;
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore, diagonal" << std::endl;
 }

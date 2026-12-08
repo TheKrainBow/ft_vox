@@ -356,6 +356,10 @@ void Player::updatePlayerDirection()
 		_playerDir.forward += -_moveSpeed;
 	if (keyStates[GLFW_KEY_D])
 		_playerDir.strafe += -_moveSpeed;
+	if (_playerDir.forward != 0.0f && _playerDir.strafe != 0.0f) { // diagonal: same speed as straight
+		_playerDir.forward *= float(M_SQRT1_2);
+		_playerDir.strafe *= float(M_SQRT1_2);
+	}
 	if (!_gravity && keyStates[GLFW_KEY_SPACE])
 		_playerDir.up += -_moveSpeed;
 	if (!_gravity && keyStates[GLFW_KEY_LEFT_SHIFT])
