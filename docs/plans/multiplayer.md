@@ -1,0 +1,48 @@
+# Plan: multiplayer
+
+Design: `docs/adr/0001-multiplayer.md` (read it first). Branch: `feat/multiplayer`, one commit per step (or sub-step); tick the boxes in the same commit as the code, so this file always shows where work stopped. Single-player must still work after every commit; run `make` and the step's tests before committing.
+
+## How to resume
+1. `git log --oneline main..feat/multiplayer` and this file: the first unticked box is the next task.
+2. `git status`: uncommitted work belongs to the first unticked box.
+3. The "Notes" under each step record facts found while working (file:line), so they need not be searched again.
+
+## Step 1: deterministic generation
+- [ ] 1a. Own math: `detSin`/`detCos` (range reduction + polynomial, + and * only) in a header (e.g. `includes/DetMath.hpp`); replace `sin`/`cos` at `NoiseGenerator.cpp:230,231,240`, `sinf` at `CaveWaterGenerator.cpp:68-69`, `LavaGenerator.cpp:118`.
+- [ ] 1b. Own shuffle: Fisher-Yates driven by a splitmix64 hash of the seed, replacing `std::mt19937`+`std::shuffle` (`NoiseGenerator.cpp:6-9`) and `std::default_random_engine` (`Noise3DGenerator.cpp:9-10`).
+- [ ] 1c. Pure trees: tree spots chosen by a local-maximum test of `treeP` over world coordinates (not clamped to the chunk, `SubChunk.cpp:586-657`); ground and cave checks from noise, not from `_chunkLoader.getBlock`; each subchunk writes the parts of every tree rooted within 2 blocks outside its X/Z edges and up to 13 blocks below it. Remove the neighbour reads (`SubChunk.cpp:167-236`) and the tree spills into other chunks.
+- [ ] 1d. Fix the LOD tree-map read of uninitialized memory (`NoiseGenerator.cpp:583-590` fills every `resolution`-th cell, `SubChunk.cpp:643-651` reads all).
+- [ ] 1e. `make test-determinism`: generate a fixed set of full-resolution columns (several biomes, caves, trees) in two orders and with neighbours loaded or not, compare per-column hashes, and compare with a golden hash in the test. Also `--gen-hash <seed>` output later in `ft_vox_server` (step 2) for the Windows check.
+
+Notes:
+- Other generation randomness already uses splitmix-style hashes (`SubChunk.cpp:251-289`, `LavaGenerator.cpp:89-93`, `CaveWaterGenerator.cpp:187-209`).
+- Cave water / lava feature caches are computed from noise only: order-independent.
+- `getBlock` returns AIR for missing/uninitialized chunks (`ChunkLoader.cpp:1207-1218`, `Chunk.cpp:296-305`).
+
+## Step 2: headless cut
+- [ ] 2a. Move core types (`BlockType`, `Direction`, `TopBlock`, `ivec2_hash`…) out of `ft_vox.hpp` into a GL-free header; `ft_vox.hpp` includes it.
+- [ ] 2b. Split `SubChunk` generation (`SubChunk.cpp:35-1004`) from meshing (`:1016-1424`, `SubChunk_faces.cpp`); same for `Chunk` display functions (`Chunk.hpp:121-143`). Generation headers must not include `ChunkRenderer`, `TextureManager` (only its `TextureType` enum), `Camera`, `Frustum`, `InstanceArena`.
+- [ ] 2c. Generation must not need `ChunkLoader` (it uses it for `getBlock` in trees, removed in 1c, and for spills/`setBlockOrQueue`). Introduce a small interface if something remains.
+- [ ] 2d. `ServerChunks`: map of full-resolution columns around N centers within the simulation distance, generation on the `ThreadPool`, per-column edit map + version, eviction of columns no center needs.
+- [ ] 2e. `make server` builds `ft_vox_server` without GLFW/GL; for now it generates around a point and prints `--gen-hash <seed>`.
+
+## Step 3: server core + in-memory pipe
+- [ ] 3a. Message encoding (`[u32 len][u8 type][payload]`, little-endian) and the message types of the ADR (Hello/Welcome/Refuse, EntityState, Time, Rules, PlayerList).
+- [ ] 3b. `ServerCore` on its own thread with a fixed tick (rules' tick rate): connections, handshake, time of day, rules, entity relay with the player-distance filter, speed check.
+- [ ] 3c. In-memory pipe connection (two byte queues). Single-player starts a `ServerCore` and connects through it; `World` takes time and rules from the server instead of ticking them itself.
+
+## Step 4: edits and fluids on the server
+- [ ] 4a. Subscribe/Unsubscribe from `ChunkLoader` load/evict; server answers with edits (+ generated hash inside the simulation area; `ColumnData` on mismatch).
+- [ ] 4b. EditRequest with client prediction; server validation (reach 6, loaded, placed block needs a non-air neighbour); push to subscribers; undo on refusal. Side effects (`Raycaster.cpp:185-264`: cactus column, flower above) computed on the server.
+- [ ] 4c. Move water/lava flow (`ChunkLoader::stepWater`, `ChunkLoader.cpp:1742-1815`, rules in `WaterSimulation.hpp`/`Lava*.hpp`) into `ServerChunks`, centered on all players; results sent as edits. The client no longer simulates. Received edits go through `setBlockOrQueue` (queues for not-yet-generated chunks; eviction drops them, which matches Unsubscribe).
+- [ ] 4d. Modified chunks may be evicted on the client again (edits come back on Subscribe).
+
+## Step 5: saving
+- [ ] 5a. `worlds/<name>/world.cfg`, `regions/r.<rx>.<rz>.bin`, `players/<username>.cfg`; save every 2 min and on stop via temp file + rename; load on start.
+- [ ] 5b. Worlds menu (create / play / delete) replacing the seed screen; `./ft_vox <seed>` keeps working (temporary world).
+
+## Step 6: TCP and dedicated server (later)
+`Net` wrapper (POSIX/Winsock, link `ws2_32`), TCP listener, `server.cfg`, console (`stop`, `list`, `kick`), op password, "Start server" in the pause menu, join screen (IP:port), remote player rendering with 100 ms interpolation, Tab list (name, ping, position).
+
+## Step 7: discovery (later)
+LAN UDP broadcast, `servers.cfg`, status query.
