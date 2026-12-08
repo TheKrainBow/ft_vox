@@ -230,37 +230,6 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 									   sizeof(DrawArraysIndirectCommand));
 	}
 
-	// Safety fallback: if GPU culling produced zero draws OR mapping failed,
-	// prefer to reuse last good count; do NOT fall back to drawing all commands.
-	if (!usedExplicit) {
-		bool needFallback = false;
-		bool zeroCount    = false;
-		GLuint* mapped = (GLuint*)glMapNamedBufferRange(
-			_solidParamsBuf, 0, sizeof(GLuint), GL_MAP_READ_BIT);
-		if (mapped) {
-			GLuint dc = *mapped;
-			glUnmapNamedBuffer(_solidParamsBuf);
-			zeroCount = (dc == 0u);
-			if (!zeroCount) {
-				_lastGoodSolidCount = (GLsizei)dc;
-			} else {
-				needFallback = true;
-			}
-		} else {
-			needFallback = true;
-		}
-		if (needFallback) {
-			// Only draw when we have a prior valid count; otherwise, skip to avoid flashing.
-			GLsizei count = _lastGoodSolidCount;
-			if (count > 0) {
-				glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
-				glMultiDrawArraysIndirect(GL_TRIANGLE_STRIP, nullptr, count,
-										   sizeof(DrawArraysIndirectCommand));
-				glBindBuffer(GL_PARAMETER_BUFFER_ARB, _solidParamsBuf);
-				if (_lastGoodSolidCount == 0) _lastGoodSolidCount = count;
-			}
-		}
-	}
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 
