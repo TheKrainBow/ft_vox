@@ -174,10 +174,19 @@ void StoneEngine::startWorld(int seed, bool menuBackground)
 		config.seed = seed;
 		config.rules = rules();
 		config.time = _world->timeValue;
-		_world->server = std::make_unique<ServerCore>(config);
+		config.simulationDistance = _settings.simulationDistance;
+		_world->server = std::make_unique<ServerCore>(config, &_pool);
 		auto [serverEnd, clientEnd] = memoryPipe();
 		_world->server->addConnection(std::move(serverEnd), /*host=*/true);
 		_world->link = std::move(clientEnd);
+		// The loader's threads stop (World::stop) before the link is destroyed.
+		Connection *link = _world->link.get();
+		_world->chunkMgr.setServerLink({
+			[link](ivec2 c, bool loaded) {
+				if (loaded) link->send(net::encode(net::Subscribe{c.x, c.y}));
+				else link->send(net::encode(net::Unsubscribe{c.x, c.y}));
+			},
+			[link](ivec3 p, BlockType b) { link->send(net::encode(net::EditRequest{p.x, p.y, p.z, uint8_t(b)})); }});
 		net::Hello hello;
 		hello.username = "Player"; // shortcut: fixed name until the join screen (step 6) asks for one
 		_world->link->send(net::encode(hello));
@@ -214,6 +223,8 @@ void StoneEngine::applyRules(const net::Rules &r)
 }
 
 // Messages from this world's server. Other players and the list wait for step 6.
+// shortcut: received edits do not add or remove flower render instances; the local
+// player's own are handled where they click. Step 6 (remote players) must.
 void StoneEngine::pollServer()
 {
 	if (!_world->link) return;
@@ -229,7 +240,15 @@ void StoneEngine::pollServer()
 		net::Time time;
 		net::EntityState state;
 		net::Refuse refuse;
-		if (type == net::Msg::Welcome && net::decode(payload, welcome))
+		net::Edits edits;
+		if (type == net::Msg::Edits && net::decode(payload, edits))
+		{
+			for (const net::Edits::Cell &cell : edits.cells)
+				if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
+					_world->chunkMgr.applyServerEdit({edits.x, edits.z},
+						{edits.x * CHUNK_SIZE + cell.x, cell.y, edits.z * CHUNK_SIZE + cell.z}, BlockType(cell.block));
+		}
+		else if (type == net::Msg::Welcome && net::decode(payload, welcome))
 			_world->playerId = welcome.playerId;
 		else if (type == net::Msg::Rules && net::decode(payload, r))
 			applyRules(r);

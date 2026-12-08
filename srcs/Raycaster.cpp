@@ -200,7 +200,7 @@ bool Raycaster::raycastDeleteOne(const glm::vec3& originWorld,
 	BlockType hitTypeBefore = _chunkLoader.getBlock(chunkPos, hit);
 
 	// Try to apply immediately (falls back to queue if chunk not ready)
-	_chunkLoader.setBlockOrQueue(chunkPos, hit, AIR, /*byPlayer=*/true);
+	_chunkLoader.playerSetBlock(chunkPos, hit, AIR);
 
 	// If the broken block was a support block, handle any plant sitting above
 	if (hitTypeBefore == SAND || hitTypeBefore == DIRT || hitTypeBefore == GRASS)
@@ -363,7 +363,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 					(int)std::floor((float)voxel.z / (float)CHUNK_SIZE)
 				);
 
-				_chunkLoader.setBlockOrQueue(placeChunk, voxel, block, /*byPlayer=*/true);
+				_chunkLoader.playerSetBlock(placeChunk, voxel, block);
 
 				outPlaced = voxel;
 				return true;
@@ -410,7 +410,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 				if (!(current == AIR || isLiquid(current))) return false;
 			}
 
-			_chunkLoader.setBlockOrQueue(placeChunk, prev, block, /*byPlayer=*/true);
+			_chunkLoader.playerSetBlock(placeChunk, prev, block);
 
 			// Return the actual placed cell from this first pass
 			outPlaced = prev;

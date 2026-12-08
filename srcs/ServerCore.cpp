@@ -3,8 +3,31 @@
 
 using namespace net;
 
-ServerCore::ServerCore(const ServerConfig &config) : _config(config)
+namespace {
+int floorDiv(int a, int b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); }
+ivec2 columnOf(ivec3 p) { return {floorDiv(p.x, CHUNK_SIZE), floorDiv(p.z, CHUNK_SIZE)}; }
+bool isFlower(BlockType b)
 {
+	return b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH;
+}
+// What a player may place: building blocks, plants and liquid sources.
+bool placeable(BlockType b)
+{
+	switch (b) {
+	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case WATER: case LAVA:
+	case SNOW: case LOG: case LEAF: case CACTUS: return true;
+	default: return isFlower(b);
+	}
+}
+}
+
+ServerCore::ServerCore(const ServerConfig &config, ThreadPool *pool) : _config(config)
+{
+	if (!pool) {
+		_ownPool = std::make_unique<ThreadPool>(std::max(2u, std::thread::hardware_concurrency()));
+		pool = _ownPool.get();
+	}
+	_world = std::make_unique<ServerChunks>(uint64_t(_config.seed), *pool, _config.simulationDistance);
 	_thread = std::thread([this] { run(); });
 }
 
@@ -39,6 +62,10 @@ void ServerCore::run()
 		_clients.erase(std::remove_if(_clients.begin(), _clients.end(),
 			[](const std::unique_ptr<Client> &c) { return c->conn->closed(); }), _clients.end());
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
+		updateCenters();
+		for (auto &[p, block] : _world->stepLiquids()) _outbox[columnOf(p)].push_back(
+			{uint8_t(p.x - columnOf(p).x * CHUNK_SIZE), uint8_t(p.z - columnOf(p).y * CHUNK_SIZE), p.y, uint8_t(block)});
+		flushEdits();
 
 		if (!_config.rules.pauseTime)
 			_config.time = (_config.time + 6) % 86400; // the client's day cycle step per tick
@@ -104,6 +131,30 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		}
 		return true;
 	}
+	case Msg::Subscribe: {
+		Subscribe m;
+		if (!decode(payload, m)) return false;
+		const ivec2 c{m.x, m.z};
+		if (!client.subscribed.insert(c).second) return true;
+		if (client.subscribed.size() > MAX_SUBSCRIPTIONS) return false;
+		std::vector<Edits::Cell> cells;
+		for (auto &[p, block] : _world->edits(c))
+			cells.push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
+		if (!cells.empty()) sendEdits(client, c, cells);
+		return true;
+	}
+	case Msg::Unsubscribe: {
+		Unsubscribe m;
+		if (!decode(payload, m)) return false;
+		client.subscribed.erase({m.x, m.z});
+		return true;
+	}
+	case Msg::EditRequest: {
+		EditRequest m;
+		if (!decode(payload, m)) return false;
+		onEdit(client, m);
+		return true;
+	}
 	default:
 		return false;
 	}
@@ -165,6 +216,82 @@ void ServerCore::onState(Client &client, EntityState state)
 		if (other.get() != &client && other->joined && other->hasState
 			&& glm::length(other->state.position - state.position) <= _config.playerDistance)
 			other->conn->send(bytes);
+}
+
+// Checks the request (docs/adr/0001-multiplayer.md): reach, column loaded here, a
+// placed block touches a non-air block. Refused: the sender gets the real block back.
+void ServerCore::onEdit(Client &client, const EditRequest &m)
+{
+	const ivec3 p{m.x, m.y, m.z};
+	const BlockType block = BlockType(m.block);
+	const ivec2 c = columnOf(p);
+	// shortcut: the server does not know the real block yet, so the client keeps its
+	// guess until it reloads the column; rare, as the player's own area generates first.
+	if (!_world->isReady(c)) return;
+	const BlockType current = _world->getBlock(p);
+	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+	bool ok = client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
+	if (block == AIR)
+		ok = ok && current != AIR && current != BEDROCK && !isLiquid(current);
+	else {
+		bool touches = false;
+		for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
+			touches = touches || _world->getBlock(p + d) != AIR;
+		ok = ok && placeable(block) && touches && (current == AIR || isLiquid(current) || isFlower(current));
+	}
+	if (!ok) {
+		sendEdits(client, c, {{uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(current)}});
+		return;
+	}
+	edit(p, block);
+	if (block != AIR) return;
+	// Side effects, as the client's Raycaster predicts them: a cactus falls with its
+	// support, a plant with the block under it.
+	ivec3 q = p + ivec3(0, 1, 0);
+	const BlockType above = _world->getBlock(q);
+	if ((current == CACTUS || current == SAND) && above == CACTUS)
+		for (; _world->getBlock(q) == CACTUS; ++q.y) edit(q, AIR);
+	else if ((current == SAND || current == DIRT || current == GRASS) && isFlower(above))
+		edit(q, AIR);
+}
+
+void ServerCore::edit(ivec3 p, BlockType block)
+{
+	_world->setBlock(p, block);
+	const ivec2 c = columnOf(p);
+	_outbox[c].push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
+}
+
+void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cell> &cells)
+{
+	// A column can hold more edits than one message carries.
+	constexpr size_t PER_MESSAGE = 100000;
+	const uint32_t version = _world->version(c);
+	for (size_t i = 0; i < cells.size(); i += PER_MESSAGE) {
+		Edits m{c.x, c.y, version, {}};
+		m.cells.assign(cells.begin() + i, cells.begin() + std::min(cells.size(), i + PER_MESSAGE));
+		client.conn->send(encode(m));
+	}
+}
+
+void ServerCore::flushEdits()
+{
+	for (auto &[c, cells] : _outbox)
+		for (auto &client : _clients)
+			if (client->joined && client->subscribed.count(c)) sendEdits(*client, c, cells);
+	_outbox.clear();
+}
+
+// The server generates (and flows liquids) around every player.
+void ServerCore::updateCenters()
+{
+	std::vector<ivec2> centers;
+	for (const auto &c : _clients)
+		if (c->joined && c->hasState)
+			centers.push_back({int(std::floor(c->state.position.x / CHUNK_SIZE)), int(std::floor(c->state.position.z / CHUNK_SIZE))});
+	if (centers == _centers) return;
+	_centers = centers;
+	_world->setCenters(centers);
 }
 
 PlayerList ServerCore::playerList() const

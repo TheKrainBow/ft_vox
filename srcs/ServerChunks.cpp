@@ -72,23 +72,106 @@ void ServerChunks::write(Chunk &chunk, ivec3 p, BlockType block)
 		sc->setBlockLocal(floorMod(p.x, CHUNK_SIZE), floorMod(p.y, CHUNK_SIZE), floorMod(p.z, CHUNK_SIZE), block);
 }
 
+char ServerChunks::blockAt(ivec3 p)
+{
+	auto it = _columns.find(columnOf(p));
+	if (it == _columns.end() || !it->second.chunk) return WATER_UNKNOWN;
+	SubChunk *sc = it->second.chunk->getSubChunk(floorDiv(p.y, CHUNK_SIZE));
+	if (!sc) return AIR;
+	return sc->getBlock({floorMod(p.x, CHUNK_SIZE), floorMod(p.y, CHUNK_SIZE), floorMod(p.z, CHUNK_SIZE)});
+}
+
 BlockType ServerChunks::getBlock(ivec3 p)
 {
 	std::lock_guard<std::mutex> lock(_mutex);
-	auto it = _columns.find(columnOf(p));
-	if (it == _columns.end() || !it->second.chunk) return AIR;
-	SubChunk *sc = it->second.chunk->getSubChunk(floorDiv(p.y, CHUNK_SIZE));
-	if (!sc) return AIR;
-	return BlockType(sc->getBlock({floorMod(p.x, CHUNK_SIZE), floorMod(p.y, CHUNK_SIZE), floorMod(p.z, CHUNK_SIZE)}));
+	const char b = blockAt(p);
+	return b == WATER_UNKNOWN ? AIR : b;
 }
 
 void ServerChunks::setBlock(ivec3 p, BlockType block)
 {
 	std::lock_guard<std::mutex> lock(_mutex);
+	setBlockLocked(p, block);
+}
+
+void ServerChunks::setBlockLocked(ivec3 p, BlockType block)
+{
 	Column &col = _columns[columnOf(p)];
 	col.edits[p] = block;
 	++col.version;
-	if (col.chunk) write(*col.chunk, p, block);
+	if (!col.chunk) return;
+	write(*col.chunk, p, block);
+	scheduleLiquid(p);
+	for (auto d : WATER_SIDES) scheduleLiquid({p.x + d[0], p.y, p.z + d[2]});
+	scheduleLiquid({p.x, p.y + 1, p.z});
+	scheduleLiquid({p.x, p.y - 1, p.z});
+}
+
+void ServerChunks::scheduleLiquid(ivec3 p)
+{
+	const char b = blockAt(p);
+	if (isLiquid(b)) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+}
+
+// After generation: the liquids that may move (as ChunkLoader::waterChunkLoaded).
+// Inner sources with no open side or hole below cannot; boundary cells always tick,
+// as their neighbour column is not read here.
+void ServerChunks::scanLiquids(ivec2 c, Chunk &chunk)
+{
+	std::vector<int> layers;
+	chunk.getSubIndices(layers);
+	for (int layer : layers) {
+		SubChunk *sc = chunk.getSubChunk(layer);
+		if (!sc) continue;
+		for (int y = 0; y < CHUNK_SIZE; ++y)
+		for (int z = 0; z < CHUNK_SIZE; ++z)
+		for (int x = 0; x < CHUNK_SIZE; ++x) {
+			const char b = sc->getBlock({x, y, z});
+			if (!isLiquid(b)) continue;
+			const ivec3 p{c.x * CHUNK_SIZE + x, layer * CHUNK_SIZE + y, c.y * CHUNK_SIZE + z};
+			bool active = b != (isLava(b) ? LAVA : WATER) || x == 0 || z == 0 || x == CHUNK_SIZE - 1 || z == CHUNK_SIZE - 1;
+			for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1), ivec3(0, -1, 0)}) {
+				if (active) break;
+				const char n = blockAt(p + d);
+				active = waterReplaceable(n) && !isWater(n);
+			}
+			if (active) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+		}
+	}
+	if (auto it = _liquidsWaiting.find(c); it != _liquidsWaiting.end()) {
+		for (WaterPos p : it->second) scheduleLiquid({p[0], p[1], p[2]});
+		_liquidsWaiting.erase(it);
+	}
+}
+
+std::vector<std::pair<ivec3, BlockType>> ServerChunks::stepLiquids()
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	std::vector<std::pair<ivec3, BlockType>> changed;
+	for (WaterPos p : _liquids.advance()) {
+		std::map<WaterPos, char> cache, changes;
+		std::unordered_set<ivec2, ivec2_hash> missing;
+		auto read = [&](WaterPos q) -> char {
+			if (q[1] <= 0) return BEDROCK;
+			auto found = cache.find(q);
+			if (found != cache.end()) return found->second;
+			const char b = blockAt({q[0], q[1], q[2]});
+			if (b == WATER_UNKNOWN) missing.insert(columnOf({q[0], q[1], q[2]}));
+			return cache[q] = b;
+		};
+		auto write = [&](WaterPos q, char b) { changes[q] = b; cache[q] = b; };
+		if (isLava(read(p))) processLavaTick(read, write, p);
+		else processWaterTick(read, write, p);
+		if (!missing.empty()) {
+			for (ivec2 c : missing) _liquidsWaiting[c].insert(p);
+			continue;
+		}
+		for (auto [q, b] : changes) {
+			setBlockLocked({q[0], q[1], q[2]}, b);
+			changed.push_back({{q[0], q[1], q[2]}, b});
+		}
+	}
+	return changed;
 }
 
 uint32_t ServerChunks::version(ivec2 c)
@@ -147,6 +230,15 @@ void ServerChunks::evict()
 		if (keep) ++it;
 		else it = _spills.erase(it);
 	}
+	// A waiting liquid whose own column is gone is found again by the scan when it
+	// comes back; one still generated keeps waiting for the column it reads.
+	for (auto it = _liquidsWaiting.begin(); it != _liquidsWaiting.end();) {
+		auto &waiting = it->second;
+		for (auto p = waiting.begin(); p != waiting.end();)
+			p = generated(columnOf({(*p)[0], (*p)[1], (*p)[2]})) ? std::next(p) : waiting.erase(p);
+		if (waiting.empty()) it = _liquidsWaiting.erase(it);
+		else ++it;
+	}
 }
 
 // shortcut: one column at a time (its layers run in parallel on the pool);
@@ -183,5 +275,6 @@ void ServerChunks::run()
 			for (auto &[p, block] : it->second) write(*chunk, p, block);
 		for (auto &[p, block] : col.edits) write(*chunk, p, block);
 		col.chunk = std::move(chunk);
+		scanLiquids(next, *col.chunk);
 	}
 }

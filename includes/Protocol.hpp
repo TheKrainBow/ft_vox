@@ -20,7 +20,8 @@ constexpr uint16_t GENERATOR_VERSION = 1;
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
-enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList };
+enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
+	Subscribe, Unsubscribe, EditRequest, Edits };
 
 // Client -> server, first message.
 struct Hello {
@@ -74,6 +75,36 @@ struct PlayerList {
 	};
 	std::vector<Entry> players;
 };
+// Client -> server when it loads a full-resolution column (it keeps no blocks across
+// eviction, so it never knows a version: the server sends Edits if the column has any).
+struct Subscribe {
+	static constexpr Msg TYPE = Msg::Subscribe;
+	int32_t x = 0, z = 0;
+};
+// Client -> server when it evicts that column.
+struct Unsubscribe {
+	static constexpr Msg TYPE = Msg::Unsubscribe;
+	int32_t x = 0, z = 0;
+};
+// Client -> server: the player broke (block 0, AIR) or placed a block, already applied.
+struct EditRequest {
+	static constexpr Msg TYPE = Msg::EditRequest;
+	int32_t x = 0, y = 0, z = 0;
+	uint8_t block = 0;
+};
+// Server -> client, blocks of one column (x, z in columns): all its edits on Subscribe,
+// new ones live (the sender's own too, as confirmation), the real block on a refusal.
+struct Edits {
+	static constexpr Msg TYPE = Msg::Edits;
+	struct Cell {
+		uint8_t x = 0, z = 0; // within the column, 0..31
+		int32_t y = 0;
+		uint8_t block = 0;
+	};
+	int32_t x = 0, z = 0;
+	uint32_t version = 0;
+	std::vector<Cell> cells;
+};
 
 // Each message's fields, once, for both Writer and Reader.
 template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.generator); x(m.username); }
@@ -86,6 +117,11 @@ template <class IO> void io(IO &x, Time &m) { x(m.value); }
 template <class IO> void io(IO &x, Rules &m) { x(m.pauseTime); x(m.gravity); x(m.generation); x(m.tickRate); }
 template <class IO> void io(IO &x, PlayerList::Entry &m) { x(m.id); x(m.name); x(m.pingMs); x(m.position); }
 template <class IO> void io(IO &x, PlayerList &m) { x(m.players); }
+template <class IO> void io(IO &x, Subscribe &m) { x(m.x); x(m.z); }
+template <class IO> void io(IO &x, Unsubscribe &m) { x(m.x); x(m.z); }
+template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m.block); }
+template <class IO> void io(IO &x, Edits::Cell &m) { x(m.x); x(m.z); x(m.y); x(m.block); }
+template <class IO> void io(IO &x, Edits &m) { x(m.x); x(m.z); x(m.version); x(m.cells); }
 
 struct Writer {
 	std::vector<uint8_t> bytes;
@@ -103,7 +139,7 @@ struct Writer {
 		raw(n, 2);
 		bytes.insert(bytes.end(), s.begin(), s.begin() + n);
 	}
-	template <class T> void operator()(std::vector<T> &v) { raw(v.size(), 2); for (T &e : v) io(*this, e); }
+	template <class T> void operator()(std::vector<T> &v) { raw(v.size(), 4); for (T &e : v) io(*this, e); }
 };
 
 struct Reader {
@@ -135,7 +171,7 @@ struct Reader {
 		p += n;
 	}
 	template <class T> void operator()(std::vector<T> &v) {
-		const size_t n = size_t(raw(2));
+		const size_t n = size_t(raw(4));
 		// Each element takes at least one byte: a forged count cannot allocate past the message.
 		if (!ok || n > size_t(end - p)) { ok = false; return; }
 		v.resize(n);

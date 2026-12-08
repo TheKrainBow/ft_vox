@@ -6,6 +6,7 @@
 // memory pipe) and in ft_vox_server. GL-free.
 #include "Connection.hpp"
 #include "Protocol.hpp"
+#include "ServerChunks.hpp"
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -20,6 +21,7 @@ struct ServerConfig {
 	int32_t time = 52000;
 	int maxPlayers = 32;
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
+	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
 };
 
 class ServerCore {
@@ -27,8 +29,13 @@ public:
 	// Fastest legitimate move (fast fly is 100 blocks/s) and the slack for jitter.
 	static constexpr float MAX_SPEED = 150.0f;
 	static constexpr float SPEED_SLACK_SECONDS = 0.25f;
+	// Edits farther than this from the eye are refused (the client reaches 5).
+	static constexpr float REACH = 6.0f;
+	// Subscribed columns per client: render distance 63 is 127^2, plus the cache.
+	static constexpr size_t MAX_SUBSCRIPTIONS = 32768;
 
-	explicit ServerCore(const ServerConfig &config);
+	// pool: generation threads to share (the client's); null: the server makes its own.
+	explicit ServerCore(const ServerConfig &config, ThreadPool *pool = nullptr);
 	~ServerCore();
 	// Thread-safe. host: the player of a hosted world, always op.
 	void addConnection(std::unique_ptr<Connection> connection, bool host);
@@ -44,8 +51,14 @@ private:
 		std::string name;
 		net::EntityState state;
 		Clock::time_point stateTime;
+		std::unordered_set<ivec2, ivec2_hash> subscribed;
 	};
 	ServerConfig _config;
+	std::unique_ptr<ThreadPool> _ownPool;
+	std::unique_ptr<ServerChunks> _world; // server thread only, after construction
+	std::vector<ivec2> _centers;
+	// Edits of this tick by column, sent to its subscribers at the end of the tick.
+	std::unordered_map<ivec2, std::vector<net::Edits::Cell>, ivec2_hash> _outbox;
 	std::mutex _pendingMutex;
 	std::vector<std::unique_ptr<Client>> _pending;
 	std::vector<std::unique_ptr<Client>> _clients; // server thread only
@@ -59,6 +72,11 @@ private:
 	bool handle(Client &client, net::Msg type, const std::vector<uint8_t> &payload);
 	bool join(Client &client, const net::Hello &hello);
 	void onState(Client &client, net::EntityState state);
+	void onEdit(Client &client, const net::EditRequest &request);
+	void edit(ivec3 pos, BlockType block); // applies it and queues it for subscribers
+	void sendEdits(Client &client, ivec2 column, const std::vector<net::Edits::Cell> &cells);
+	void updateCenters();
+	void flushEdits();
 	net::PlayerList playerList() const;
 	void broadcast(const std::vector<uint8_t> &bytes);
 };

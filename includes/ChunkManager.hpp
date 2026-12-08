@@ -86,6 +86,13 @@ public:
 	void		setRiseAnimation(bool enabled) { _chunkLoader.setRiseAnimation(enabled); }
 	void		setLodDistance(int rings) { _chunkLoader.setLodDistance(rings); }
 	void		setSimulationDistance(int rings) { _chunkLoader.setSimulationDistance(rings); }
+	void		setServerLink(ChunkLoader::ServerLink link) { _chunkLoader.setServerLink(std::move(link)); }
+	// A block from the server: queued until its column has generated that layer. Liquid
+	// flow is not urgent: flowing cave water would force a publish and a shadow redraw each tick.
+	void		applyServerEdit(ivec2 chunkPos, ivec3 worldPos, BlockType block) {
+		const bool urgent = !isLiquid(block) && !isLiquid(_chunkLoader.getBlock(chunkPos, worldPos));
+		_chunkLoader.setBlockOrQueue(chunkPos, worldPos, block, /*byPlayer=*/urgent);
+	}
 	int			*getCurrentRenderPtr();
 	int			*getCachedChunksCountPtr();
 	int			*getDisplayedChunksCountPtr();

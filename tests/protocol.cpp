@@ -50,6 +50,13 @@ int main() {
 	PlayerList l2 = roundTrip(l);
 	assert(l2.players.size() == 2 && l2.players[1].name == "bob" && l2.players[1].position == glm::vec3(-4, 5, 6) && l2.players[0].pingMs == 12);
 	Refuse rf; rf.reason = "name taken"; assert(roundTrip(rf).reason == "name taken");
+	Edits ed; ed.x = -3; ed.z = 7; ed.version = 9; ed.cells = {{31, 0, -2, 'W'}, {0, 31, 300, 0}};
+	Edits ed2 = roundTrip(ed);
+	assert(ed2.x == -3 && ed2.z == 7 && ed2.version == 9 && ed2.cells.size() == 2 && ed2.cells[0].x == 31
+		&& ed2.cells[0].y == -2 && ed2.cells[0].block == 'W' && ed2.cells[1].z == 31 && ed2.cells[1].y == 300);
+	EditRequest er{-40, 65, 12, 'S'}; EditRequest er2 = roundTrip(er);
+	assert(er2.x == -40 && er2.y == 65 && er2.z == 12 && er2.block == 'S');
+	Subscribe sb{-1, 2}; assert(roundTrip(sb).x == -1 && roundTrip(sb).z == 2);
 
 	// Two messages in one push.
 	{

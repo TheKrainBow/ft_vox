@@ -7,6 +7,8 @@
 #include "CaveWaterGenerator.hpp"
 #include "LavaGenerator.hpp"
 #include "ThreadPool.hpp"
+#include "WaterSimulation.hpp"
+#include <unordered_set>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -36,7 +38,11 @@ public:
 	// AIR when the column is not generated.
 	BlockType getBlock(ivec3 worldPos);
 	// A validated edit: kept (also across eviction) and bumps the column version.
+	// Liquids around it wake up.
 	void setBlock(ivec3 worldPos, BlockType block);
+	// One game tick of water and lava flow, which runs here only (clients never
+	// simulate): the changed blocks, already applied as edits.
+	std::vector<std::pair<ivec3, BlockType>> stepLiquids();
 	uint32_t version(ivec2 column);
 	std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column);
 	// FNV-1a of the blocks of the columns within `radius` of `center`, y 0..319,
@@ -70,10 +76,17 @@ private:
 	std::unordered_map<ivec2, std::unordered_map<ivec3, BlockType, ivec3_hash>, ivec2_hash> _spills;
 	std::atomic_bool _running{true};
 	std::thread _worker;
+	// Liquid updates; those that read a column not generated yet wait for it.
+	WaterUpdateQueue _liquids;
+	std::unordered_map<ivec2, std::set<WaterPos>, ivec2_hash> _liquidsWaiting;
 
 	void run();
 	bool wanted(ivec2 column) const;              // caller holds _mutex
 	bool generated(ivec2 column) const;           // caller holds _mutex
 	void write(Chunk &chunk, ivec3 worldPos, BlockType block); // caller holds _mutex
+	char blockAt(ivec3 worldPos);                 // caller holds _mutex; WATER_UNKNOWN if not generated
+	void setBlockLocked(ivec3 worldPos, BlockType block);
+	void scheduleLiquid(ivec3 worldPos);          // caller holds _mutex
+	void scanLiquids(ivec2 column, Chunk &chunk); // caller holds _mutex
 	void evict();                                 // caller holds _mutex
 };

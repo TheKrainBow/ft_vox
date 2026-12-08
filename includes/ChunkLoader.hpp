@@ -10,6 +10,7 @@
 #include <vector>
 #include <limits>
 #include <chrono>
+#include <functional>
 
 #include "ft_vox.hpp"
 #include "GenerationHost.hpp"
@@ -265,6 +266,26 @@ private:
 	bool evictChunkAtLocked(const ivec2& pos);
 	std::unique_lock<std::mutex> lockDisplayBuild(); // any thread but the display worker: never starved by it
 	std::atomic_int _loaderWaitsForBuild{0};
+public:
+	// Set when a server owns the blocks (docs/adr/0001-multiplayer.md), before the
+	// world starts. The loader then reports the full-resolution columns it loads
+	// and evicts (Subscribe/Unsubscribe) and the player's own edits, simulates no
+	// liquids, and may evict edited columns: their edits come back on Subscribe.
+	// Called from loader threads.
+	struct ServerLink {
+		std::function<void(ivec2 column, bool loaded)> column;
+		std::function<void(ivec3 pos, BlockType block)> edit;
+	};
+	void setServerLink(ServerLink link) { _server = std::move(link); }
+	bool serverOwned() const { return bool(_server.column); }
+	// A player edit: applied at once (prediction) and reported to the server.
+	bool playerSetBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value);
+private:
+	ServerLink _server;
+	std::mutex _subscribedMutex;
+	std::unordered_set<ivec2, ivec2_hash> _subscribed;
+	void reportLoaded(Chunk &chunk);
+	void reportEvicted(ivec2 column);
 public:
 	ChunkLoader(
 		int seed,

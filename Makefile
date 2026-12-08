@@ -587,9 +587,16 @@ test-protocol: | deps
 
 test: test-protocol
 
+.PHONY: test-server-edits
+test-server-edits: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/server_edits.cpp $^ -o /tmp/ft_vox-server-edits-test -pthread
+	timeout 300s /tmp/ft_vox-server-edits-test
+
+test: test-server-edits
+
 .PHONY: test-server-core
-test-server-core: $(OBJ_PATH)ServerCore.o
-	$(CC) $(CFLAGS) $(INCLUDES) tests/server_core.cpp $(OBJ_PATH)ServerCore.o -o /tmp/ft_vox-server-core-test -pthread
+test-server-core: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/server_core.cpp $^ -o /tmp/ft_vox-server-core-test -pthread
 	timeout 60s /tmp/ft_vox-server-core-test
 
 test: test-server-core
