@@ -74,6 +74,7 @@ public:
 	~ChunkManager();
 	// Init method
 	void	initSpawn();
+	void	loadColumnUnderCamera() { _chunkLoader.loadColumnUnderCamera(); }
 	void	initGLBuffer();
 
 	// Shutdown methods

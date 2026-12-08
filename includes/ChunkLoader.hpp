@@ -334,6 +334,8 @@ public:
 
 	// Init methods
 	void initSpawn();
+	// The column under the camera, at full resolution and drawn, before the first frame.
+	void loadColumnUnderCamera();
 
 	// Runtime chunk loading/unloading/updating
 	void	loadChunks(ivec2 camPosition);

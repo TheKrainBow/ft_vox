@@ -82,6 +82,9 @@ static void streamed(ThreadPool &pool) {
 	world.camera.setPos(-8.5f, -200.0f, -8.5f);
 	world.start(false);
 	auto &loader = world.chunkMgr.loader();
+	// A saved position: the ground under the player is there from the first frame,
+	// or gravity takes it down through terrain that is not loaded yet.
+	assert(loader.fullyLoaded({0, 0}) && "the column under a saved position is not loaded at start");
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 	while (!(loader.getBlock({0, 0}, cobble) == COBBLE && loader.getBlock({0, 0}, hole) == AIR)) {
 		assert(std::chrono::steady_clock::now() < deadline && "saved edits did not come back on a streamed column");

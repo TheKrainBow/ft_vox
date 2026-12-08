@@ -20,6 +20,8 @@ void World::start(bool placeOnGround)
 	_running = true;
 	if (placeOnGround)
 		chunkMgr.initSpawn();
+	else
+		chunkMgr.loadColumnUnderCamera(); // a saved position: its ground, before gravity runs
 	// The spawn is placed through the camera; from here the player owns the position.
 	player.setPosition(camera.getWorldPosition() - glm::vec3(0.0f, EYE_HEIGHT, 0.0f));
 	splashDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LOADING_SPLASH_MS);

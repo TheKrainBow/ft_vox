@@ -112,22 +112,27 @@ void ChunkLoader::initData()
 	_dbg_modifiedCount = 0;
 }
 
-void ChunkLoader::initSpawn()
+void ChunkLoader::loadColumnUnderCamera()
 {
-	// Load first chunk under the player, and pop their position on top of it
-	ivec2 chunkPos = _camera.getChunkPosition(CHUNK_SIZE);
-	vec3 worldPos  = _camera.getWorldPosition();
 	// Build the spawn chunk at full resolution so decorative plants
 	// (grass/flowers) are present immediately on first load.
 	// Using a coarse LOD here caused sparse or missing flora until
 	// the chunk was later reloaded/refined.
-	Chunk* first = loadChunk(0, 0, 0, chunkPos, RESOLUTION);
+	Chunk* first = loadChunk(0, 0, 0, _camera.getChunkPosition(CHUNK_SIZE), RESOLUTION);
 	if (first) {
 		// Build faces immediately and push a synchronous display build so first frame has geometry
 		first->sendFacesToDisplay();
 		updateFillData();
 		// No refinement needed: loaded at full RESOLUTION.
 	}
+}
+
+void ChunkLoader::initSpawn()
+{
+	// Load first chunk under the player, and pop their position on top of it
+	ivec2 chunkPos = _camera.getChunkPosition(CHUNK_SIZE);
+	vec3 worldPos  = _camera.getWorldPosition();
+	loadColumnUnderCamera();
 	// Spawn on the water surface rather than the sea floor.
 	TopBlock topBlock = findTopBlockY(chunkPos, {worldPos.x, worldPos.z}, true);
 	const vec3 &camPos = _camera.getPosition();
