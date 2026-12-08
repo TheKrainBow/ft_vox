@@ -35,9 +35,14 @@ struct Phases {
 };
 inline Phases& phases() { static Phases p; return p; }
 
+// Set by the renderer (GL stays out of this header): called by mark() with the
+// phase name, and by frame() with nullptr at the end of each frame.
+inline void (*&gpuHook())(const char*) { static void (*hook)(const char*) = nullptr; return hook; }
+
 // Render thread: charges the time since the previous mark (or the frame start) to `name`.
 inline void mark(const char* name) {
 	if (!enabled()) return;
+	if (gpuHook()) gpuHook()(name);
 	auto& p = phases();
 	auto now = Clock::now();
 	if (p.count < Phases::MAX) {
@@ -75,6 +80,7 @@ inline void ticks(Clock::time_point start) {
 // (rendering and buffer swap).
 inline void frame() {
 	if (!enabled()) return;
+	if (gpuHook()) gpuHook()(nullptr);
 	static Clock::time_point last = Clock::now(), windowStart = last;
 	static long long frames = 0, totalUs = 0, maxUs = 0, maxTicksUs = 0, maxUploadUs = 0, maxInputUs = 0;
 	static Phases worst;

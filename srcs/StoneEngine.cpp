@@ -36,6 +36,89 @@ static glm::mat4 makeObliqueProjection(const glm::mat4 &proj,
 	return P;
 }
 
+// FT_VOX_PERF: GPU time of each perf::mark phase, from timestamp queries read
+// FRAMES frames later (no stall), printed once per second as the average per frame.
+namespace gpuTimes {
+constexpr int FRAMES = 4, MAX = perf::Phases::MAX + 1;
+struct Frame { GLuint q[MAX]; const char *names[MAX]; int count = 0; bool pending = false; };
+Frame frames[FRAMES];
+int current = 0, counted = 0;
+std::vector<std::pair<std::string, double>> sums; // phase, ms
+perf::Clock::time_point windowStart;
+
+void begin(Frame &f) {
+	f.count = 1;
+	f.names[0] = "start";
+	glQueryCounter(f.q[0], GL_TIMESTAMP);
+}
+
+void collect(Frame &f) {
+	GLint available = 0;
+	glGetQueryObjectiv(f.q[f.count - 1], GL_QUERY_RESULT_AVAILABLE, &available);
+	if (!available) return; // shortcut: such a frame is left out of the average
+	GLuint64 previous = 0;
+	glGetQueryObjectui64v(f.q[0], GL_QUERY_RESULT, &previous);
+	for (int i = 1; i < f.count; ++i) {
+		GLuint64 t = 0;
+		glGetQueryObjectui64v(f.q[i], GL_QUERY_RESULT, &t);
+		const double ms = double(t - previous) / 1e6;
+		previous = t;
+		auto it = std::find_if(sums.begin(), sums.end(), [&](const auto &s) { return s.first == f.names[i]; });
+		if (it == sums.end()) sums.push_back({f.names[i], ms});
+		else it->second += ms;
+	}
+	++counted;
+}
+
+void hook(const char *name) {
+	Frame &f = frames[current];
+	if (name) {
+		if (f.count > 0 && f.count < MAX) {
+			f.names[f.count] = name;
+			glQueryCounter(f.q[f.count++], GL_TIMESTAMP);
+		}
+		return;
+	}
+	f.pending = f.count > 1;
+	current = (current + 1) % FRAMES;
+	Frame &oldest = frames[current];
+	if (oldest.pending) collect(oldest);
+	oldest.pending = false;
+	begin(oldest);
+	const auto now = perf::Clock::now();
+	if (now - windowStart < std::chrono::seconds(1)) return;
+	windowStart = now;
+	if (counted > 0) {
+		std::sort(sums.begin(), sums.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+		double total = 0.0;
+		for (const auto &s : sums) total += s.second;
+		std::printf("[perf]         GPU per frame %.1f ms:", total / counted);
+		for (const auto &s : sums)
+			if (s.second / counted >= 0.05) std::printf(" %s %.2f", s.first.c_str(), s.second / counted);
+		std::printf(" ms\n");
+		std::fflush(stdout);
+	}
+	sums.clear();
+	counted = 0;
+}
+
+void install() {
+	for (Frame &f : frames) glGenQueries(MAX, f.q);
+	windowStart = perf::Clock::now();
+	begin(frames[current]);
+	perf::gpuHook() = hook;
+	// The driver's own reports (AMD and NVIDIA flag slow paths as PERFORMANCE).
+	glEnable(GL_DEBUG_OUTPUT);
+	glDebugMessageCallback([](GLenum, GLenum type, GLuint, GLenum severity, GLsizei, const GLchar *message, const void *) {
+		static int shown = 0;
+		if (severity == GL_DEBUG_SEVERITY_NOTIFICATION && type != GL_DEBUG_TYPE_PERFORMANCE) return;
+		if (++shown > 100) return; // the first ones are enough
+		std::printf("[gl] %s%s\n", type == GL_DEBUG_TYPE_PERFORMANCE ? "performance: " : "", message);
+		std::fflush(stdout);
+	}, nullptr);
+}
+}
+
 float mapRange(float x, float in_min, float in_max, float out_min, float out_max)
 {
 	return out_max - (x - in_min) * (out_max - out_min) / (in_max - in_min);
@@ -4320,6 +4403,7 @@ bool StoneEngine::initGLEW()
 	{
 		glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
 	}
+	if (perf::enabled()) gpuTimes::install();
 	return true;
 }
 
