@@ -1018,11 +1018,20 @@ void StoneEngine::drawSettings()
 	auto row = [&](int i) { return y(420.0f + 95.0f * i); };
 	if (_settingsTab == TAB_VIDEO)
 	{
+		// Slider, or a typed value (an even one rounds down: render distances are odd).
+		const float fieldW = 120.0f * s, sliderW = rowW - fieldW - 20.0f * s;
+		const bool wasTyping = _ui.focused("settings.distanceText");
+		const bool typed = _ui.textField("settings.distanceText", _distanceText, cx + rowW * 0.5f - fieldW * 0.5f, row(0),
+			fieldW, rowH, 3, [](char c) { return c >= '0' && c <= '9'; });
+		if ((typed || (wasTyping && !_ui.focused("settings.distanceText"))) && !_distanceText.empty())
+			p.renderDistance = ClientSettings::clampRenderDistance(std::stoi(_distanceText));
 		float distance = float(p.renderDistance);
 		_ui.slider("settings.distance", distance, float(ClientSettings::MIN_RENDER_DISTANCE),
 			float(ClientSettings::MAX_RENDER_DISTANCE), 2.0f,
-			[](float v) { return "Render distance: " + std::to_string(int(v)) + " chunks"; }, cx, row(0), rowW, rowH);
+			[](float v) { return "Render distance: " + std::to_string(int(v)) + " chunks"; },
+			cx - rowW * 0.5f + sliderW * 0.5f, row(0), sliderW, rowH);
 		p.renderDistance = ClientSettings::clampRenderDistance(int(std::lround(distance)));
+		if (typed || !_ui.focused("settings.distanceText")) _distanceText = std::to_string(p.renderDistance);
 		_ui.slider("settings.fov", p.fov, ClientSettings::MIN_FOV, ClientSettings::MAX_FOV, 1.0f,
 			[](float v) { return "FOV: " + std::to_string(int(std::lround(v))); }, cx, row(1), rowW, rowH);
 		const float halfW = (rowW - 20.0f * s) * 0.5f, halfOff = (halfW + 20.0f * s) * 0.5f;

@@ -11,7 +11,7 @@
 // multiplayer client keeps the same settings. Saved as key=value lines; a
 // missing or invalid line keeps its default.
 struct ClientSettings {
-	static constexpr int MIN_RENDER_DISTANCE = 5, MAX_RENDER_DISTANCE = 63;
+	static constexpr int MIN_RENDER_DISTANCE = 5, MAX_RENDER_DISTANCE = 127;
 	static constexpr float MIN_FOV = 30.0f, MAX_FOV = 110.0f;
 	static constexpr float MIN_SENSITIVITY = 0.1f, MAX_SENSITIVITY = 3.0f;
 	static constexpr int MIN_LOD_DISTANCE = 4, MAX_LOD_DISTANCE = 32;

@@ -260,10 +260,11 @@ std::vector<CaveWaterPos> CaveWaterGenerator::generate(CaveWaterPos min, CaveWat
 				else {
 					producer = std::make_shared<std::promise<std::vector<CaveWaterPos>>>();
 					future = producer->get_future().share();
-					// Bound retained plans during long journeys; render distance 63 uses
-					// about 9000 regions (a smaller cap recomputes them over and over).
-					// Drop the farthest one. Copies of in-flight futures stay valid.
-					if (m_features.size() >= 16384) {
+					// Bound retained plans during long journeys; full detail at render
+					// distance 63 uses about 9000 regions, 127 about 36000 (a smaller cap
+					// recomputes them over and over). Drop the farthest one. Copies of
+					// in-flight futures stay valid.
+					if (m_features.size() >= 65536) {
 						auto farthest = std::max_element(m_features.begin(), m_features.end(), [&](const auto& a, const auto& b) {
 							auto distance = [&](const std::array<int,3>& k) { return std::max(std::abs(k[0]-rx), std::abs(k[2]-rz)); };
 							return distance(a.first) < distance(b.first);

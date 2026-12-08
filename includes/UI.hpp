@@ -56,6 +56,7 @@ public:
 	bool textField(const std::string &id, std::string &value, float cx, float cy, float w, float h,
 		size_t maxLength, bool (*accept)(char));
 	void focus(const std::string &id) { _focusId = id; }
+	bool focused(const std::string &id) const { return _focusId == id; }
 	// Horizontal slider: drag, or click to jump. value snaps to step in
 	// [min, max]; label(value) is drawn on it. Returns true when value changed.
 	bool slider(const std::string &id, float &value, float min, float max, float step,

@@ -216,6 +216,7 @@ class StoneEngine {
 		ClientSettings _settings;
 		ClientSettings _pendingSettings;
 		int _settingsTab = TAB_VIDEO;
+		std::string _distanceText; // render distance typed in Settings, applied on Enter or focus loss
 		// Settings > Server: the host's world rules, edited until Apply.
 		struct ServerSettings {
 			bool pauseTime, gravity, generation;
