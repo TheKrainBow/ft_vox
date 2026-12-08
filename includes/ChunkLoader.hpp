@@ -203,7 +203,7 @@ private:
 	// Columns needing finer detail are dropped and generated anew instead of
 	// upgraded in place. shortcut: the upgrade path is about 3x slower for reasons
 	// not found yet; it stays for edited columns and to be fixed later.
-	static constexpr bool REBUILD_LOD_UPGRADES = true;
+	static constexpr bool REBUILD_LOD_UPGRADES = false;
 	// Until loading ends, columns past the loading area (plus the ring its edge
 	// columns wait on to mesh) generate and mesh last, so a large render distance
 	// doesn't delay the first frame.
