@@ -66,7 +66,18 @@ struct PlayerHitboxTest {
 		const glm::vec3 moved = p.position() - glm::vec3(-5.5f, 31.0f, -3.5f);
 		assert(std::abs(glm::length(moved) - MOVEMENT_SPEED * 10.0f * 0.1f) < 1e-3f); // walking speed
 		assert(moved.y > 0.3f && std::abs(moved.y + moved.z) < 1e-3f && std::abs(moved.x) < 1e-3f);
+		// Through the real speed: sprint speed, and holding W or a strafe key adds nothing.
+		p.setPosition({-5.5f, 31.0f, -3.5f});
+		p.setFlyForward(true);
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = true;
+		p._lastSpeedTime = std::chrono::steady_clock::now() - std::chrono::milliseconds(50);
+		p.findMoveRotationSpeed();
+		p.updatePlayerDirection();
+		p.updateMovement();
+		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = false;
 		p.setFlyForward(false);
+		const float fast = MOVEMENT_SPEED * 20.0f * 10.0f * p._deltaTime; // Ctrl fast fly, legacy units x10
+		assert(p._deltaTime >= 0.05f && std::abs(glm::length(p.position() - glm::vec3(-5.5f, 31.0f, -3.5f)) - fast) < 1e-3f * fast);
 		gravity = true;
 		p.setGravity(gravity);
 
