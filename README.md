@@ -62,7 +62,7 @@ Toggles & Tools
 - F1: UI overlay (crosshair, HUD) 
 - F3: Debug overlay 
 - F4: Triangle mesh (wireframe) view 
-- F5: Invert camera 
+- F5: Third person view
 - F: Toggle player light (10-block radius; off by default)
 - L: Switch between natural sun/moon lighting (default) and full lighting everywhere
 - G: Toggle gravity 

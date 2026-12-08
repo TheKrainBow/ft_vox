@@ -8,6 +8,7 @@
 #include "ChunkManager.hpp"
 #include "HiZ.hpp"
 #include "EntityRenderer.hpp"
+#include "ThirdPerson.hpp"
 #include "Raycaster.hpp"
 #include "Player.hpp"
 #include "DayNightCycle.hpp"
@@ -179,6 +180,11 @@ class StoneEngine {
 		block_types	selectedBlockDebug;
 
 		EntityRenderer _entityRenderer;
+		// Third person (F5, per world): the view sits behind the eye, pulled in by
+		// terrain. Rendering uses _viewPos; physics, streaming and aiming use the eye.
+		bool _thirdPerson = false;
+		float _viewDistance = 0.0f; // from the eye
+		glm::vec3 _viewPos{0.0f};   // world
 		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
 
 
@@ -336,4 +342,5 @@ class StoneEngine {
 		void updateGameTick();
 		void updateMovement();
 		void updatePlayerEntity(float dt);
+		void updateViewPosition(float dt);
 };

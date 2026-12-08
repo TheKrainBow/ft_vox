@@ -2,6 +2,7 @@
 // files without crashing; posing (Entity.hpp) turns the head and swings the limbs.
 // Optional argument: the .ftm to load (default models/player.ftm).
 #include "Entity.hpp"
+#include "ThirdPerson.hpp"
 #include <cassert>
 #include <iostream>
 #include <sstream>
@@ -102,5 +103,15 @@ int main(int argc, char **argv)
 	assert(near(apply(place, {0, 0, 1}), {-1, 0, 0}));
 	p.drawBack = 0.25f;
 	assert(near(apply(entityMatrix(p, p.position, true), {0, 0, 0}), {0.25f, 0, 0}));
-	std::cout << "entity model: loads, rejects broken files, poses" << std::endl;
+
+	// Third person camera: where the backward ray enters the first solid block,
+	// pulled in at once, eased back out.
+	assert(std::abs(rayEntryDistance({0.5f, 0.5f, 0.5f}, {0, 0, 1}, {0, 0, 3}) - 2.5f) < 1e-4f);
+	assert(std::abs(rayEntryDistance({0.5f, 0.5f, 0.5f}, {0, 0, -1}, {0, 0, -3}) - 2.5f) < 1e-4f);
+	const glm::vec3 diag = glm::normalize(glm::vec3(1, 1, 0));
+	assert(std::abs(rayEntryDistance({0.5f, 0.5f, 0.5f}, diag, {2, 2, 0}) - 1.5f * std::sqrt(2.0f)) < 1e-4f);
+	assert(followDistance(4.0f, 1.0f, 0.016f) == 1.0f);
+	assert(std::abs(followDistance(1.0f, 4.0f, 0.1f) - 1.6f) < 1e-4f);
+	assert(followDistance(3.9f, 4.0f, 0.1f) == 4.0f);
+	std::cout << "entity model: loads, rejects broken files, poses; third person distance" << std::endl;
 }

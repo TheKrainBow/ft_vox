@@ -92,14 +92,6 @@ void Camera::rotate(float xAngle, float yAngle, double rotationSpeed)
 	_facing = e_direction((((int)angle.x + 45/2) % 360) / 45);
 }
 
-void Camera::invert()
-{
-	std::lock_guard<std::mutex> lock(_angleMutex);
-	angle.x += 180.0f;
-	if (angle.x >= 360.0f)
-		angle.x -= 360.0f;
-}
-
 e_direction *Camera::getDirectionPtr()
 {
 	return &_facing;
