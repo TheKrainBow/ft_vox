@@ -533,3 +533,10 @@ test-player-hitbox: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	/tmp/ft_vox-player-hitbox-test
 
 test: test-player-hitbox
+
+.PHONY: test-determinism
+test-determinism: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/determinism.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-determinism-test $(LDFLAGS)
+	timeout 600s /tmp/ft_vox-determinism-test
+
+test: test-determinism

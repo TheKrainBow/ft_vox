@@ -30,6 +30,7 @@ class ChunkManager
 	friend struct WaterIntegrationTest;
 	friend struct PlayerHitboxTest;
 	friend struct LodUpgradeTreesTest;
+	friend struct DeterminismTest;
 private:
 	// Seed for world generation
 	int	_seed;

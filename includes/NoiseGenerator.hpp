@@ -88,6 +88,7 @@ class NoiseGenerator {
 		double getTemperatureNoise(ivec2 pos);
 		double getHumidityNoise(ivec2 pos);
 		Biome getBiome(ivec2 pos, double height);
+		double getTreeProbability(ivec2 pos);
 	private:
 		double singleNoise(double x, double y) const;
 		double fade(double t) const;
@@ -97,7 +98,6 @@ class NoiseGenerator {
 		double getOceanNoise(ivec2 pos);
 		double getPeaksValleysNoise(ivec2 pos);
 		double getTreeNoise(ivec2 pos);
-		double getTreeProbability(ivec2 pos);
 		void   buildTreeMap(PerlinMap* map, int resolution);
 		// Plants/flowers maps
 		double getGrassNoise(ivec2 pos);

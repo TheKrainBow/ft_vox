@@ -88,6 +88,7 @@ class SubChunk
 		void loadForest(int x, int z, size_t ground);
 		void plantTree(int x, int y, int z, double proba);
 		void loadTree(int x, int z);
+		float treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
 		bool isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution);

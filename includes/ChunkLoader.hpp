@@ -34,6 +34,7 @@ class Chunk;
 class ChunkLoader
 {
 	friend struct WaterIntegrationTest;
+	friend struct DeterminismTest;
 	friend struct PlayerHitboxTest;
 	friend struct SpawnFloraTest;
 	friend struct GenerationBenchmark;

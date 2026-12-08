@@ -174,30 +174,23 @@ void SubChunk::plantTree(int x, int y, int z, double /*proba*/) {
 	const int baseWY = y + _position.y * CHUNK_SIZE;
 	const int baseWZ = z + _position.z * CHUNK_SIZE;
 
-	auto chunkOf = [](int wx, int wz) -> ivec2 {
-		return ivec2((int)std::floor((double)wx / (double)CHUNK_SIZE),
-						(int)std::floor((double)wz / (double)CHUNK_SIZE));
-	};
+	// Pure check (docs/adr/0001-multiplayer.md): clients and server must plant the same
+	// trees whatever is loaded, so the crown is tested against the noise terrain height,
+	// never against neighbour chunks.
+	// shortcut: ignores blocks above the terrain (another tree's leaves, plants); trees
+	// overlap a little at chunk edges. Upgrade if two trunks ever show up glued together.
+	NoiseGenerator terrain(_chunkLoader.getCaveWaterGenerator().seed());
 	auto isAir = [&](int wx, int wy, int wz) -> bool {
-		ivec2 cpos = chunkOf(wx, wz);
-		// An upgrading column still shows its coarse blocks (and coarse trees): count
-		// them as not generated yet, as a first load does, or most trees never plant.
-		Chunk* column = _chunkLoader.getChunk(cpos);
-		if (column && column->isUpgrading()) return true;
-		return _chunkLoader.getBlock(cpos, ivec3(wx, wy, wz)) == AIR;
+		return wy > (int)terrain.getHeight({wx, wz});
 	};
 
-	// Ensure space is clear for trunk column and canopy envelope before planting
-	for (int i = 0; i <= totalH; ++i) {
+	// Ensure the canopy envelope is above the terrain before planting
+	for (int i = 4; i <= 10; ++i) {
 		int wy = baseWY + i;
-		if (!isAir(baseWX, wy, baseWZ)) return; // trunk collision
-
-		if (i >= 4 && i <= 10) {
-			if (!isAir(baseWX + 1, wy, baseWZ)) return;
-			if (!isAir(baseWX - 1, wy, baseWZ)) return;
-			if (!isAir(baseWX, wy, baseWZ + 1)) return;
-			if (!isAir(baseWX, wy, baseWZ - 1)) return;
-		}
+		if (!isAir(baseWX + 1, wy, baseWZ)) return;
+		if (!isAir(baseWX - 1, wy, baseWZ)) return;
+		if (!isAir(baseWX, wy, baseWZ + 1)) return;
+		if (!isAir(baseWX, wy, baseWZ - 1)) return;
 		if (i >= 5 && i <= 7) {
 			if (!isAir(baseWX + 2, wy, baseWZ)) return;
 			if (!isAir(baseWX - 2, wy, baseWZ)) return;
@@ -583,6 +576,17 @@ void SubChunk::loadSnowy(int x, int z, size_t ground)
 			setBlock(x, y - (i * _resolution), z, SNOW);
 }
 
+// Tree probability at a local (x, z), which may lie outside this chunk. The map holds
+// only every _resolution-th cell at LOD; other cells come from the noise, so the
+// spacing test is the same whatever chunks exist (docs/adr/0001-multiplayer.md).
+float SubChunk::treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise) {
+	if (x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE && x % _resolution == 0 && z % _resolution == 0)
+		return (*_treeMap)[z * CHUNK_SIZE + x];
+	if (!noise)
+		noise = std::make_unique<NoiseGenerator>(_chunkLoader.getCaveWaterGenerator().seed());
+	return (float)noise->getTreeProbability({x + _position.x * CHUNK_SIZE, z + _position.z * CHUNK_SIZE});
+}
+
 void SubChunk::loadForest(int x, int z, size_t ground)
 {
 	// Base like plains
@@ -604,15 +608,13 @@ void SubChunk::loadForest(int x, int z, size_t ground)
 	{
 		const int radius = 2;
 		const double tol = 0.02; // allow near-equal neighbors
-		const float* tmap = *_treeMap;
+		std::unique_ptr<NoiseGenerator> noise;
 		for (int dz = -radius; dz <= radius; ++dz) {
 			int nz = z + dz;
-			if (nz < 0 || nz >= CHUNK_SIZE) continue;
 			for (int dx = -radius; dx <= radius; ++dx) {
 				int nx = x + dx;
-				if (nx < 0 || nx >= CHUNK_SIZE) continue;
 				if (dx == 0 && dz == 0) continue;
-				if (tmap[nz * CHUNK_SIZE + nx] > treeP + tol)
+				if (treeProbabilityAt(nx, nz, noise) > treeP + tol)
 					return; // a clearly stronger neighbor nearby -> skip here
 			}
 		}
@@ -640,15 +642,13 @@ void SubChunk::loadTree(int x, int z)
 
 	// Poisson-like spacing: only plant if local maximum within radius
 	const int radius = 4;
-	const float* tmap = *_treeMap;
+	std::unique_ptr<NoiseGenerator> noise;
 	for (int dz = -radius; dz <= radius; ++dz) {
 		int nz = z + dz;
-		if (nz < 0 || nz >= CHUNK_SIZE) continue;
 		for (int dx = -radius; dx <= radius; ++dx) {
 			int nx = x + dx;
-			if (nx < 0 || nx >= CHUNK_SIZE) continue;
 			if (dx == 0 && dz == 0) continue;
-			if (tmap[nz * CHUNK_SIZE + nx] > treeP) return; // not a local maximum
+			if (treeProbabilityAt(nx, nz, noise) > treeP) return; // not a local maximum
 		}
 	}
 

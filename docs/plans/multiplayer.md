@@ -10,14 +10,17 @@ Design: `docs/adr/0001-multiplayer.md` (read it first). Branch: `feat/multiplaye
 ## Step 1: deterministic generation
 - [x] 1a. Own math: `detSin`/`detCos` (range reduction + polynomial, + and * only) in a header (e.g. `includes/DetMath.hpp`); replace `sin`/`cos` at `NoiseGenerator.cpp:230,231,240`, `sinf` at `CaveWaterGenerator.cpp:68-69`, `LavaGenerator.cpp:118`.
 - [x] 1b. Own shuffle: Fisher-Yates driven by a splitmix64 hash of the seed, replacing `std::mt19937`+`std::shuffle` (`NoiseGenerator.cpp:6-9`) and `std::default_random_engine` (`Noise3DGenerator.cpp:9-10`).
-- [ ] 1c. Pure trees: tree spots chosen by a local-maximum test of `treeP` over world coordinates (not clamped to the chunk, `SubChunk.cpp:586-657`); ground and cave checks from noise, not from `_chunkLoader.getBlock`; each subchunk writes the parts of every tree rooted within 2 blocks outside its X/Z edges and up to 13 blocks below it. Remove the neighbour reads (`SubChunk.cpp:167-236`) and the tree spills into other chunks.
-- [ ] 1d. Fix the LOD tree-map read of uninitialized memory (`NoiseGenerator.cpp:583-590` fills every `resolution`-th cell, `SubChunk.cpp:643-651` reads all).
-- [ ] 1e. `make test-determinism`: generate a fixed set of full-resolution columns (several biomes, caves, trees) in two orders and with neighbours loaded or not, compare per-column hashes, and compare with a golden hash in the test. Also `--gen-hash <seed>` output later in `ft_vox_server` (step 2) for the Windows check.
+- [x] 1c. Pure trees: tree spots chosen by a local-maximum test of `treeP` over world coordinates (not clamped to the chunk, `SubChunk.cpp:586-657`); ground and cave checks from noise, not from `_chunkLoader.getBlock`; each subchunk writes the parts of every tree rooted within 2 blocks outside its X/Z edges and up to 13 blocks below it. Remove the neighbour reads (`SubChunk.cpp:167-236`) and the tree spills into other chunks.
+- [x] 1d. Fix the LOD tree-map read of uninitialized memory (`NoiseGenerator.cpp:583-590` fills every `resolution`-th cell, `SubChunk.cpp:643-651` reads all).
+- [x] 1e. `make test-determinism`: generate a fixed set of full-resolution columns (several biomes, caves, trees) in two orders and with neighbours loaded or not, compare per-column hashes, and compare with a golden hash in the test. Also `--gen-hash <seed>` output later in `ft_vox_server` (step 2) for the Windows check.
 
 Notes:
 - Other generation randomness already uses splitmix-style hashes (`SubChunk.cpp:251-289`, `LavaGenerator.cpp:89-93`, `CaveWaterGenerator.cpp:187-209`).
 - Cave water / lava feature caches are computed from noise only: order-independent.
 - `getBlock` returns AIR for missing/uninitialized chunks (`ChunkLoader.cpp:1207-1218`, `Chunk.cpp:296-305`).
+- Done as: tree crown checked against the noise terrain height (`plantTree`), spacing via `SubChunk::treeProbabilityAt` (noise past the chunk edge and off the LOD grid, which also fixed 1d without touching `buildTreeMap`). Tree spills to neighbours were kept: they always overwrite, so the result is order-independent. Known limit (shortcut comment in `plantTree`): crowns ignore other trees' leaves and plants.
+- `make test-determinism` (~30 s) fails on the old code and passes now. Golden hash 0x474ab5bc0d94902b (seed 42). `allFullDetail` turns true before all columns are generated: the test waits for a stable hash.
+- The Windows `--gen-hash` check waits for `ft_vox_server` (step 2e).
 
 ## Step 2: headless cut
 - [ ] 2a. Move core types (`BlockType`, `Direction`, `TopBlock`, `ivec2_hash`…) out of `ft_vox.hpp` into a GL-free header; `ft_vox.hpp` includes it.
