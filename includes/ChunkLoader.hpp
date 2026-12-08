@@ -37,6 +37,7 @@ class ChunkLoader
 	friend struct GenerationBenchmark;
 	friend struct ConcurrentInstallMeshingTest;
 	friend struct LiquidScanTest;
+	friend struct UniformLayersTest;
 	friend struct MeshOnceTest;
 	friend struct PublishThrottleTest;
 	friend struct BuildLockFairnessTest;

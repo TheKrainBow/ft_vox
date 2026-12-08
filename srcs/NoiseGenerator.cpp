@@ -580,7 +580,7 @@ double NoiseGenerator::getTreeProbability(ivec2 pos)
 void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 {
 	if (!map) return;
-	if (!map->treeMap) map->treeMap = new double[map->size * map->size];
+	if (!map->treeMap) map->treeMap = new float[map->size * map->size];
 
 	for (int x = 0; x < map->size; x += resolution)
 	for (int z = 0; z < map->size; z += resolution)
@@ -645,11 +645,11 @@ void NoiseGenerator::buildPlantMaps(PerlinMap* map, int resolution)
 {
 	if (!map) return;
 	int size = map->size;
-	if (!map->grassMap)   map->grassMap   = new double[size * size];
-	if (!map->flowerMask) map->flowerMask = new double[size * size];
-	if (!map->flowerR)    map->flowerR    = new double[size * size];
-	if (!map->flowerY)    map->flowerY    = new double[size * size];
-	if (!map->flowerB)    map->flowerB    = new double[size * size];
+	if (!map->grassMap)   map->grassMap   = new float[size * size];
+	if (!map->flowerMask) map->flowerMask = new float[size * size];
+	if (!map->flowerR)    map->flowerR    = new float[size * size];
+	if (!map->flowerY)    map->flowerY    = new float[size * size];
+	if (!map->flowerB)    map->flowerB    = new float[size * size];
 
 	for (int x = 0; x < size; x += resolution)
 	for (int z = 0; z < size; z += resolution)

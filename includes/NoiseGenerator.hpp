@@ -35,12 +35,12 @@ class NoiseGenerator {
 	public:
 		struct PerlinMap {
 			double *heightMap = nullptr;
-			double *treeMap = nullptr;
-			double *grassMap = nullptr;           // probability for short grass
-			double *flowerMask = nullptr;        // overall flower density mask
-			double *flowerR = nullptr;           // cluster weights per color
-			double *flowerY = nullptr;
-			double *flowerB = nullptr;
+			float *treeMap = nullptr;
+			float *grassMap = nullptr;           // probability for short grass
+			float *flowerMask = nullptr;        // overall flower density mask
+			float *flowerR = nullptr;           // cluster weights per color
+			float *flowerY = nullptr;
+			float *flowerB = nullptr;
 			Biome *biomeMap = nullptr;
 			ivec2	position;
 			double	heighest = std::numeric_limits<double>::min();

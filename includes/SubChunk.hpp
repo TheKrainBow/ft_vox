@@ -6,6 +6,7 @@
 #include "define.hpp"
 #include "Chrono.hpp"
 #include "ChunkLoader.hpp"
+#include <bitset>
 #include <cstdint>
 
 class Chunk;
@@ -14,7 +15,7 @@ class ChunkLoader;
 
 class SubChunk
 {
-	std::array<bool,CHUNK_SIZE*CHUNK_SIZE> _surfaceLavaColumns{};
+	std::bitset<CHUNK_SIZE*CHUNK_SIZE> _surfaceLavaColumns;
 	public:
 		typedef struct s_Face
 		{
@@ -29,15 +30,16 @@ class SubChunk
 		int							_resolution;
 		size_t						_memorySize = 0;
 		int							_chunkSize;
-		std::unique_ptr<uint8_t[]>	_blocks;
+		std::unique_ptr<uint8_t[]>	_blocks; // null: every cell is _uniformBlock
+		uint8_t						_uniformBlock = 0;
 		double						**_heightMap;
 		Biome						**_biomeMap;
-		double						**_treeMap;
-		double						**_grassMap;
-		double						**_flowerMask;
-		double						**_flowerR;
-		double						**_flowerY;
-		double						**_flowerB;
+		float						**_treeMap;
+		float						**_grassMap;
+		float						**_flowerMask;
+		float						**_flowerR;
+		float						**_flowerY;
+		float						**_flowerB;
 		ChunkLoader					&_chunkLoader;
 		Chunk						&_chunk;
 
@@ -59,6 +61,7 @@ class SubChunk
 		int _dirCounts[6] = {0,0,0,0,0,0};
 		int _transpDirCounts[6] = {0,0,0,0,0,0};
 		int _lavaShapedCounts[6] = {0,0,0,0,0,0};
+		int _meshResolution = 1; // resolution of the current mesh
 
 		bool						_needUpdate;
 		bool						_needTransparentUpdate;
@@ -91,6 +94,8 @@ class SubChunk
 		void setBlock(int x, int y, int z, char block);
 		void setBlockInLayer(int x, int y, int z, char block);
 		char lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const;
+		bool ensureBlocks();
+		void compactIfUniform();
 		// Liquid cells found on the generation worker, so installing a layer skips a
 		// 32^3 scan on the loader thread. Same order and rules as the scan in
 		// ChunkLoader::waterChunkLoaded; `active` false means "check the block below".
@@ -116,6 +121,7 @@ class SubChunk
 		const int* getDirCounts() const { return _dirCounts; }
 		const int* getTranspDirCounts() const { return _transpDirCounts; }
 		const int* getLavaShapedCounts() const { return _lavaShapedCounts; }
+		int meshResolution() const { return _meshResolution; }
 		void updateResolution(int resolution, PerlinMap *perlinMap);
 	private:
 		void addBlock(BlockType block, ivec3 position, TextureType down, TextureType up, TextureType north, TextureType south, TextureType east, TextureType west, bool transparent);

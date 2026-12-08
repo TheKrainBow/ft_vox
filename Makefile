@@ -398,7 +398,13 @@ test-liquid-scan: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/liquid_scan.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-liquid-scan-test $(LDFLAGS)
 	timeout 60s /tmp/ft_vox-liquid-scan-test
 
+.PHONY: test-uniform-layers
+test-uniform-layers: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/uniform_layers.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-uniform-layers-test $(LDFLAGS)
+	timeout 60s /tmp/ft_vox-uniform-layers-test
+
 test: test-liquid-scan
+test: test-uniform-layers
 
 .PHONY: test-perlin-parallel
 test-perlin-parallel: $(filter-out $(OBJ_PATH)main.o,$(OBJ))

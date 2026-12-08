@@ -39,14 +39,6 @@ class Chunk
 		Chunk *_west;
 
 
-		std::vector<vec4>						_ssboSolid;
-		std::vector<vec4>						_ssboTransp;
-		std::vector<uint32_t>					_metaSolid;
-		std::vector<uint32_t>					_metaTransp;
-		std::vector<int>						_vertexData;
-		std::vector<int>						_transparentVertexData;
-		std::vector<DrawArraysIndirectCommand>	_transparentIndirectBufferData;
-		std::vector<DrawArraysIndirectCommand>	_indirectBufferData;
 		std::mutex								_sendFacesMutex;
 		CaveGenerator							&_caveGen;
 		struct CaveColumns {
@@ -87,7 +79,7 @@ class Chunk
 		Chunk *getEastChunk ();
 		Chunk *getWestChunk ();
 	
-		void clearFaces();
+		std::vector<SubChunk*> subChunkList();
 		void loadBlocks();
 		const CaveGenerator::Column& caveColumn(int x, int z);
 		bool surfaceCave(int x, int z);
@@ -114,15 +106,10 @@ class Chunk
 		void unloadNeighbors();
 		TopBlock getTopBlock(int localX, int localZ, bool includeLiquids = false);
 
-		std::vector<int> &getVertices();
-		std::vector<int> &getTransparentVertices();
-		std::vector<DrawArraysIndirectCommand> &getTransparentIndirectData();
-		std::vector<DrawArraysIndirectCommand> &getIndirectData();
-		std::vector<vec4> &getSSBOSolid();
-		std::vector<vec4> &getSSBOTransp();
 		// Thread-safe quick predicate to know if any draw commands are present
 		bool hasAnyDraws();
 		std::array<size_t,6> displaySizes();
+		std::array<size_t,6> displaySizes(const std::vector<SubChunk*>& subs);
 		void freeSubChunks();
 		void getAABB(glm::vec3& minp, glm::vec3& maxp);
 		void snapshotDisplayData(

@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
 	for (Biome biome : {PLAINS, DESERT, MOUNTAINS, SNOWY, FOREST}) {
 		PerlinMap map;
 		map.heightMap = new double[32*32];
-		map.treeMap = new double[32*32]();
+		map.treeMap = new float[32*32]();
 		map.biomeMap = new Biome[32*32];
 		std::fill_n(map.heightMap,32*32,150.0);
 		std::fill_n(map.biomeMap,32*32,biome);

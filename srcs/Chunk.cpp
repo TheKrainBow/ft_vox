@@ -51,6 +51,7 @@ std::unique_ptr<SubChunk> Chunk::generateLayer(int layer, int resolution, Perlin
 	sub->loadHeight(0);
 	sub->loadBiome(0);
 	sub->scanLiquids();
+	sub->compactIfUniform();
 	return sub;
 }
 
@@ -316,15 +317,13 @@ SubChunk* Chunk::getOrCreateSubChunk(int subY, bool generate) {
 
 bool Chunk::isReady() { return _facesSent; }
 
-void Chunk::clearFaces() {
-	_vertexData.clear();
-	_indirectBufferData.clear();
-	_transparentVertexData.clear();
-	_transparentIndirectBufferData.clear();
-	_ssboSolid.clear();
-	_ssboTransp.clear();
-	_metaSolid.clear();
-	_metaTransp.clear();
+std::vector<SubChunk*> Chunk::subChunkList() {
+	std::lock_guard<std::mutex> lk(_subChunksMutex);
+	std::vector<SubChunk*> subs;
+	subs.reserve(_subChunks.size());
+	for (auto &kv : _subChunks)
+		if (kv.second) subs.push_back(kv.second);
+	return subs;
 }
 
 void Chunk::sendFacesToDisplay(const std::set<int>* layers)
@@ -335,110 +334,19 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 	if (_isInit == false)
 		return;
 
-	std::vector<SubChunk*> subs;
-	{
-		std::lock_guard<std::mutex> lk(_subChunksMutex);
-		subs.reserve(_subChunks.size());
-		for (auto &kv : _subChunks)
-			subs.push_back(kv.second);
-	}
-
+	auto subs = subChunkList();
+	// Layer meshes change only under this lock: snapshotDisplayData reads them coherently.
 	std::lock_guard<std::mutex> lkSend(_sendFacesMutex);
-	clearFaces();
-
-	// First pass: build subchunk meshes and compute total sizes to reserve
-	size_t totalSolid = 0;
-	size_t totalTrans = 0;
-	size_t badDirSum  = 0;
 	for (SubChunk* sc : subs) {
-		if (!sc) continue;
 		// Explicit layers mesh only those, even the first time: a layer waiting for its
 		// neighbors stays unmeshed (empty) until its own dirty mark is flushed.
 		if (!layers || layers->count(sc->getPosition().y))
 			sc->sendFacesToDisplay();
-		totalSolid += sc->getVertices().size();
-		totalTrans += sc->getTransparentVertices().size();
-		// Debug: verify per-direction counts sum to total
-		const int* dc  = sc->getDirCounts();
-		const int* tdc = sc->getTranspDirCounts();
-		size_t sumS = 0, sumT = 0;
-		if (dc)  for (int i=0;i<6;++i) sumS += (size_t)dc[i];
-		if (tdc) for (int i=0;i<6;++i) sumT += (size_t)tdc[i];
-		if (sumS != sc->getVertices().size() || sumT != sc->getTransparentVertices().size()) {
-			++badDirSum;
-		}
-	}
-
-	// Reserve to reduce reallocations
-	// Up to 6 solid draws and 12 transparent draws per subchunk
-	// (each transparent direction may have a separate shaped-lava draw).
-	_indirectBufferData.reserve(_indirectBufferData.size() + subs.size() * 6);
-	_transparentIndirectBufferData.reserve(_transparentIndirectBufferData.size() + subs.size() * 12);
-	_ssboSolid.reserve(_ssboSolid.size() + subs.size() * 6);
-	_ssboTransp.reserve(_ssboTransp.size() + subs.size() * 12);
-	_metaSolid.reserve(_metaSolid.size() + subs.size() * 6);
-	_metaTransp.reserve(_metaTransp.size() + subs.size() * 12);
-	// Reserve draw meta arrays in staged data (filled by ChunkLoader)
-	_vertexData.reserve(_vertexData.size() + totalSolid);
-	_transparentVertexData.reserve(_transparentVertexData.size() + totalTrans);
-
-	// Second pass: emit draw commands and append streams (no extra copies)
-	for (SubChunk* sc : subs)
-	{
-		if (!sc) continue;
-
-		auto &vertices            = sc->getVertices();
-		auto &transparentVertices = sc->getTransparentVertices();
-		const int* dirCounts      = sc->getDirCounts();
-		const int* tDirCounts     = sc->getTranspDirCounts();
-
-		// Base offsets before appending this subchunk's vertices
-		uint32_t baseSolidOffset = (uint32_t)_vertexData.size();
-		uint32_t baseTransOffset = (uint32_t)_transparentVertexData.size();
-
-		// Append instance streams (kept in directional order by SubChunk)
-		_vertexData.insert(_vertexData.end(), vertices.begin(), vertices.end());
-		_transparentVertexData.insert(_transparentVertexData.end(), transparentVertices.begin(), transparentVertices.end());
-
-		// Per-direction draws for SOLID
-		ivec3 pos = sc->getPosition();
-		uint32_t running = baseSolidOffset;
-		int order[6] = { UP, DOWN, NORTH, SOUTH, EAST, WEST };
-		for (int ii = 0; ii < 6; ++ii) {
-			int d = order[ii];
-			int count = dirCounts ? dirCounts[d] : 0;
-			if (count <= 0) continue;
-			_indirectBufferData.push_back(DrawArraysIndirectCommand{ 4, (uint32_t)count, 0, running });
-			_ssboSolid.push_back(vec4{ pos.x * CHUNK_SIZE, pos.y * CHUNK_SIZE, pos.z * CHUNK_SIZE, _resolution.load() });
-			_metaSolid.push_back((uint32_t)d);
-			running += (uint32_t)count;
-		}
-		// Per-direction draws for TRANSPARENT
-		running = baseTransOffset;
-		int torder[6] = { UP, DOWN, NORTH, SOUTH, EAST, WEST };
-		for (int ii = 0; ii < 6; ++ii) {
-			int d = torder[ii];
-			int count = tDirCounts ? tDirCounts[d] : 0;
-			if (count <= 0) continue;
-			// Shaped instances use all 32 bits for position and corner heights.
-			// Keep their material in draw metadata (bit 3) without growing instances.
-			int lavaCount = sc->getLavaShapedCounts()[d];
-			for (int group = 0; group < 2; ++group) {
-				int groupCount = group ? lavaCount : count - lavaCount;
-				if (!groupCount) continue;
-				_transparentIndirectBufferData.push_back(DrawArraysIndirectCommand{ 4, (uint32_t)groupCount, 0, running });
-				_ssboTransp.push_back(vec4{ pos.x * CHUNK_SIZE, pos.y * CHUNK_SIZE, pos.z * CHUNK_SIZE, _resolution.load() });
-				_metaTransp.push_back((uint32_t)d | (group ? 8u : 0u));
-				running += (uint32_t)groupCount;
-			}
-		}
-
 		// Discover and record any flower cells in this subchunk for the renderer
 		if (_resolution == 1)
-			_chunkLoader.scanAndRecordFlowersFor(_position, pos.y, sc, _resolution.load());
+			_chunkLoader.scanAndRecordFlowersFor(_position, sc->getPosition().y, sc, _resolution.load());
 	}
 	_facesSent = true;
-	(void)badDirSum;
 }
 
 void Chunk::setNorthChunk(Chunk *c) { _north = c; updateHasAllNeighbors(); }
@@ -450,34 +358,37 @@ Chunk *Chunk::getSouthChunk() { return _south; }
 Chunk *Chunk::getEastChunk () { return _east;  }
 Chunk *Chunk::getWestChunk () { return _west;  }
 
-std::vector<int> &Chunk::getVertices() {
+// Draw commands per layer: one per solid direction with faces, and per transparent
+// direction one for plain faces and one for shaped lava (see snapshotDisplayData).
+std::array<size_t,6> Chunk::displaySizes() {
+	auto subs = subChunkList();
 	std::lock_guard<std::mutex> lock(_sendFacesMutex);
-	return _vertexData;
-}
-std::vector<DrawArraysIndirectCommand> &Chunk::getIndirectData() {
-	std::lock_guard<std::mutex> lock(_sendFacesMutex);
-	return _indirectBufferData;
-}
-std::vector<vec4> &Chunk::getSSBOSolid() { std::lock_guard<std::mutex> lock(_sendFacesMutex); return _ssboSolid; }
-std::vector<vec4> &Chunk::getSSBOTransp() { std::lock_guard<std::mutex> lock(_sendFacesMutex); return _ssboTransp; }
-std::vector<int> &Chunk::getTransparentVertices() {
-	std::lock_guard<std::mutex> lock(_sendFacesMutex);
-	return _transparentVertexData;
-}
-std::vector<DrawArraysIndirectCommand> &Chunk::getTransparentIndirectData() {
-	std::lock_guard<std::mutex> lock(_sendFacesMutex);
-	return _transparentIndirectBufferData;
+	return displaySizes(subs);
 }
 
-std::array<size_t,6> Chunk::displaySizes() {
-	std::lock_guard<std::mutex> lock(_sendFacesMutex);
-	return {_vertexData.size(),_transparentVertexData.size(),_indirectBufferData.size(),
-		_transparentIndirectBufferData.size(),_ssboSolid.size(),_ssboTransp.size()};
+// Caller holds _sendFacesMutex.
+std::array<size_t,6> Chunk::displaySizes(const std::vector<SubChunk*>& subs) {
+	std::array<size_t,6> sizes{};
+	for (SubChunk* sc : subs) {
+		sizes[0] += sc->getVertices().size();
+		sizes[1] += sc->getTransparentVertices().size();
+		for (int d = 0; d < 6; ++d) {
+			int lava = sc->getLavaShapedCounts()[d];
+			sizes[2] += sc->getDirCounts()[d] > 0;
+			sizes[3] += (sc->getTranspDirCounts()[d] - lava > 0) + (lava > 0);
+		}
+	}
+	sizes[4] = sizes[2];
+	sizes[5] = sizes[3];
+	return sizes;
 }
 
 bool Chunk::hasAnyDraws() {
+	auto subs = subChunkList();
 	std::lock_guard<std::mutex> lock(_sendFacesMutex);
-	return (!_indirectBufferData.empty() || !_transparentIndirectBufferData.empty());
+	for (SubChunk* sc : subs)
+		if (!sc->getVertices().empty() || !sc->getTransparentVertices().empty()) return true;
+	return false;
 }
 
 void Chunk::freeSubChunks() {
@@ -547,15 +458,56 @@ void Chunk::snapshotDisplayData(
 	std::vector<uint32_t>& outMetaSolid,
 	std::vector<uint32_t>& outMetaTransp)
 {
-	std::lock_guard<std::mutex> lockk(_sendFacesMutex);
-	outSolidVerts   = _vertexData;
-	outSolidCmds    = _indirectBufferData;
-	outSSBOSolid    = _ssboSolid;
-	outTranspVerts  = _transparentVertexData;
-	outTranspCmds   = _transparentIndirectBufferData;
-	outSSBOTransp   = _ssboTransp;
-	outMetaSolid    = _metaSolid;
-	outMetaTransp   = _metaTransp;
+	for (auto* out : {&outSolidVerts, &outTranspVerts}) out->clear();
+	for (auto* out : {&outSolidCmds, &outTranspCmds}) out->clear();
+	for (auto* out : {&outSSBOSolid, &outSSBOTransp}) out->clear();
+	for (auto* out : {&outMetaSolid, &outMetaTransp}) out->clear();
+	auto subs = subChunkList();
+	std::lock_guard<std::mutex> lock(_sendFacesMutex);
+	const auto sizes = displaySizes(subs);
+	outSolidVerts.reserve(sizes[0]);
+	outTranspVerts.reserve(sizes[1]);
+	outSolidCmds.reserve(sizes[2]); outSSBOSolid.reserve(sizes[2]); outMetaSolid.reserve(sizes[2]);
+	outTranspCmds.reserve(sizes[3]); outSSBOTransp.reserve(sizes[3]); outMetaTransp.reserve(sizes[3]);
+	const int order[6] = { UP, DOWN, NORTH, SOUTH, EAST, WEST };
+	for (SubChunk* sc : subs) {
+		auto &vertices            = sc->getVertices();
+		auto &transparentVertices = sc->getTransparentVertices();
+		const int* dirCounts      = sc->getDirCounts();
+		const int* tDirCounts     = sc->getTranspDirCounts();
+		ivec3 pos = sc->getPosition();
+		const vec4 origin{ pos.x * CHUNK_SIZE, pos.y * CHUNK_SIZE, pos.z * CHUNK_SIZE, sc->meshResolution() };
+
+		// Per-direction draws for SOLID (vertices are kept in directional order)
+		uint32_t running = (uint32_t)outSolidVerts.size();
+		outSolidVerts.insert(outSolidVerts.end(), vertices.begin(), vertices.end());
+		for (int d : order) {
+			int count = dirCounts[d];
+			if (count <= 0) continue;
+			outSolidCmds.push_back(DrawArraysIndirectCommand{ 4, (uint32_t)count, 0, running });
+			outSSBOSolid.push_back(origin);
+			outMetaSolid.push_back((uint32_t)d);
+			running += (uint32_t)count;
+		}
+		// Per-direction draws for TRANSPARENT
+		running = (uint32_t)outTranspVerts.size();
+		outTranspVerts.insert(outTranspVerts.end(), transparentVertices.begin(), transparentVertices.end());
+		for (int d : order) {
+			int count = tDirCounts[d];
+			if (count <= 0) continue;
+			// Shaped instances use all 32 bits for position and corner heights.
+			// Keep their material in draw metadata (bit 3) without growing instances.
+			int lavaCount = sc->getLavaShapedCounts()[d];
+			for (int group = 0; group < 2; ++group) {
+				int groupCount = group ? lavaCount : count - lavaCount;
+				if (!groupCount) continue;
+				outTranspCmds.push_back(DrawArraysIndirectCommand{ 4, (uint32_t)groupCount, 0, running });
+				outSSBOTransp.push_back(origin);
+				outMetaTransp.push_back((uint32_t)d | (group ? 8u : 0u));
+				running += (uint32_t)groupCount;
+			}
+		}
+	}
 }
 
 bool Chunk::isBuilding() const { return _isBuilding.load(); }

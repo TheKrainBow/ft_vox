@@ -65,7 +65,7 @@ void SubChunk::loadHeight(int prevResolution)
 			}
 		}
 	}
-	_surfaceLavaColumns.fill(false);
+	_surfaceLavaColumns.reset();
 	// Stamp rare surface features before biome caps/decorations, which skip
 	// their reserved columns. Sampling never depends on loaded neighbors.
 	std::unique_ptr<NoiseGenerator> terrain;
@@ -600,7 +600,7 @@ void SubChunk::loadForest(int x, int z, size_t ground)
 	{
 		const int radius = 2;
 		const double tol = 0.02; // allow near-equal neighbors
-		const double* tmap = *_treeMap;
+		const float* tmap = *_treeMap;
 		for (int dz = -radius; dz <= radius; ++dz) {
 			int nz = z + dz;
 			if (nz < 0 || nz >= CHUNK_SIZE) continue;
@@ -636,7 +636,7 @@ void SubChunk::loadTree(int x, int z)
 
 	// Poisson-like spacing: only plant if local maximum within radius
 	const int radius = 4;
-	const double* tmap = *_treeMap;
+	const float* tmap = *_treeMap;
 	for (int dz = -radius; dz <= radius; ++dz) {
 		int nz = z + dz;
 		if (nz < 0 || nz >= CHUNK_SIZE) continue;
@@ -850,7 +850,7 @@ void SubChunk::setBlock(int x, int y, int z, char block)
 		// Write guarded to avoid races with LOD changes
 		{
 			std::lock_guard<std::mutex> lk(_dataMutex);
-			if (_chunkSize <= 0 || !_blocks)
+			if (!ensureBlocks())
 				return;
 
 			// Local indices inside this subchunk’s voxel grid (in world voxel space)
@@ -886,6 +886,8 @@ void SubChunk::setBlock(int x, int y, int z, char block)
 void SubChunk::adoptGeneratedBlocks(SubChunk& generated)
 {
 	std::lock_guard<std::mutex> lock(_dataMutex);
+	generated.ensureBlocks(); // not shared yet: no lock needed
+	ensureBlocks();
 	const size_t size = size_t(_chunkSize) * _chunkSize * _chunkSize;
 	for (size_t i = 0; i < size; ++i)
 		if (_blocks[i] != AIR) generated._blocks[i] = _blocks[i];
@@ -900,6 +902,7 @@ void SubChunk::adoptResolution(SubChunk& generated, PerlinMap *map)
 	{
 		std::lock_guard<std::mutex> lock(_dataMutex);
 		_blocks = std::move(generated._blocks);
+		_uniformBlock = generated._uniformBlock;
 		_resolution = generated._resolution;
 		_chunkSize = generated._chunkSize;
 		_memorySize = generated._memorySize;
@@ -918,7 +921,7 @@ void SubChunk::setBlockLocal(int x, int y, int z, char block)
 	// Direct write for pre-localized coordinates. Used by ChunkLoader to
 	// avoid re-dispatching and recursion when the target subchunk is known.
 	std::lock_guard<std::mutex> lk(_dataMutex);
-	if (_chunkSize <= 0 || !_blocks)
+	if (!ensureBlocks())
 		return;
 
 	int lx = x / _resolution;
@@ -956,7 +959,7 @@ char SubChunk::getBlock(ivec3 position)
 
 char SubChunk::lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const
 {
-	if (chunkSize <= 0 || !blocks)
+	if (chunkSize <= 0)
 		return AIR;
 
 	int x = position.x;
@@ -977,7 +980,33 @@ char SubChunk::lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position)
 	const size_t maxSize = plane * static_cast<size_t>(chunkSize);
 	if (idx >= maxSize)
 		return AIR;
-	return blocks[idx];
+	return blocks ? blocks[idx] : _uniformBlock;
+}
+
+// Caller holds _dataMutex. Gives a single-type layer its array back before a write.
+bool SubChunk::ensureBlocks()
+{
+	if (_blocks) return true;
+	if (_chunkSize <= 0) return false;
+	const size_t size = size_t(_chunkSize) * _chunkSize * _chunkSize;
+	_blocks.reset(new uint8_t[size]);
+	std::fill_n(_blocks.get(), size, _uniformBlock);
+	_memorySize += size;
+	return true;
+}
+
+// A layer of one block type (deep stone, open air) keeps a single byte instead of
+// its array: about 12% of the block memory at render distance 63.
+void SubChunk::compactIfUniform()
+{
+	std::lock_guard<std::mutex> lock(_dataMutex);
+	if (!_blocks || _chunkSize <= 0) return;
+	const size_t size = size_t(_chunkSize) * _chunkSize * _chunkSize;
+	const uint8_t first = _blocks[0];
+	if (!std::all_of(_blocks.get(), _blocks.get() + size, [first](uint8_t b) { return b == first; })) return;
+	_uniformBlock = first;
+	_blocks.reset();
+	_memorySize -= size;
 }
 
 void SubChunk::addDownFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
@@ -1165,9 +1194,10 @@ void SubChunk::sendFacesToDisplay()
 		return ;
 	{
 		std::lock_guard<std::mutex> lock(_dataMutex);
-		t_meshSize = _blocks ? _chunkSize : 0;
+		t_meshSize = std::max(0, _chunkSize);
 		size_t count = size_t(t_meshSize) * t_meshSize * t_meshSize;
-		t_meshBlocks.assign(_blocks.get(), _blocks.get() + count);
+		if (_blocks) t_meshBlocks.assign(_blocks.get(), _blocks.get() + count);
+		else t_meshBlocks.assign(count, _uniformBlock);
 	}
 	t_meshing = this;
 	struct EndMeshing { ~EndMeshing() { t_meshing = nullptr; } } endMeshing;
@@ -1243,6 +1273,12 @@ void SubChunk::sendFacesToDisplay()
 	}
 	processFaces(false);
 	processFaces(true);
+	_meshResolution = _resolution;
+	// The faces only feed the packed vertices: keeping their capacity cost ~1 GB at distance 63.
+	for (int i = 0; i < 6; ++i) {
+		std::vector<Face>().swap(_faces[i]);
+		std::vector<Face>().swap(_transparentFaces[i]);
+	}
 	_hasSentFaces = true;
 }
 
