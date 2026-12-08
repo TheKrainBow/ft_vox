@@ -1,5 +1,5 @@
 #pragma once
-#include "ft_vox.hpp"
+#include "Core.hpp"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_access.hpp>
 

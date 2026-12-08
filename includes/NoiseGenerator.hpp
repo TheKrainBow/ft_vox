@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ft_vox.hpp"
+#include "Core.hpp"
 #include "define.hpp"
 #include "SplineInterpolator.hpp"
 #include <unordered_map>

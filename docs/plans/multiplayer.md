@@ -23,7 +23,8 @@ Notes:
 - The Windows `--gen-hash` check waits for `ft_vox_server` (step 2e).
 
 ## Step 2: headless cut
-- [ ] 2a. Move core types (`BlockType`, `Direction`, `TopBlock`, `ivec2_hash`…) out of `ft_vox.hpp` into a GL-free header; `ft_vox.hpp` includes it.
+- [x] 2a. Move core types (`BlockType`, `Direction`, `TopBlock`, `ivec2_hash`…) out of `ft_vox.hpp` into a GL-free header; `ft_vox.hpp` includes it.
+Notes 2a: `includes/Core.hpp` holds everything GL-free from the old `ft_vox.hpp` (including `DisplayData`/`DrawArraysIndirectCommand`, which use no GL types); `ft_vox.hpp` = Core + glew + glfw + shader helpers + `rectangleVertices`. `NoiseGenerator.hpp` and `SplineInterpolator.hpp` include Core only. Check a header is GL-free with a file that includes it and `#error`s on `__glew_h__` / `GLFW_VERSION_MAJOR` (`g++ -fsyntax-only -Iincludes -Iglm`; `-H` shows who pulls GL in).
 - [ ] 2b. Split `SubChunk` generation (`SubChunk.cpp:35-1004`) from meshing (`:1016-1424`, `SubChunk_faces.cpp`); same for `Chunk` display functions (`Chunk.hpp:121-143`). Generation headers must not include `ChunkRenderer`, `TextureManager` (only its `TextureType` enum), `Camera`, `Frustum`, `InstanceArena`.
 - [ ] 2c. Generation must not need `ChunkLoader` (it uses it for `getBlock` in trees, removed in 1c, and for spills/`setBlockOrQueue`). Introduce a small interface if something remains.
 - [ ] 2d. `ServerChunks`: map of full-resolution columns around N centers within the simulation distance, generation on the `ThreadPool`, per-column edit map + version, eviction of columns no center needs.
