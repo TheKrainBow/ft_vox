@@ -3350,9 +3350,13 @@ void StoneEngine::renderSolidObjects()
 	// Two-phase occlusion: what was visible last frame, then the rest that its
 	// depth does not hide (ChunkRenderer::renderSolidBlocksOccluded).
 	drawnTriangles = _world->chunkMgr.renderSolidBlocks(true);
+	perf::mark("solid-last-visible");
 	_hiz.build(msaaFBO.fbo, windowWidth, windowHeight);
+	perf::mark("depth-pyramid");
 	_world->chunkMgr.renderSolidBlocksOccluded(_hiz.texture(), _hiz.levels(), windowWidth, windowHeight, projectionMatrix * viewMatrix);
+	perf::mark("solid-newly-visible");
 	renderEntities();
+	perf::mark("entities");
 	glCleanupTextureState();
 }
 
