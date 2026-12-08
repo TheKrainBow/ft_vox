@@ -490,3 +490,10 @@ test-client-settings:
 	/tmp/ft_vox-client-settings-test
 
 test: test-client-settings
+
+.PHONY: test-instance-arena
+test-instance-arena:
+	$(CC) $(CFLAGS) -Iincludes -Iglm tests/instance_arena.cpp -o /tmp/ft_vox-instance-arena-test
+	/tmp/ft_vox-instance-arena-test
+
+test: test-instance-arena
