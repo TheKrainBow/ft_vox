@@ -22,6 +22,12 @@ layout(std430, binding = 4) readonly buffer instBuf {
 layout(std430, binding = 7) readonly buffer drawMetaBuf {
 	uint drawMeta[]; // per-draw flags (bit0..2 = direction)
 };
+// Face pass (face_cull.glsl): one draw lists the kept faces of many layers, each
+// with its layer index. Otherwise one draw per layer, indexed by gl_DrawID.
+uniform bool compactFaces;
+layout(std430, binding = 9) readonly buffer faceLayerBuf {
+	uint faceLayer[];
+};
 
 uniform uint revealNowMs; // revealClockMs(); constants match Reveal.hpp
 // Rise of a newly displayed column: x = downward offset (blocks), y = 1 while still hidden.
@@ -46,7 +52,8 @@ const float LOG_INSET = 0.10; // shrink logs/leaves a bit so they look rounded
 
 void main() {
 	// subchunk origin for this draw
-	vec4 ssboValue = ssbo[gl_DrawID];
+	uint layer = compactFaces ? faceLayer[gl_VertexID >> 2] : uint(gl_DrawID);
+	vec4 ssboValue = ssbo[layer];
 	float res = ssboValue.w;
 
 	// instance data (baseInstance + instanceID)
@@ -142,7 +149,7 @@ void main() {
 	// Camera-relative rendering to avoid precision cracks at large coords
 	vec3 relPos = worldPosition - cameraPos;
 	// FragPos stays unanimated: lighting and shadows match the final place, no flash when the rise ends.
-	vec2 rise = revealRise(drawMeta[gl_DrawID]);
+	vec2 rise = revealRise(drawMeta[layer]);
 	relPos.y -= rise.x;
 	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * (view * (model * vec4(relPos, 1.0)));
 	TexCoord = finalUV;
