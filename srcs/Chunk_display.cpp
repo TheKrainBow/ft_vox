@@ -146,21 +146,19 @@ void Chunk::snapshotDisplayData(
 	for (SubChunk* sc : subs) {
 		auto &vertices            = sc->getVertices();
 		auto &transparentVertices = sc->getTransparentVertices();
-		const int* dirCounts      = sc->getDirCounts();
 		const int* tDirCounts     = sc->getTranspDirCounts();
 		ivec3 pos = sc->getPosition();
 		const vec4 origin{ pos.x * CHUNK_SIZE, pos.y * CHUNK_SIZE, pos.z * CHUNK_SIZE, sc->meshResolution() };
 
-		// Per-direction draws for SOLID (vertices are kept in directional order)
+		// One draw for every SOLID face of the layer: each face carries its direction
+		// (SubChunk::addTextureVertex). Direction 7 in the meta: mixed, never culled
+		// as facing away (frustum_cull.glsl).
 		uint32_t running = (uint32_t)outSolidVerts.size();
 		outSolidVerts.insert(outSolidVerts.end(), vertices.begin(), vertices.end());
-		for (int d : order) {
-			int count = dirCounts[d];
-			if (count <= 0) continue;
-			outSolidCmds.push_back(DrawArraysIndirectCommand{ 4, (uint32_t)count, 0, running });
+		if (!vertices.empty()) {
+			outSolidCmds.push_back(DrawArraysIndirectCommand{ 4, (uint32_t)vertices.size(), 0, running });
 			outSSBOSolid.push_back(origin);
-			outMetaSolid.push_back((uint32_t)d);
-			running += (uint32_t)count;
+			outMetaSolid.push_back(7u);
 		}
 		// Per-direction draws for TRANSPARENT
 		running = (uint32_t)outTranspVerts.size();

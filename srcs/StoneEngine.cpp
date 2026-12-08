@@ -2030,8 +2030,10 @@ void StoneEngine::renderShadowMap()
 	glEnable(GL_CULL_FACE);
 	glCullFace(GL_FRONT);
 	glFrontFace(GL_CCW);
+	glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 1);
 	_world->chunkMgr.renderSolidBlocks();
 	glDisable(GL_POLYGON_OFFSET_FILL);
+	glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
 	_world->chunkMgr.renderTransparentBlocksNoCullForShadow();
 
 	_world->chunkMgr.setRendererSyncMode(false);

@@ -663,13 +663,18 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 	newVertex |= (x & 0x1F) << 0;			// 5 bits for x
 	newVertex |= (y & 0x1F) << 5;			// 5 bits for y
 	newVertex |= (z & 0x1F) << 10;			// 5 bits for z
-	// Repacked (direction moved to per-draw metadata)
 	// bits 15..19: lengthX (5)
 	// bits 20..24: lengthY (5)
-	// bits 25..31: textureID (7)
+	// Solid faces: bits 25..28 textureID (4, solid textures are < 16) and 29..31
+	// the direction, so one draw holds every direction of a layer (Chunk_display.cpp:
+	// AMD pays per draw). Transparent faces: bits 25..31 textureID (7), the direction
+	// is per draw.
 	newVertex |= (lengthX & 0x1F) << 15;
 	newVertex |= (lengthY & 0x1F) << 20;
-	newVertex |= (textureID & 0x7F) << 25;
+	if (vertexData == &_vertexData)
+		newVertex |= (textureID & 0xF) << 25 | direction << 29;
+	else
+		newVertex |= (textureID & 0x7F) << 25;
 	vertexData->push_back(newVertex);
 }
 
