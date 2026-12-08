@@ -50,6 +50,7 @@ private:
 	std::map<std::array<int, 2>, std::set<WaterPos>> _waterWaiting;
 	bool _waterSourceConversion = true;
 	void waterChunkLoaded(Chunk& chunk, int layer = std::numeric_limits<int>::min());
+	void eraseColumnLava(ivec2 column, int layer = std::numeric_limits<int>::min());
 	void queueWater(const glm::ivec3& p);
 	void stepWater(bool deferWhenBusy = false);
 

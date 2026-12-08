@@ -1490,10 +1490,7 @@ bool ChunkLoader::evictChunkAtLocked(const ivec2& candidate) {
 			--_chunksCount;
 		}
 	}
-	for (auto it=_lavaBlocks.begin();it!=_lavaBlocks.end();) {
-		if (floor_div((*it)[0],CHUNK_SIZE)==candidate.x && floor_div((*it)[2],CHUNK_SIZE)==candidate.y) it=_lavaBlocks.erase(it);
-		else ++it;
-	}
+	eraseColumnLava(candidate);
 	++_lavaLightRevision;
 	ivec2 chunkPos = chunk->getPosition();
 	_perlinGenerator.removePerlinMap(chunkPos.x, chunkPos.y);
@@ -1615,6 +1612,21 @@ void ChunkLoader::queueWater(const glm::ivec3& p) {
     schedule({p.x,p.y-1,p.z});
 }
 
+// Erases the lava blocks of a column (one layer, or all of them). The set orders
+// by x then y: visit the column's 32 x slices, not the whole loaded world.
+void ChunkLoader::eraseColumnLava(ivec2 column, int layer) {
+    const bool all = layer == std::numeric_limits<int>::min();
+    const int low = std::numeric_limits<int>::min();
+    for (int x = column.x*CHUNK_SIZE; x < (column.x+1)*CHUNK_SIZE; ++x) {
+        auto it = _lavaBlocks.lower_bound({x, all ? low : layer*CHUNK_SIZE, low});
+        auto end = _lavaBlocks.lower_bound(all ? WaterPos{x+1, low, low} : WaterPos{x, (layer+1)*CHUNK_SIZE, low});
+        while (it != end) {
+            if (floor_div((*it)[2],CHUNK_SIZE)==column.y) it=_lavaBlocks.erase(it);
+            else ++it;
+        }
+    }
+}
+
 void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
     const bool singleLayer = layer != std::numeric_limits<int>::min();
     std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
@@ -1627,11 +1639,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
             for (int dz = -1; dz <= 1; ++dz) markChunkDirty({cp.x+dx,cp.y+dz});
     };
     if (chunk.getResolution() != 1 || !chunk.hasBlockData()) return markDirty();
-    for (auto it=_lavaBlocks.begin();it!=_lavaBlocks.end();) {
-        if (floor_div((*it)[0],CHUNK_SIZE)==cp.x && floor_div((*it)[2],CHUNK_SIZE)==cp.y &&
-            (!singleLayer || floor_div((*it)[1],CHUNK_SIZE)==layer)) it=_lavaBlocks.erase(it);
-        else ++it;
-    }
+    eraseColumnLava(cp, layer);
     ++_lavaLightRevision;
     {
         std::lock_guard<std::mutex> lock(_waterMutex);
