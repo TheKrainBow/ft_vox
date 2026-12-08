@@ -31,6 +31,8 @@ private:
 	GLuint									_vao = 0;
 	GLuint									_vbo = 0;
 	GLuint									_transparentVao = 0;
+	GLuint									_quadIndices = 0;     // 4k + {0, 1, 2, 2, 1, 3} per face k, bound to both VAOs
+	uint32_t								_quadIndexFaces = 0;  // faces it covers
 	GLuint									_transparentIndirectBuffer = 0;
 	GLuint									_indirectBuffer = 0;
 
@@ -156,6 +158,7 @@ public:
 
 	// OpenGL setup for rendering
 	void initGLBuffer();
+	void ensureQuadIndices(uint32_t faces);
 
 	// Explicit GL teardown
 	void shutdownGL();

@@ -1,7 +1,7 @@
 #version 430
 layout(local_size_x = 64) in;
 
-struct DrawCmd { uint count, instanceCount, first, baseInstance; };
+struct DrawCmd { uint count, instanceCount, firstIndex; int baseVertex; uint baseInstance; }; // DrawElementsIndirectCommand
 
 layout(std430, binding=0)  readonly  buffer PosResIn	{ vec4 posRes[]; };
 layout(std430, binding=1)  readonly  buffer Templates	{ DrawCmd templ[]; };

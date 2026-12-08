@@ -1,12 +1,12 @@
 #version 460 core
 #extension GL_ARB_shader_draw_parameters : require
 
-// Vertex pulling: each face is 6 vertices of one draw (ChunkRenderer::gpuCommands),
-// not a 4-vertex instance; tiny instances left most of an AMD wave idle.
-// Corner of the old triangle strip (0, 1, 2, 2, 1, 3) by arithmetic: a constant
-// table indexed by gl_VertexID can land in per-thread scratch memory on AMD.
-int quadCorner() { int v = gl_VertexID % 6; return v < 3 ? v : (v == 5 ? 3 : 5 - v); }
-#define aPos ivec3(quadCorner() & 1, quadCorner() >> 1, 0)
+// Vertex pulling: each face is part of one draw (ChunkRenderer::gpuCommands), not a
+// 4-vertex instance; tiny instances left most of an AMD wave idle.
+// Indexed (ChunkRenderer::ensureQuadIndices): gl_VertexID is 4 * face + corner, the
+// two corners the triangles share are computed once. No table: a constant array
+// indexed by gl_VertexID can land in per-thread scratch memory on AMD.
+#define aPos ivec3(gl_VertexID & 1, (gl_VertexID >> 1) & 1, 0)
 
 layout(std430, binding = 3) readonly buffer ssbo1 {
 	vec4 ssbo[]; // per-draw subchunk origin (xyz) + res (w)
@@ -29,7 +29,7 @@ void main() {
 	vec4 ssboValue = ssbo[gl_DrawID];
 	float res = ssboValue.w;
 
-	int instanceData = inst[gl_VertexID / 6];
+	int instanceData = inst[gl_VertexID >> 2];
 	int x         = (instanceData >>  0) & 0x1F;
 	int y         = (instanceData >>  5) & 0x1F;
 	int z         = (instanceData >> 10) & 0x1F;

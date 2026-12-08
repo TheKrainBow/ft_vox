@@ -55,6 +55,15 @@ typedef  struct {
 	uint  baseInstance;
 } DrawArraysIndirectCommand;
 
+// The terrain commands as the GPU draws them (ChunkRenderer::gpuCommands).
+typedef  struct {
+	uint  count;
+	uint  instanceCount;
+	uint  firstIndex;
+	int   baseVertex;
+	uint  baseInstance;
+} DrawElementsIndirectCommand;
+
 // Instances copied into one column's slot of the GPU buffer (InstanceArena.hpp).
 struct InstancePatch { uint32_t offset, count, data; }; // data: index into DisplayData::patchData
 

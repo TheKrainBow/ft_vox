@@ -42,6 +42,7 @@ void ChunkRenderer::shutdownGL()
 	if (_transparentVao) { glDeleteVertexArrays(1, &_transparentVao); _transparentVao = 0; }
 
 	if (_vbo) { glDeleteBuffers(1, &_vbo); _vbo = 0; }
+	if (_quadIndices) { glDeleteBuffers(1, &_quadIndices); _quadIndices = 0; _quadIndexFaces = 0; }
 	if (_indirectBuffer) { glDeleteBuffers(1, &_indirectBuffer); _indirectBuffer = 0; }
 
 	if (_transparentIndirectBuffer) { glDeleteBuffers(1, &_transparentIndirectBuffer); _transparentIndirectBuffer = 0; }
@@ -164,9 +165,8 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 			glBindVertexArray(_vao);
 			glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _indirectBuffer);
 			glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
-			glMultiDrawArraysIndirect(
-				GL_TRIANGLES, nullptr, _lastGoodSolidCount,
-				sizeof(DrawArraysIndirectCommand)
+			glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _lastGoodSolidCount,
+				sizeof(DrawElementsIndirectCommand)
 			);
 			glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 			glBindVertexArray(0);
@@ -185,8 +185,8 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 		glBindVertexArray(_vao);
 		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _templIndirectBuffer);
 		glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
-		glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, _solidDrawCount,
-								   sizeof(DrawArraysIndirectCommand));
+		glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _solidDrawCount,
+								   sizeof(DrawElementsIndirectCommand));
 		glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 		glBindVertexArray(0);
 		if (_solidWarmupFrames > 0) --_solidWarmupFrames;
@@ -219,16 +219,16 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 		if (dc > 0) {
 			_lastGoodSolidCount = (GLsizei)dc;
 			glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
-			glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, (GLsizei)dc,
-									   sizeof(DrawArraysIndirectCommand));
+			glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, (GLsizei)dc,
+									   sizeof(DrawElementsIndirectCommand));
 			glBindBuffer(GL_PARAMETER_BUFFER_ARB, _solidParamsBuf);
 			usedExplicit = true;
 		}
 	}
 	if (!usedExplicit) {
-		glMultiDrawArraysIndirectCount(GL_TRIANGLES, /*indirect*/ nullptr,
+		glMultiDrawElementsIndirectCount(GL_TRIANGLES, GL_UNSIGNED_INT, /*indirect*/ nullptr,
 									   /*drawcount*/ 0, /*maxcount*/ _solidDrawCount,
-									   sizeof(DrawArraysIndirectCommand));
+									   sizeof(DrawElementsIndirectCommand));
 	}
 
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
@@ -288,8 +288,8 @@ int ChunkRenderer::renderTransparentBlocks()
 	glDisable(GL_CULL_FACE);
 	glBindVertexArray(_transparentVao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transpTemplIndirectBuffer);
-	glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, _transpDrawCount,
-							  sizeof(DrawArraysIndirectCommand));
+	glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _transpDrawCount,
+							  sizeof(DrawElementsIndirectCommand));
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
 	// Set an upload guard after finishing transparent draw, too
@@ -327,8 +327,8 @@ int ChunkRenderer::renderTransparentBlocksNoCullForShadow()
 	glDisable(GL_CULL_FACE);
 	glBindVertexArray(_transparentVao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transpTemplIndirectBuffer);
-	glMultiDrawArraysIndirect(GL_TRIANGLES, nullptr, _transpDrawCount,
-							 sizeof(DrawArraysIndirectCommand));
+	glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _transpDrawCount,
+							 sizeof(DrawElementsIndirectCommand));
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
 	return (int)_transpDrawCount;
@@ -445,7 +445,7 @@ void ChunkRenderer::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int 
 		cap = c;
 	};
 	const GLsizeiptr n = _solidDrawCount;
-	ensure(_occIndirectBuffer, _capOccCmd, n * GLsizeiptr(sizeof(DrawArraysIndirectCommand)));
+	ensure(_occIndirectBuffer, _capOccCmd, n * GLsizeiptr(sizeof(DrawElementsIndirectCommand)));
 	ensure(_occPosSSBO, _capOccPos, n * GLsizeiptr(sizeof(glm::vec4)));
 	ensure(_occMetaSSBO, _capOccMeta, n * GLsizeiptr(sizeof(uint32_t)));
 	if (!_occParamsBuf) glCreateBuffers(1, &_occParamsBuf);
@@ -458,7 +458,7 @@ void ChunkRenderer::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int 
 	glBindVertexArray(_vao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _occIndirectBuffer);
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _occParamsBuf);
-	glMultiDrawArraysIndirectCount(GL_TRIANGLES, nullptr, 0, _solidDrawCount, sizeof(DrawArraysIndirectCommand));
+	glMultiDrawElementsIndirectCount(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, 0, _solidDrawCount, sizeof(DrawElementsIndirectCommand));
 	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
@@ -508,15 +508,34 @@ void ChunkRenderer::initGLBuffer()
 	_hasBufferInitialized = true;
 }
 
-// The commands as the GPU draws them (vertex pulling, terrain.vert): 6 vertices per
-// face in one instance, from 6 * the first face. baseInstance stays the first face:
-// the culling shader keys visibility on it.
-static std::vector<DrawArraysIndirectCommand> gpuCommands(const std::vector<DrawArraysIndirectCommand> &cmds)
+// The commands as the GPU draws them (vertex pulling, terrain.vert): 6 indices per
+// face from the shared quad index buffer, offset by 4 * the first face, so the
+// shader's gl_VertexID is 4 * face + corner and the two shared corners are computed
+// once. baseInstance stays the first face: the culling shader keys visibility on it.
+static std::vector<DrawElementsIndirectCommand> gpuCommands(const std::vector<DrawArraysIndirectCommand> &cmds, uint32_t &maxFaces)
 {
-	std::vector<DrawArraysIndirectCommand> out(cmds.size());
-	for (size_t i = 0; i < cmds.size(); ++i)
-		out[i] = {cmds[i].instanceCount * 6, 1, cmds[i].baseInstance * 6, cmds[i].baseInstance};
+	std::vector<DrawElementsIndirectCommand> out(cmds.size());
+	for (size_t i = 0; i < cmds.size(); ++i) {
+		out[i] = {cmds[i].instanceCount * 6, 1, 0, int(cmds[i].baseInstance * 4), cmds[i].baseInstance};
+		maxFaces = std::max(maxFaces, cmds[i].instanceCount);
+	}
 	return out;
+}
+
+void ChunkRenderer::ensureQuadIndices(uint32_t faces)
+{
+	if (faces <= _quadIndexFaces) return;
+	uint32_t n = std::max<uint32_t>(_quadIndexFaces * 2, 4096);
+	while (n < faces) n *= 2;
+	std::vector<uint32_t> indices(size_t(n) * 6);
+	static const uint32_t QUAD[6] = {0, 1, 2, 2, 1, 3}; // the old triangle strip's two triangles
+	for (uint32_t k = 0; k < n; ++k)
+		for (int i = 0; i < 6; ++i) indices[size_t(k) * 6 + i] = 4 * k + QUAD[i];
+	if (!_quadIndices) glCreateBuffers(1, &_quadIndices);
+	glNamedBufferData(_quadIndices, GLsizeiptr(indices.size() * sizeof(uint32_t)), indices.data(), GL_STATIC_DRAW);
+	glVertexArrayElementBuffer(_vao, _quadIndices);
+	glVertexArrayElementBuffer(_transparentVao, _quadIndices);
+	_quadIndexFaces = n;
 }
 
 // Helper to send vertices to GPU before rendering stage
@@ -580,7 +599,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 	if (transparent)
 	{
 	const GLsizeiptr nCmd      = (GLsizeiptr)_transparentDrawData->indirectBufferData.size();
-	const GLsizeiptr bytesCmd  = nCmd * sizeof(DrawArraysIndirectCommand);
+	const GLsizeiptr bytesCmd  = nCmd * sizeof(DrawElementsIndirectCommand);
 	const GLsizeiptr nInst     = (GLsizeiptr)_transparentDrawData->vertexData.size();
 	const GLsizeiptr bytesInst = nInst * sizeof(int);
 	const GLsizeiptr bytesSSBO = (GLsizeiptr)_transparentDrawData->ssboData.size() * sizeof(glm::vec4);
@@ -592,7 +611,9 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 	if (!_transpPosSrcSSBO) glCreateBuffers(1, &_transpPosSrcSSBO); // SOURCE (uploaded here)
 
 		// Upload template + out commands (as before)
-		const auto cmds = gpuCommands(_transparentDrawData->indirectBufferData);
+		uint32_t maxFaces = 0;
+		const auto cmds = gpuCommands(_transparentDrawData->indirectBufferData, maxFaces);
+		ensureQuadIndices(maxFaces);
 		ensureCapacityAndUpload(_transpTemplIndirectBuffer, _capTemplTranspCmd, bytesCmd, cmds.data(), GL_STATIC_DRAW);
 		ensureCapacityAndUpload(_transparentIndirectBuffer, _capOutTranspCmd, bytesCmd, cmds.data(), GL_DYNAMIC_DRAW);
 
@@ -621,7 +642,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 	else
 	{
 	const GLsizeiptr nCmd      = (GLsizeiptr)_solidDrawData->indirectBufferData.size();
-	const GLsizeiptr bytesCmd  = nCmd * sizeof(DrawArraysIndirectCommand);
+	const GLsizeiptr bytesCmd  = nCmd * sizeof(DrawElementsIndirectCommand);
 	const GLsizeiptr nInst     = (GLsizeiptr)_solidDrawData->vertexData.size();
 	const GLsizeiptr bytesInst = nInst * sizeof(int);
 	const GLsizeiptr bytesSSBO = (GLsizeiptr)_solidDrawData->ssboData.size() * sizeof(glm::vec4);
@@ -633,7 +654,9 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		if (!_solidPosSrcSSBO) glCreateBuffers(1, &_solidPosSrcSSBO);  // SOURCE
 
 		// Upload template and out command buffers
-		const auto cmds = gpuCommands(_solidDrawData->indirectBufferData);
+		uint32_t maxFaces = 0;
+		const auto cmds = gpuCommands(_solidDrawData->indirectBufferData, maxFaces);
+		ensureQuadIndices(maxFaces);
 		ensureCapacityAndUpload(_templIndirectBuffer, _capTemplSolidCmd, bytesCmd, cmds.data(), GL_STATIC_DRAW);
 		ensureCapacityAndUpload(_indirectBuffer, _capOutSolidCmd, bytesCmd, cmds.data(), GL_DYNAMIC_DRAW);
 
