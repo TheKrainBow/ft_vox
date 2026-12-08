@@ -215,7 +215,7 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 	// Robust path for small draw lists: avoid IndirectCount on some drivers
 	// that may drop draws when the count is small. Read the count and use
 	// glMultiDrawArraysIndirect explicitly.
-	bool usedExplicit = drawCompactFaces(false, occlusionPhase1);
+	bool usedExplicit = drawCompactFaces(false);
 	if (!usedExplicit && _solidDrawCount <= 32) {
 		GLuint* mapped = (GLuint*)glMapNamedBufferRange(
 			_solidParamsBuf, 0, sizeof(GLuint), GL_MAP_READ_BIT);
@@ -438,13 +438,13 @@ void ChunkRenderer::runGpuCulling(bool transparent, int phase) {
 // Faces per draw of the face pass: its quad index buffer stays 1.5 MB.
 static constexpr uint32_t FACE_CHUNK = 65536;
 
-bool ChunkRenderer::drawCompactFaces(bool occ, bool markPerf)
+bool ChunkRenderer::drawCompactFaces(bool occ)
 {
 	GLint prog = 0;
 	glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
 	const GLint loc = prog ? glGetUniformLocation(GLuint(prog), "compactFaces") : -1;
 	// Orthographic views (shadows) have no eye to face; their shader keeps the layer draws.
-	if (!_facePass || !_cullFaces || loc < 0 || !_faceProgram || _solidDrawCount <= 0) return false;
+	if (!_cullFaces || loc < 0 || !_faceProgram || _solidDrawCount <= 0) return false;
 
 	FaceList& l = occ ? _faceOcc : _faceMain;
 	const GLsizeiptr faces = std::max<GLsizeiptr>(_capSolidInst / GLsizeiptr(sizeof(int)), 1);
@@ -483,7 +483,6 @@ bool ChunkRenderer::drawCompactFaces(bool occ, bool markPerf)
 	glDispatchCompute(1, 1, 1);
 	glMemoryBarrier(GL_COMMAND_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
 	glUseProgram(GLuint(prog));
-	if (markPerf) perf::mark("face-pass");
 
 	glUniform1i(loc, 1);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, occ ? _occPosSSBO : _solidPosSSBO);

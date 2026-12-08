@@ -93,7 +93,6 @@ private:
 	GLuint									_faceProgram = 0;
 	GLint									_locFaceMode = -1, _locFaceEyeUniform = -1, _locChunkFaces = -1, _locMaxChunks = -1;
 	FaceList								_faceMain, _faceOcc;
-	bool									_facePass = true; // F8, to compare GPUs
 	GLuint									_visibleSSBO = 0;  // binding=11, one bit per solid instance slot
 	GLsizeiptr								_capVisible = 0;
 	bool									_visibleReset = true; // new instance buffer: draw all of it in phase 1
@@ -188,14 +187,13 @@ public:
 	// Control optional GPU sync after draw (avoid buffer races across passes)
 	void setSyncAfterDraw(bool enabled) { _syncAfterDraw = enabled; }
 	void setFaceCulling(bool enabled, const glm::vec3& eye) { _cullFaces = enabled; _faceEye = eye; }
-	bool toggleFacePass() { return _facePass = !_facePass; }
 private:
 	// GPU side frustum culling helpers
 	void initGpuCulling();
 	void runGpuCulling(bool transparent, int phase = 0);
 	// Draws the faces of the layers runGpuCulling kept that face the eye, when the
 	// bound program reads them (terrain.vert compactFaces). False: nothing drawn.
-	bool drawCompactFaces(bool occ, bool markPerf = false);
+	bool drawCompactFaces(bool occ);
 
     // Warmup frames after data upload that draw using the
 	// template indirect buffer + SOURCE positions to avoid any

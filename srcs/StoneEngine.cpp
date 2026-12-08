@@ -1361,7 +1361,6 @@ std::vector<std::string> StoneEngine::helpLines()
 		"",
 		"Esc: Pause menu",
 		"F7: Water state slice at feet",
-		"F8: Face pass on/off (performance log)",
 		"",
 		"W/A/S/D: Move",
 		"Space: Jump",
@@ -4171,8 +4170,6 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		fullBright = !fullBright;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F7)
 		_showWaterDebug = !_showWaterDebug;
-	if (action == GLFW_PRESS && key == GLFW_KEY_F8)
-		std::printf("[perf] face pass %s\n", _world->chunkMgr.toggleFacePass() ? "on" : "off");
 	if (action == GLFW_PRESS && key == GLFW_KEY_F3)
 	{
 		showDebugInfo = !showDebugInfo;

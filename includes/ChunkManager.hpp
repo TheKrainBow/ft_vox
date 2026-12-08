@@ -171,5 +171,4 @@ public:
 	uint64_t displaySetRevision() const { return _chunkLoader.displaySetRevision(); }
 	uint64_t drawnRevealRevision() const;
 	bool hasStagedData(bool &urgent) { return _chunkRenderer.hasStagedData(urgent); }
-	bool toggleFacePass() { return _chunkRenderer.toggleFacePass(); }
 };
