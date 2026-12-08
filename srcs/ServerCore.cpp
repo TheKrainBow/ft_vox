@@ -104,6 +104,12 @@ bool ServerCore::listen(uint16_t port, std::string &error)
 	return true;
 }
 
+void ServerCore::reload(const ServerConfig &next)
+{
+	std::lock_guard<std::mutex> lock(_pendingMutex);
+	_reload = next;
+}
+
 void ServerCore::kick(const std::string &name, const std::string &reason)
 {
 	std::lock_guard<std::mutex> lock(_pendingMutex);
@@ -144,6 +150,20 @@ void ServerCore::run()
 						client->conn->close();
 					}
 			_kicks.clear();
+			if (_reload) {
+				Rules r = _reload->rules;
+				r.tickRate = std::clamp<uint16_t>(r.tickRate, Rules::MIN_TICK_RATE, Rules::MAX_TICK_RATE);
+				const Rules &o = _config.rules;
+				const bool rulesChanged = r.pauseTime != o.pauseTime || r.gravity != o.gravity
+					|| r.generation != o.generation || r.tickRate != o.tickRate;
+				_config.rules = r;
+				_config.maxPlayers = _reload->maxPlayers;
+				_config.playerDistance = _reload->playerDistance;
+				_config.opPassword = _reload->opPassword;
+				_reload.reset();
+				if (rulesChanged) broadcast(encode(_config.rules));
+				log("Settings reloaded");
+			}
 		}
 		for (auto &client : _clients) {
 			if (!client->deferred.empty()) retryDeferred(*client);

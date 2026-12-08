@@ -12,6 +12,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -55,6 +56,9 @@ public:
 	uint16_t listeningPort() const { return _listeningPort; }
 	// Thread-safe: drops that player at the next tick with `reason`.
 	void kick(const std::string &name, const std::string &reason);
+	// Thread-safe: takes the live settings of `next` (rules, max players, player
+	// distance, op password) at the next tick; rules go to every player.
+	void reload(const ServerConfig &next);
 	// Thread-safe: the players as of the last second.
 	std::vector<net::PlayerList::Entry> players() const;
 
@@ -90,6 +94,7 @@ private:
 	std::unique_ptr<net::TcpListener> _listener; // set under _pendingMutex, used on the server thread
 	std::atomic<uint16_t> _listeningPort{0};
 	std::vector<std::pair<std::string, std::string>> _kicks; // name, reason; under _pendingMutex
+	std::optional<ServerConfig> _reload;                    // under _pendingMutex
 	mutable std::mutex _snapshotMutex;
 	net::PlayerList _snapshot;
 	std::vector<std::unique_ptr<Client>> _clients; // server thread only

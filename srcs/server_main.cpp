@@ -21,6 +21,7 @@ bool isWSL() { return false; } // only the client's window code asks
 namespace {
 
 constexpr const char *CONFIG_FILE = "server.cfg";
+constexpr const char *COMMANDS = "stop, list, kick <name>, reload";
 std::atomic_bool stopRequested{false};
 
 int genHash(int seed)
@@ -120,6 +121,7 @@ int main(int argc, char **argv)
 		return seed ? genHash(*seed) : usage(argv[0]);
 	}
 	Settings settings = readSettings();
+	const Settings fromFile = settings; // before --port/--seed: what `reload` compares with
 	for (int i = 1; i < argc; i += 2) {
 		const std::string arg = argv[i];
 		if (i + 1 >= argc) return usage(argv[0]);
@@ -170,7 +172,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	std::cout << "World " << settings.world << " (seed " << config.seed << ") on port " << settings.port
-		<< ". Commands: stop, list, kick <name>" << std::endl;
+		<< ". Commands: " << COMMANDS << std::endl;
 
 	std::signal(SIGINT, [](int) { stopRequested = true; });
 	std::signal(SIGTERM, [](int) { stopRequested = true; });
@@ -203,8 +205,24 @@ int main(int argc, char **argv)
 			} else if (line.rfind("kick ", 0) == 0) {
 				server.kick(line.substr(5), "Kicked by the server");
 				std::cout << "Kicking " << line.substr(5) << std::endl;
+			} else if (line == "reload") {
+				const Settings next = readSettings();
+				ServerConfig live = config;
+				live.rules = next.rules;
+				live.maxPlayers = next.maxPlayers;
+				live.playerDistance = next.playerDistance;
+				live.opPassword = next.opPassword;
+				server.reload(live);
+				config = live;
+				std::string restart;
+				if (next.port != fromFile.port) restart += " port";
+				if (next.world != fromFile.world) restart += " world";
+				if (next.seed != fromFile.seed) restart += " seed";
+				if (next.simulationDistance != fromFile.simulationDistance) restart += " simulationDistance";
+				std::cout << "Reloaded " << CONFIG_FILE << ": rules, maxPlayers, playerDistance, opPassword" << std::endl;
+				if (!restart.empty()) std::cout << "Changed, applied at the next start:" << restart << std::endl;
 			} else if (!line.empty())
-				std::cout << "Unknown command. Commands: stop, list, kick <name>" << std::endl;
+				std::cout << "Unknown command. Commands: " << COMMANDS << std::endl;
 		}
 	}
 	std::cout << "Saving and stopping" << std::endl;

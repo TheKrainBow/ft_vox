@@ -159,6 +159,22 @@ int main() {
 	Rules changed;
 	assert(bob.waitFor(changed, [](const Rules &r) { return !r.gravity; }));
 
+	// Reload: new rules reach the players; a lower max refuses the next join.
+	{
+		ServerConfig next = config;
+		next.rules.gravity = true;
+		next.rules.tickRate = 30;
+		next.maxPlayers = 2;
+		server.reload(next);
+		Rules reloaded;
+		assert(bob.waitFor(reloaded, [](const Rules &r) { return r.gravity && r.tickRate == 30; }));
+		Peer dave{tcpConnect("127.0.0.1:" + std::to_string(port), DEFAULT_PORT, error), {}, {}};
+		hello.username = "dave";
+		dave.conn->send(encode(hello));
+		Refuse full;
+		assert(dave.waitFor(full) && full.reason == "The server is full");
+	}
+
 	// Kick: bob gets the reason, then the connection closes.
 	server.kick("bob", "Kicked by the console");
 	Refuse refuse;
@@ -169,6 +185,6 @@ int main() {
 	assert(server.playerCount() == 1);
 
 	fs::remove_all(root);
-	std::cout << "TCP: addresses, busy port, handshake with saved position, 2 MB message, relay, ping, a player quitting mid-stream, op password, kick passed" << std::endl;
+	std::cout << "TCP: addresses, busy port, handshake with saved position, 2 MB message, relay, ping, a player quitting mid-stream, op password, reload, kick passed" << std::endl;
 	return 0;
 }
