@@ -156,12 +156,30 @@ void Player::updatePlayerStates()
 	updateJumping();
 }
 
-bool Player::canMove(const glm::vec3& offset, float extra)
+bool Player::canMove(const glm::vec3& offset)
 {
-	glm::vec3 probe = offset;
-	if (glm::length(probe) > 0.0f)
-		probe = glm::normalize(probe) * (glm::length(probe) + extra);
-	return boxFits(_position + legacyToWorld(probe));
+	return boxFits(_position + legacyToWorld(offset));
+}
+
+// A horizontal move into a wall that a small sideways shift would clear (a door or
+// nook 1 wide leaves 0.4 of play for the box): slide sideways toward it instead,
+// at the move's speed, so walking roughly at a gap lines the player up with it.
+bool Player::slideIntoGap(const glm::vec3 &worldMove)
+{
+	const int side = worldMove.x != 0.0f ? 2 : 0; // the other horizontal axis
+	const float speed = glm::length(worldMove);
+	for (float d = 0.05f; d <= 0.3f; d += 0.05f)
+		for (float sign : {-1.0f, 1.0f})
+		{
+			glm::vec3 shift(0.0f);
+			shift[side] = sign * d;
+			if (!boxFits(_position + shift) || !boxFits(_position + shift + worldMove))
+				continue;
+			shift[side] = sign * std::min(d, speed);
+			setPosition(_position + shift);
+			return true;
+		}
+	return false;
 }
 
 // Divides every move into smaller steps if necessary typically if the player goes very
@@ -182,8 +200,12 @@ bool Player::tryMoveStepwise(const glm::vec3 &moveVec, float stepSize)
 		float step = std::min(stepSize, distance - moved);
 		glm::vec3 offset = direction * step;
 
-		if (!canMove(offset, 0.04f))
+		if (!canMove(offset))
+		{
+			if (offset.y == 0.0f)
+				slideIntoGap(legacyToWorld(offset));
 			return false;
+		}
 
 		setPosition(_position + legacyToWorld(offset));
 		moved += step;
