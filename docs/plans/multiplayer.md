@@ -20,7 +20,7 @@ Notes:
 - `getBlock` returns AIR for missing/uninitialized chunks (`ChunkLoader.cpp:1207-1218`, `Chunk.cpp:296-305`).
 - Done as: tree crown checked against the noise terrain height (`plantTree`), spacing via `SubChunk::treeProbabilityAt` (noise past the chunk edge and off the LOD grid, which also fixed 1d without touching `buildTreeMap`). Tree spills to neighbours were kept: they always overwrite, so the result is order-independent. Known limit (shortcut comment in `plantTree`): crowns ignore other trees' leaves and plants.
 - `make test-determinism` (~30 s) fails on the old code and passes now. Golden hash 0x474ab5bc0d94902b (seed 42). `allFullDetail` turns true before all columns are generated: the test waits for a stable hash.
-- The Windows `--gen-hash` check waits for `ft_vox_server` (step 2e).
+- The Windows `--gen-hash` check passed (see Notes 2e).
 
 ## Step 2: headless cut
 - [x] 2a. Move core types (`BlockType`, `Direction`, `TopBlock`, `ivec2_hash`…) out of `ft_vox.hpp` into a GL-free header; `ft_vox.hpp` includes it.
@@ -36,7 +36,7 @@ Notes 2d: `includes/ServerChunks.hpp`, `srcs/ServerChunks.cpp` (in `SRC_NAME`, u
 Client latent bug found on the way (not fixed): a client column evicted and reloaded while its neighbour stays loaded loses that neighbour's tree spills (missing leaves at column edges). Step 4a's hash check will see it as a mismatch; fixing it the same way in `ChunkLoader` is a candidate.
 Generator caches (`LavaGenerator`/`CaveWaterGenerator` feature caches) are never evicted, on the client either.
 - [x] 2e. `make server` builds `ft_vox_server` without GLFW/GL; for now it generates around a point and prints `--gen-hash <seed>`.
-Notes 2e: `SERVER_OBJ_NAME` in the `Makefile` lists the generation objects; `srcs/server_main.cpp` (not in `SRC_NAME`: it has a `main`). `make test-server` checks `ldd` has no GL and `--gen-hash 42` = golden. `ft_vox_server.exe` cross-builds (`-static`) and ships in the Windows zip; the Windows run (README) is still to do by hand. `fclean` does not remove the server binaries yet (add `$(SERVER_NAME) ft_vox_server.exe`).
+Notes 2e: `SERVER_OBJ_NAME` in the `Makefile` lists the generation objects; `srcs/server_main.cpp` (not in `SRC_NAME`: it has a `main`). `make test-server` checks `ldd` has no GL and `--gen-hash 42` = golden. `ft_vox_server.exe` cross-builds (`-static`) and ships in the Windows zip; Checked on Windows (16 threads) 2026-12-08: `--gen-hash 42` = golden, so generation is identical on Linux and Windows. `fclean` does not remove the server binaries yet (add `$(SERVER_NAME) ft_vox_server.exe`).
 
 ## Step 3: server core + in-memory pipe
 - [ ] 3a. Message encoding (`[u32 len][u8 type][payload]`, little-endian) and the message types of the ADR (Hello/Welcome/Refuse, EntityState, Time, Rules, PlayerList).
