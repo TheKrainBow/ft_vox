@@ -46,6 +46,8 @@ public:
 	std::vector<std::pair<ivec3, BlockType>> stepLiquids() override;
 	uint32_t version(ivec2 column) override;
 	std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column) override;
+	std::vector<ivec2> editedColumns() override;
+	void restore(ivec2 column, uint32_t version, const std::vector<std::pair<ivec3, BlockType>> &edits) override;
 	// FNV-1a of the blocks of the columns within `radius` of `center`, y 0..319,
 	// in the order of tests/determinism.cpp (same golden hash). Wait for isReady first.
 	uint64_t areaHash(ivec2 center, int radius);
@@ -84,6 +86,7 @@ private:
 	void run();
 	bool wanted(ivec2 column) const;              // caller holds _mutex
 	bool generated(ivec2 column) const;           // caller holds _mutex
+	bool nearPlayer(ivec3 worldPos) const;        // caller holds _mutex; its liquids run first
 	void write(Chunk &chunk, ivec3 worldPos, BlockType block); // caller holds _mutex
 	char blockAt(ivec3 worldPos);                 // caller holds _mutex; WATER_UNKNOWN if not generated
 	void setBlockLocked(ivec3 worldPos, BlockType block);

@@ -41,6 +41,14 @@ bool ServerChunks::wanted(ivec2 c) const
 	return false;
 }
 
+bool ServerChunks::nearPlayer(ivec3 p) const
+{
+	const ivec2 c = columnOf(p);
+	for (const ivec2 &center : _centers)
+		if (std::max(std::abs(c.x - center.x), std::abs(c.y - center.y)) <= 2) return true;
+	return false;
+}
+
 bool ServerChunks::generated(ivec2 c) const
 {
 	auto it = _columns.find(c);
@@ -110,7 +118,7 @@ void ServerChunks::setBlockLocked(ivec3 p, BlockType block)
 void ServerChunks::scheduleLiquid(ivec3 p)
 {
 	const char b = blockAt(p);
-	if (isLiquid(b)) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+	if (isLiquid(b)) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer(p));
 }
 
 // After generation: the liquids that may move (as ChunkLoader::waterChunkLoaded).
@@ -135,7 +143,7 @@ void ServerChunks::scanLiquids(ivec2 c, Chunk &chunk)
 				const char n = blockAt(p + d);
 				active = waterReplaceable(n) && !isWater(n);
 			}
-			if (active) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY);
+			if (active) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer(p));
 		}
 	}
 	if (auto it = _liquidsWaiting.find(c); it != _liquidsWaiting.end()) {
@@ -187,6 +195,26 @@ std::vector<std::pair<ivec3, BlockType>> ServerChunks::edits(ivec2 c)
 	auto it = _columns.find(c);
 	if (it == _columns.end()) return {};
 	return {it->second.edits.begin(), it->second.edits.end()};
+}
+
+std::vector<ivec2> ServerChunks::editedColumns()
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	std::vector<ivec2> out;
+	for (auto &[c, col] : _columns)
+		if (!col.edits.empty()) out.push_back(c);
+	return out;
+}
+
+void ServerChunks::restore(ivec2 c, uint32_t version, const std::vector<std::pair<ivec3, BlockType>> &edits)
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	Column &col = _columns[c];
+	for (auto &[p, block] : edits) {
+		col.edits[p] = block;
+		if (col.chunk) write(*col.chunk, p, block);
+	}
+	col.version = std::max(col.version, version);
 }
 
 uint64_t ServerChunks::areaHash(ivec2 center, int radius)

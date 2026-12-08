@@ -40,6 +40,20 @@ public:
 		return changed;
 	}
 
+	std::vector<ivec2> editedColumns() override {
+		std::lock_guard<std::mutex> lock(_mutex);
+		std::vector<ivec2> out;
+		for (auto &[c, col] : _columns) out.push_back(c);
+		return out;
+	}
+	// Before the world starts: the loader applies them when the column loads.
+	void restore(ivec2 c, uint32_t version, const std::vector<std::pair<ivec3, BlockType>> &edits) override {
+		std::lock_guard<std::mutex> lock(_mutex);
+		Column &col = _columns[c];
+		for (auto &[p, block] : edits) col.edits[p] = block;
+		col.version = std::max(col.version, version);
+	}
+
 private:
 	struct Column {
 		std::unordered_map<ivec3, BlockType, ivec3_hash> edits;

@@ -22,6 +22,7 @@ struct ServerConfig {
 	int maxPlayers = 32;
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
+	std::string saveDir;           // a saved world (WorldSave.hpp), loaded at start; empty: nothing saved
 };
 
 class ServerCore {
@@ -33,6 +34,7 @@ public:
 	static constexpr float REACH = 6.0f;
 	// Subscribed columns per client: render distance 63 is 127^2, plus the cache.
 	static constexpr size_t MAX_SUBSCRIPTIONS = 32768;
+	static constexpr std::chrono::seconds SAVE_INTERVAL{120};
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -61,6 +63,7 @@ private:
 	std::vector<ivec2> _centers;
 	// Edits of this tick by column, sent to its subscribers at the end of the tick.
 	std::unordered_map<ivec2, std::vector<net::Edits::Cell>, ivec2_hash> _outbox;
+	std::unordered_set<ivec2, ivec2_hash> _unsaved; // columns edited since the last save
 	std::mutex _pendingMutex;
 	std::vector<std::unique_ptr<Client>> _pending;
 	std::vector<std::unique_ptr<Client>> _clients; // server thread only
@@ -80,6 +83,9 @@ private:
 	void sendEdits(Client &client, ivec2 column, const std::vector<net::Edits::Cell> &cells);
 	void updateCenters();
 	void flushEdits();
+	void load();
+	void save();
+	void savePlayer(const Client &client);
 	net::PlayerList playerList() const;
 	void broadcast(const std::vector<uint8_t> &bytes);
 };

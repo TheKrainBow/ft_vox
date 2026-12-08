@@ -1,4 +1,5 @@
 #include "ServerCore.hpp"
+#include "WorldSave.hpp"
 #include <algorithm>
 
 using namespace net;
@@ -6,6 +7,14 @@ using namespace net;
 namespace {
 int floorDiv(int a, int b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); }
 ivec2 columnOf(ivec3 p) { return {floorDiv(p.x, CHUNK_SIZE), floorDiv(p.z, CHUNK_SIZE)}; }
+int regionOf(int column) { return floorDiv(column, save::REGION_COLUMNS); }
+std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, BlockType>> &edits)
+{
+	std::vector<Edits::Cell> cells;
+	for (auto &[p, block] : edits)
+		cells.push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
+	return cells;
+}
 bool isFlower(BlockType b)
 {
 	return b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH;
@@ -28,6 +37,7 @@ ServerCore::ServerCore(const ServerConfig &config, ServerWorld *world) : _config
 		_ownWorld = std::make_unique<ServerChunks>(uint64_t(_config.seed), *_ownPool, _config.simulationDistance);
 		_world = _ownWorld.get();
 	}
+	load();
 	_thread = std::thread([this] { run(); });
 }
 
@@ -35,7 +45,46 @@ ServerCore::~ServerCore()
 {
 	_running = false;
 	_thread.join();
+	save();
 	for (auto &client : _clients) client->conn->close();
+}
+
+void ServerCore::load()
+{
+	if (_config.saveDir.empty()) return;
+	for (const Edits &e : save::readRegions(_config.saveDir)) {
+		std::vector<std::pair<ivec3, BlockType>> edits;
+		for (const Edits::Cell &cell : e.cells)
+			if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
+				edits.push_back({{e.x * CHUNK_SIZE + cell.x, cell.y, e.z * CHUNK_SIZE + cell.z}, BlockType(cell.block)});
+		_world->restore({e.x, e.z}, e.version, edits);
+	}
+}
+
+// shortcut: on the server thread, so a big save stalls one tick; move the file
+// writes to a thread if players feel it.
+void ServerCore::save()
+{
+	if (_config.saveDir.empty()) return;
+	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time});
+	std::unordered_set<ivec2, ivec2_hash> regions;
+	for (ivec2 c : _unsaved) regions.insert({regionOf(c.x), regionOf(c.y)});
+	_unsaved.clear();
+	if (!regions.empty()) {
+		std::unordered_map<ivec2, std::vector<Edits>, ivec2_hash> byRegion;
+		for (ivec2 c : _world->editedColumns()) {
+			const ivec2 r{regionOf(c.x), regionOf(c.y)};
+			if (regions.count(r)) byRegion[r].push_back({c.x, c.y, _world->version(c), toCells(c, _world->edits(c))});
+		}
+		for (ivec2 r : regions) save::writeRegion(_config.saveDir, r.x, r.y, byRegion[r]);
+	}
+	for (auto &client : _clients) savePlayer(*client);
+}
+
+void ServerCore::savePlayer(const Client &client)
+{
+	if (_config.saveDir.empty() || !client.joined || !client.hasState) return;
+	save::writePlayer(_config.saveDir, client.name, {client.state.position, client.state.headYaw, client.state.headPitch});
 }
 
 void ServerCore::addConnection(std::unique_ptr<Connection> connection, bool host)
@@ -51,6 +100,7 @@ void ServerCore::run()
 {
 	auto next = Clock::now();
 	auto nextSecond = next + std::chrono::seconds(1);
+	auto nextSave = next + SAVE_INTERVAL;
 	while (_running) {
 		{
 			std::lock_guard<std::mutex> lock(_pendingMutex);
@@ -59,13 +109,22 @@ void ServerCore::run()
 		}
 		for (auto &client : _clients) receive(*client);
 		const size_t before = _clients.size();
+		for (auto &client : _clients)
+			if (client->conn->closed()) savePlayer(*client);
 		_clients.erase(std::remove_if(_clients.begin(), _clients.end(),
 			[](const std::unique_ptr<Client> &c) { return c->conn->closed(); }), _clients.end());
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
 		updateCenters();
-		for (auto &[p, block] : _world->stepLiquids()) _outbox[columnOf(p)].push_back(
-			{uint8_t(p.x - columnOf(p).x * CHUNK_SIZE), uint8_t(p.z - columnOf(p).y * CHUNK_SIZE), p.y, uint8_t(block)});
+		for (auto &[p, block] : _world->stepLiquids()) {
+			const ivec2 c = columnOf(p);
+			_outbox[c].push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
+			_unsaved.insert(c);
+		}
 		flushEdits();
+		if (Clock::now() >= nextSave) {
+			save();
+			nextSave = Clock::now() + SAVE_INTERVAL;
+		}
 
 		if (!_config.rules.pauseTime)
 			_config.time = (_config.time + 6) % 86400; // the client's day cycle step per tick
@@ -137,9 +196,7 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		const ivec2 c{m.x, m.z};
 		if (!client.subscribed.insert(c).second) return true;
 		if (client.subscribed.size() > MAX_SUBSCRIPTIONS) return false;
-		std::vector<Edits::Cell> cells;
-		for (auto &[p, block] : _world->edits(c))
-			cells.push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
+		const std::vector<Edits::Cell> cells = toCells(c, _world->edits(c));
 		if (!cells.empty()) sendEdits(client, c, cells);
 		return true;
 	}
@@ -270,6 +327,7 @@ void ServerCore::edit(ivec3 p, BlockType block)
 {
 	_world->setBlock(p, block);
 	const ivec2 c = columnOf(p);
+	_unsaved.insert(c);
 	_outbox[c].push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
 }
 

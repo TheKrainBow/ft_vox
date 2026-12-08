@@ -55,6 +55,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				SubChunk_faces.cpp		\
 				ServerChunks.cpp		\
 				ServerCore.cpp			\
+				WorldSave.cpp			\
 				NoiseGenerator.cpp		\
 				UI.cpp					\
 				SplineInterpolator.cpp	\
@@ -79,7 +80,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o Chunk.o SubChunk.o NoiseGenerator.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o WorldSave.o Chunk.o SubChunk.o NoiseGenerator.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -593,6 +594,13 @@ test-host-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	timeout 120s /tmp/ft_vox-host-world-test
 
 test: test-host-world
+
+.PHONY: test-world-save
+test-world-save: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/world_save.cpp $^ -o /tmp/ft_vox-world-save-test -pthread
+	timeout 120s /tmp/ft_vox-world-save-test
+
+test: test-world-save
 
 .PHONY: test-server-edits
 test-server-edits: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
