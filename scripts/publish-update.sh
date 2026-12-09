@@ -8,6 +8,7 @@
 #   versions/<v>.txt     the manifest of version <v>
 #   versions.txt         "<v> <date>" per line, oldest first
 #   manifest.txt         the latest manifest, for launchers older than versions.txt
+#   ft_vox-launcher.exe, launcher.txt   the launcher and its sha256 (self-update)
 # version.txt (in the build folder, then listed by the manifest) tells the game its
 # version. Index and manifests are replaced in one rename each: a launcher never
 # sees half of a version.
@@ -65,4 +66,8 @@ fi
 if [ -n "$launcher" ]; then
 	cp "$launcher" "$out/ft_vox-launcher.exe.tmp"
 	mv "$out/ft_vox-launcher.exe.tmp" "$out/ft_vox-launcher.exe"
+	# Installed launchers update themselves when this hash is not their own.
+	sha256sum "$launcher" | cut -d' ' -f1 > "$out/.launcher.txt.tmp"
+	chmod 644 "$out/.launcher.txt.tmp"
+	mv "$out/.launcher.txt.tmp" "$out/launcher.txt"
 fi

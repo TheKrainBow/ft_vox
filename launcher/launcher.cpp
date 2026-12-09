@@ -7,13 +7,18 @@
 //   settings.cfg, worlds\, logs\   the player's own, shared by every version: the
 //                      game finds them through FT_VOX_HOME (includes/Version.hpp)
 //   launcher.cfg       optional `url=<base url>` (default https://vox.launcher.maagosti.fr/)
+//   ft_vox-launcher.exe  the installed launcher: a downloaded one copies itself
+//                      here on its first run, adds Start Menu and Desktop shortcuts and
+//                      a Settings > Apps entry (uninstall: --uninstall), then starts this copy.
 // Only files a version's manifest lists are ever written or deleted, inside that
-// version's folder. The launcher does not update itself.
+// version's folder. The installed launcher updates itself when launcher.txt (the
+// published launcher's sha256) names another file.
 #include "Update.hpp"
 #include <windows.h>
 #include <windowsx.h>
 #include <bcrypt.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <winhttp.h>
 #include <algorithm>
 #include <fstream>
@@ -33,6 +38,7 @@ enum { WM_REFRESH = WM_APP, WM_STARTED };
 HWND window;
 std::wstring home;      // %APPDATA%\.ft_vox\ (trailing backslash)
 std::wstring exeFolder; // the launcher's folder: where an older launcher put the game
+std::wstring selfPath;  // this exe
 
 // What the window shows; the worker threads change it under `mutex`.
 struct Row {
@@ -209,11 +215,166 @@ void migrate()
 	}
 }
 
+// ---- The launcher as an installed app ----
+
+constexpr const wchar_t *UNINSTALL_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ft_vox";
+
+std::wstring installedExe() { return home + L"ft_vox-launcher.exe"; }
+bool runningInstalled() { return lstrcmpiW(selfPath.c_str(), installedExe().c_str()) == 0; }
+
+std::wstring shellFolder(int csidl)
+{
+	wchar_t path[MAX_PATH];
+	return SUCCEEDED(SHGetFolderPathW(nullptr, csidl, nullptr, 0, path)) ? std::wstring(path) + L"\\" : L"";
+}
+std::wstring startMenuLink() { const std::wstring f = shellFolder(CSIDL_PROGRAMS); return f.empty() ? f : f + L"ft_vox.lnk"; }
+std::wstring desktopLink() { const std::wstring f = shellFolder(CSIDL_DESKTOPDIRECTORY); return f.empty() ? f : f + L"ft_vox.lnk"; }
+
+bool shortcut(const std::wstring &lnk)
+{
+	if (lnk.empty()) return false;
+	IShellLinkW *link = nullptr;
+	if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void **>(&link))))
+		return false;
+	link->SetPath(installedExe().c_str());
+	link->SetWorkingDirectory(home.c_str());
+	link->SetIconLocation(installedExe().c_str(), 0);
+	link->SetDescription(L"ft_vox launcher");
+	IPersistFile *file = nullptr;
+	const bool ok = SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void **>(&file))) && SUCCEEDED(file->Save(lnk.c_str(), TRUE));
+	if (file) file->Release();
+	link->Release();
+	return ok;
+}
+
+// Settings > Apps lists the current user's entries without admin rights.
+void registerApp()
+{
+	HKEY key;
+	if (RegCreateKeyExW(HKEY_CURRENT_USER, UNINSTALL_KEY, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) return;
+	auto text = [&](const wchar_t *name, const std::wstring &value) {
+		RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE *>(value.c_str()), DWORD((value.size() + 1) * sizeof(wchar_t)));
+	};
+	text(L"DisplayName", L"ft_vox");
+	text(L"Publisher", L"ft_vox");
+	text(L"DisplayIcon", installedExe() + L",0");
+	text(L"InstallLocation", home);
+	text(L"UninstallString", L"\"" + installedExe() + L"\" --uninstall");
+	const DWORD one = 1;
+	for (const wchar_t *name : {L"NoModify", L"NoRepair"})
+		RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&one), sizeof(one));
+	RegCloseKey(key);
+}
+
+bool startProcess(const std::wstring &exe, const std::wstring &cwd, DWORD flags = 0, std::wstring command = L"")
+{
+	if (command.empty()) command = L"\"" + exe + L"\"";
+	STARTUPINFOW si{};
+	si.cb = sizeof(si);
+	PROCESS_INFORMATION pi{};
+	if (!CreateProcessW(exe.empty() ? nullptr : exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, cwd.c_str(), &si, &pi))
+		return false;
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return true;
+}
+
+// A downloaded launcher: copies itself into .ft_vox, adds the shortcuts and the
+// Apps entry, starts that copy and quits (true). The installed one goes on (false).
+bool installIfNeeded()
+{
+	if (runningInstalled()) { registerApp(); return false; } // keeps the entry if it was removed by hand
+	CreateDirectoryW(home.c_str(), nullptr);
+	if (!CopyFileW(selfPath.c_str(), installedExe().c_str(), FALSE)) {
+		MessageBoxW(nullptr, L"Cannot install ft_vox: close the ft_vox launcher, then try again.", L"ft_vox", MB_OK | MB_ICONERROR);
+		return true;
+	}
+	registerApp();
+	shortcut(startMenuLink());
+	shortcut(desktopLink());
+	if (!startProcess(installedExe(), home))
+		MessageBoxW(nullptr, L"ft_vox is installed, but its launcher did not start: use the Start Menu.", L"ft_vox", MB_OK | MB_ICONWARNING);
+	return true;
+}
+
+void deleteTree(const std::wstring &path)
+{
+	std::wstring from = path;
+	from.push_back(L'\0');
+	SHFILEOPSTRUCTW op{};
+	op.wFunc = FO_DELETE;
+	op.pFrom = from.c_str();
+	op.fFlags = FOF_NO_UI;
+	SHFileOperationW(&op);
+}
+
+// From Settings > Apps (UninstallString).
+void uninstall()
+{
+	if (MessageBoxW(nullptr, L"Uninstall ft_vox? This removes the launcher, its shortcuts and the installed game versions.",
+			L"ft_vox", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+		return;
+	const std::wstring question = L"Also delete your worlds and settings?\n\nNo keeps them in " + home + L" for a later install.";
+	const bool everything = MessageBoxW(nullptr, question.c_str(), L"ft_vox", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+	RegDeleteKeyW(HKEY_CURRENT_USER, UNINSTALL_KEY);
+	DeleteFileW(startMenuLink().c_str());
+	DeleteFileW(desktopLink().c_str());
+	deleteTree(home + L"versions");
+	// A running exe cannot delete itself: a hidden cmd does it once this one has quit.
+	const std::wstring target = everything ? L"rmdir /s /q \"" + home.substr(0, home.size() - 1) + L"\""
+		: L"del /q \"" + installedExe() + L"\"";
+	startProcess(L"", shellFolder(CSIDL_SYSTEM), CREATE_NO_WINDOW, L"cmd.exe /c ping -n 3 127.0.0.1 >nul & " + target);
+}
+
+std::string fileSha256(const std::wstring &path)
+{
+	const std::string bytes = readFile(path);
+	Sha256 sha;
+	sha.add(bytes.data(), bytes.size());
+	return sha.hex();
+}
+
+// Worker, installed launcher only: true when a newer one was put in place and started.
+// A running exe can be renamed, not overwritten: this one moves aside to .old.
+bool selfUpdate()
+{
+	const std::wstring old = installedExe() + L".old", next = installedExe() + L".new";
+	DeleteFileW(old.c_str()); // left by the last update
+	if (!runningInstalled()) return false;
+	std::string text, error;
+	if (!httpText(baseUrl() + "launcher.txt", text, error)) return false;
+	const std::string hash = text.substr(0, 64);
+	if (!update::isHash(hash) || hash == fileSha256(selfPath)) return false;
+	setStatus(L"Updating the launcher...");
+	HANDLE file = CreateFileW(next.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (file == INVALID_HANDLE_VALUE) return false;
+	Sha256 sha;
+	uint64_t received = 0;
+	bool ok = httpGet(baseUrl() + "ft_vox-launcher.exe", [&](const char *data, size_t n) {
+		DWORD written = 0;
+		sha.add(data, n);
+		received += n;
+		return received < (64u << 20) && WriteFile(file, data, DWORD(n), &written, nullptr) && written == n;
+	}, error);
+	CloseHandle(file);
+	ok = ok && sha.hex() == hash;
+	if (ok && MoveFileExW(selfPath.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+		if (MoveFileExW(next.c_str(), selfPath.c_str(), MOVEFILE_REPLACE_EXISTING) && startProcess(selfPath, home)) {
+			PostMessageW(window, WM_STARTED, 0, 0);
+			return true;
+		}
+		MoveFileExW(old.c_str(), selfPath.c_str(), MOVEFILE_REPLACE_EXISTING); // put this one back
+	}
+	DeleteFileW(next.c_str());
+	return false; // not fatal: this launcher still works
+}
+
 // Worker: the installed versions, then the published ones and the server's.
 void loadVersions()
 {
 	CreateDirectoryW(home.c_str(), nullptr);
 	CreateDirectoryW((home + L"versions").c_str(), nullptr);
+	if (selfUpdate()) return;
 	migrate();
 	std::vector<Row> found;
 	auto row = [&](const update::Version &v) -> Row & {
@@ -646,6 +807,14 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
 	wchar_t appData[MAX_PATH];
 	const DWORD m = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
 	home = (m > 0 && m < MAX_PATH ? std::wstring(appData, m) + L"\\" : exeFolder) + L".ft_vox\\";
+	selfPath.assign(exe, n);
+	CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	int argc = 0;
+	LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+	const bool uninstalling = argv && argc > 1 && lstrcmpW(argv[1], L"--uninstall") == 0;
+	LocalFree(argv);
+	if (uninstalling) { uninstall(); return 0; }
+	if (installIfNeeded()) return 0;
 
 	look.dirt = CreateSolidBrush(RGB(74, 54, 38));
 	look.header = CreateSolidBrush(RGB(36, 28, 22));

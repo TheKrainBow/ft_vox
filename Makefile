@@ -241,7 +241,7 @@ $(WIN_OBJ_PATH)launcher-icon.o: launcher/launcher.rc launcher/ft_vox.ico
 	@mkdir -p $(@D)
 	x86_64-w64-mingw32-windres launcher/launcher.rc -O coff -o $@
 ft_vox-launcher.exe: launcher/launcher.cpp launcher/Update.hpp $(WIN_OBJ_PATH)launcher-icon.o
-	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp $(WIN_OBJ_PATH)launcher-icon.o -o $@ -mwindows -static -lwinhttp -lbcrypt -lgdi32 -lshell32
+	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp $(WIN_OBJ_PATH)launcher-icon.o -o $@ -mwindows -static -lwinhttp -lbcrypt -lgdi32 -lshell32 -lole32 -luuid -ladvapi32
 
 PROTOCOL		=	$(shell sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' includes/Protocol.hpp)
 publish: $(WIN_ZIP) ft_vox-launcher.exe
