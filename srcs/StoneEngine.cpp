@@ -1673,8 +1673,9 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 				}
 				_selectedServer = index;
 			}
+			// A tint, not a border: the button's own border grows on hover and would not line up.
 			if (index == _selectedServer)
-				_ui.frame(cx - listW * 0.5f, rowY - rowH * 0.5f, listW, rowH, 3.0f * s, glm::vec4(1.0f));
+				_ui.rect(cx - listW * 0.5f, rowY - rowH * 0.5f, listW, rowH, glm::vec4(1.0f, 1.0f, 1.0f, 0.12f));
 			_ui.text(row.entry.name, left, rowY - 22.0f * s, UI::BOLD, 32.0f * s, glm::vec4(1.0f));
 			servers::Status status;
 			bool done;
