@@ -46,6 +46,7 @@ class StoneEngine {
 			CROSSHAIR = 3,
 			UNDERWATER_FILTER = 4,
 			SKY_GRADIENT = 5,
+			LIQUID_COMPOSITE = 6,
 		} ShaderType;
 	private:
 		// Display
@@ -101,6 +102,7 @@ class StoneEngine {
 		FBODatas readFBO{};
 		FBODatas writeFBO{};
 		FBODatas tmpFBO{};
+		FBODatas liquidLayers[2]{};
 
 		int windowHeight;
 		int windowWidth;
@@ -290,6 +292,8 @@ class StoneEngine {
 		void	resetFrameBuffers();
 		void	updateFboWindowSize(PostProcessShader &shader);
 		void	initMsaaFramebuffers(FBODatas &fboData, int width, int height);
+		void	initLiquidFramebuffers();
+		void	destroyLiquidFramebuffers();
 		void	initWireframeResources();
 		void	renderAimHighlight();
 		void	setLightingUniforms(GLuint program);
@@ -338,6 +342,7 @@ class StoneEngine {
 		void renderOverlayAndUI();
 		void finalizeFrame();
 		void renderTransparentObjects();
+		void renderLiquidLayers();
 		void renderSolidObjects();
 		void renderEntities();
 		glm::mat4 viewRotation();
