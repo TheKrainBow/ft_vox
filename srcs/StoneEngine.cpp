@@ -1,4 +1,5 @@
 #include "StoneEngine.hpp"
+#include "Lava.hpp"
 #include "WorldSave.hpp"
 #include <filesystem>
 #include "PerfLog.hpp"
@@ -2151,6 +2152,7 @@ void StoneEngine::renderChunkGrid()
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
+	glUniform4f(glGetUniformLocation(_wireProgram, "topHeights"), 1.0f, 1.0f, 1.0f, 1.0f);
 	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.003f);
 	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.0008f);
 
@@ -3027,19 +3029,27 @@ void StoneEngine::renderAimHighlight()
 	if (!_world->chunkMgr.raycastHit(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, hit))
 		return;
 
-	// Determine block type at hit to adapt highlight bbox (logs are visually inset)
-	glm::ivec2 hitChunkPos(
-		(int)std::floor((float)hit.x / (float)CHUNK_SIZE),
-		(int)std::floor((float)hit.z / (float)CHUNK_SIZE));
-	BlockType hitBlock = _world->chunkMgr.getBlock(hitChunkPos, hit);
+	auto read = [&](int x, int y, int z) {
+		const glm::ivec3 cell = hit + glm::ivec3(x, y, z);
+		const glm::ivec2 chunkPos = glm::floor(glm::dvec2(cell.x, cell.z) / double(CHUNK_SIZE));
+		return _world->chunkMgr.getBlock(chunkPos, cell);
+	};
+	const BlockType hitBlock = read(0, 0, 0);
 
 	// Default: full block
 	glm::vec3 bboxOffset = glm::vec3(hit);
 	glm::vec3 bboxScale = glm::vec3(1.0f, 1.0f, 1.0f);
+	glm::vec4 topHeights(1.0f);
 
-	// Match the visual inset used in shaders/render/terrain.vert (LOG_INSET = 0.10)
-	if (hitBlock == LOG || hitBlock == CACTUS)
+	if (isLiquid(hitBlock))
 	{
+		// Use the same corner heights as the liquid mesh, including sloping flows.
+		const auto heights = isLava(hitBlock) ? lavaSurfaceCorners(read) : waterSurfaceCorners(read);
+		topHeights = glm::vec4(heights[0], heights[1], heights[2], heights[3]) / 15.0f;
+	}
+	else if (hitBlock == LOG || hitBlock == CACTUS)
+	{
+		// Match the visual inset in shaders/render/terrain.vert.
 		const float inset = 0.10f;
 		bboxOffset.x += inset;
 		bboxOffset.z += inset;
@@ -3098,8 +3108,9 @@ void StoneEngine::renderAimHighlight()
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "worldOffset"), 1, glm::value_ptr(bboxOffset));
 	glUniform3f(glGetUniformLocation(_wireProgram, "color"), 0.06f, 0.06f, 0.06f);
-	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.003f);	   // ~3 mm at 1m/unit
-	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.0008f); // tiny, but effective
+	glUniform4fv(glGetUniformLocation(_wireProgram, "topHeights"), 1, glm::value_ptr(topHeights));
+	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.001f);
+	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.00005f);
 	glUniform3f(glGetUniformLocation(_wireProgram, "scale"), bboxScale.x, bboxScale.y, bboxScale.z);
 
 	glEnable(GL_DEPTH_TEST);
