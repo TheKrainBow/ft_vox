@@ -100,6 +100,47 @@ inline std::string write(const Manifest &m)
 	return out.str();
 }
 
+// A published version, 1.<protocol>.<patch> (includes/Version.hpp).
+struct Version {
+	std::string name, date;
+	int protocol = 0, patch = 0;
+	bool newerThan(const Version &o) const { return protocol != o.protocol ? protocol > o.protocol : patch > o.patch; }
+};
+
+// "1.<protocol>.<patch>", each at most 4 digits: also a folder name and part of a URL.
+inline bool parseVersion(const std::string &name, Version &out)
+{
+	out = Version();
+	out.name = name;
+	if (name.rfind("1.", 0) != 0) return false;
+	const size_t dot = name.find('.', 2);
+	if (dot == std::string::npos) return false;
+	const std::string protocol = name.substr(2, dot - 2), patch = name.substr(dot + 1);
+	for (const std::string *n : {&protocol, &patch})
+		if (n->empty() || n->size() > 4 || n->find_first_not_of("0123456789") != std::string::npos) return false;
+	out.protocol = std::stoi(protocol);
+	out.patch = std::stoi(patch);
+	return true;
+}
+
+// versions.txt: "<version> <date>" per line, oldest first. False on anything else.
+inline bool parseVersions(const std::string &text, std::vector<Version> &out)
+{
+	out.clear();
+	std::istringstream in(text);
+	for (std::string line; std::getline(in, line);) {
+		if (!line.empty() && line.back() == '\r') line.pop_back();
+		if (line.empty()) continue;
+		const size_t space = line.find(' ');
+		Version v;
+		if (space == std::string::npos || !parseVersion(line.substr(0, space), v)) return false;
+		v.date = line.substr(space + 1);
+		if (v.date.size() != 10 || v.date.find_first_not_of("0123456789-") != std::string::npos) return false;
+		out.push_back(v);
+	}
+	return true;
+}
+
 struct Plan {
 	std::vector<std::string> download; // paths of `latest` to fetch
 	std::vector<std::string> remove;   // installed by an earlier update, gone from `latest`

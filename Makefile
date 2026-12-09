@@ -237,10 +237,11 @@ UPDATES_PORT	?=	8090
 .PHONY: launcher publish serve-updates test-launcher
 launcher: ft_vox-launcher.exe
 ft_vox-launcher.exe: launcher/launcher.cpp launcher/Update.hpp
-	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp -o $@ -mwindows -static -lwinhttp -lbcrypt
+	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp -o $@ -mwindows -static -lwinhttp -lbcrypt -lgdi32 -lshell32
 
+PROTOCOL		=	$(shell sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' includes/Protocol.hpp)
 publish: $(WIN_ZIP) ft_vox-launcher.exe
-	scripts/publish-update.sh $(WIN_DIST) $(UPDATES_DIR) ft_vox-launcher.exe
+	scripts/publish-update.sh $(WIN_DIST) $(UPDATES_DIR) $(PROTOCOL) ft_vox-launcher.exe
 
 serve-updates:
 	python3 -m http.server --bind 0.0.0.0 --directory $(UPDATES_DIR) $(UPDATES_PORT)

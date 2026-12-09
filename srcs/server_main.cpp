@@ -3,6 +3,7 @@
 // defaults on first run), the world in worlds/<world>/, console commands on stdin.
 // `--gen-hash <seed>` prints the hash of the blocks around the client's spawn, to
 // check that two machines (Linux, Windows) generate the same world.
+#include "Version.hpp"
 #include "ServerCore.hpp"
 #include "Seed.hpp"
 #include "WorldSave.hpp"
@@ -149,7 +150,8 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		if (!settings.seed.empty() && parseSeed(settings.seed) != std::optional<int>(int(info.seed)))
-			std::cout << "World " << settings.world << " exists: keeping its seed " << info.seed << std::endl;
+			std::cout << "ft_vox server " << version::current() << std::endl;
+	std::cout << "World " << settings.world << " exists: keeping its seed " << info.seed << std::endl;
 		config.seed = info.seed;
 		config.time = info.time;
 	} else {

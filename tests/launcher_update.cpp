@@ -40,6 +40,15 @@ int main()
 	// First run: everything.
 	assert(plan(Manifest(), latest, [](const std::string &, uint64_t) { return true; }).download.size() == 4);
 
-	std::cout << "Launcher update: manifest parsing, unsafe paths, download and remove plan passed" << std::endl;
+	// Versions: 1.<protocol>.<patch>, ordered by protocol then patch.
+	Version v, w;
+	assert(parseVersion("1.4.12", v) && v.protocol == 4 && v.patch == 12);
+	for (const char *bad : {"", "1.4", "2.4.0", "1.4.x", "1..0", "1.4.0/..", "1.4.-1", "1.4.12345"}) assert(!parseVersion(bad, w));
+	assert(parseVersion("1.5.0", w) && w.newerThan(v) && !v.newerThan(w));
+	std::vector<Version> list;
+	assert(parseVersions("1.4.0 2026-12-09\r\n1.4.1 2026-12-10\n", list) && list.size() == 2 && list[1].name == "1.4.1" && list[1].date == "2026-12-10");
+	assert(!parseVersions("1.4.0\n", list) && !parseVersions("../x 2026-12-09\n", list) && !parseVersions("1.4.0 <script>\n", list));
+
+	std::cout << "Launcher update: manifest parsing, unsafe paths, download and remove plan, versions passed" << std::endl;
 	return 0;
 }

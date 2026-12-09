@@ -30,7 +30,7 @@ static std::vector<uint8_t> payloadOf(std::vector<uint8_t> frame) { return {fram
 int main() {
 	Hello h; h.username = "steve_42";
 	Hello h2 = roundTrip(h);
-	assert(h2.protocol == PROTOCOL_VERSION && h2.generator == GENERATOR_VERSION && h2.username == "steve_42");
+	assert(h2.protocol == PROTOCOL_VERSION && h2.patch == 0xFFFF && h2.username == "steve_42");
 
 	Welcome w; w.seed = -1234567890123ll; w.playerId = 7; w.saved = true; w.position = {1, -2, 3}; w.yaw = 90; w.pitch = -45;
 	Welcome w2 = roundTrip(w);

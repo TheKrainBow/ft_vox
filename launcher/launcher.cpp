@@ -1,35 +1,64 @@
-// ft_vox-launcher.exe: brings the game in its own folder up to the latest
-// published build (scripts/publish-update.sh), then starts it.
-// Windows only (WinHTTP, CNG); the manifest logic is in Update.hpp.
+// ft_vox-launcher.exe: lists the published versions (scripts/publish-update.sh),
+// installs the chosen one and starts it. Windows only (WinHTTP, CNG, GDI); the
+// manifest and version logic is in Update.hpp.
 //
-// The update server is https://vox.launcher.maagosti.fr/ unless launcher.cfg,
-// next to the exe, has a line `url=<base url>`.
-// Only files listed by a manifest are ever written or deleted: settings, worlds
-// and logs of the player are left alone. The launcher does not update itself.
+// Everything lives in %APPDATA%\.ft_vox, so the launcher runs from anywhere:
+//   versions\<1.x.y>\   one folder per installed version (installed.txt lists its files)
+//   settings.cfg, worlds\, logs\   the player's own, shared by every version: the
+//                      game finds them through FT_VOX_HOME (includes/Version.hpp)
+//   launcher.cfg       optional `url=<base url>` (default https://vox.launcher.maagosti.fr/)
+// Only files a version's manifest lists are ever written or deleted, inside that
+// version's folder. The launcher does not update itself.
 #include "Update.hpp"
 #include <windows.h>
+#include <windowsx.h>
 #include <bcrypt.h>
+#include <shellapi.h>
 #include <winhttp.h>
-#include <atomic>
+#include <algorithm>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 namespace {
 
 constexpr const char *DEFAULT_URL = "https://vox.launcher.maagosti.fr/";
-constexpr const char *INSTALLED_MANIFEST = "launcher-manifest.txt";
+constexpr const char *INSTALLED_MANIFEST = "installed.txt";
 constexpr const wchar_t *GAME = L"ft_vox.exe", *GAME_LOG = L"ft_voxDebug.exe";
-enum { ID_PLAY = 1, ID_PLAY_LOG = 2, WM_STATUS = WM_APP, WM_DONE = WM_APP + 1 };
+constexpr int WIDTH = 800, HEIGHT = 500;
+enum { WM_REFRESH = WM_APP, WM_STARTED };
 
-HWND window, statusText, playButton, logButton;
-std::wstring folder; // the exe's folder, with a trailing backslash
-std::atomic_bool withLog{false};
+HWND window;
+std::wstring home;      // %APPDATA%\.ft_vox\ (trailing backslash)
+std::wstring exeFolder; // the launcher's folder: where an older launcher put the game
 
-std::wstring widen(const std::string &s) { return std::wstring(s.begin(), s.end()); } // ASCII only (Update::safePath)
+// What the window shows; the worker threads change it under `mutex`.
+struct Row {
+	update::Version version;
+	bool published = false, installed = false;
+};
+std::mutex mutex;
+std::vector<Row> rows; // newest first
+std::string serverVersion; // the official server's, from server.txt; empty: unknown
+bool online = false, busy = true;
+std::wstring status = L"Looking for versions...";
+float progress = -1.0f; // 0..1 while downloading
+int selected = -1, scroll = 0;
 
-void status(const std::wstring &text) { PostMessageW(window, WM_STATUS, 0, LPARAM(new std::wstring(text))); }
+std::wstring widen(const std::string &s) { return std::wstring(s.begin(), s.end()); } // ASCII only (safePath, parseVersion)
+
+void refresh() { PostMessageW(window, WM_REFRESH, 0, 0); }
+void setStatus(const std::wstring &text, float p = -1.0f)
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		status = text;
+		progress = p;
+	}
+	refresh();
+}
 
 std::string readFile(const std::wstring &path)
 {
@@ -37,13 +66,15 @@ std::string readFile(const std::wstring &path)
 	return std::string(std::istreambuf_iterator<char>(in), {});
 }
 
+bool exists(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
 std::string baseUrl()
 {
-	std::istringstream in(readFile(folder + L"launcher.cfg"));
+	std::istringstream in(readFile(home + L"launcher.cfg") + "\n" + readFile(exeFolder + L"launcher.cfg"));
 	std::string url = DEFAULT_URL;
 	for (std::string line; std::getline(in, line);) {
 		if (!line.empty() && line.back() == '\r') line.pop_back();
-		if (line.rfind("url=", 0) == 0) url = line.substr(4);
+		if (line.rfind("url=", 0) == 0) { url = line.substr(4); break; } // home's first
 	}
 	if (url.empty() || url.back() != '/') url += '/';
 	return url;
@@ -85,6 +116,13 @@ bool httpGet(const std::string &url, const std::function<bool(const char *, size
 	}
 }
 
+// A small text file (index, manifest), at most 1 MB.
+bool httpText(const std::string &url, std::string &text, std::string &error)
+{
+	text.clear();
+	return httpGet(url, [&](const char *data, size_t n) { text.append(data, n); return text.size() < (1u << 20); }, error);
+}
+
 struct Sha256 {
 	BCRYPT_ALG_HANDLE alg = nullptr;
 	BCRYPT_HASH_HANDLE hash = nullptr;
@@ -107,26 +145,28 @@ struct Sha256 {
 	}
 };
 
-std::wstring localPath(const std::string &path)
+std::wstring versionFolder(const std::string &name) { return home + L"versions\\" + widen(name) + L"\\"; }
+
+std::wstring localPath(const std::wstring &folder, const std::string &path)
 {
 	std::wstring p = folder + widen(path);
 	for (wchar_t &c : p) if (c == L'/') c = L'\\';
 	return p;
 }
 
-bool present(const std::string &path, uint64_t size)
+void makeFolders(const std::wstring &path, size_t from)
 {
-	WIN32_FILE_ATTRIBUTE_DATA d;
-	if (!GetFileAttributesExW(localPath(path).c_str(), GetFileExInfoStandard, &d)) return false;
-	return (uint64_t(d.nFileSizeHigh) << 32 | d.nFileSizeLow) == size;
+	for (size_t i = from; (i = path.find(L'\\', i)) != std::wstring::npos; ++i)
+		CreateDirectoryW(path.substr(0, i).c_str(), nullptr);
 }
 
 // Downloads files/<hash> next to `path`, checks it, then puts it in place.
-bool install(const std::string &base, const std::string &path, const update::File &f, std::string &error)
+// shortcut: a file shared with another installed version is downloaded again; copy it locally if downloads get slow.
+bool install(const std::string &base, const std::wstring &folder, const std::string &path, const update::File &f,
+	const std::function<void(uint64_t)> &onBytes, std::string &error)
 {
-	const std::wstring dest = localPath(path), part = dest + L".part";
-	for (size_t i = folder.size(); (i = dest.find(L'\\', i)) != std::wstring::npos; ++i)
-		CreateDirectoryW(dest.substr(0, i).c_str(), nullptr);
+	const std::wstring dest = localPath(folder, path), part = dest + L".part";
+	makeFolders(dest, folder.size());
 	HANDLE file = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 	if (file == INVALID_HANDLE_VALUE) { error = "cannot write " + path; return false; }
 	Sha256 sha;
@@ -134,6 +174,7 @@ bool install(const std::string &base, const std::string &path, const update::Fil
 	bool ok = httpGet(base + "files/" + f.hash, [&](const char *data, size_t n) {
 		DWORD written = 0;
 		received += n;
+		onBytes(n);
 		sha.add(data, n);
 		return received <= f.size && WriteFile(file, data, DWORD(n), &written, nullptr) && written == n;
 	}, error);
@@ -148,66 +189,85 @@ bool install(const std::string &base, const std::string &path, const update::Fil
 	return ok;
 }
 
-// The worker thread: update, then WM_DONE with 1 to start the game, 0 not to.
-void run()
+// Once: an older launcher kept settings.cfg and worlds\ next to itself. Copied,
+// never moved: the old folder stays as it was.
+void migrate()
 {
-	const std::string base = baseUrl();
-	const std::wstring installedFile = folder + widen(INSTALLED_MANIFEST);
-	update::Manifest installed, latest;
-	if (!update::parse(readFile(installedFile), installed)) installed = update::Manifest();
-	status(L"Checking for updates...");
-	std::string text, error;
-	const bool fetched = httpGet(base + "manifest.txt", [&](const char *data, size_t n) {
-		text.append(data, n);
-		return text.size() < (1u << 20);
-	}, error);
-	const bool hasGame = GetFileAttributesW((folder + GAME).c_str()) != INVALID_FILE_ATTRIBUTES;
-	const bool readable = fetched && update::parse(text, latest);
-	// The launcher's own files are never the manifest's to replace (Windows ignores case).
-	bool reserved = false;
-	for (const auto &entry : latest.files) {
-		std::string name = entry.first;
-		for (char &c : name) c = char(std::tolower((unsigned char)c));
-		reserved = reserved || name == INSTALLED_MANIFEST || name == "launcher.cfg" || name == "ft_vox-launcher.exe";
+	if (exists(home + L"settings.cfg") || !exists(exeFolder + L"settings.cfg")) return;
+	CopyFileW((exeFolder + L"settings.cfg").c_str(), (home + L"settings.cfg").c_str(), TRUE);
+	if (exists(exeFolder + L"worlds") && !exists(home + L"worlds")) {
+		std::wstring from = exeFolder + L"worlds", to = home;
+		from.push_back(L'\0'); // SHFileOperation takes double-NUL-ended lists
+		to.push_back(L'\0');
+		SHFILEOPSTRUCTW op{};
+		op.wFunc = FO_COPY;
+		op.pFrom = from.c_str();
+		op.pTo = to.c_str();
+		op.fFlags = FOF_NO_UI;
+		SHFileOperationW(&op);
 	}
-	if (!readable || reserved) {
-		if (fetched) error = "the update server sent a manifest this launcher cannot read";
-		status(widen(error) + (hasGame ? L"\nStarting the installed version." : L"\nNothing installed yet: try again later."));
-		Sleep(hasGame ? 2500 : 0);
-		PostMessageW(window, WM_DONE, hasGame, 0);
-		return;
-	}
-	const update::Plan plan = update::plan(installed, latest, present);
-	size_t done = 0;
-	bool ok = true;
-	for (const std::string &path : plan.download) {
-		status(L"Downloading version " + std::to_wstring(latest.version) + L": " + std::to_wstring(++done) + L"/"
-			+ std::to_wstring(plan.download.size()) + L"\n" + widen(path));
-		const update::File &f = latest.files.at(path);
-		if (!install(base, path, f, error)) { ok = false; break; }
-		installed.files[path] = f;
-	}
-	if (ok) {
-		for (const std::string &path : plan.remove) {
-			DeleteFileW(localPath(path).c_str());
-			installed.files.erase(path);
-		}
-		installed.version = latest.version;
-	}
-	// What is on disk now, also after a failure: the next run fetches only the rest.
-	std::ofstream(installedFile.c_str(), std::ios::binary) << update::write(installed);
-	if (!ok) {
-		status(L"Update failed: " + widen(error));
-		PostMessageW(window, WM_DONE, 0, 0);
-		return;
-	}
-	status(L"Version " + std::to_wstring(latest.version) + L": starting...");
-	PostMessageW(window, WM_DONE, 1, 0);
 }
 
-bool startGame()
+// Worker: the installed versions, then the published ones and the server's.
+void loadVersions()
+{
+	CreateDirectoryW(home.c_str(), nullptr);
+	CreateDirectoryW((home + L"versions").c_str(), nullptr);
+	migrate();
+	std::vector<Row> found;
+	auto row = [&](const update::Version &v) -> Row & {
+		for (Row &r : found) if (r.version.name == v.name) return r;
+		found.push_back({v});
+		return found.back();
+	};
+	WIN32_FIND_DATAW entry;
+	HANDLE search = FindFirstFileW((home + L"versions\\*").c_str(), &entry);
+	if (search != INVALID_HANDLE_VALUE) {
+		do {
+			std::wstring wname = entry.cFileName;
+			update::Version v;
+			if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wname.size() < 16
+				&& update::parseVersion(std::string(wname.begin(), wname.end()), v)
+				&& exists(versionFolder(v.name) + widen(INSTALLED_MANIFEST)) && exists(versionFolder(v.name) + GAME))
+				row(v).installed = true;
+		} while (FindNextFileW(search, &entry));
+		FindClose(search);
+	}
+	const std::string base = baseUrl();
+	std::string text, error, server;
+	std::vector<update::Version> published;
+	const bool reached = httpText(base + "versions.txt", text, error) && update::parseVersions(text, published);
+	for (const update::Version &v : published) {
+		Row &r = row(v);
+		r.version.date = v.date;
+		r.published = true;
+	}
+	update::Version s;
+	if (reached && httpText(base + "server.txt", server, error)) {
+		while (!server.empty() && (server.back() == '\n' || server.back() == '\r')) server.pop_back();
+		if (!update::parseVersion(server, s)) server.clear();
+	} else
+		server.clear();
+	std::sort(found.begin(), found.end(), [](const Row &a, const Row &b) { return a.version.newerThan(b.version); });
+	std::lock_guard<std::mutex> lock(mutex);
+	rows = found;
+	serverVersion = server;
+	online = reached;
+	busy = false;
+	selected = rows.empty() ? -1 : 0;
+	for (int i = 0; i < int(rows.size()); ++i)
+		if (!server.empty() && rows[i].version.protocol == s.protocol) { selected = i; break; } // newest that can join
+	if (!reached) status = rows.empty() ? L"Cannot reach the update server, and nothing is installed yet."
+		: L"Offline: only installed versions can start.";
+	else status = rows.empty() ? L"No version published yet." : L"Pick a version, then Play.";
+	refresh();
+}
+
+bool startGame(const std::wstring &folder, bool withLog)
 {
 	std::wstring command = L"\"" + folder + (withLog ? GAME_LOG : GAME) + L"\"";
+	std::wstring data = home.substr(0, home.size() - 1);
+	SetEnvironmentVariableW(L"FT_VOX_HOME", data.c_str()); // inherited by the game
 	STARTUPINFOW si{};
 	si.cb = sizeof(si);
 	PROCESS_INFORMATION pi{};
@@ -217,27 +277,342 @@ bool startGame()
 	return true;
 }
 
+// Worker: brings version `row` up to its manifest (installing it if needed), then starts it.
+void play(Row row, bool withLog)
+{
+	const std::string name = row.version.name;
+	const std::wstring folder = versionFolder(name), installedFile = folder + widen(INSTALLED_MANIFEST);
+	const std::string base = baseUrl();
+	update::Manifest installed, wanted;
+	if (!update::parse(readFile(installedFile), installed)) installed = update::Manifest();
+	std::string text, error;
+	setStatus(L"Checking " + widen(name) + L"...");
+	bool ok = true;
+	if (row.published && httpText(base + "versions/" + name + ".txt", text, error) && update::parse(text, wanted)) {
+		for (const auto &entry : wanted.files) {
+			std::string lower = entry.first;
+			for (char &c : lower) c = char(std::tolower((unsigned char)c));
+			if (lower == INSTALLED_MANIFEST) { ok = false; error = "the manifest of " + name + " names installed.txt"; }
+		}
+		CreateDirectoryW(folder.c_str(), nullptr);
+		const update::Plan plan = ok ? update::plan(installed, wanted, [&](const std::string &path, uint64_t size) {
+			WIN32_FILE_ATTRIBUTE_DATA d;
+			return GetFileAttributesExW(localPath(folder, path).c_str(), GetFileExInfoStandard, &d)
+				&& (uint64_t(d.nFileSizeHigh) << 32 | d.nFileSizeLow) == size;
+		}) : update::Plan();
+		uint64_t total = 0, received = 0;
+		for (const std::string &path : plan.download) total += wanted.files.at(path).size;
+		size_t done = 0;
+		for (const std::string &path : plan.download) {
+			const std::wstring label = L"Downloading " + widen(name) + L": " + std::to_wstring(++done) + L"/"
+				+ std::to_wstring(plan.download.size()) + L"  " + widen(path);
+			setStatus(label, total ? float(received) / float(total) : 0.0f);
+			const update::File &f = wanted.files.at(path);
+			if (!install(base, folder, path, f, [&](uint64_t n) {
+					received += n;
+					std::lock_guard<std::mutex> lock(mutex);
+					progress = total ? float(received) / float(total) : 0.0f;
+					refresh();
+				}, error)) { ok = false; break; }
+			installed.files[path] = f;
+		}
+		if (ok) {
+			for (const std::string &path : plan.remove) {
+				DeleteFileW(localPath(folder, path).c_str());
+				installed.files.erase(path);
+			}
+			installed.version = wanted.version;
+		}
+		// What is on disk now, also after a failure: the next try fetches only the rest.
+		std::ofstream(installedFile.c_str(), std::ios::binary) << update::write(installed);
+	} else if (!row.installed) {
+		ok = false;
+		if (error.empty()) error = "the manifest of " + name + " is unreadable";
+	}
+	// Offline, or the server lost that version: an installed one still starts as it is.
+	if (ok || (row.installed && exists(folder + GAME))) {
+		setStatus(L"Starting " + widen(name) + L"...");
+		if (startGame(folder, withLog)) { PostMessageW(window, WM_STARTED, 0, 0); return; }
+		error = "cannot start " + std::string(withLog ? "ft_voxDebug.exe" : "ft_vox.exe");
+	}
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		busy = false;
+		for (Row &r : rows) if (r.version.name == name) r.installed = exists(installedFile) && exists(folder + GAME);
+	}
+	setStatus(L"Failed: " + widen(error));
+}
+
+// ---- Drawing: blocky textures and a pixel title, the game's look ----
+
+COLORREF shade(COLORREF c, int d)
+{
+	auto ch = [d](int v) { return BYTE(std::clamp(v + d, 0, 255)); };
+	return RGB(ch(GetRValue(c)), ch(GetGValue(c)), ch(GetBValue(c)));
+}
+
+// A 16x16 block texture drawn 4x (64 px), as a brush that tiles. `top`: rows of grass.
+HBRUSH blockBrush(COLORREF base, int spread, unsigned seed, int grassRows = 0)
+{
+	BITMAPINFO bi{};
+	bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+	bi.bmiHeader.biWidth = 64;
+	bi.bmiHeader.biHeight = -64;
+	bi.bmiHeader.biPlanes = 1;
+	bi.bmiHeader.biBitCount = 32;
+	void *bits = nullptr;
+	HBITMAP bitmap = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+	if (!bitmap) return CreateSolidBrush(base);
+	uint32_t *px = static_cast<uint32_t *>(bits);
+	for (int y = 0; y < 16; ++y)
+		for (int x = 0; x < 16; ++x) {
+			seed = seed * 1103515245u + 12345u;
+			const int noise = int((seed >> 16) % unsigned(2 * spread + 1)) - spread;
+			const bool grass = y < grassRows || (y == grassRows && (seed >> 8) % 3 == 0);
+			const COLORREF c = shade(grass ? RGB(96, 160, 56) : base, noise);
+			const uint32_t v = uint32_t(GetRValue(c)) << 16 | uint32_t(GetGValue(c)) << 8 | GetBValue(c);
+			for (int dy = 0; dy < 4; ++dy)
+				for (int dx = 0; dx < 4; ++dx) px[(y * 4 + dy) * 64 + x * 4 + dx] = v;
+		}
+	HBRUSH brush = CreatePatternBrush(bitmap);
+	DeleteObject(bitmap);
+	return brush;
+}
+
+struct Look {
+	HBRUSH dirt, grass, stone, stoneHover, play, playHover, disabled;
+	HFONT text, bold, small;
+} look;
+
+void fill(HDC dc, RECT r, HBRUSH brush, POINT origin = {0, 0})
+{
+	SetBrushOrgEx(dc, origin.x, origin.y, nullptr);
+	FillRect(dc, &r, brush);
+}
+
+void frame(HDC dc, RECT r, COLORREF c, int width = 2)
+{
+	HBRUSH b = CreateSolidBrush(c);
+	for (int i = 0; i < width; ++i) {
+		FrameRect(dc, &r, b);
+		InflateRect(&r, -1, -1);
+	}
+	DeleteObject(b);
+}
+
+// Text with the game's drop shadow.
+void text(HDC dc, const std::wstring &s, RECT r, COLORREF c, HFONT font, UINT align = DT_LEFT)
+{
+	SelectObject(dc, font);
+	RECT shadow = r;
+	OffsetRect(&shadow, 2, 2);
+	SetTextColor(dc, RGB(30, 30, 30));
+	DrawTextW(dc, s.c_str(), -1, &shadow, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+	SetTextColor(dc, c);
+	DrawTextW(dc, s.c_str(), -1, &r, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+}
+
+// "ft_vox" in 5x7 blocks, grass on top of each letter.
+void title(HDC dc, int x, int y, int block)
+{
+	static const char *glyphs[] = {
+		" ### #    #### #    #    #    #    ", // f
+		" #   #### #    #    #    #  #  ##  ", // t
+		"                              #####", // _
+		"          #   ##   ##   # # #   #  ", // v
+		"           ### #   ##   ##   # ### ", // o
+		"          #   # # #   #   # # #   #", // x
+	};
+	HBRUSH light = CreateSolidBrush(RGB(236, 236, 236)), top = CreateSolidBrush(RGB(110, 190, 70)), dark = CreateSolidBrush(RGB(25, 20, 18));
+	for (int g = 0; g < 6; ++g)
+		for (int pass = 0; pass < 2; ++pass)
+			for (int row = 0; row < 7; ++row)
+				for (int col = 0; col < 5; ++col) {
+					if (glyphs[g][row * 5 + col] != '#') continue;
+					const bool capped = row == 0 || glyphs[g][(row - 1) * 5 + col] != '#';
+					const int off = pass == 0 ? block / 2 : 0;
+					RECT r{x + g * 6 * block + col * block + off, y + row * block + off, 0, 0};
+					r.right = r.left + block;
+					r.bottom = r.top + block;
+					FillRect(dc, &r, pass == 0 ? dark : capped ? top : light);
+				}
+	DeleteObject(light);
+	DeleteObject(top);
+	DeleteObject(dark);
+}
+
+// Layout.
+constexpr RECT LIST{32, 150, 500, 440};
+constexpr int ROW_H = 40, VISIBLE_ROWS = (LIST.bottom - LIST.top - 8) / ROW_H;
+constexpr RECT PLAY{532, 250, 768, 314}, PLAY_LOG{532, 326, 768, 370};
+POINT mouse{-1, -1};
+
+bool inside(const RECT &r, POINT p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
+RECT rowRect(int visibleIndex) { return {LIST.left + 4, LIST.top + 4 + visibleIndex * ROW_H, LIST.right - 4, LIST.top + 4 + (visibleIndex + 1) * ROW_H - 2}; }
+
+void button(HDC dc, RECT r, const std::wstring &label, bool primary, bool enabled)
+{
+	const bool hover = enabled && inside(r, mouse);
+	fill(dc, r, !enabled ? look.disabled : primary ? (hover ? look.playHover : look.play) : (hover ? look.stoneHover : look.stone), {r.left, r.top});
+	frame(dc, r, RGB(0, 0, 0), 2);
+	RECT inner = r;
+	InflateRect(&inner, -2, -2);
+	frame(dc, inner, hover ? RGB(255, 255, 255) : shade(RGB(160, 160, 160), primary ? 20 : 0), 1);
+	text(dc, label, r, enabled ? RGB(255, 255, 255) : RGB(150, 150, 150), primary ? look.bold : look.text, DT_CENTER);
+}
+
+void paint(HDC dc)
+{
+	std::lock_guard<std::mutex> lock(mutex);
+	SetBkMode(dc, TRANSPARENT);
+	fill(dc, {0, 0, WIDTH, HEIGHT}, look.dirt);
+	fill(dc, {0, 0, WIDTH, 64}, look.grass);
+	title(dc, 32, 28, 10);
+
+	// The news, right of the title.
+	const update::Version *latest = nullptr;
+	for (const Row &r : rows) if (r.published) { latest = &r.version; break; }
+	bool latestInstalled = false;
+	for (const Row &r : rows) if (latest && r.version.name == latest->name) latestInstalled = r.installed;
+	RECT news{400, 78, 768, 108};
+	if (!online && !busy) text(dc, L"Offline", news, RGB(200, 200, 200), look.bold, DT_RIGHT);
+	else if (latest && !latestInstalled) text(dc, L"New version " + widen(latest->name) + L" available!", news, RGB(255, 255, 85), look.bold, DT_RIGHT);
+	else if (latest) text(dc, L"Up to date: " + widen(latest->name), news, RGB(170, 255, 140), look.bold, DT_RIGHT);
+	update::Version server;
+	const bool knowServer = update::parseVersion(serverVersion, server);
+	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {400, 108, 768, 132},
+		RGB(220, 220, 220), look.small, DT_RIGHT);
+
+	// The versions.
+	HBRUSH panel = CreateSolidBrush(RGB(28, 22, 18)), pick = CreateSolidBrush(RGB(70, 60, 50));
+	FillRect(dc, &LIST, panel);
+	frame(dc, LIST, RGB(0, 0, 0), 2);
+	text(dc, L"Versions", {LIST.left, LIST.top - 30, LIST.right, LIST.top - 4}, RGB(255, 255, 255), look.bold);
+	for (int i = 0; i < VISIBLE_ROWS && scroll + i < int(rows.size()); ++i) {
+		const Row &row = rows[size_t(scroll + i)];
+		RECT r = rowRect(i);
+		if (scroll + i == selected) { FillRect(dc, &r, pick); frame(dc, r, RGB(255, 255, 255), 1); }
+		else if (inside(r, mouse)) frame(dc, r, RGB(110, 100, 90), 1);
+		RECT name = r;
+		name.left += 12;
+		text(dc, widen(row.version.name), name, RGB(255, 255, 255), look.bold);
+		RECT date = r;
+		date.left += 100;
+		text(dc, widen(row.version.date), date, RGB(160, 160, 160), look.small);
+		std::wstring tags;
+		COLORREF tagColor = RGB(170, 255, 140);
+		if (knowServer && row.version.protocol == server.protocol) tags = L"joins the server";
+		else if (knowServer) { tags = L"cannot join the server"; tagColor = RGB(150, 150, 150); }
+		if (row.installed) tags = tags.empty() ? L"installed" : L"installed  \x00B7  " + tags;
+		if (latest && row.version.name == latest->name) tags = L"latest  \x00B7  " + tags;
+		RECT tag = r;
+		tag.right -= 12;
+		text(dc, tags, tag, tagColor, look.small, DT_RIGHT);
+	}
+	if (rows.size() > size_t(VISIBLE_ROWS))
+		text(dc, std::to_wstring(scroll + 1) + L"-" + std::to_wstring(std::min<int>(scroll + VISIBLE_ROWS, int(rows.size()))) + L" of "
+			+ std::to_wstring(rows.size()) + L"  (wheel to scroll)", {LIST.left, LIST.bottom + 2, LIST.right, LIST.bottom + 22}, RGB(180, 180, 180), look.small);
+	DeleteObject(panel);
+	DeleteObject(pick);
+
+	// Play.
+	const bool canPlay = !busy && selected >= 0;
+	std::wstring chosen = selected >= 0 ? widen(rows[size_t(selected)].version.name) : L"";
+	text(dc, selected >= 0 ? L"Selected: " + chosen : L"", {PLAY.left, PLAY.top - 40, PLAY.right, PLAY.top - 8}, RGB(255, 255, 255), look.text, DT_CENTER);
+	button(dc, PLAY, selected >= 0 && !rows[size_t(selected)].installed ? L"Install and play" : L"Play", true, canPlay);
+	button(dc, PLAY_LOG, L"Play with debug log", false, canPlay);
+
+	// Status and progress.
+	text(dc, status, {32, 448, 768, 470}, RGB(230, 230, 230), look.small);
+	if (progress >= 0.0f) {
+		RECT bar{32, 474, 768, 486};
+		HBRUSH back = CreateSolidBrush(RGB(20, 20, 20)), green = CreateSolidBrush(RGB(96, 190, 60));
+		FillRect(dc, &bar, back);
+		RECT done = bar;
+		done.right = bar.left + LONG(float(bar.right - bar.left) * std::clamp(progress, 0.0f, 1.0f));
+		FillRect(dc, &done, green);
+		frame(dc, bar, RGB(0, 0, 0), 1);
+		DeleteObject(back);
+		DeleteObject(green);
+	}
+}
+
+void startPlay(bool withLog)
+{
+	Row row;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (busy || selected < 0) return;
+		busy = true;
+		row = rows[size_t(selected)];
+	}
+	std::thread(play, row, withLog).detach();
+	InvalidateRect(window, nullptr, FALSE);
+}
+
+void select(int index)
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (busy || rows.empty()) return;
+		selected = std::clamp(index, 0, int(rows.size()) - 1);
+		scroll = std::clamp(scroll, std::max(0, selected - VISIBLE_ROWS + 1), selected);
+	}
+	InvalidateRect(window, nullptr, FALSE);
+}
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
 	switch (msg) {
-	case WM_COMMAND:
-		if (LOWORD(wParam) == ID_PLAY || LOWORD(wParam) == ID_PLAY_LOG) {
-			withLog = LOWORD(wParam) == ID_PLAY_LOG;
-			EnableWindow(playButton, FALSE);
-			EnableWindow(logButton, FALSE);
-			std::thread(run).detach();
-		}
-		return 0;
-	case WM_STATUS: {
-		std::unique_ptr<std::wstring> text(reinterpret_cast<std::wstring *>(lParam));
-		SetWindowTextW(statusText, text->c_str());
+	case WM_ERASEBKGND:
+		return 1;
+	case WM_PAINT: {
+		PAINTSTRUCT ps;
+		HDC dc = BeginPaint(hwnd, &ps);
+		HDC memory = CreateCompatibleDC(dc);
+		HBITMAP canvas = CreateCompatibleBitmap(dc, WIDTH, HEIGHT);
+		HGDIOBJ old = SelectObject(memory, canvas);
+		paint(memory);
+		BitBlt(dc, 0, 0, WIDTH, HEIGHT, memory, 0, 0, SRCCOPY);
+		SelectObject(memory, old);
+		DeleteObject(canvas);
+		DeleteDC(memory);
+		EndPaint(hwnd, &ps);
 		return 0;
 	}
-	case WM_DONE:
-		if (wParam && startGame()) { DestroyWindow(hwnd); return 0; }
-		if (wParam) SetWindowTextW(statusText, L"Cannot start ft_vox.exe");
-		EnableWindow(playButton, TRUE);
-		EnableWindow(logButton, TRUE);
+	case WM_MOUSEMOVE:
+		mouse = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		InvalidateRect(hwnd, nullptr, FALSE);
+		return 0;
+	case WM_LBUTTONDOWN:
+	case WM_LBUTTONDBLCLK: {
+		const POINT p{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+		if (inside(PLAY, p)) startPlay(false);
+		else if (inside(PLAY_LOG, p)) startPlay(true);
+		else
+			for (int i = 0; i < VISIBLE_ROWS; ++i)
+				if (inside(rowRect(i), p) && scroll + i < int(rows.size())) {
+					select(scroll + i);
+					if (msg == WM_LBUTTONDBLCLK) startPlay(false);
+				}
+		return 0;
+	}
+	case WM_MOUSEWHEEL: {
+		std::lock_guard<std::mutex> lock(mutex);
+		scroll = std::clamp(scroll - GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA, 0, std::max(0, int(rows.size()) - VISIBLE_ROWS));
+		InvalidateRect(hwnd, nullptr, FALSE);
+		return 0;
+	}
+	case WM_KEYDOWN:
+		if (wParam == VK_UP) select(selected - 1);
+		else if (wParam == VK_DOWN) select(selected + 1);
+		else if (wParam == VK_RETURN) startPlay(false);
+		return 0;
+	case WM_REFRESH:
+		InvalidateRect(hwnd, nullptr, FALSE);
+		return 0;
+	case WM_STARTED:
+		DestroyWindow(hwnd);
 		return 0;
 	case WM_DESTROY:
 		PostQuitMessage(0);
@@ -252,31 +627,40 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
 {
 	wchar_t exe[MAX_PATH];
 	const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-	folder.assign(exe, n);
-	folder.erase(folder.find_last_of(L'\\') + 1);
+	exeFolder.assign(exe, n);
+	exeFolder.erase(exeFolder.find_last_of(L'\\') + 1);
+	wchar_t appData[MAX_PATH];
+	const DWORD m = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+	home = (m > 0 && m < MAX_PATH ? std::wstring(appData, m) + L"\\" : exeFolder) + L".ft_vox\\";
+
+	look.dirt = blockBrush(RGB(92, 64, 44), 12, 7);
+	look.grass = blockBrush(RGB(110, 78, 52), 12, 11, 10);
+	look.stone = blockBrush(RGB(118, 118, 118), 14, 3);
+	look.stoneHover = blockBrush(RGB(140, 140, 150), 14, 3);
+	look.play = blockBrush(RGB(70, 130, 50), 12, 5);
+	look.playHover = blockBrush(RGB(90, 160, 64), 12, 5);
+	look.disabled = blockBrush(RGB(60, 60, 60), 8, 3);
+	look.text = CreateFontW(20, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+	look.bold = CreateFontW(24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+	look.small = CreateFontW(17, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
 
 	WNDCLASSW wc{};
+	wc.style = CS_DBLCLKS;
 	wc.lpfnWndProc = windowProc;
 	wc.hInstance = instance;
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-	wc.hbrBackground = HBRUSH(COLOR_BTNFACE + 1);
 	wc.lpszClassName = L"ft_vox_launcher";
 	RegisterClassW(&wc);
-	window = CreateWindowW(wc.lpszClassName, L"ft_vox", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-		CW_USEDEFAULT, CW_USEDEFAULT, 480, 200, nullptr, nullptr, instance, nullptr);
-	const HFONT font = HFONT(GetStockObject(DEFAULT_GUI_FONT));
-	statusText = CreateWindowW(L"STATIC", L"Play: updates ft_vox in this folder if needed, then starts it.",
-		WS_CHILD | WS_VISIBLE, 16, 16, 440, 60, window, nullptr, instance, nullptr);
-	playButton = CreateWindowW(L"BUTTON", L"Play", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-		16, 100, 200, 40, window, HMENU(ID_PLAY), instance, nullptr);
-	logButton = CreateWindowW(L"BUTTON", L"Play with performance log", WS_CHILD | WS_VISIBLE,
-		232, 100, 216, 40, window, HMENU(ID_PLAY_LOG), instance, nullptr);
-	for (HWND h : {statusText, playButton, logButton}) SendMessageW(h, WM_SETFONT, WPARAM(font), TRUE);
+	const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+	RECT size{0, 0, WIDTH, HEIGHT};
+	AdjustWindowRect(&size, style, FALSE);
+	window = CreateWindowW(wc.lpszClassName, L"ft_vox launcher", style, CW_USEDEFAULT, CW_USEDEFAULT,
+		size.right - size.left, size.bottom - size.top, nullptr, nullptr, instance, nullptr);
 	ShowWindow(window, show);
+	std::thread(loadVersions).detach();
 
 	MSG msg;
 	while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-		if (IsDialogMessageW(window, &msg)) continue;
 		TranslateMessage(&msg);
 		DispatchMessageW(&msg);
 	}

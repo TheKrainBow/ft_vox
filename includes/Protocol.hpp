@@ -17,6 +17,8 @@ constexpr uint16_t PROTOCOL_VERSION = 4;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 7;
+// A generation change is a protocol change (Version.hpp): bump both, then this line.
+static_assert(PROTOCOL_VERSION == 4 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
@@ -35,7 +37,8 @@ inline bool validUsername(const std::string &name)
 // Client -> server, first message.
 struct Hello {
 	static constexpr Msg TYPE = Msg::Hello;
-	uint16_t protocol = PROTOCOL_VERSION, generator = GENERATOR_VERSION;
+	uint16_t protocol = PROTOCOL_VERSION;
+	uint16_t patch = 0xFFFF; // the client's 1.<protocol>.<patch>, 0xFFFF: dev (protocol 4 clients sent the generator here)
 	std::string username;
 };
 // Server -> client: accepted. Rules, Time and PlayerList follow.
@@ -162,7 +165,7 @@ struct DebugInfo {
 };
 
 // Each message's fields, once, for both Writer and Reader.
-template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.generator); x(m.username); }
+template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.patch); x(m.username); }
 template <class IO> void io(IO &x, Welcome &m) { x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); }
 template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {

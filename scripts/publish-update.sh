@@ -1,22 +1,30 @@
 #!/usr/bin/env bash
 # Publishes a Windows build for ft_vox-launcher.exe (launcher/Update.hpp):
-#   publish-update.sh <build folder> <updates folder> [launcher exe]
-# Each file goes to <updates>/files/<sha256> (kept: older launchers may still
-# fetch them), then manifest.txt is replaced in one rename, so a launcher never
-# sees half an update. The version goes up only when a file changed.
+#   publish-update.sh <build folder> <updates folder> <protocol> [launcher exe]
+# Versions are 1.<protocol>.<patch> (includes/Version.hpp). The patch goes up when a
+# file changed under the same protocol, and restarts at 0 with a new protocol.
+# The updates folder keeps every version:
+#   files/<sha256>       each file once (never deleted: any version may fetch it)
+#   versions/<v>.txt     the manifest of version <v>
+#   versions.txt         "<v> <date>" per line, oldest first
+#   manifest.txt         the latest manifest, for launchers older than versions.txt
+# version.txt (in the build folder, then listed by the manifest) tells the game its
+# version. Index and manifests are replaced in one rename each: a launcher never
+# sees half of a version.
 set -euo pipefail
 dist=$1
 out=$2
-launcher=${3:-}
+protocol=$3
+launcher=${4:-}
 
-mkdir -p "$out/files"
-previous=$(sed -n 's/^version \([0-9][0-9]*\)$/\1/p' "$out/manifest.txt" 2>/dev/null || true)
-previous=${previous:-0}
+mkdir -p "$out/files" "$out/versions"
 lines=$(mktemp)
-next="$out/.manifest.tmp" # same folder as manifest.txt: the mv below is one rename
-trap 'rm -f "$lines" "$next"' EXIT
+tmp="$out/.publish.tmp" # same folder as its targets: each mv below is one rename
+trap 'rm -f "$lines" "$tmp"' EXIT
 
-(cd "$dist" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | while IFS= read -r path; do
+# Adds a file of the build to files/ and prints its manifest line.
+entry() {
+	local path=$1 hash size
 	hash=$(sha256sum "$dist/$path" | cut -d' ' -f1)
 	size=$(stat -c %s "$dist/$path")
 	if [ ! -f "$out/files/$hash" ]; then
@@ -24,15 +32,34 @@ trap 'rm -f "$lines" "$next"' EXIT
 		mv "$out/files/$hash.tmp" "$out/files/$hash"
 	fi
 	echo "file $hash $size $path"
-done > "$lines"
+}
 
-if [ -f "$out/manifest.txt" ] && [ "$(grep '^file ' "$out/manifest.txt")" = "$(cat "$lines")" ]; then
-	echo "No file changed: still version $previous"
+rm -f "$dist/version.txt"
+(cd "$dist" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | while IFS= read -r path; do entry "$path"; done > "$lines"
+
+last=$(tail -n 1 "$out/versions.txt" 2>/dev/null | cut -d' ' -f1 || true)
+if [ -n "$last" ] && [ "${last%.*}" = "1.$protocol" ] \
+	&& [ "$(grep '^file ' "$out/versions/$last.txt" | grep -v ' version.txt$')" = "$(cat "$lines")" ]; then
+	echo "No file changed: still version $last"
+	echo "$last" > "$dist/version.txt"
 else
-	version=$((previous + 1))
-	{ echo "version $version"; cat "$lines"; } > "$next"
-	chmod 644 "$next"
-	mv "$next" "$out/manifest.txt"
+	if [ -n "$last" ] && [ "${last%.*}" = "1.$protocol" ]; then
+		version="1.$protocol.$(( ${last##*.} + 1 ))"
+	else
+		version="1.$protocol.0"
+	fi
+	echo "$version" > "$dist/version.txt"
+	entry version.txt >> "$lines"
+	sorted=$(LC_ALL=C sort -k4 "$lines")
+	# The old launcher's counter, kept so it still updates (and gets version.txt).
+	counter=$(sed -n 's/^version \([0-9][0-9]*\)$/\1/p' "$out/manifest.txt" 2>/dev/null || true)
+	{ echo "version $(( ${counter:-0} + 1 ))"; echo "$sorted"; } > "$tmp"
+	chmod 644 "$tmp"
+	cp "$tmp" "$out/versions/$version.txt"
+	mv "$tmp" "$out/manifest.txt"
+	{ cat "$out/versions.txt" 2>/dev/null || true; echo "$version $(date -u +%Y-%m-%d)"; } > "$tmp"
+	chmod 644 "$tmp"
+	mv "$tmp" "$out/versions.txt"
 	echo "Published version $version ($(wc -l < "$lines") files) to $out"
 fi
 if [ -n "$launcher" ]; then

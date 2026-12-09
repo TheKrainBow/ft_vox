@@ -1,6 +1,7 @@
 #include "StoneEngine.hpp"
 #include "Lava.hpp"
 #include "WorldSave.hpp"
+#include "Version.hpp"
 #include <filesystem>
 #include "PerfLog.hpp"
 #include "DebugCapture.hpp"
@@ -249,7 +250,7 @@ void StoneEngine::updateFboWindowSize(PostProcessShader &shader)
 StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool), _cliSeed(seed)
 {
 	initData();
-	_settings.loadFile(SETTINGS_FILE);
+	_settings.loadFile(version::dataPath(SETTINGS_FILE));
 	_fov = _settings.fov;
 	_seedText = std::to_string(seed.value_or(DEFAULT_SEED));
 	if (!initGLFW() || !initGLEW())
@@ -332,6 +333,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	else if (!menuBackground)
 	{
 		ServerConfig config;
+		config.logDir = version::dataPath("logs");
 		config.seed = seed;
 		config.rules = rules();
 		config.time = _world->timeValue;
@@ -371,6 +373,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		_world->chunkMgr.setServerLink(std::move(serverLink));
 		net::Hello hello;
 		hello.username = _settings.username;
+		hello.patch = uint16_t(version::patch());
 		_world->link->send(net::encode(hello));
 	}
 	_world->start(placeOnGround);
@@ -466,6 +469,7 @@ void StoneEngine::updateJoin()
 		_joinDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		net::Hello hello;
 		hello.username = _settings.username;
+		hello.patch = uint16_t(version::patch());
 		_joinLink->send(net::encode(hello));
 		_joinStatus = "Joining...";
 	}
@@ -631,8 +635,6 @@ void StoneEngine::sendPlayerState()
 	_world->link->send(net::encode(s));
 }
 
-static const std::string &gameVersion();
-
 // Log mode, "Send debug logs to the server" on: the machine and settings once (again
 // after each settings change), then the console lines once a second.
 void StoneEngine::sendDebugLogs()
@@ -652,7 +654,7 @@ void StoneEngine::sendDebugLogs()
 		info.lines.push_back("OpenGL: " + gl(GL_VERSION));
 		info.lines.push_back("MSAA samples supported: " + std::to_string(_maxSamples));
 		info.lines.push_back("Generation workers: " + std::to_string(_pool.workerCount()));
-		info.lines.push_back("Game version: " + gameVersion());
+		info.lines.push_back("Game version: " + version::current());
 		std::stringstream settings;
 		_settings.save(settings);
 		for (std::string line; std::getline(settings, line);)
@@ -1481,19 +1483,6 @@ std::vector<std::string> StoneEngine::helpLines()
 	};
 }
 
-// The published version the launcher installed: the first line of the manifest
-// it writes next to the game (launcher/Update.hpp). "dev" for any other build.
-// shortcut: the update counter, not x.y.z; replace when versions are named.
-static const std::string &gameVersion()
-{
-	static const std::string version = [] {
-		std::ifstream in("launcher-manifest.txt");
-		std::string word, n;
-		return in >> word >> n && word == "version" && n.find_first_not_of("0123456789") == std::string::npos ? n : std::string("dev");
-	}();
-	return version;
-}
-
 void StoneEngine::drawTitle(const std::string &title, float y, float px)
 {
 	const float cx = _ui.width() * 0.5f, shadow = std::max(2.0f, std::round(4.0f * _ui.scale()));
@@ -1522,7 +1511,7 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 			openSettings();
 		if (_ui.button("main.quit", "Quit Game", cx, y(810.0f), bw, bh))
 			glfwSetWindowShouldClose(_window, GLFW_TRUE);
-		const std::string version = "Version " + gameVersion();
+		const std::string version = "Version " + version::current();
 		const float px = 24.0f * s, margin = 16.0f * s;
 		_ui.text(version, w - margin - _ui.textWidth(version, UI::REGULAR, px), h - margin - px * 0.5f,
 			UI::REGULAR, px, glm::vec4(1.0f, 1.0f, 1.0f, 0.7f));
@@ -1881,7 +1870,7 @@ void StoneEngine::applySettings(const ClientSettings &next)
 
 void StoneEngine::saveSettings()
 {
-	if (!_settings.saveFile(SETTINGS_FILE))
+	if (!_settings.saveFile(version::dataPath(SETTINGS_FILE)))
 		_ui.toast("Could not save settings.cfg");
 }
 

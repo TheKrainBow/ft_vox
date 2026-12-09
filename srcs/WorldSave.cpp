@@ -1,3 +1,4 @@
+#include "Version.hpp"
 #include "WorldSave.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -73,13 +74,13 @@ bool validWorldName(const std::string &name)
 	});
 }
 
-std::string worldDir(const std::string &name) { return (fs::path(WORLDS_DIR) / name).string(); }
+std::string worldDir(const std::string &name) { return (fs::path(version::dataPath(WORLDS_DIR)) / name).string(); }
 
 std::vector<std::string> listWorlds()
 {
 	std::vector<std::pair<fs::file_time_type, std::string>> found;
 	std::error_code ec;
-	for (const auto &entry : fs::directory_iterator(WORLDS_DIR, ec)) {
+	for (const auto &entry : fs::directory_iterator(version::dataPath(WORLDS_DIR), ec)) {
 		const fs::path cfg = entry.path() / "world.cfg";
 		const std::string name = entry.path().filename().string();
 		if (validWorldName(name) && fs::exists(cfg, ec)) found.push_back({fs::last_write_time(cfg, ec), name});

@@ -1,5 +1,6 @@
 #include "ServerCore.hpp"
 #include "Utf8.hpp"
+#include "Version.hpp"
 #include "WorldSave.hpp"
 #include <algorithm>
 #include <ctime>
@@ -379,9 +380,9 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 bool ServerCore::join(Client &client, const Hello &hello)
 {
 	std::string reason;
-	if (hello.protocol != PROTOCOL_VERSION || hello.generator != GENERATOR_VERSION)
-		reason = "Version mismatch: server protocol " + std::to_string(PROTOCOL_VERSION) + " generator "
-			+ std::to_string(GENERATOR_VERSION) + ", client " + std::to_string(hello.protocol) + " / " + std::to_string(hello.generator);
+	if (hello.protocol != PROTOCOL_VERSION)
+		reason = "Version mismatch: this server runs " + version::current() + ", you have 1." + std::to_string(hello.protocol)
+			+ ".x: start a 1." + std::to_string(PROTOCOL_VERSION) + ".x version from the launcher";
 	else if (!validUsername(hello.username))
 		reason = "Invalid name: 1 to 16 letters, digits or _";
 	else if (std::any_of(_clients.begin(), _clients.end(), [&](const auto &c) { return c->joined && c->name == hello.username; }))
@@ -412,7 +413,8 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.conn->send(encode(Time{_config.time}));
 	broadcast(encode(playerList()));
 	broadcast(encode(Chat{0, "", client.name + " joined the server."}), &client);
-	log(client.name + " joined from " + client.conn->describe() + " (" + std::to_string(_playerCount) + "/"
+	log(client.name + " joined with " + version::name(hello.protocol, hello.patch == 0xFFFF ? -1 : hello.patch)
+		+ " from " + client.conn->describe() + " (" + std::to_string(_playerCount) + "/"
 		+ std::to_string(_config.maxPlayers) + ")");
 	return true;
 }
