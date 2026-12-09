@@ -137,6 +137,7 @@ private:
 	uint64_t _drawnRevealRevision = 0; // render thread only
 	// Fence to ensure previous frame finished before CPU uploads to shared buffers
 	GLsync  _uploadGuard = 0;
+	bool _stageMeshUploads = false;
 public:
 	ChunkRenderer(
 		std::mutex &solidDrawDataMutex,
