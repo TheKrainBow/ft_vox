@@ -23,7 +23,8 @@ ChunkLoader::ChunkLoader(
 	std::queue<DisplayData *>	&transparentStagedDataQueue,
 	CaveWaterSettings caveWaterSettings,
 	LavaSettings lavaSettings,
-	CaveGenerationSettings caveSettings
+	CaveGenerationSettings caveSettings,
+	OreGenerationConfig oreConfig
 )
 :
 _sharedDrawDataMutex(sharedDrawDataMutex),
@@ -36,6 +37,7 @@ _perlinGenerator(seed),
 _caveGen(seed, caveSettings),
 _caveWaterGen(seed, caveWaterSettings),
 _lavaGen(seed, lavaSettings),
+_oreGen(seed, std::move(oreConfig)),
 _solidStagedDataQueue(solidStagedDataQueue),
 _transparentStagedDataQueue(transparentStagedDataQueue)
 {
@@ -828,7 +830,7 @@ bool ChunkLoader::hasMoved(const ivec2 &oldPos)
 }
 
 // Update data to be rendered
-void ChunkLoader::updateFillData(bool incremental)
+void ChunkLoader::updateFillData(bool incremental, std::optional<bool> oreView)
 {
 	// Other callers (rebuildDisplayDataNow, startup) would starve behind the worker too.
 	auto buildLock = std::this_thread::get_id() == _displayWorker.get_id()
@@ -840,6 +842,20 @@ void ChunkLoader::updateFillData(bool incremental)
 	// Avoid piling up heavy builds and starving the render thread
 	if (_buildingDisplay.exchange(true))
 		return;
+	if (oreView) {
+		_oreView = *oreView;
+		std::vector<ivec2> positions;
+		{
+			std::lock_guard<std::mutex> lock(_chunksMutex);
+			positions.reserve(_chunks.size());
+			for (const auto& entry : _chunks) positions.push_back(entry.first);
+		}
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		for (auto pos : positions) {
+			_dirtyChunks.insert(pos);
+			_dirtyLayers.erase(pos);
+		}
+	}
 	std::vector<ivec2> pending;
 	{
 		std::lock_guard<std::mutex> lock(_pendingMutex);
@@ -872,7 +888,7 @@ void ChunkLoader::updateFillData(bool incremental)
 	bool published = false;
 	// If the build produced no draw commands at all, skip publishing this
 	// empty frame to avoid wiping renderer buffers and causing a blank frame.
-	if (fillData->indirectBufferData.empty() && transparentData->indirectBufferData.empty())
+	if (!oreView && !_oreView && fillData->indirectBufferData.empty() && transparentData->indirectBufferData.empty())
 	{
 		delete fillData;
 		delete transparentData;

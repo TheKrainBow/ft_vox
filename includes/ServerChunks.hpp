@@ -6,6 +6,7 @@
 #include "CaveGenerator.hpp"
 #include "CaveWaterGenerator.hpp"
 #include "LavaGenerator.hpp"
+#include "OreGenerator.hpp"
 #include "ThreadPool.hpp"
 #include "ServerWorld.hpp"
 #include "WaterSimulation.hpp"
@@ -29,7 +30,7 @@ class Chunk;
 // distance so every column inside it gets ready.
 class ServerChunks final : public GenerationHost, public ServerWorld {
 public:
-	ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance);
+	ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance, OreGenerationConfig oreConfig = {});
 	~ServerChunks();
 
 	// Column coordinates of the players. Columns no center needs are evicted.
@@ -57,6 +58,7 @@ public:
 	CaveGenerator &getCaveGenerator() override { return _caves; }
 	const CaveWaterGenerator &getCaveWaterGenerator() const override { return _water; }
 	const LavaGenerator &getLavaGenerator() const override { return _lava; }
+	const OreGenerator &getOreGenerator() const override { return _ores; }
 	void spillBlock(ivec2 chunkPos, ivec3 worldPos, BlockType block) override;
 
 private:
@@ -71,6 +73,7 @@ private:
 	CaveGenerator _caves;
 	CaveWaterGenerator _water;
 	LavaGenerator _lava;
+	OreGenerator _ores;
 
 	std::mutex _mutex;
 	std::condition_variable _wake;

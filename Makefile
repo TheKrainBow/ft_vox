@@ -71,6 +71,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				CaveGenerator.cpp		\
 				CaveWaterGenerator.cpp	\
 				LavaGenerator.cpp		\
+				OreGenerator.cpp		\
 				Raycaster.cpp			\
 				Player.cpp				\
 				EntityRenderer.cpp
@@ -83,7 +84,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 SERVER_NAME		=	ft_vox_server
 SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
-					CaveWaterGenerator.o LavaGenerator.o ThreadPool.o Chrono.o
+					CaveWaterGenerator.o LavaGenerator.o OreGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
 
 #----------colors---------#
@@ -355,6 +356,20 @@ test-caves-integration: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	/tmp/ft_vox-caves-integration-test
 
 test: test-caves-integration
+
+.PHONY: test-ores
+test-ores: $(OBJ_PATH)OreGenerator.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/ores.cpp $^ -o /tmp/ft_vox-ores-test
+	/tmp/ft_vox-ores-test
+
+test: test-ores
+
+.PHONY: test-ores-integration
+test-ores-integration: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/ores_integration.cpp $^ -o /tmp/ft_vox-ores-integration-test $(LDFLAGS)
+	/tmp/ft_vox-ores-integration-test
+
+test: test-ores-integration
 
 .PHONY: test-cave-sampling
 test-cave-sampling: test-caves-integration
@@ -629,7 +644,7 @@ test: test-server-chunks
 .PHONY: test-server
 test-server: $(SERVER_NAME)
 	! ldd ./$(SERVER_NAME) | grep -iE 'libGL|glfw|X11'
-	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 474ab5bc0d94902b
+	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 3b4275567eaac074
 	@echo "Server builds without GL and matches the golden hash passed"
 
 test: test-server

@@ -692,6 +692,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		ensureCapacityOnly(_solidPosSSBO, _capSolidSSBO, bytesSSBO, GL_DYNAMIC_DRAW);
 
 		_solidDrawCount = (GLsizei)nCmd;
+		if (nCmd == 0) _lastGoodSolidCount = 0;
 		perf::counters().solidDraws = nCmd;
 		if (_solidDrawData->fullInstances) _visibleReset = true;
 		// Compute triangles count once while CPU data is present (unchanged)

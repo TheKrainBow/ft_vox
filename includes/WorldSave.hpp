@@ -17,6 +17,12 @@ namespace save {
 constexpr int REGION_COLUMNS = 32;
 constexpr const char *WORLDS_DIR = "worlds";
 
+// Generator versions 2 through 6 add and rebalance ore in base stone.
+// Absolute block edits from these worlds and version 1 replay over the new terrain.
+constexpr bool supportsGenerator(uint16_t version) {
+	return (version >= 1 && version <= 5) || version == net::GENERATOR_VERSION;
+}
+
 struct WorldInfo {
 	int64_t seed = 0;
 	uint16_t generator = net::GENERATOR_VERSION;

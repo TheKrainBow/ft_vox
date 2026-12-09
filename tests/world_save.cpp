@@ -97,6 +97,11 @@ int main() {
 	assert(save::readWorld(world, saved) && saved.seed == 42);
 	auto alice = save::readPlayer(world, "alice");
 	assert(alice && alice->position == glm::vec3(100.5f, 91.0f, -39.5f) && alice->yaw == 45.0f);
+	// Version 1 worlds use the same edit format. Reopening with ores keeps their edits.
+	saved.generator = 1;
+	assert(save::supportsGenerator(saved.generator) && save::supportsGenerator(2));
+	assert(!save::supportsGenerator(GENERATOR_VERSION + 1));
+	assert(save::writeWorld(world, saved));
 	{
 		ServerConfig config;
 		config.seed = 42;
@@ -107,6 +112,7 @@ int main() {
 		bob->send(encode(Subscribe{c.x, c.y}));
 		assert(receivesCell(*bob, p, COBBLE)); // the edit came back from disk
 	}
+	assert(save::readWorld(world, saved) && saved.generator == GENERATOR_VERSION);
 
 	fs::current_path(fs::temp_directory_path());
 	fs::remove_all(root);

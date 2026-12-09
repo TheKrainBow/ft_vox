@@ -55,11 +55,11 @@ void main() {
 	int x         = (instanceData >>  0) & 0x1F;
 	int y         = (instanceData >>  5) & 0x1F;
 	int z         = (instanceData >> 10) & 0x1F;
-	// Direction now comes from per-draw meta
-	int direction = (instanceData >> 29) & 0x7; // solid faces carry it (SubChunk::addTextureVertex)
+	int material  = (instanceData >> 25) & 0x7F; // atlas layer * 6 + direction
+	int direction = material % 6;
 	int lengthX   = (instanceData >> 15) & 0x1F;
 	int lengthY   = (instanceData >> 20) & 0x1F;
-	int textureID = (instanceData >> 25) & 0xF;
+	int textureID = material / 6;
 
 	lengthX++; lengthY++; // greedy lengths are stored (len-1)
 

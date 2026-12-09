@@ -17,13 +17,15 @@ int main(int argc, char** argv) {
 	std::queue<DisplayData*> solids, transparent;
 	CaveGenerationSettings caveSettings;
 	caveSettings.noiseSampleStep = argc > 1 ? std::stoi(argv[1]) : 1;
-	ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent, {}, {}, caveSettings);
+	OreGenerationConfig noOres;
+	noOres.ores.clear(); // The ore integration test compares the ore pass against this terrain.
+	ChunkLoader loader(42, camera, pool, chrono, &running, drawMutex, solids, transparent, {}, {}, caveSettings, noOres);
 	NoiseGenerator terrain(42);
 	CaveGenerator& caves = loader.getCaveGenerator();
 	CaveWaterSettings drySettings;
 	drySettings.caveWaterFrequency = 0;
 	LavaSettings noLava; noLava.caveFrequency=0; noLava.surfaceChance=0;
-	ChunkLoader dryLoader(42, camera, pool, chrono, &running, drawMutex, solids, transparent, drySettings,noLava,caveSettings);
+	ChunkLoader dryLoader(42, camera, pool, chrono, &running, drawMutex, solids, transparent, drySettings,noLava,caveSettings,noOres);
 	size_t checked = 0, crossings = 0, waterVoxels = 0, wetChunks = 0, lavaVoxels = 0;
 	std::set<std::tuple<int,int,int>> waterPositions, lavaPositions;
 	auto start = std::chrono::steady_clock::now();

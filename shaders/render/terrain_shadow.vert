@@ -33,10 +33,11 @@ void main() {
 	int x         = (instanceData >>  0) & 0x1F;
 	int y         = (instanceData >>  5) & 0x1F;
 	int z         = (instanceData >> 10) & 0x1F;
-	int direction = solidFaces ? (instanceData >> 29) & 0x7 : int(drawMeta[gl_DrawID] & 0x7u);
+	int material  = (instanceData >> 25) & 0x7F;
+	int direction = solidFaces ? material % 6 : int(drawMeta[gl_DrawID] & 0x7u);
 	int lengthX   = (instanceData >> 15) & 0x1F;
 	int lengthY   = (instanceData >> 20) & 0x1F;
-	int textureID = solidFaces ? (instanceData >> 25) & 0xF : (instanceData >> 25) & 0x7F;
+	int textureID = solidFaces ? material / 6 : material;
 	if (!solidFaces && (textureID == 6 || (textureID >= 14 && textureID <= 23) || (uint(instanceData) & 0x80000000u) != 0u)) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 		TexCoord = vec2(0.0); TextureID = 6;

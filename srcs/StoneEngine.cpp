@@ -388,7 +388,7 @@ void StoneEngine::playWorld(const std::string &name)
 	save::WorldInfo info;
 	if (!save::readWorld(save::worldDir(name), info))
 		return _ui.toast("Cannot read the world " + name);
-	if (info.generator != net::GENERATOR_VERSION)
+	if (!save::supportsGenerator(info.generator))
 		return _ui.toast(name + " was made by another version of ft_vox");
 	_pendingSeed = int(info.seed);
 	_pendingWorld = name;
@@ -946,6 +946,10 @@ void StoneEngine::initTextures()
 		{T_LEAF, "textures/leave.png"},
 		{T_CACTUS_SIDE, "textures/cactus_side.ppm"},
 		{T_CACTUS_TOP,  "textures/cactus_top.ppm"},
+		{T_COAL_ORE, "textures/coal_ore.ppm"},
+		{T_IRON_ORE, "textures/iron_ore.ppm"},
+		{T_GOLD_ORE, "textures/gold_ore.ppm"},
+		{T_DIAMOND_ORE, "textures/diamond_ore.ppm"},
 	});
 
 	glGenTextures(1, &waterNormalMap);
@@ -1311,7 +1315,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore"};
 static const char *const biomeNames[NB_BIOMES] = {
 	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach"};
 static const char *const directionNames[8] = {
@@ -1388,6 +1392,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("F1:     UI ") + onoff(showUI),
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
 		"F5:     Third person view",
+		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
 		std::string("G:      Fly (ops) ") + onoff(!_world->player.hasGravity()),
 		"Enter:  Chat (/ for server commands, ops)",
@@ -2853,6 +2858,26 @@ void StoneEngine::display()
 		}
 	}
 
+	if (_world->chunkMgr.loader().oreView())
+	{
+		_world->chunkMgr.updateDrawData();
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glViewport(0, 0, windowWidth, windowHeight);
+		glDepthMask(GL_TRUE);
+		glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		glEnable(GL_DEPTH_TEST);
+		glDepthFunc(GL_LESS);
+		activateRenderShader();
+		glUniform1i(glGetUniformLocation(shaderProgram, "fullBright"), GL_TRUE);
+		glUniform1ui(glGetUniformLocation(shaderProgram, "revealNowMs"), revealClockMs());
+		drawnTriangles = _world->chunkMgr.renderSolidBlocks();
+		glCleanupTextureState();
+		renderOverlayAndUI();
+		finalizeFrame();
+		return;
+	}
+
 	perf::mark("splash-check");
 	updateLavaLighting();
 	perf::mark("lava");
@@ -3597,7 +3622,7 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(helpLines(), 20.0f);
 	else if (showDebugInfo)
 		drawTextLines(debugLines(), 20.0f);
-	if (!_menuWorld)
+	if (!_menuWorld && !_world->chunkMgr.loader().oreView())
 		drawNameTags();
 	if (!_menuWorld && _screen == SCREEN_GAME)
 		drawChat();
@@ -4332,6 +4357,14 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		fullBright = !fullBright;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F7)
 		_showWaterDebug = !_showWaterDebug;
+	if (action == GLFW_PRESS && key == GLFW_KEY_F8 && _world->shown)
+	{
+		auto& loader = _world->chunkMgr.loader();
+		const bool enabled = !loader.oreView();
+		loader.setOreView(enabled);
+		_world->shadowCache.inited = false;
+		_ui.toast(enabled ? "Ores-only view on" : "Ores-only view off");
+	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F3)
 	{
 		showDebugInfo = !showDebugInfo;

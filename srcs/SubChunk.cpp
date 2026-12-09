@@ -5,6 +5,8 @@
 #include "CaveGenerator.hpp"
 #include "CaveWaterGenerator.hpp"
 #include "LavaGenerator.hpp"
+#include "OreGenerator.hpp"
+#include <optional>
 #include <unordered_map>
 
 SubChunk::SubChunk(ivec3 position,
@@ -771,7 +773,47 @@ void SubChunk::loadBiome(int prevResolution)
 
 		}
 	}
+	loadOres();
 	_isFullyLoaded = true;
+}
+
+void SubChunk::loadOres()
+{
+	// Underground detail follows cave and fluid LOD. Refinement regenerates
+	// these layers from the same world seed as the full-detail server.
+	if (_resolution != 1) return;
+	const auto& ores = _host.getOreGenerator();
+	const ivec3 origin = _position * CHUNK_SIZE;
+	std::optional<NoiseGenerator> terrain;
+	std::array<std::optional<CaveGenerator::Column>, 64> borderColumns;
+	auto sample = [&](ivec3 p) {
+		if (p.y <= 0) return OreTerrain::Other;
+		const int x = p.x - origin.x, z = p.z - origin.z;
+		const CaveGenerator::Column* column;
+		if (x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE) {
+			column = &_chunk.caveColumn(x, z);
+		} else {
+			// World geometry beyond this column comes from the same height
+			// function as the local map. The small cache lives on this worker.
+			if (!terrain) terrain.emplace(ores.seed());
+			const size_t index = (uint32_t(p.x) * 73856093u ^ uint32_t(p.z) * 83492791u) % borderColumns.size();
+			auto& cached = borderColumns[index];
+			if (!cached || cached->x != p.x || cached->z != p.z)
+				cached = _caveGen.prepareColumn(p.x, p.z, int(terrain->getHeight({p.x, p.z})));
+			column = &*cached;
+		}
+		if (p.y > column->surfaceY) return OreTerrain::Other;
+		return CAVES && _caveGen.classify(*column, p.y) != CaveKind::Solid ? OreTerrain::Cave : OreTerrain::Stone;
+	};
+	std::lock_guard<std::mutex> lock(_dataMutex);
+	ores.forEachVein(origin, origin + ivec3(CHUNK_SIZE), [&](const OreVein& vein) {
+		for (int i = 0; i < vein.size; ++i) {
+			const ivec3 p = vein.cells[i] - origin;
+			if (p.x < 0 || p.x >= CHUNK_SIZE || p.y < 0 || p.y >= CHUNK_SIZE || p.z < 0 || p.z >= CHUNK_SIZE) continue;
+			const size_t index = p.x + CHUNK_SIZE * (p.z + CHUNK_SIZE * p.y);
+			if (_blocks[index] == STONE) _blocks[index] = vein.block;
+		}
+	}, sample);
 }
 
 
