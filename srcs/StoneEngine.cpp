@@ -416,10 +416,58 @@ void StoneEngine::createWorld()
 void StoneEngine::openJoin()
 {
 	_usernameText = _settings.username;
-	_addressText = _settings.lastServer;
 	_joinStatus.clear();
+	std::ifstream in(version::dataPath(SERVERS_FILE));
+	_servers.clear();
+	for (const servers::Entry &e : servers::load(in))
+		_servers.push_back({e, nullptr});
+	if (_servers.empty() && servers::validAddress(_settings.lastServer))
+	{
+		_servers.push_back({{_settings.lastServer, _settings.lastServer}, nullptr}); // the address typed before the list existed
+		saveServers();
+	}
+	_selectedServer = _servers.empty() ? -1 : 0;
+	queryServers();
 	setScreen(SCREEN_JOIN);
-	_ui.focus(_addressText.empty() ? "address" : "username");
+}
+
+void StoneEngine::saveServers()
+{
+	std::vector<servers::Entry> list;
+	for (const ServerRow &row : _servers)
+		list.push_back(row.entry);
+	std::ofstream out(version::dataPath(SERVERS_FILE));
+	servers::save(out, list);
+	if (!out)
+		_ui.toast("Could not save servers.cfg");
+}
+
+// A thread per server; an old query still running just finishes alone.
+void StoneEngine::queryServers()
+{
+	for (ServerRow &row : _servers)
+	{
+		auto query = std::make_shared<StatusQuery>();
+		row.query = query;
+		std::thread([query, address = row.entry.address] {
+			servers::Status status = servers::query(address, std::chrono::seconds(5));
+			std::lock_guard<std::mutex> lock(query->mutex);
+			query->status = std::move(status);
+			query->done = true;
+		}).detach();
+	}
+}
+
+void StoneEngine::openServerEdit(ServerEdit mode)
+{
+	_serverEdit = mode;
+	const bool change = mode == EDIT_CHANGE && _selectedServer >= 0 && _selectedServer < int(_servers.size());
+	if (mode == EDIT_CHANGE && !change)
+		return;
+	_serverNameText = change ? _servers[_selectedServer].entry.name : mode == EDIT_ADD ? "ft_vox Server" : "";
+	_addressText = change ? _servers[_selectedServer].entry.address : "";
+	setScreen(SCREEN_SERVER_EDIT);
+	_ui.focus(mode == EDIT_DIRECT ? "address" : "servername");
 }
 
 // Off the render thread: resolving and connecting can take seconds.
@@ -1596,31 +1644,147 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 	}
 	else if (screen == SCREEN_JOIN)
 	{
+		// The saved servers, each with its status; the buttons below act on the selected one.
 		updateJoin();
-		drawTitle("Multiplayer", y(250.0f), 90.0f * s);
-		const glm::vec4 label(0.85f, 0.85f, 0.85f, 1.0f);
+		drawTitle("Multiplayer", y(110.0f), 80.0f * s);
+		const glm::vec4 label(0.85f, 0.85f, 0.85f, 1.0f), grey(0.6f, 0.6f, 0.6f, 1.0f), red(1.0f, 0.45f, 0.45f, 1.0f);
 		const bool busy = _joinAttempt || _joinLink;
-		_ui.text("Username", cx - 250.0f * s, y(375.0f), UI::REGULAR, 30.0f * s, label);
-		const bool nameSubmitted = _ui.textField("username", _usernameText, cx, y(430.0f), bw, bh, 16, [](char c) {
+		_ui.text("Username", cx - 400.0f * s, y(200.0f), UI::REGULAR, 28.0f * s, label);
+		_ui.textField("username", _usernameText, cx + 60.0f * s, y(200.0f), 400.0f * s, 56.0f * s, 16, [](char c) {
 			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 		});
-		_ui.text("Server address (host or host:port)", cx - 250.0f * s, y(525.0f), UI::REGULAR, 30.0f * s, label);
-		const bool addressSubmitted = _ui.textField("address", _addressText, cx, y(580.0f), bw, bh, 64, [](char c) {
-			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-				|| c == '.' || c == ':' || c == '-' || c == '_' || c == '[' || c == ']';
-		});
+		constexpr int ROWS = 5;
+		const float listW = 900.0f * s, rowH = 100.0f * s, gap = 108.0f * s, top = y(300.0f);
+		const int count = int(_servers.size());
+		_serversScroll = std::clamp(_serversScroll, 0, std::max(0, count - ROWS));
+		if (count == 0)
+			_ui.text("No servers yet: Add Server or Direct Connect", cx, y(450.0f), UI::REGULAR, 30.0f * s, label, UI::CENTER);
+		for (int i = 0; i < ROWS && _serversScroll + i < count; ++i)
+		{
+			const int index = _serversScroll + i;
+			ServerRow &row = _servers[index];
+			const float rowY = top + gap * i, left = cx - listW * 0.5f + 24.0f * s, right = cx + listW * 0.5f - 24.0f * s;
+			if (_ui.button("servers.row." + std::to_string(index), "", cx, rowY, listW, rowH, !busy))
+			{
+				if (index == _selectedServer && net::validUsername(_usernameText))
+				{
+					_addressText = row.entry.address; // a second click joins
+					connect();
+				}
+				_selectedServer = index;
+			}
+			if (index == _selectedServer)
+				_ui.frame(cx - listW * 0.5f, rowY - rowH * 0.5f, listW, rowH, 3.0f * s, glm::vec4(1.0f));
+			_ui.text(row.entry.name, left, rowY - 22.0f * s, UI::BOLD, 32.0f * s, glm::vec4(1.0f));
+			servers::Status status;
+			bool done;
+			{
+				std::lock_guard<std::mutex> lock(row.query->mutex);
+				done = row.query->done;
+				status = row.query->status;
+			}
+			auto rightText = [&](const std::string &text, float dy, glm::vec4 color) {
+				_ui.text(text, right - _ui.textWidth(text, UI::REGULAR, 26.0f * s), rowY + dy, UI::REGULAR, 26.0f * s, color);
+			};
+			if (!done)
+				_ui.text("Pinging...", left, rowY + 22.0f * s, UI::REGULAR, 26.0f * s, grey);
+			else if (!status.ok)
+				_ui.text(status.error, left, rowY + 22.0f * s, UI::REGULAR, 26.0f * s, red);
+			else
+			{
+				const net::StatusReply &r = status.reply;
+				_ui.text(r.motd.empty() ? row.entry.address : r.motd, left, rowY + 22.0f * s, UI::REGULAR, 26.0f * s, label);
+				rightText(std::to_string(r.players) + "/" + std::to_string(r.maxPlayers) + " players", -22.0f * s, glm::vec4(1.0f));
+				// Same protocol (the x of 1.x.y) joins, whatever the patch.
+				const std::string mine = version::current();
+				const bool joinable = r.version.substr(0, r.version.rfind('.')) == mine.substr(0, mine.rfind('.'));
+				rightText(joinable ? r.version + "   " + std::to_string(status.pingMs) + " ms"
+					: r.version + ": you need 1." + r.version.substr(2, r.version.rfind('.') - 2) + ".x",
+					22.0f * s, joinable ? label : red);
+			}
+		}
+		const float arrowX = cx + listW * 0.5f + 50.0f * s;
+		if (_serversScroll > 0 && _ui.button("servers.up", "<", arrowX, top, 60.0f * s, rowH))
+			--_serversScroll;
+		if (_serversScroll + ROWS < count && _ui.button("servers.down", ">", arrowX, top + gap * (ROWS - 1), 60.0f * s, rowH))
+			++_serversScroll;
 		if (!_joinStatus.empty())
-			_ui.text(_joinStatus, cx, y(640.0f), UI::REGULAR, 24.0f * s, label, UI::CENTER);
-		const bool valid = net::validUsername(_usernameText) && !_addressText.empty() && !busy;
-		if ((_ui.button("join.join", "Join Server", cx, y(710.0f), bw, bh, valid) || nameSubmitted || addressSubmitted) && valid)
+			_ui.text(_joinStatus, cx, y(840.0f), UI::REGULAR, 26.0f * s, label, UI::CENTER);
+
+		const bool hasSelection = _selectedServer >= 0 && _selectedServer < count;
+		const bool canJoin = hasSelection && net::validUsername(_usernameText) && !busy;
+		const float w3 = 290.0f * s, w4 = 215.0f * s, g = 15.0f * s;
+		if (_ui.button("servers.join", "Join Server", cx - w3 - g, y(910.0f), w3, bh, canJoin))
+		{
+			_addressText = _servers[_selectedServer].entry.address;
 			connect();
-		if (_ui.button("join.back", busy ? "Cancel" : "Back", cx, y(800.0f), bw, bh))
+		}
+		if (_ui.button("servers.direct", "Direct Connect", cx, y(910.0f), w3, bh, !busy))
+			openServerEdit(EDIT_DIRECT);
+		if (_ui.button("servers.add", "Add Server", cx + w3 + g, y(910.0f), w3, bh, !busy))
+			openServerEdit(EDIT_ADD);
+		const float x4 = cx - 1.5f * (w4 + g);
+		if (_ui.button("servers.edit", "Edit", x4, y(1000.0f), w4, bh, hasSelection && !busy))
+			openServerEdit(EDIT_CHANGE);
+		if (_ui.button("servers.delete", "Delete", x4 + (w4 + g), y(1000.0f), w4, bh, hasSelection && !busy))
+		{
+			_servers.erase(_servers.begin() + _selectedServer);
+			_selectedServer = -1;
+			saveServers();
+		}
+		if (_ui.button("servers.refresh", "Refresh", x4 + 2 * (w4 + g), y(1000.0f), w4, bh, !busy))
+			queryServers();
+		if (_ui.button("join.back", busy ? "Cancel" : "Back", x4 + 3 * (w4 + g), y(1000.0f), w4, bh))
 		{
 			if (busy)
 				cancelJoin();
 			else
 				setScreen(SCREEN_MAIN);
 		}
+	}
+	else if (screen == SCREEN_SERVER_EDIT)
+	{
+		static const char *TITLES[] = {"Add Server", "Edit Server", "Direct Connect"};
+		drawTitle(TITLES[_serverEdit], y(250.0f), 90.0f * s);
+		const glm::vec4 label(0.85f, 0.85f, 0.85f, 1.0f);
+		bool submitted = false;
+		float fieldY = 430.0f;
+		if (_serverEdit != EDIT_DIRECT)
+		{
+			_ui.text("Server name", cx - 250.0f * s, y(375.0f), UI::REGULAR, 30.0f * s, label);
+			submitted |= _ui.textField("servername", _serverNameText, cx, y(430.0f), bw, bh, servers::MAX_NAME, [](char c) {
+				return c >= ' ' && c <= '~';
+			});
+			fieldY = 580.0f;
+		}
+		_ui.text("Server address (host or host:port)", cx - 250.0f * s, y(fieldY - 55.0f), UI::REGULAR, 30.0f * s, label);
+		submitted |= _ui.textField("address", _addressText, cx, y(fieldY), bw, bh, servers::MAX_ADDRESS, [](char c) {
+			return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+				|| c == '.' || c == ':' || c == '-' || c == '_' || c == '[' || c == ']';
+		});
+		const bool valid = servers::validAddress(_addressText)
+			&& (_serverEdit != EDIT_DIRECT || net::validUsername(_usernameText));
+		if ((_ui.button("serveredit.done", _serverEdit == EDIT_DIRECT ? "Join Server" : "Done", cx, y(710.0f), bw, bh, valid) || submitted) && valid)
+		{
+			setScreen(SCREEN_JOIN);
+			if (_serverEdit == EDIT_DIRECT)
+				connect();
+			else
+			{
+				const servers::Entry entry{_serverNameText.empty() ? _addressText : _serverNameText, _addressText};
+				if (_serverEdit == EDIT_ADD)
+				{
+					_servers.push_back({entry, nullptr});
+					_selectedServer = int(_servers.size()) - 1;
+				}
+				else
+					_servers[_selectedServer].entry = entry;
+				saveServers();
+				queryServers();
+			}
+		}
+		if (_ui.button("serveredit.back", "Cancel", cx, y(800.0f), bw, bh))
+			setScreen(SCREEN_JOIN);
 	}
 	else if (screen == SCREEN_PAUSE)
 	{
@@ -4397,6 +4561,8 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 			cancelJoin();
 			setScreen(SCREEN_MAIN);
 		}
+		else if (_screen == SCREEN_SERVER_EDIT)
+			setScreen(SCREEN_JOIN);
 		return;
 	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F11)

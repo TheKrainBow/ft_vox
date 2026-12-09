@@ -54,6 +54,7 @@ struct Settings {
 	float playerDistance = 512.0f;
 	int simulationDistance = 8;
 	bool debugLogs = true;
+	std::string motd = "An ft_vox server";
 };
 
 Settings readSettings()
@@ -77,7 +78,9 @@ Settings readSettings()
 			<< "# Columns of 32 blocks around each player where water and lava flow.\n"
 			<< "simulationDistance=" << s.simulationDistance << "\n"
 			<< "# Keep the debug logs players choose to send, in logs/<name>/ (1) or drop them (0).\n"
-			<< "debugLogs=" << s.debugLogs << "\n";
+			<< "debugLogs=" << s.debugLogs << "\n"
+			<< "# The description players see in their server list.\n"
+			<< "motd=" << s.motd << "\n";
 		if (save::writeFile(CONFIG_FILE, out.str())) std::cout << "Wrote " << CONFIG_FILE << " with defaults" << std::endl;
 	}
 	const auto keys = save::readKeys(CONFIG_FILE);
@@ -85,6 +88,7 @@ Settings readSettings()
 	save::readNumber(keys, "maxPlayers", s.maxPlayers);
 	if (keys.count("world")) s.world = keys.at("world");
 	if (keys.count("seed")) s.seed = keys.at("seed");
+	if (keys.count("motd")) s.motd = keys.at("motd").substr(0, 100);
 	int flag;
 	flag = s.rules.pauseTime; save::readNumber(keys, "pauseTime", flag); s.rules.pauseTime = flag != 0;
 	flag = s.rules.gravity; save::readNumber(keys, "gravity", flag); s.rules.gravity = flag != 0;
@@ -140,6 +144,7 @@ int main(int argc, char **argv)
 	config.maxPlayers = settings.maxPlayers;
 	config.playerDistance = settings.playerDistance;
 	config.debugLogs = settings.debugLogs;
+	config.motd = settings.motd;
 	config.simulationDistance = settings.simulationDistance;
 	config.saveDir = save::worldDir(settings.world);
 	save::WorldInfo info;
@@ -206,6 +211,7 @@ int main(int argc, char **argv)
 				live.rules = next.rules;
 				live.maxPlayers = next.maxPlayers;
 				live.playerDistance = next.playerDistance;
+				live.motd = next.motd;
 				server.reload(live);
 				config = live;
 				std::string restart;

@@ -94,6 +94,18 @@ int main() {
 	assert(bobId != aliceId);
 	assert(server.playerCount() == 2);
 
+	// The server list's status: version, description and players, then the server closes.
+	{
+		auto [serverEnd, clientEnd] = memoryPipe();
+		server.addConnection(std::move(serverEnd), false);
+		TestClient asker{std::move(clientEnd), {}, {}};
+		asker.send(Status{});
+		StatusReply reply;
+		assert(asker.waitFor(reply) && reply.players == 2 && reply.maxPlayers == 32 && reply.version.rfind("1.", 0) == 0);
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		assert(asker.conn->closed() && server.playerCount() == 2);
+	}
+
 	// Join and leave lines go to the others, never to that player.
 	Chat c;
 	assert(alice.waitFor<Chat>(c, [](const Chat &m) { return m.id == 0 && m.text == "bob joined the server."; }));

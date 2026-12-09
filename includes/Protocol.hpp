@@ -23,7 +23,8 @@ constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
-	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo };
+	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo,
+	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
 inline bool validUsername(const std::string &name)
@@ -164,6 +165,17 @@ struct DebugInfo {
 	std::vector<std::string> lines;
 };
 
+// The server list's query, sent instead of Hello: the server answers StatusReply
+// and closes. Never change these two: any version must read any server's status.
+struct Status {
+	static constexpr Msg TYPE = Msg::Status;
+};
+struct StatusReply {
+	static constexpr Msg TYPE = Msg::StatusReply;
+	std::string version, motd; // 1.<protocol>.<patch>; the server's description
+	uint16_t players = 0, maxPlayers = 0;
+};
+
 // Each message's fields, once, for both Writer and Reader.
 template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.patch); x(m.username); }
 template <class IO> void io(IO &x, Welcome &m) { x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); }
@@ -187,6 +199,8 @@ template <class IO> void io(IO &x, Fly &m) { x(m.on); }
 template <class IO> void io(IO &x, std::string &m) { x(m); }
 template <class IO> void io(IO &x, DebugLog &m) { x(m.lines); }
 template <class IO> void io(IO &x, DebugInfo &m) { x(m.lines); }
+template <class IO> void io(IO &, Status &) {}
+template <class IO> void io(IO &x, StatusReply &m) { x(m.version); x(m.motd); x(m.players); x(m.maxPlayers); }
 
 struct Writer {
 	std::vector<uint8_t> bytes;

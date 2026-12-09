@@ -180,7 +180,6 @@ void ServerCore::run()
 				if (auto conn = _listener->accept()) {
 					auto client = std::make_unique<Client>();
 					client->conn = std::move(conn);
-					log("Connection from " + client->conn->describe());
 					_clients.push_back(std::move(client));
 				} else
 					break;
@@ -201,6 +200,7 @@ void ServerCore::run()
 				_config.rules = r;
 				_config.maxPlayers = _reload->maxPlayers;
 				_config.playerDistance = _reload->playerDistance;
+				_config.motd = _reload->motd;
 				_reload.reset();
 				if (rulesChanged) broadcast(encode(_config.rules));
 				log("Settings reloaded");
@@ -232,7 +232,7 @@ void ServerCore::run()
 		for (auto &client : _clients)
 			if (client->conn->closed()) {
 				savePlayer(*client);
-				logLeave(*client);
+				if (!client->statusQuery) logLeave(*client);
 				if (client->joined) broadcast(encode(Chat{0, "", client->name + " left the server."}), client.get());
 			}
 		_clients.erase(std::remove_if(_clients.begin(), _clients.end(),
@@ -299,6 +299,12 @@ void ServerCore::receive(Client &client)
 bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &payload)
 {
 	if (!client.joined) {
+		if (type == Msg::Status && payload.empty()) {
+			client.statusQuery = true;
+			client.conn->send(encode(StatusReply{version::current(), _config.motd, uint16_t(_playerCount.load()),
+				uint16_t(_config.maxPlayers)}));
+			return false; // closes once the reply is queued, like a refusal
+		}
 		Hello hello;
 		return type == Msg::Hello && decode(payload, hello) && join(client, hello);
 	}

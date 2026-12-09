@@ -27,6 +27,7 @@ struct ServerConfig {
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
 	std::string saveDir;           // a saved world (WorldSave.hpp), loaded at start; empty: nothing saved
+	std::string motd;              // the server list's description of this server
 	bool debugLogs = true;         // keep the debug logs players send, in logDir/<name>/<date>.log
 	std::string logDir = "logs";
 	uint64_t debugLogCap = 200ull << 20; // bytes per session file, then the rest is dropped
@@ -90,6 +91,7 @@ private:
 		std::unique_ptr<Connection> conn;
 		net::Framer framer;
 		bool host = false, op = false, joined = false, hasState = false;
+		bool statusQuery = false; // asked the server list's status: not logged
 		uint32_t id = 0;
 		std::string name;
 		net::EntityState state;

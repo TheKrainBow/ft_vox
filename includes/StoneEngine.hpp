@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ServerList.hpp"
 #include "SubChunk.hpp"
 #include "TextureManager.hpp"
 #include "UI.hpp"
@@ -197,7 +198,7 @@ class StoneEngine {
 		bool _menuWorld = false;
 
 		// Menus
-		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS, SCREEN_JOIN };
+		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS, SCREEN_JOIN, SCREEN_SERVER_EDIT };
 		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_SERVER, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU, ACTION_JOIN };
 		static constexpr int DEFAULT_SEED = 42;
@@ -230,6 +231,22 @@ class StoneEngine {
 		std::string _joinStatus;
 		std::chrono::steady_clock::time_point _joinDeadline; // a peer that never answers Hello
 		std::string _usernameText, _addressText;
+		// Multiplayer screen: saved servers (servers.cfg) and their status, each
+		// queried on its own thread; the result is read each frame.
+		struct StatusQuery {
+			std::mutex mutex;
+			bool done = false;
+			servers::Status status;
+		};
+		struct ServerRow {
+			servers::Entry entry;
+			std::shared_ptr<StatusQuery> query;
+		};
+		static constexpr const char *SERVERS_FILE = "servers.cfg";
+		std::vector<ServerRow> _servers;
+		int _selectedServer = -1, _serversScroll = 0;
+		enum ServerEdit { EDIT_ADD, EDIT_CHANGE, EDIT_DIRECT } _serverEdit = EDIT_ADD;
+		std::string _serverNameText;
 		std::string _portText;                     // pause menu: port to open a hosted world on
 		std::string _refuseReason;                 // the server's last Refuse, shown when the link closes
 		bool _chatOpen = false;                    // Enter: typing a chat line
@@ -310,6 +327,9 @@ class StoneEngine {
 		// With _joinLink set (Multiplayer screen): a world on another machine's server.
 		void	startWorld(int seed, bool menuBackground, const std::string &worldName = {});
 		void	openJoin();
+		void	saveServers();
+		void	queryServers();
+		void	openServerEdit(ServerEdit mode);
 		void	connect();
 		void	updateJoin();
 		void	cancelJoin();

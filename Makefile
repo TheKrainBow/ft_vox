@@ -658,6 +658,13 @@ test-protocol: | deps
 
 test: test-protocol
 
+.PHONY: test-server-list
+test-server-list: $(OBJ_PATH)Net.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/server_list.cpp $^ -o /tmp/ft_vox-server-list-test -pthread
+	/tmp/ft_vox-server-list-test
+
+test: test-server-list
+
 .PHONY: test-host-world
 test-host-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/host_world.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-host-world-test $(LDFLAGS)

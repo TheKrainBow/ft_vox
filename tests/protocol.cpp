@@ -43,6 +43,11 @@ int main() {
 	assert(roundTrip(Fly{true}).on && !roundTrip(Fly{false}).on);
 	assert(roundTrip(DebugLog{{"[perf] a", "", "[gl] b"}}).lines == std::vector<std::string>({"[perf] a", "", "[gl] b"}));
 	assert(roundTrip(DebugInfo{{"CPU: x"}}).lines.at(0) == "CPU: x");
+	// The server list's messages keep their numbers in every version.
+	assert(uint8_t(Msg::Status) == 200 && uint8_t(Msg::StatusReply) == 201);
+	StatusReply sr = roundTrip(StatusReply{"1.4.1", "hi", 3, 32});
+	assert(sr.version == "1.4.1" && sr.motd == "hi" && sr.players == 3 && sr.maxPlayers == 32);
+	assert(encode(Status{}).size() == 5);
 	// A full batch of the longest lines still fits in one message.
 	assert(encode(DebugLog{std::vector<std::string>(DebugLog::MAX_LINES, std::string(MAX_STRING, 'x'))}).size() <= MAX_MESSAGE);
 	assert(w2.seed == w.seed && w2.playerId == 7);
