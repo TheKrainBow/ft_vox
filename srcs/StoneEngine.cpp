@@ -2083,9 +2083,6 @@ void StoneEngine::calculateFps()
 		lastFrameTime = currentFrameTime;
 		frameCount = 0;
 
-		std::stringstream title;
-		title << "Not ft_minecraft | FPS: " << fps;
-		glfwSetWindowTitle(_window, title.str().c_str());
 	}
 }
 
@@ -4812,7 +4809,7 @@ bool StoneEngine::initGLFW()
 			windowWidth = std::min(WINDOWED_FIXED_W, mode->width);
 			windowHeight = std::min(WINDOWED_FIXED_H, mode->height);
 			_window = glfwCreateWindow(windowWidth, windowHeight,
-				"Not_ft_minecraft | FPS: 0", nullptr, nullptr);
+				("ft_minecraft " + version::current()).c_str(), nullptr, nullptr);
 		}
 		else
 		{
@@ -4824,13 +4821,13 @@ bool StoneEngine::initGLFW()
 			glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
 			glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
 			_window = glfwCreateWindow(windowWidth, windowHeight,
-				"Not_ft_minecraft | FPS: 0", monitor, nullptr);
+				("ft_minecraft " + version::current()).c_str(), monitor, nullptr);
 		}
 	}
 	else
 	{
 		// Fallback to windowed if monitor/mode not available
-		_window = glfwCreateWindow(windowWidth, windowHeight, "Not_ft_minecraft | FPS: 0", NULL, NULL);
+		_window = glfwCreateWindow(windowWidth, windowHeight, ("ft_minecraft " + version::current()).c_str(), NULL, NULL);
 	}
 
 	if (!_window)
