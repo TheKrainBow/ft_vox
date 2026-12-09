@@ -664,6 +664,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
 	wc.lpfnWndProc = windowProc;
 	wc.hInstance = instance;
 	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+	wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); // launcher/launcher.rc
 	wc.lpszClassName = L"ft_vox_launcher";
 	RegisterClassW(&wc);
 	const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
