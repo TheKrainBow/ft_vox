@@ -43,6 +43,7 @@ std::mutex mutex;
 std::vector<Row> rows; // newest first
 std::string serverVersion; // the official server's, from server.txt; empty: unknown
 bool online = false, busy = true;
+bool keepOpen = false; // after Play; keepOpen= in launcher.cfg
 std::wstring status = L"Looking for versions...";
 float progress = -1.0f; // 0..1 while downloading
 int selected = -1, scroll = 0;
@@ -263,6 +264,16 @@ void loadVersions()
 	refresh();
 }
 
+// launcher.cfg in .ft_vox: its lines, keepOpen= replaced. UI thread.
+void saveKeepOpen(bool on)
+{
+	std::istringstream in(readFile(home + L"launcher.cfg"));
+	std::string out;
+	for (std::string line; std::getline(in, line);)
+		if (line.rfind("keepOpen=", 0) != 0) out += line + "\n";
+	std::ofstream((home + L"launcher.cfg").c_str(), std::ios::binary) << out << "keepOpen=" << (on ? 1 : 0) << "\n";
+}
+
 bool startGame(const std::wstring &folder, bool withLog)
 {
 	std::wstring command = L"\"" + folder + (withLog ? GAME_LOG : GAME) + L"\"";
@@ -332,7 +343,18 @@ void play(Row row, bool withLog)
 	// Offline, or the server lost that version: an installed one still starts as it is.
 	if (ok || (row.installed && exists(folder + GAME))) {
 		setStatus(L"Starting " + widen(name) + L"...");
-		if (startGame(folder, withLog)) { PostMessageW(window, WM_STARTED, 0, 0); return; }
+		if (startGame(folder, withLog)) {
+			bool stay;
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				stay = keepOpen;
+				busy = false;
+				for (Row &r : rows) if (r.version.name == name) r.installed = true;
+			}
+			if (stay) setStatus(L"Started " + widen(name) + L".");
+			else PostMessageW(window, WM_STARTED, 0, 0);
+			return;
+		}
 		error = "cannot start " + std::string(withLog ? "ft_voxDebug.exe" : "ft_vox.exe");
 	}
 	{
@@ -351,36 +373,8 @@ COLORREF shade(COLORREF c, int d)
 	return RGB(ch(GetRValue(c)), ch(GetGValue(c)), ch(GetBValue(c)));
 }
 
-// A 16x16 block texture drawn 4x (64 px), as a brush that tiles. `top`: rows of grass.
-HBRUSH blockBrush(COLORREF base, int spread, unsigned seed, int grassRows = 0)
-{
-	BITMAPINFO bi{};
-	bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-	bi.bmiHeader.biWidth = 64;
-	bi.bmiHeader.biHeight = -64;
-	bi.bmiHeader.biPlanes = 1;
-	bi.bmiHeader.biBitCount = 32;
-	void *bits = nullptr;
-	HBITMAP bitmap = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-	if (!bitmap) return CreateSolidBrush(base);
-	uint32_t *px = static_cast<uint32_t *>(bits);
-	for (int y = 0; y < 16; ++y)
-		for (int x = 0; x < 16; ++x) {
-			seed = seed * 1103515245u + 12345u;
-			const int noise = int((seed >> 16) % unsigned(2 * spread + 1)) - spread;
-			const bool grass = y < grassRows || (y == grassRows && (seed >> 8) % 3 == 0);
-			const COLORREF c = shade(grass ? RGB(96, 160, 56) : base, noise);
-			const uint32_t v = uint32_t(GetRValue(c)) << 16 | uint32_t(GetGValue(c)) << 8 | GetBValue(c);
-			for (int dy = 0; dy < 4; ++dy)
-				for (int dx = 0; dx < 4; ++dx) px[(y * 4 + dy) * 64 + x * 4 + dx] = v;
-		}
-	HBRUSH brush = CreatePatternBrush(bitmap);
-	DeleteObject(bitmap);
-	return brush;
-}
-
 struct Look {
-	HBRUSH dirt, grass, stone, stoneHover, play, playHover, disabled;
+	HBRUSH dirt, header, accent, stone, stoneHover, play, playHover, disabled;
 	HFONT text, bold, small;
 } look;
 
@@ -416,35 +410,33 @@ void text(HDC dc, const std::wstring &s, RECT r, COLORREF c, HFONT font, UINT al
 void title(HDC dc, int x, int y, int block)
 {
 	static const char *glyphs[] = {
-		" ### #    #### #    #    #    #    ", // f
-		" #   #### #    #    #    #  #  ##  ", // t
+		"  ##  #   ####  #    #    #    #   ", // f
+		" #    #   ####  #    #    #  #  ## ", // t
 		"                              #####", // _
 		"          #   ##   ##   # # #   #  ", // v
 		"           ### #   ##   ##   # ### ", // o
 		"          #   # # #   #   # # #   #", // x
 	};
-	HBRUSH light = CreateSolidBrush(RGB(236, 236, 236)), top = CreateSolidBrush(RGB(110, 190, 70)), dark = CreateSolidBrush(RGB(25, 20, 18));
+	HBRUSH light = CreateSolidBrush(RGB(240, 240, 240)), dark = CreateSolidBrush(RGB(0, 0, 0));
 	for (int g = 0; g < 6; ++g)
 		for (int pass = 0; pass < 2; ++pass)
 			for (int row = 0; row < 7; ++row)
 				for (int col = 0; col < 5; ++col) {
 					if (glyphs[g][row * 5 + col] != '#') continue;
-					const bool capped = row == 0 || glyphs[g][(row - 1) * 5 + col] != '#';
 					const int off = pass == 0 ? block / 2 : 0;
 					RECT r{x + g * 6 * block + col * block + off, y + row * block + off, 0, 0};
 					r.right = r.left + block;
 					r.bottom = r.top + block;
-					FillRect(dc, &r, pass == 0 ? dark : capped ? top : light);
+					FillRect(dc, &r, pass == 0 ? dark : light);
 				}
 	DeleteObject(light);
-	DeleteObject(top);
 	DeleteObject(dark);
 }
 
 // Layout.
 constexpr RECT LIST{32, 150, 500, 440};
 constexpr int ROW_H = 40, VISIBLE_ROWS = (LIST.bottom - LIST.top - 8) / ROW_H;
-constexpr RECT PLAY{532, 250, 768, 314}, PLAY_LOG{532, 326, 768, 370};
+constexpr RECT PLAY{532, 250, 768, 314}, PLAY_LOG{532, 326, 768, 370}, KEEP_OPEN{532, 384, 768, 408};
 POINT mouse{-1, -1};
 
 bool inside(const RECT &r, POINT p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
@@ -466,21 +458,23 @@ void paint(HDC dc)
 	std::lock_guard<std::mutex> lock(mutex);
 	SetBkMode(dc, TRANSPARENT);
 	fill(dc, {0, 0, WIDTH, HEIGHT}, look.dirt);
-	fill(dc, {0, 0, WIDTH, 64}, look.grass);
-	title(dc, 32, 28, 10);
+	fill(dc, {0, 0, WIDTH, 112}, look.header);
+	fill(dc, {0, 112, WIDTH, 118}, look.accent); // a grass edge under the header
+	title(dc, 32, 22, 9);
 
-	// The news, right of the title.
+	// What is on this PC: a version not listed here downloads on Play.
 	const update::Version *latest = nullptr;
 	for (const Row &r : rows) if (r.published) { latest = &r.version; break; }
-	bool latestInstalled = false;
-	for (const Row &r : rows) if (latest && r.version.name == latest->name) latestInstalled = r.installed;
-	RECT news{400, 78, 768, 108};
-	if (!online && !busy) text(dc, L"Offline", news, RGB(200, 200, 200), look.bold, DT_RIGHT);
-	else if (latest && !latestInstalled) text(dc, L"New version " + widen(latest->name) + L" available!", news, RGB(255, 255, 85), look.bold, DT_RIGHT);
-	else if (latest) text(dc, L"Up to date: " + widen(latest->name), news, RGB(170, 255, 140), look.bold, DT_RIGHT);
+	std::wstring installedList;
+	for (const Row &r : rows)
+		if (r.installed) installedList += (installedList.empty() ? L"" : L", ") + widen(r.version.name);
+	if (!busy || !rows.empty())
+		text(dc, installedList.empty() ? L"Nothing installed yet" : L"Installed: " + installedList, {400, 30, 768, 56},
+			RGB(255, 255, 255), look.bold, DT_RIGHT);
+	if (!online && !busy) text(dc, L"Offline", {400, 56, 768, 80}, RGB(200, 200, 200), look.small, DT_RIGHT);
 	update::Version server;
 	const bool knowServer = update::parseVersion(serverVersion, server);
-	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {400, 108, 768, 132},
+	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {400, 80, 768, 104},
 		RGB(220, 220, 220), look.small, DT_RIGHT);
 
 	// The versions.
@@ -503,7 +497,7 @@ void paint(HDC dc)
 		COLORREF tagColor = RGB(170, 255, 140);
 		if (knowServer && row.version.protocol == server.protocol) tags = L"joins the server";
 		else if (knowServer) { tags = L"cannot join the server"; tagColor = RGB(150, 150, 150); }
-		if (row.installed) tags = tags.empty() ? L"installed" : L"installed  \x00B7  " + tags;
+		tags = (row.installed ? L"installed" : L"not downloaded") + (tags.empty() ? L"" : L"  \x00B7  " + tags);
 		if (latest && row.version.name == latest->name) tags = L"latest  \x00B7  " + tags;
 		RECT tag = r;
 		tag.right -= 12;
@@ -521,6 +515,17 @@ void paint(HDC dc)
 	text(dc, selected >= 0 ? L"Selected: " + chosen : L"", {PLAY.left, PLAY.top - 40, PLAY.right, PLAY.top - 8}, RGB(255, 255, 255), look.text, DT_CENTER);
 	button(dc, PLAY, selected >= 0 && !rows[size_t(selected)].installed ? L"Install and play" : L"Play", true, canPlay);
 	button(dc, PLAY_LOG, L"Play with debug log", false, canPlay);
+	RECT box{KEEP_OPEN.left, KEEP_OPEN.top + 3, KEEP_OPEN.left + 18, KEEP_OPEN.top + 21};
+	HBRUSH boxBack = CreateSolidBrush(RGB(28, 22, 18));
+	FillRect(dc, &box, boxBack);
+	DeleteObject(boxBack);
+	frame(dc, box, inside(KEEP_OPEN, mouse) ? RGB(255, 255, 255) : RGB(170, 170, 170), 1);
+	if (keepOpen) {
+		RECT tick = box;
+		InflateRect(&tick, -4, -4);
+		fill(dc, tick, look.accent);
+	}
+	text(dc, L"Keep the launcher open", {box.right + 10, KEEP_OPEN.top, KEEP_OPEN.right, KEEP_OPEN.bottom}, RGB(230, 230, 230), look.small);
 
 	// Status and progress.
 	text(dc, status, {32, 448, 768, 470}, RGB(230, 230, 230), look.small);
@@ -589,6 +594,15 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		const POINT p{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		if (inside(PLAY, p)) startPlay(false);
 		else if (inside(PLAY_LOG, p)) startPlay(true);
+		else if (inside(KEEP_OPEN, p)) {
+			bool on;
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				on = keepOpen = !keepOpen;
+			}
+			saveKeepOpen(on);
+			InvalidateRect(hwnd, nullptr, FALSE);
+		}
 		else
 			for (int i = 0; i < VISIBLE_ROWS; ++i)
 				if (inside(rowRect(i), p) && scroll + i < int(rows.size())) {
@@ -633,13 +647,14 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
 	const DWORD m = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
 	home = (m > 0 && m < MAX_PATH ? std::wstring(appData, m) + L"\\" : exeFolder) + L".ft_vox\\";
 
-	look.dirt = blockBrush(RGB(92, 64, 44), 12, 7);
-	look.grass = blockBrush(RGB(110, 78, 52), 12, 11, 10);
-	look.stone = blockBrush(RGB(118, 118, 118), 14, 3);
-	look.stoneHover = blockBrush(RGB(140, 140, 150), 14, 3);
-	look.play = blockBrush(RGB(70, 130, 50), 12, 5);
-	look.playHover = blockBrush(RGB(90, 160, 64), 12, 5);
-	look.disabled = blockBrush(RGB(60, 60, 60), 8, 3);
+	look.dirt = CreateSolidBrush(RGB(74, 54, 38));
+	look.header = CreateSolidBrush(RGB(36, 28, 22));
+	look.accent = CreateSolidBrush(RGB(92, 160, 60));
+	look.stone = CreateSolidBrush(RGB(105, 105, 105));
+	look.stoneHover = CreateSolidBrush(RGB(130, 130, 140));
+	look.play = CreateSolidBrush(RGB(70, 130, 50));
+	look.playHover = CreateSolidBrush(RGB(88, 156, 62));
+	look.disabled = CreateSolidBrush(RGB(60, 60, 60));
 	look.text = CreateFontW(20, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
 	look.bold = CreateFontW(24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
 	look.small = CreateFontW(17, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
@@ -657,6 +672,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
 	window = CreateWindowW(wc.lpszClassName, L"ft_vox launcher", style, CW_USEDEFAULT, CW_USEDEFAULT,
 		size.right - size.left, size.bottom - size.top, nullptr, nullptr, instance, nullptr);
 	ShowWindow(window, show);
+	keepOpen = readFile(home + L"launcher.cfg").find("keepOpen=1") != std::string::npos;
 	std::thread(loadVersions).detach();
 
 	MSG msg;
