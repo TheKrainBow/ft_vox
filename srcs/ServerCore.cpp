@@ -35,7 +35,7 @@ bool placeable(BlockType b)
 	switch (b) {
 	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case WATER: case LAVA:
 	case SNOW: case LOG: case LEAF: case CACTUS: return true;
-	default: return isFlower(b);
+	default: return isFlower(b) || isOre(b);
 	}
 }
 }

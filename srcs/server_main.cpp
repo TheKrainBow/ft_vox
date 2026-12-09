@@ -143,7 +143,7 @@ int main(int argc, char **argv)
 	config.saveDir = save::worldDir(settings.world);
 	save::WorldInfo info;
 	if (save::readWorld(config.saveDir, info)) {
-		if (info.generator != net::GENERATOR_VERSION) {
+		if (!save::supportsGenerator(info.generator)) {
 			std::cerr << "World " << settings.world << " was made by generator " << info.generator
 				<< ", this server has " << net::GENERATOR_VERSION << std::endl;
 			return 1;

@@ -283,7 +283,7 @@ int main() {
     std::mutex mutex;
     std::queue<DisplayData*> solids,transparent;
     CaveWaterSettings water; water.caveWaterFrequency=0;
-    LavaSettings lava; lava.caveFrequency=0; lava.surfaceChance=0;
+    LavaSettings lava; lava.caveFrequency=0;
     ChunkLoader loader(42,camera,pool,chrono,&running,mutex,solids,transparent,water,lava);
     WaterIntegrationTest::world(loader,camera,pool);
     WaterIntegrationTest::partial(loader,camera);

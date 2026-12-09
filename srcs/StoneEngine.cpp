@@ -1,4 +1,5 @@
 #include "StoneEngine.hpp"
+#include "Lava.hpp"
 #include "WorldSave.hpp"
 #include <filesystem>
 #include "PerfLog.hpp"
@@ -389,7 +390,7 @@ void StoneEngine::playWorld(const std::string &name)
 	save::WorldInfo info;
 	if (!save::readWorld(save::worldDir(name), info))
 		return _ui.toast("Cannot read the world " + name);
-	if (info.generator != net::GENERATOR_VERSION)
+	if (!save::supportsGenerator(info.generator))
 		return _ui.toast(name + " was made by another version of ft_vox");
 	_pendingSeed = int(info.seed);
 	_pendingWorld = name;
@@ -812,6 +813,7 @@ StoneEngine::~StoneEngine()
 		glDeleteRenderbuffers(1, &msaaFBO.texture);
 	if (msaaFBO.depth)
 		glDeleteRenderbuffers(1, &msaaFBO.depth);
+	destroyLiquidFramebuffers();
 
 	glDeleteTextures(1, &readFBO.texture);
 	glDeleteTextures(1, &readFBO.depth);
@@ -985,6 +987,10 @@ void StoneEngine::initTextures()
 		{T_LEAF, "textures/leave.png"},
 		{T_CACTUS_SIDE, "textures/cactus_side.ppm"},
 		{T_CACTUS_TOP,  "textures/cactus_top.ppm"},
+		{T_COAL_ORE, "textures/coal_ore.ppm"},
+		{T_IRON_ORE, "textures/iron_ore.ppm"},
+		{T_GOLD_ORE, "textures/gold_ore.ppm"},
+		{T_DIAMOND_ORE, "textures/diamond_ore.ppm"},
 	});
 
 	glGenTextures(1, &waterNormalMap);
@@ -1305,6 +1311,36 @@ void StoneEngine::initFramebuffers(FBODatas &fboData, int width, int height)
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+void StoneEngine::initLiquidFramebuffers()
+{
+	// Shade liquids once per pixel. The scene keeps MSAA and tests the
+	// composite against its multisample depth buffer.
+	for (auto &layer : liquidLayers)
+	{
+		glCreateFramebuffers(1, &layer.fbo);
+		glCreateTextures(GL_TEXTURE_2D, 1, &layer.texture);
+		glTextureStorage2D(layer.texture, 1, GL_RGBA8, windowWidth, windowHeight);
+		glNamedFramebufferTexture(layer.fbo, GL_COLOR_ATTACHMENT0, layer.texture, 0);
+		glCreateTextures(GL_TEXTURE_2D, 1, &layer.depth);
+		glTextureStorage2D(layer.depth, 1, GL_DEPTH_COMPONENT24, windowWidth, windowHeight);
+		glNamedFramebufferTexture(layer.fbo, GL_DEPTH_ATTACHMENT, layer.depth, 0);
+		const GLenum status = glCheckNamedFramebufferStatus(layer.fbo, GL_FRAMEBUFFER);
+		if (status != GL_FRAMEBUFFER_COMPLETE)
+			std::cerr << "Liquid framebuffer error: " << status << std::endl;
+	}
+}
+
+void StoneEngine::destroyLiquidFramebuffers()
+{
+	for (auto &layer : liquidLayers)
+	{
+		glDeleteFramebuffers(1, &layer.fbo);
+		glDeleteTextures(1, &layer.texture);
+		glDeleteTextures(1, &layer.depth);
+		layer = {};
+	}
+}
+
 StoneEngine::PostProcessShader StoneEngine::createPostProcessShader(PostProcessShader &shader, const std::string &vertPath, const std::string &fragPath)
 {
 	glGenVertexArrays(1, &shader.vao);
@@ -1334,6 +1370,8 @@ void StoneEngine::initFboShaders()
 	initFramebuffers(writeFBO, windowWidth, windowHeight);
 	initFramebuffers(tmpFBO, windowWidth, windowHeight);
 	initMsaaFramebuffers(msaaFBO, windowWidth, windowHeight);
+	initLiquidFramebuffers();
+	createPostProcessShader(postProcessShaders[LIQUID_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/liquidComposite.frag");
 	createPostProcessShader(postProcessShaders[GREEDYFIX], "shaders/postProcess/postProcess.vert", "shaders/postProcess/greedyMeshing.frag");
 	createPostProcessShader(postProcessShaders[FOG], "shaders/postProcess/postProcess.vert", "shaders/postProcess/fog.frag");
 	createPostProcessShader(postProcessShaders[UNDERWATER_FILTER], "shaders/postProcess/postProcess.vert", "shaders/postProcess/underwater.frag");
@@ -1350,7 +1388,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore"};
 static const char *const biomeNames[NB_BIOMES] = {
 	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach"};
 static const char *const directionNames[8] = {
@@ -1427,6 +1465,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("F1:     UI ") + onoff(showUI),
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
 		"F5:     Third person view",
+		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
 		std::string("G:      Fly (ops) ") + onoff(!_world->player.hasGravity()),
 		"Enter:  Chat (/ for server commands, ops)",
@@ -2190,6 +2229,7 @@ void StoneEngine::renderChunkGrid()
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
+	glUniform4f(glGetUniformLocation(_wireProgram, "topHeights"), 1.0f, 1.0f, 1.0f, 1.0f);
 	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.003f);
 	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.0008f);
 
@@ -2268,7 +2308,6 @@ void StoneEngine::activateTransparentShader()
 	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "model"), 1, GL_FALSE, value_ptr(modelMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "view"), 1, GL_FALSE, value_ptr(viewRot));
-	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "viewOpaque"), 1, GL_FALSE, value_ptr(viewFull));
 	glUniform3fv(glGetUniformLocation(waterShaderProgram, "viewPos"), 1, value_ptr(viewPos));
 	glUniform3fv(glGetUniformLocation(waterShaderProgram, "cameraPos"), 1, value_ptr(viewPos));
 	glUniform3fv(glGetUniformLocation(waterShaderProgram, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
@@ -2279,30 +2318,6 @@ void StoneEngine::activateTransparentShader()
 
 	// Underwater depth follows the actual pool/stream surface at the _world->camera.
 	glUniform1f(glGetUniformLocation(waterShaderProgram, "waterHeight"), _world->player.underwaterSurfaceHeight());
-
-	const float nearPlane = 0.1f;
-	const float farPlane = FAR_PLANE;
-	glUniform1f(glGetUniformLocation(waterShaderProgram, "nearPlane"), nearPlane);
-	glUniform1f(glGetUniformLocation(waterShaderProgram, "farPlane"), farPlane);
-
-	// Tweakables for Beer–Lambert absorption -> alpha
-	glUniform1f(glGetUniformLocation(waterShaderProgram, "absorption"), 3.5f);
-	glUniform1f(glGetUniformLocation(waterShaderProgram, "minAlpha"), 0.15f);
-	glUniform1f(glGetUniformLocation(waterShaderProgram, "maxAlpha"), 0.95f);
-
-	// TEXTURES
-	// 0: screen color (opaque color buffer)
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
-	glUniform1i(glGetUniformLocation(waterShaderProgram, "screenTexture"), 0);
-
-	// depth from opaque pass (sampled as regular 2D)
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glUniform1i(glGetUniformLocation(waterShaderProgram, "depthTexture"), 1);
 
 	// 2: water normal map
 	glActiveTexture(GL_TEXTURE2);
@@ -2343,28 +2358,12 @@ void StoneEngine::activateTransparentShader()
 	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
 	glUniform1i(glGetUniformLocation(waterShaderProgram, "textureArray"), 4);
 
-	// Blending and depth settings for transparent pass
+	glDisable(GL_BLEND);
+	glEnable(GL_DEPTH_TEST);
+	glDepthMask(GL_TRUE);
+	glDisable(GL_CULL_FACE);
 	if (showTriangleMesh)
-	{
-		// Wireframe view: draw all triangle edges clearly
-		glDisable(GL_BLEND);
-		glEnable(GL_DEPTH_TEST);
-		glDepthMask(GL_TRUE);	 // write depth for proper line visibility
-		glDisable(GL_CULL_FACE); // show both sides of water quads
-		// Render water as actual wireframe lines
 		glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-	}
-	else
-	{
-		// Water blended pass: depth write OFF
-		glDepthMask(GL_FALSE);
-		glEnable(GL_BLEND);
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-		glEnable(GL_DEPTH_TEST);
-		glEnable(GL_CULL_FACE);
-		glCullFace(GL_FRONT);
-		glFrontFace(GL_CCW);
-	}
 }
 
 void StoneEngine::initFlowerResources()
@@ -2897,6 +2896,26 @@ void StoneEngine::display()
 		}
 	}
 
+	if (_world->chunkMgr.loader().oreView())
+	{
+		_world->chunkMgr.updateDrawData();
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glViewport(0, 0, windowWidth, windowHeight);
+		glDepthMask(GL_TRUE);
+		glClearColor(0.06f, 0.07f, 0.09f, 1.0f);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		glEnable(GL_DEPTH_TEST);
+		glDepthFunc(GL_LESS);
+		activateRenderShader();
+		glUniform1i(glGetUniformLocation(shaderProgram, "fullBright"), GL_TRUE);
+		glUniform1ui(glGetUniformLocation(shaderProgram, "revealNowMs"), revealClockMs());
+		drawnTriangles = _world->chunkMgr.renderSolidBlocks();
+		glCleanupTextureState();
+		renderOverlayAndUI();
+		finalizeFrame();
+		return;
+	}
+
 	perf::mark("splash-check");
 	updateLavaLighting();
 	perf::mark("lava");
@@ -3046,19 +3065,27 @@ void StoneEngine::renderAimHighlight()
 	if (!_world->chunkMgr.raycastHit(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, hit))
 		return;
 
-	// Determine block type at hit to adapt highlight bbox (logs are visually inset)
-	glm::ivec2 hitChunkPos(
-		(int)std::floor((float)hit.x / (float)CHUNK_SIZE),
-		(int)std::floor((float)hit.z / (float)CHUNK_SIZE));
-	BlockType hitBlock = _world->chunkMgr.getBlock(hitChunkPos, hit);
+	auto read = [&](int x, int y, int z) {
+		const glm::ivec3 cell = hit + glm::ivec3(x, y, z);
+		const glm::ivec2 chunkPos = glm::floor(glm::dvec2(cell.x, cell.z) / double(CHUNK_SIZE));
+		return _world->chunkMgr.getBlock(chunkPos, cell);
+	};
+	const BlockType hitBlock = read(0, 0, 0);
 
 	// Default: full block
 	glm::vec3 bboxOffset = glm::vec3(hit);
 	glm::vec3 bboxScale = glm::vec3(1.0f, 1.0f, 1.0f);
+	glm::vec4 topHeights(1.0f);
 
-	// Match the visual inset used in shaders/render/terrain.vert (LOG_INSET = 0.10)
-	if (hitBlock == LOG || hitBlock == CACTUS)
+	if (isLiquid(hitBlock))
 	{
+		// Use the same corner heights as the liquid mesh, including sloping flows.
+		const auto heights = isLava(hitBlock) ? lavaSurfaceCorners(read) : waterSurfaceCorners(read);
+		topHeights = glm::vec4(heights[0], heights[1], heights[2], heights[3]) / 15.0f;
+	}
+	else if (hitBlock == LOG || hitBlock == CACTUS)
+	{
+		// Match the visual inset in shaders/render/terrain.vert.
 		const float inset = 0.10f;
 		bboxOffset.x += inset;
 		bboxOffset.z += inset;
@@ -3117,8 +3144,9 @@ void StoneEngine::renderAimHighlight()
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "worldOffset"), 1, glm::value_ptr(bboxOffset));
 	glUniform3f(glGetUniformLocation(_wireProgram, "color"), 0.06f, 0.06f, 0.06f);
-	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.003f);	   // ~3 mm at 1m/unit
-	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.0008f); // tiny, but effective
+	glUniform4fv(glGetUniformLocation(_wireProgram, "topHeights"), 1, glm::value_ptr(topHeights));
+	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.001f);
+	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.00005f);
 	glUniform3f(glGetUniformLocation(_wireProgram, "scale"), bboxScale.x, bboxScale.y, bboxScale.z);
 
 	glEnable(GL_DEPTH_TEST);
@@ -3575,33 +3603,75 @@ void StoneEngine::renderTransparentObjects()
 		_world->chunkMgr.renderTransparentBlocks();
 	}
 
-	// --- Only do MSAA bookkeeping when NOT in wireframe ---
-	if (!showTriangleMesh)
-	{
-		// Update SSR source to include leaves before drawing water
-		resolveMsaaToFbo(writeFBO, /*copyDepth=*/true);
-		blitColorDepth(writeFBO, readFBO);
-
-		// Restore draw target to MSAA FBO (resolve changed GL_DRAW_FRAMEBUFFER)
-		glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO.fbo);
-	}
-	else
-	{
-		// Wireframe: keep drawing to the default framebuffer
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	}
-
-	// 2) Water
-	activateTransparentShader();         // already sets wireframe-friendly state when showTriangleMesh==true
-	drawnTriangles += _world->chunkMgr.renderTransparentBlocks();
-
-	// Restore polygon mode after wireframe water rendering
+	activateTransparentShader();
 	if (showTriangleMesh)
 	{
+		glUniform1i(glGetUniformLocation(waterShaderProgram, "peelLiquidLayer"), GL_FALSE);
+		drawnTriangles += _world->chunkMgr.renderTransparentBlocks();
 		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 	}
+	else
+		renderLiquidLayers();
 
 	glCleanupTextureState();
+}
+
+void StoneEngine::renderLiquidLayers()
+{
+	const GLint peel = glGetUniformLocation(waterShaderProgram, "peelLiquidLayer");
+	glDepthFunc(GL_LESS);
+	// Liquid quads are wound inward. Keep entry faces, and allow the
+	// nearest surface to be an exit face when the camera is immersed.
+	const bool immersed = _world->player.isUnderWater() || _world->player.isUnderLava();
+	glCullFace(GL_FRONT);
+	if (!immersed)
+		glEnable(GL_CULL_FACE);
+
+	// Each layer starts with opaque scene depth. The second keeps the closest
+	// liquid strictly behind the first, regardless of chunk submission order.
+	auto copyDepth = [&](GLuint from, GLuint to) {
+		glBlitNamedFramebuffer(from, to, 0, 0, windowWidth, windowHeight,
+			0, 0, windowWidth, windowHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+	};
+	copyDepth(msaaFBO.fbo, liquidLayers[0].fbo);
+	copyDepth(liquidLayers[0].fbo, liquidLayers[1].fbo);
+	const GLfloat clearColor[4] = {};
+	for (int i = 0; i < 2; ++i)
+	{
+		const auto &layer = liquidLayers[i];
+		glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
+		glClearBufferfv(GL_COLOR, 0, clearColor);
+		glUniform1i(peel, i != 0);
+		if (i != 0)
+		{
+			glEnable(GL_CULL_FACE);
+			glBindTextureUnit(6, liquidLayers[0].depth);
+		}
+		const int draws = _world->chunkMgr.renderTransparentBlocks();
+		if (i == 0)
+			drawnTriangles += draws;
+	}
+	glBindTextureUnit(6, 0);
+
+	// Test the composite against opaque MSAA coverage without writing liquid depth.
+	glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO.fbo);
+	glDisable(GL_CULL_FACE);
+	glDepthMask(GL_FALSE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	const auto &shader = postProcessShaders[LIQUID_COMPOSITE];
+	glUseProgram(shader.program);
+	glBindTextureUnit(0, liquidLayers[0].texture);
+	glBindTextureUnit(1, liquidLayers[1].texture);
+	glBindTextureUnit(2, liquidLayers[0].depth);
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glBindTextureUnit(0, 0);
+	glBindTextureUnit(1, 0);
+	glBindTextureUnit(2, 0);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_TRUE);
 }
 
 void StoneEngine::renderOverlayAndUI()
@@ -3641,7 +3711,7 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(helpLines(), 20.0f);
 	else if (showDebugInfo)
 		drawTextLines(debugLines(), 20.0f);
-	if (!_menuWorld)
+	if (!_menuWorld && !_world->chunkMgr.loader().oreView())
 		drawNameTags();
 	if (!_menuWorld && _screen == SCREEN_GAME)
 		drawChat();
@@ -4106,12 +4176,14 @@ void StoneEngine::resetFrameBuffers()
 	glDeleteFramebuffers(1, &msaaFBO.fbo);
 	glDeleteRenderbuffers(1, &msaaFBO.texture);
 	glDeleteRenderbuffers(1, &msaaFBO.depth);
+	destroyLiquidFramebuffers();
 
 	// Init second time
 	initFramebuffers(readFBO, windowWidth, windowHeight);
 	initFramebuffers(tmpFBO, windowWidth, windowHeight);
 	initFramebuffers(writeFBO, windowWidth, windowHeight);
 	initMsaaFramebuffers(msaaFBO, windowWidth, windowHeight);
+	initLiquidFramebuffers();
 }
 
 void StoneEngine::updateBlockBreaking()
@@ -4377,6 +4449,14 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		fullBright = !fullBright;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F7)
 		_showWaterDebug = !_showWaterDebug;
+	if (action == GLFW_PRESS && key == GLFW_KEY_F8 && _world->shown)
+	{
+		auto& loader = _world->chunkMgr.loader();
+		const bool enabled = !loader.oreView();
+		loader.setOreView(enabled);
+		_world->shadowCache.inited = false;
+		_ui.toast(enabled ? "Ores-only view on" : "Ores-only view off");
+	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F3)
 	{
 		showDebugInfo = !showDebugInfo;

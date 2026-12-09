@@ -1,6 +1,7 @@
 #include "ChunkRenderer.hpp"
 #include "define.hpp"
 #include "PerfLog.hpp"
+#include <cstring>
 
 // Bytes one world-buffer upload sends to the GPU (for the perf log).
 static long long uploadBytes(const DisplayData* d) {
@@ -285,7 +286,6 @@ int ChunkRenderer::renderTransparentBlocks()
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _transpInstSSBO);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, _transpMetaSrcSSBO);
 
-	glDisable(GL_CULL_FACE);
 	glBindVertexArray(_transparentVao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transpTemplIndirectBuffer);
 	glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _transpDrawCount,
@@ -471,6 +471,11 @@ void ChunkRenderer::initGLBuffer()
 {
 	if (_hasBufferInitialized) return;
 
+#ifdef __linux__
+	const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+	_stageMeshUploads = vendor && std::strcmp(vendor, "NVIDIA Corporation") == 0;
+#endif
+
 	glGenVertexArrays(1, &_vao);
 	glGenBuffers(1, &_vbo);
 	glCreateBuffers(1, &_indirectBuffer); // Create, not Gen: filled with glNamedBufferData before any bind
@@ -544,8 +549,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 {
 	std::lock_guard<std::mutex> lock(_solidDrawDataMutex);
 	DisplayData* data = transparent ? _transparentDrawData : _solidDrawData;
-	// A whole new instance buffer: wait for the GPU to finish with the old one.
-	// Slot copies (glNamedBufferSubData) are ordered after earlier draws by GL.
+	// Wait for the GPU before replacing the whole instance buffer.
 	if (_uploadGuard && data->fullInstances) {
 		glClientWaitSync(_uploadGuard, GL_SYNC_FLUSH_COMMANDS_BIT, GLuint64(1000000000));
 		glDeleteSync(_uploadGuard);
@@ -573,27 +577,36 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		}
 	};
 
-	// Helper to orphan-and-upload each update to avoid races with driver threads
-	auto ensureCapacityAndUpload = [](GLuint buf, GLsizeiptr& cap, GLsizeiptr neededBytes, const void* data, GLenum usage)
+	// Keep each draw snapshot in its own buffers on NVIDIA's Linux OpenGL driver.
+	auto ensureCapacityAndUpload = [this](GLuint& buf, GLsizeiptr& cap, GLsizeiptr neededBytes, const void* data, GLenum usage)
 	{
-		if (neededBytes <= 0) {
-			// keep minimal non-zero storage
-			glNamedBufferData(buf, 1, nullptr, usage);
-			cap = 1;
-			return;
-		}
-		// Orphan storage and upload new content in one step
-		glNamedBufferData(buf, neededBytes, data, usage);
-		cap = neededBytes;
+		const GLuint previous = _stageMeshUploads ? buf : 0;
+		if (previous) glCreateBuffers(1, &buf);
+		cap = std::max<GLsizeiptr>(1, neededBytes);
+		glNamedBufferData(buf, cap, neededBytes > 0 ? data : nullptr, usage);
+		if (previous) glDeleteBuffers(1, &previous);
 	};
 
-	auto uploadInstances = [&](GLuint buf, GLsizeiptr& cap, GLsizeiptr bytes, DisplayData& d) {
+	auto uploadInstances = [&](GLuint& buf, GLsizeiptr& cap, GLsizeiptr bytes, const DisplayData& d) {
 		if (d.fullInstances) { ensureCapacityAndUpload(buf, cap, bytes, d.vertexData.data(), GL_DYNAMIC_DRAW); return; }
+		if (d.patches.empty()) return;
+
+		// Queue each GPU copy after the draws that read the instance slots.
+		GLuint staging = 0;
+		if (_stageMeshUploads) {
+			glCreateBuffers(1, &staging);
+			glNamedBufferData(staging, GLsizeiptr(d.patchData.size() * sizeof(int)), d.patchData.data(), GL_STREAM_DRAW);
+		}
 		for (const auto& patch : d.patches) {
 			const GLsizeiptr offset = GLsizeiptr(patch.offset) * GLsizeiptr(sizeof(int));
 			const GLsizeiptr size = GLsizeiptr(patch.count) * GLsizeiptr(sizeof(int));
-			if (offset + size <= cap) glNamedBufferSubData(buf, offset, size, d.patchData.data() + patch.data);
+			if (offset + size > cap) continue;
+			if (staging)
+				glCopyNamedBufferSubData(staging, buf, GLsizeiptr(patch.data) * GLsizeiptr(sizeof(int)), offset, size);
+			else
+				glNamedBufferSubData(buf, offset, size, d.patchData.data() + patch.data);
 		}
+		if (staging) glDeleteBuffers(1, &staging);
 	};
 
 	if (transparent)
@@ -678,6 +691,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		ensureCapacityOnly(_solidPosSSBO, _capSolidSSBO, bytesSSBO, GL_DYNAMIC_DRAW);
 
 		_solidDrawCount = (GLsizei)nCmd;
+		if (nCmd == 0) _lastGoodSolidCount = 0;
 		perf::counters().solidDraws = nCmd;
 		if (_solidDrawData->fullInstances) _visibleReset = true;
 		// Compute triangles count once while CPU data is present (unchanged)

@@ -417,7 +417,7 @@ void SubChunk::addDownFace(BlockType current, ivec3 position, TextureType textur
 		else
 			block = underChunk->getBlock({position.x, CHUNK_SIZE - _resolution, position.z});
 	}
-	if (faceDisplayCondition(current, block, DOWN))
+	if (_meshOresOnly ? !isOre(block) : faceDisplayCondition(current, block, DOWN))
 		addFace(position, DOWN, texture, isTransparent);
 }
 
@@ -435,7 +435,7 @@ void SubChunk::addUpFace(BlockType current, ivec3 position, TextureType texture,
 			block = AIR;
 
 	}
-	if (faceDisplayCondition(current, block, UP))
+	if (_meshOresOnly ? !isOre(block) : faceDisplayCondition(current, block, UP))
 		addFace(position, UP, texture, isTransparent);
 }
 
@@ -443,7 +443,7 @@ void SubChunk::addUpFace(BlockType current, ivec3 position, TextureType texture,
 void SubChunk::addNorthFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.z != 0) {
-		if (isNeighborTransparent(ivec3(position.x, position.y, position.z - _resolution), NORTH, current, _resolution))
+		if (isNeighborTransparent(ivec3(position.x, position.y, position.z - _resolution), NORTH, current, _resolution, _meshOresOnly))
 			return addFace(position, NORTH, texture, isTransparent);
 		return;
 	}
@@ -453,7 +453,7 @@ void SubChunk::addNorthFace(BlockType current, ivec3 position, TextureType textu
 
 	SubChunk* subChunk = chunk->getSubChunk(_position.y);
 	if (!subChunk) { if (isLiquid(current) && chunk->hasBlockData()) addFace(position, NORTH, texture, isTransparent); return; }
-	if (!subChunk->isNeighborTransparent(ivec3(position.x, position.y, CHUNK_SIZE - subChunk->_resolution), NORTH, current, _resolution))
+	if (!subChunk->isNeighborTransparent(ivec3(position.x, position.y, CHUNK_SIZE - subChunk->_resolution), NORTH, current, _resolution, _meshOresOnly))
 		return;
 
 	addFace(position, NORTH, texture, isTransparent);
@@ -462,7 +462,7 @@ void SubChunk::addNorthFace(BlockType current, ivec3 position, TextureType textu
 void SubChunk::addSouthFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.z != CHUNK_SIZE - _resolution) {
-		if (isNeighborTransparent(ivec3(position.x, position.y, position.z + _resolution), SOUTH, current, _resolution))
+		if (isNeighborTransparent(ivec3(position.x, position.y, position.z + _resolution), SOUTH, current, _resolution, _meshOresOnly))
 			return addFace(position, SOUTH, texture, isTransparent);
 		return;
 	}
@@ -471,7 +471,7 @@ void SubChunk::addSouthFace(BlockType current, ivec3 position, TextureType textu
 
 	SubChunk* subChunk = chunk->getSubChunk(_position.y);
 	if (!subChunk) { if (isLiquid(current) && chunk->hasBlockData()) addFace(position, SOUTH, texture, isTransparent); return; }
-	if (!subChunk->isNeighborTransparent(ivec3(position.x, position.y, 0), SOUTH, current, _resolution))
+	if (!subChunk->isNeighborTransparent(ivec3(position.x, position.y, 0), SOUTH, current, _resolution, _meshOresOnly))
 		return;
 
 	addFace(position, SOUTH, texture, isTransparent);
@@ -480,7 +480,7 @@ void SubChunk::addSouthFace(BlockType current, ivec3 position, TextureType textu
 void SubChunk::addWestFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.x != 0) {
-		if (isNeighborTransparent(ivec3(position.x - _resolution, position.y, position.z), WEST, current, _resolution))
+		if (isNeighborTransparent(ivec3(position.x - _resolution, position.y, position.z), WEST, current, _resolution, _meshOresOnly))
 			return addFace(position, WEST, texture, isTransparent);
 		return;
 	}
@@ -489,7 +489,7 @@ void SubChunk::addWestFace(BlockType current, ivec3 position, TextureType textur
 
 	SubChunk* subChunk = chunk->getSubChunk(_position.y);
 	if (!subChunk) { if (isLiquid(current) && chunk->hasBlockData()) addFace(position, WEST, texture, isTransparent); return; }
-	if (!subChunk->isNeighborTransparent(ivec3(CHUNK_SIZE - subChunk->_resolution, position.y, position.z), WEST, current, _resolution))
+	if (!subChunk->isNeighborTransparent(ivec3(CHUNK_SIZE - subChunk->_resolution, position.y, position.z), WEST, current, _resolution, _meshOresOnly))
 		return;
 
 	addFace(position, WEST, texture, isTransparent);
@@ -498,7 +498,7 @@ void SubChunk::addWestFace(BlockType current, ivec3 position, TextureType textur
 void SubChunk::addEastFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.x != CHUNK_SIZE - _resolution) {
-		if (isNeighborTransparent(ivec3(position.x + _resolution, position.y, position.z), EAST, current, _resolution))
+		if (isNeighborTransparent(ivec3(position.x + _resolution, position.y, position.z), EAST, current, _resolution, _meshOresOnly))
 			return addFace(position, EAST, texture, isTransparent);
 		return;
 	}
@@ -507,7 +507,7 @@ void SubChunk::addEastFace(BlockType current, ivec3 position, TextureType textur
 
 	SubChunk* subChunk = chunk->getSubChunk(_position.y);
 	if (!subChunk) { if (isLiquid(current) && chunk->hasBlockData()) addFace(position, EAST, texture, isTransparent); return; }
-	if (!subChunk->isNeighborTransparent(ivec3(0, position.y, position.z), EAST, current, _resolution))
+	if (!subChunk->isNeighborTransparent(ivec3(0, position.y, position.z), EAST, current, _resolution, _meshOresOnly))
 		return;
 
 	addFace(position, EAST, texture, isTransparent);
@@ -549,13 +549,14 @@ void SubChunk::clearFaces() {
 	_needTransparentUpdate = true;
 }
 
-void SubChunk::sendFacesToDisplay()
+void SubChunk::sendFacesToDisplay(bool oresOnly)
 {
 	if (!_isFullyLoaded)
 		return ;
 	setMeshSnapshot(true);
 	struct EndMeshing { SubChunk *sc; ~EndMeshing() { sc->setMeshSnapshot(false); } } endMeshing{this};
 	clearFaces();
+	_meshOresOnly = oresOnly;
 
 	for (int x = 0; x < CHUNK_SIZE; x += _resolution)
 	{
@@ -563,7 +564,9 @@ void SubChunk::sendFacesToDisplay()
 		{
 			for (int z = 0; z < CHUNK_SIZE; z += _resolution)
 			{
-				switch (getBlock({x, y, z}))
+				const char block = getBlock({x, y, z});
+				if (oresOnly && !isOre(block)) continue;
+				switch (block)
 				{
 					case 0:
 						break;
@@ -578,6 +581,18 @@ void SubChunk::sendFacesToDisplay()
 						break;
 					case STONE:
 						addBlock(STONE, ivec3(x, y, z), T_STONE, T_STONE, T_STONE, T_STONE, T_STONE, T_STONE);
+						break;
+					case COAL_ORE:
+						addBlock(COAL_ORE, ivec3(x, y, z), T_COAL_ORE, T_COAL_ORE, T_COAL_ORE, T_COAL_ORE, T_COAL_ORE, T_COAL_ORE);
+						break;
+					case IRON_ORE:
+						addBlock(IRON_ORE, ivec3(x, y, z), T_IRON_ORE, T_IRON_ORE, T_IRON_ORE, T_IRON_ORE, T_IRON_ORE, T_IRON_ORE);
+						break;
+					case GOLD_ORE:
+						addBlock(GOLD_ORE, ivec3(x, y, z), T_GOLD_ORE, T_GOLD_ORE, T_GOLD_ORE, T_GOLD_ORE, T_GOLD_ORE, T_GOLD_ORE);
+						break;
+					case DIAMOND_ORE:
+						addBlock(DIAMOND_ORE, ivec3(x, y, z), T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE);
 						break;
 					case GRASS:
 						addBlock(GRASS, ivec3(x, y, z), T_DIRT, T_GRASS_TOP, T_GRASS_SIDE, T_GRASS_SIDE, T_GRASS_SIDE, T_GRASS_SIDE);
@@ -650,7 +665,7 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 		vertexData->push_back(static_cast<int>(packed | face.waterCorners));
 		return;
 	}
-	int newVertex = 0;
+	uint32_t newVertex = 0;
 	int lengthX = face.size.x - 1;
 	int lengthY = face.size.y - 1;
 
@@ -665,17 +680,14 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 	newVertex |= (z & 0x1F) << 10;			// 5 bits for z
 	// bits 15..19: lengthX (5)
 	// bits 20..24: lengthY (5)
-	// Solid faces: bits 25..28 textureID (4, solid textures are < 16) and 29..31
-	// the direction, so one draw holds every direction of a layer (Chunk_display.cpp:
-	// AMD pays per draw). Transparent faces: bits 25..31 textureID (7), the direction
-	// is per draw.
+	// Solid faces encode atlas layer * 6 + direction in bits 25..31 so one draw
+	// holds all directions. Transparent faces carry the mesh ID in those bits.
 	newVertex |= (lengthX & 0x1F) << 15;
 	newVertex |= (lengthY & 0x1F) << 20;
-	if (vertexData == &_vertexData)
-		newVertex |= (textureID & 0xF) << 25 | direction << 29;
-	else
-		newVertex |= (textureID & 0x7F) << 25;
-	vertexData->push_back(newVertex);
+	const int material = vertexData == &_vertexData
+		? blockTextureLayer(face.texture) * SOLID_FACE_DIRECTIONS + direction : textureID;
+	newVertex |= uint32_t(material) << 25;
+	vertexData->push_back(static_cast<int>(newVertex));
 }
 
 void SubChunk::processFaces(bool isTransparent)
@@ -763,9 +775,12 @@ std::vector<int> &SubChunk::getTransparentVertices()
 # define IS_TRANSPARENT true
 # define IS_SOLID false
 
-bool SubChunk::isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution) {
+bool SubChunk::isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution, bool oresOnly) {
+    auto visible = [&](char block) {
+        return oresOnly ? !isOre(block) : faceDisplayCondition(viewerBlock, block, dir);
+    };
     if (viewerResolution <= _resolution)
-        return faceDisplayCondition(viewerBlock, getBlock(position), dir);
+        return visible(getBlock(position));
     // Sample the entire touching face, not a fixed 2x2 patch or its volume.
     int widthX = (dir == EAST || dir == WEST) ? 1 : viewerResolution;
     int widthY = (dir == UP || dir == DOWN) ? 1 : viewerResolution;
@@ -773,7 +788,7 @@ bool SubChunk::isNeighborTransparent(ivec3 position, Direction dir, char viewerB
     for (int x = 0; x < widthX; x += _resolution)
         for (int y = 0; y < widthY; y += _resolution)
             for (int z = 0; z < widthZ; z += _resolution)
-                if (faceDisplayCondition(viewerBlock, getBlock(position + ivec3(x,y,z)), dir))
+                if (visible(getBlock(position + ivec3(x,y,z))))
                     return IS_TRANSPARENT;
     return IS_SOLID;
 }

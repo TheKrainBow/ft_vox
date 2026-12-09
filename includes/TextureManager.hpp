@@ -9,7 +9,6 @@ struct t_rgba {
 };
 
 
-# define N_TEXTURES 14
 # define TEXTURE_SIZE 16
 
 class TextureManager {

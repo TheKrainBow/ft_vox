@@ -100,6 +100,11 @@ constexpr char LAVA_FLOW_FIRST = 1, LAVA_FLOW_LAST = 8;
 # define LOG 'l'
 # define LEAF 'L'
 # define CACTUS 'k'
+constexpr char COAL_ORE = 'o', IRON_ORE = 'I', GOLD_ORE = 'Y', DIAMOND_ORE = 'd';
+
+constexpr bool isOre(char block) {
+	return block == COAL_ORE || block == IRON_ORE || block == GOLD_ORE || block == DIAMOND_ORE;
+}
 
 // Decorative plant blocks (non-solid, cutout-rendered)
 # define FLOWER_POPPY        'f'
@@ -110,7 +115,7 @@ constexpr char LAVA_FLOW_FIRST = 1, LAVA_FLOW_LAST = 8;
 
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 18
+#define NB_BLOCKS 22
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -130,7 +135,11 @@ constexpr char LAVA_FLOW_FIRST = 1, LAVA_FLOW_LAST = 8;
 		flower_short_grass,
 		flower_dead_bush,
 		cactus,
-		lava
+		lava,
+		coal_ore,
+		iron_ore,
+		gold_ore,
+		diamond_ore
 };
 struct block_correspondance
 {
@@ -156,6 +165,10 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{flower_short_grass, FLOWER_SHORT_GRASS},
 	{flower_dead_bush,   FLOWER_DEAD_BUSH},
 	{cactus,             CACTUS},
-	{lava, LAVA}
+	{lava, LAVA},
+	{coal_ore, COAL_ORE},
+	{iron_ore, IRON_ORE},
+	{gold_ore, GOLD_ORE},
+	{diamond_ore, DIAMOND_ORE}
 };
 // AND blockNames in srcs/StoneEngine.cpp

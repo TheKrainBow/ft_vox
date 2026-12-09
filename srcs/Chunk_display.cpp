@@ -51,11 +51,12 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 	auto subs = subChunkList();
 	// Layer meshes change only under this lock: snapshotDisplayData reads them coherently.
 	std::lock_guard<std::mutex> lkSend(_sendFacesMutex);
+	const bool oreView = static_cast<ChunkLoader&>(_host).oreView();
 	for (SubChunk* sc : subs) {
 		// Explicit layers mesh only those, even the first time: a layer waiting for its
 		// neighbors stays unmeshed (empty) until its own dirty mark is flushed.
 		if (!layers || layers->count(sc->getPosition().y))
-			sc->sendFacesToDisplay();
+			sc->sendFacesToDisplay(oreView);
 		// Discover and record any flower cells in this subchunk for the renderer
 		if (_resolution == 1)
 			static_cast<ChunkLoader&>(_host).scanAndRecordFlowersFor(_position, sc->getPosition().y, sc, _resolution.load());

@@ -5,6 +5,8 @@
 #include "CaveGenerator.hpp"
 #include "CaveWaterGenerator.hpp"
 #include "LavaGenerator.hpp"
+#include "OreGenerator.hpp"
+#include <optional>
 #include <unordered_map>
 
 SubChunk::SubChunk(ivec3 position,
@@ -70,45 +72,6 @@ void SubChunk::loadHeight(int prevResolution)
 			}
 		}
 	}
-	_surfaceLavaColumns.reset();
-	// Stamp rare surface features before biome caps/decorations, which skip
-	// their reserved columns. Sampling never depends on loaded neighbors.
-	std::unique_ptr<NoiseGenerator> terrain;
-	std::unordered_map<CaveWaterPos,CaveGenerator::Column,CaveWaterPosHash> columns;
-	auto height = [&](int x,int z) {
-		CaveWaterPos key{x,0,z};
-		auto it=columns.find(key);
-		if (it==columns.end()) {
-			if (!terrain) terrain=std::make_unique<NoiseGenerator>(_host.getCaveWaterGenerator().seed());
-			it=columns.emplace(key,_caveGen.prepareColumn(x,z,int(terrain->getHeight({x,z})))).first;
-		}
-		return it->second.surfaceY;
-	};
-	auto geometry = [&](CaveWaterPos p) {
-		int surface=height(p.x,p.z);
-		if (p.y<=0) return CaveWaterVoxel::Protected;
-		if (p.y>surface) return CaveWaterVoxel::Air;
-		return _caveGen.classify(columns.at({p.x,0,p.z}),p.y)==CaveKind::Solid ? CaveWaterVoxel::Solid : CaveWaterVoxel::Air;
-	};
-	auto allowed = [&](int x,int z) {
-		int surface=height(x,z);
-		Biome biome=terrain->getBiome({x,z},surface);
-		return biome==PLAINS || biome==DESERT || biome==MOUNTAINS;
-	};
-	auto desert = [&](int x,int z) {
-		int surface=height(x,z);
-		return terrain->getBiome({x,z},surface)==DESERT;
-	};
-	CaveWaterPos origin{_position.x*32,_position.y*32,_position.z*32};
-	bool cacheSurface = &_caveGen == &_host.getCaveGenerator();
-	for (auto placement:_host.getLavaGenerator().surface(origin,{origin.x+32,origin.y+32,origin.z+32},height,geometry,allowed,cacheSurface,desert)) {
-		auto p=placement.position;
-		int x=p.x-origin.x,z=p.z-origin.z;
-		_surfaceLavaColumns[z*32+x]=true;
-		if (p.y>=origin.y && p.y<origin.y+32 && x%_resolution==0 && z%_resolution==0 && (p.y-origin.y)%_resolution==0)
-			setBlockLocal(x,p.y-origin.y,z,placement.block);
-	}
-
 }
 
 // Ocean and beach run on every layer of their column and their blocks depend only
@@ -673,7 +636,6 @@ void SubChunk::loadBiome(int prevResolution)
 	{
 		for (int z = 0; z < CHUNK_SIZE ; z += _resolution)
 		{
-			if (_surfaceLavaColumns[z*CHUNK_SIZE+x]) continue;
 			Biome biome = (*_biomeMap)[z * CHUNK_SIZE + x];
 			double surfaceLevel = (*_heightMap)[z * CHUNK_SIZE + x];
 			surfaceLevel = surfaceLevel - (int(surfaceLevel) % _resolution);
@@ -771,7 +733,47 @@ void SubChunk::loadBiome(int prevResolution)
 
 		}
 	}
+	loadOres();
 	_isFullyLoaded = true;
+}
+
+void SubChunk::loadOres()
+{
+	// Underground detail follows cave and fluid LOD. Refinement regenerates
+	// these layers from the same world seed as the full-detail server.
+	if (_resolution != 1) return;
+	const auto& ores = _host.getOreGenerator();
+	const ivec3 origin = _position * CHUNK_SIZE;
+	std::optional<NoiseGenerator> terrain;
+	std::array<std::optional<CaveGenerator::Column>, 64> borderColumns;
+	auto sample = [&](ivec3 p) {
+		if (p.y <= 0) return OreTerrain::Other;
+		const int x = p.x - origin.x, z = p.z - origin.z;
+		const CaveGenerator::Column* column;
+		if (x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE) {
+			column = &_chunk.caveColumn(x, z);
+		} else {
+			// World geometry beyond this column comes from the same height
+			// function as the local map. The small cache lives on this worker.
+			if (!terrain) terrain.emplace(ores.seed());
+			const size_t index = (uint32_t(p.x) * 73856093u ^ uint32_t(p.z) * 83492791u) % borderColumns.size();
+			auto& cached = borderColumns[index];
+			if (!cached || cached->x != p.x || cached->z != p.z)
+				cached = _caveGen.prepareColumn(p.x, p.z, int(terrain->getHeight({p.x, p.z})));
+			column = &*cached;
+		}
+		if (p.y > column->surfaceY) return OreTerrain::Other;
+		return CAVES && _caveGen.classify(*column, p.y) != CaveKind::Solid ? OreTerrain::Cave : OreTerrain::Stone;
+	};
+	std::lock_guard<std::mutex> lock(_dataMutex);
+	ores.forEachVein(origin, origin + ivec3(CHUNK_SIZE), [&](const OreVein& vein) {
+		for (int i = 0; i < vein.size; ++i) {
+			const ivec3 p = vein.cells[i] - origin;
+			if (p.x < 0 || p.x >= CHUNK_SIZE || p.y < 0 || p.y >= CHUNK_SIZE || p.z < 0 || p.z >= CHUNK_SIZE) continue;
+			const size_t index = p.x + CHUNK_SIZE * (p.z + CHUNK_SIZE * p.y);
+			if (_blocks[index] == STONE) _blocks[index] = vein.block;
+		}
+	}, sample);
 }
 
 
@@ -900,7 +902,6 @@ void SubChunk::adoptGeneratedBlocks(SubChunk& generated)
 	for (size_t i = 0; i < size; ++i)
 		if (_blocks[i] != AIR) generated._blocks[i] = _blocks[i];
 	_blocks = std::move(generated._blocks);
-	_surfaceLavaColumns = generated._surfaceLavaColumns;
 	_isFullyLoaded = true;
 	_hasSentFaces = false; // a placeholder's mesh does not show the generated terrain
 }
@@ -915,7 +916,6 @@ void SubChunk::adoptResolution(SubChunk& generated, PerlinMap *map)
 		_chunkSize = generated._chunkSize;
 		_memorySize = generated._memorySize;
 		adoptMap(map);
-		_surfaceLavaColumns = generated._surfaceLavaColumns;
 		liquidCells = std::move(generated.liquidCells);
 		lavaCells = std::move(generated.lavaCells);
 		liquidsScanned = generated.liquidsScanned;

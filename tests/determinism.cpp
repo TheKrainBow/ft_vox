@@ -14,12 +14,22 @@ bool isWSL() { return false; }
 struct DeterminismTest {
 static const int HASH_RADIUS = 4; // chunks around spawn, inside the smallest render distance
 
-static bool allFullDetail(World& world) {
+static bool areaGenerated(World& world, ivec2 center) {
 	ChunkLoader& loader = world.chunkMgr._chunkLoader;
-	std::lock_guard<std::mutex> lock(loader._displayedChunksMutex);
-	if (loader._displayedChunks.empty()) return false;
-	for (auto& entry : loader._displayedChunks)
-		if (entry.second->getResolution() != 1 || !entry.second->revealed) return false;
+	if (!loader.firstPassPublished()) return false;
+	std::lock_guard<std::mutex> build(loader._displayBuildMutex);
+	std::lock_guard<std::recursive_mutex> edits(loader._blockEditMutex);
+	// Include the neighboring columns that can spill tree blocks into the hash area.
+	constexpr int radius = HASH_RADIUS + 1;
+	for (int dz = -radius; dz <= radius; ++dz) for (int dx = -radius; dx <= radius; ++dx) {
+		auto* chunk = loader.getChunk(center + ivec2(dx, dz));
+		if (!chunk || chunk->getResolution() != 1) return false;
+		for (int layer = 0; layer <= chunk->maxGenerationLayer(); ++layer)
+			if (chunk->needsGeneration(layer)) return false;
+	}
+	std::lock_guard<std::mutex> pending(loader._pendingMutex);
+	for (int dz = -HASH_RADIUS; dz <= HASH_RADIUS; ++dz) for (int dx = -HASH_RADIUS; dx <= HASH_RADIUS; ++dx)
+		if (loader._pendingEdits.count(center + ivec2(dx, dz))) return false;
 	return true;
 }
 
@@ -39,21 +49,12 @@ static uint64_t load(unsigned workers, int renderDistance, ivec2& center) {
 	world.chunkMgr.setRenderDistance(renderDistance);
 	world.chunkMgr.setLodDistance(0);
 	world.start(true);
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
-	while (!allFullDetail(world) && std::chrono::steady_clock::now() < deadline)
-		std::this_thread::sleep_for(std::chrono::milliseconds(100));
-	assert(allFullDetail(world));
-	// allFullDetail turns true before every column in the hashed area is generated
-	// (missing ones read as AIR): wait until the blocks stop changing.
 	center = world.camera.getChunkPosition(CHUNK_SIZE);
-	uint64_t hash = hashBlocks(world, center), previous = 0;
-	while (hash != previous && std::chrono::steady_clock::now() < deadline) {
-		std::this_thread::sleep_for(std::chrono::seconds(3));
-		previous = hash;
-		hash = hashBlocks(world, center);
-	}
-	assert(hash == previous);
-	return hash;
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
+	while (!areaGenerated(world, center) && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+	assert(areaGenerated(world, center));
+	return hashBlocks(world, center);
 }
 
 static void run() {
@@ -69,7 +70,7 @@ static void run() {
 		<< few << " (1 worker, distance 16)" << std::dec << std::endl;
 	assert(centerA == centerB);
 	assert(many == few);
-	const uint64_t golden = 0x474ab5bc0d94902bull;
+	const uint64_t golden = 0x3b4275567eaac074ull;
 	if (many != golden)
 		std::cout << "golden hash differs: update GOLDEN_HASH if generation changed on purpose" << std::endl;
 	assert(many == golden);

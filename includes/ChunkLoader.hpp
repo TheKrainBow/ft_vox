@@ -11,6 +11,7 @@
 #include <limits>
 #include <chrono>
 #include <functional>
+#include <optional>
 
 #include "ft_vox.hpp"
 #include "GenerationHost.hpp"
@@ -20,6 +21,7 @@
 #include "CaveGenerator.hpp"
 #include "CaveWaterGenerator.hpp"
 #include "LavaGenerator.hpp"
+#include "OreGenerator.hpp"
 #include "LavaLighting.hpp"
 #include "Chunk.hpp"
 #include "Camera.hpp"
@@ -159,6 +161,7 @@ private:
 	CaveGenerator	_caveGen;
 	CaveWaterGenerator _caveWaterGen;
 	LavaGenerator _lavaGen;
+	OreGenerator _oreGen;
 
 	// Chunks edit tracking
 	std::unordered_set<ivec2, ivec2_hash> _dirtyChunks;
@@ -249,7 +252,8 @@ private:
 		const ivec2 d = pos - camChunk;
 		return !_firstPassPublished && std::max(std::abs(d.x), std::abs(d.y)) > LOADING_RADIUS + 1;
 	}
-	void updateFillData(bool incremental = false);
+	std::atomic_bool _oreView{false};
+	void updateFillData(bool incremental = false, std::optional<bool> oreView = std::nullopt);
 
 	// Chunks edit tracking
 	// Returns true when it flushed player edits (urgent layers).
@@ -328,7 +332,8 @@ public:
 		std::queue<DisplayData *>	&transparentStagedDataQueue,
 		CaveWaterSettings caveWaterSettings = {},
 		LavaSettings lavaSettings = {},
-		CaveGenerationSettings caveSettings = {}
+		CaveGenerationSettings caveSettings = {},
+		OreGenerationConfig oreConfig = {}
 	);
 	~ChunkLoader();
 
@@ -348,6 +353,8 @@ public:
 	void waterDebugSlice(glm::ivec3 center, std::array<std::string,17>& rows);
 	// Synchronous rebuild of staged DisplayData snapshot (used for compaction)
 	void	rebuildDisplayDataNow();
+	bool oreView() const { return _oreView.load(); }
+	void setOreView(bool enabled) { updateFillData(false, enabled); }
 	// Snapshot atomics into UI-visible plain fields (call on main thread)
 	void	snapshotDebugCounters();
 
@@ -362,6 +369,7 @@ public:
 	CaveGenerator &getCaveGenerator() override { return _caveGen; }
 	const CaveWaterGenerator& getCaveWaterGenerator() const override { return _caveWaterGen; }
 	const LavaGenerator& getLavaGenerator() const override { return _lavaGen; }
+	const OreGenerator& getOreGenerator() const override { return _oreGen; }
 	void spillBlock(ivec2 chunkPos, ivec3 worldPos, BlockType block) override {
 		setBlockOrQueue(chunkPos, worldPos, block, /*byPlayer=*/false);
 		markChunkDirty(chunkPos);

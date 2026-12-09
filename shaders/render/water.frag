@@ -50,8 +50,6 @@ const float REFLECTION_BLUE_MIX     = 0.10; // bias reflection slightly toward b
 
 // Optional tweaks
 const bool  USE_FRAGMENT_Y_WAVE = false; // add per-fragment Y wave (keep false if vertex animates)
-const bool  USE_REFLECTION_BLUR = false; // small 4-tap blur to soften mirror look
-const float BLUR_UV_OFFSET      = 0.001;
 
 // Optional tonemapping for reflection (kept OFF to avoid gray look)
 const bool  USE_REFLECTION_TONE = false;
@@ -72,10 +70,6 @@ in vec3 Normal; // face normal from geometry (world space)
 in vec2 TexCoord;
 flat in int TextureID;
 
-uniform sampler2D screenTexture;
-// Opaque pass depth buffer (0..1). Used to cull obviously-wrong SSR hits
-// such as foreground objects between the camera and the water.
-uniform sampler2D depthTexture;
 uniform sampler2DArray textureArray;
 uniform sampler2D normalMap;
 
@@ -84,16 +78,13 @@ uniform vec3  lightColor;
 uniform float time;
 uniform bool  waterEffects; // Settings > Shaders: waves, ripples and reflection
 uniform mat4  view;         // rotation-only (unchanged)
-uniform mat4  viewOpaque;
-uniform mat4  projection;
 uniform int   isUnderwater;
+uniform bool  peelLiquidLayer;
+layout(binding = 6) uniform sampler2D nearestLiquidDepth;
 uniform float waterHeight;
-// Needed to linearize sampled scene depth
-uniform float nearPlane;
-uniform float farPlane;
 uniform bool  showtrianglemesh; // debugging: true -> force deep blue, no reflections
 
-// SSR offscreen fallback
+// Planar reflection
 uniform sampler2D planarTexture;
 uniform mat4  planarView;
 uniform mat4  planarProjection;
@@ -193,25 +184,6 @@ vec2 toUV(vec4 clip, out bool outOfBounds) {
 	return uv;
 }
 
-vec3 sampleReflection(vec2 uv) {
-	if (USE_REFLECTION_BLUR) {
-		vec3 c = vec3(0.0);
-		c += texture(screenTexture, uv + vec2( BLUR_UV_OFFSET, 0.0)).rgb;
-		c += texture(screenTexture, uv + vec2(-BLUR_UV_OFFSET, 0.0)).rgb;
-		c += texture(screenTexture, uv + vec2(0.0,  BLUR_UV_OFFSET)).rgb;
-		c += texture(screenTexture, uv + vec2(0.0, -BLUR_UV_OFFSET)).rgb;
-		return c * 0.25;
-	}
-	return texture(screenTexture, uv).rgb;
-}
-
-// Convert depth in [0,1] (non-linear) to view-space distance from camera (meters)
-float linearizeDepth(float z01)
-{
-	// OpenGL: z_ndc in [-1,1] maps to depth in [0,1]
-	float z = z01 * 2.0 - 1.0;
-	return (2.0 * nearPlane * farPlane) / (farPlane + nearPlane - z * (farPlane - nearPlane));
-}
 
 vec3 toneReflection(vec3 color) {
 	if (!USE_REFLECTION_TONE) return color;
@@ -340,6 +312,13 @@ void main() {
 		FragColor = vec4(TextureID == 15 ? vec3(1.0,0.25,0.02) : DEBUG_WIREFRAME_BLUE, 1.0);
 		return;
 	}
+	if (peelLiquidLayer) {
+		ivec2 pixel = ivec2(gl_FragCoord.xy);
+		float nearest = texelFetch(nearestLiquidDepth, pixel, 0).r;
+		// Allow for rounding when the first pass stores depth as D24.
+		if (gl_FragCoord.z - nearest <= 0.5 / 16777215.0)
+			discard;
+	}
 	if (TextureID == 15) {
 		// Same ripple texture and distance fade as water, with emissive lava tint.
 		float tint = smoothstep(TINT_NEAR_DIST,TINT_FAR_DIST,distance(viewPos,FragPos));
@@ -372,15 +351,9 @@ void main() {
 	                       bitangent * nfo.normal.z);
 	float heightFade = computeHeightFade(viewPos, waveFragPos);
 
-	// Water fragment screen-space depth (used for a coarse SSR occlusion test)
-	vec4 waterClip = projection * viewOpaque * vec4(waveFragPos, 1.0);
-	float waterDepth01 = clamp(waterClip.z / waterClip.w * 0.5 + 0.5, 0.0, 1.0);
-	float waterDepthLin = linearizeDepth(waterDepth01);
-
 	// Reflection ray/project
 	vec3 reflectedDir   = reflect(viewDir, nfo.normal);
 	vec3 reflectedPoint = waveFragPos + reflectedDir * REFLECT_DISTANCE;
-	vec4 clip           = projection * viewOpaque * vec4(reflectedPoint, 1.0);
 
 	// Determine base reflection color
 	vec3 reflectedBase;

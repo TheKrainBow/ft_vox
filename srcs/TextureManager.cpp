@@ -105,11 +105,11 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 	};
 
 	// Load and upload textures
-	for (int i = 0; i < N_TEXTURES; i++) {
-		if (data.empty()) continue;
+	for (const auto& [texture, path] : data) {
+		const int layer = blockTextureLayer(texture);
 
 		// Special case: Leaves color from full_leaves.ppm, alpha from leave.png
-		if (data[i].first == T_LEAF) {
+		if (texture == T_LEAF) {
 			auto colorRGB = loadTextureGeneric("textures/full_leaves.ppm");
 			auto alphaPNG = loadTextureGeneric("textures/leave.png");
 			std::vector<unsigned char> out(TEXTURE_SIZE * TEXTURE_SIZE * 4, 0);
@@ -124,11 +124,11 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 				if (a == 0) { r = g = b = 0; }
 				out[4*pix+0]=r; out[4*pix+1]=g; out[4*pix+2]=b; out[4*pix+3]=a;
 			}
-			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0,0,i, TEXTURE_SIZE, TEXTURE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0,0,layer, TEXTURE_SIZE, TEXTURE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
 			continue;
 		}
 
-		auto tex = loadTextureGeneric(data[i].second);
+		auto tex = loadTextureGeneric(path);
 		if (!tex) {
 			// Fallback to a solid magenta checker on failure
 			std::vector<unsigned char> fallback(TEXTURE_SIZE*TEXTURE_SIZE*4, 255);
@@ -137,9 +137,9 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 				unsigned char* p = fallback.data()+4*(y*TEXTURE_SIZE+x);
 				p[0]=a?255:0; p[1]=0; p[2]=a?255:0; p[3]=255;
 			}
-			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0,0,i, TEXTURE_SIZE, TEXTURE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE, fallback.data());
+			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0,0,layer, TEXTURE_SIZE, TEXTURE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE, fallback.data());
 		} else {
-			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, i, TEXTURE_SIZE, TEXTURE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE, tex.get());
+			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, TEXTURE_SIZE, TEXTURE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE, tex.get());
 		}
 	}
 

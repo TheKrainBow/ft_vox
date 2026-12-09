@@ -5,13 +5,16 @@ uniform mat4 view;
 uniform vec3 cameraPos;
 uniform vec3 worldOffset;
 uniform vec3 scale;
+uniform vec4 topHeights;
 uniform float expand;
 uniform float depthBias;
 
 void main(){
 	// Outward inflate per face (away from center)
 	vec3 sgn = sign(aPos - vec3(0.5));
-	vec3 worldP = worldOffset + aPos * scale + sgn * expand;
+	int corner = int(aPos.x) + 2 * int(aPos.z);
+	vec3 local = vec3(aPos.x, aPos.y * topHeights[corner], aPos.z);
+	vec3 worldP = worldOffset + local * scale + sgn * expand;
 
 	vec3 camRel = worldP - cameraPos;
 	vec4 clip   = projection * view * vec4(camRel, 1.0);

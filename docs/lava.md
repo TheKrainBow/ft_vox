@@ -34,43 +34,14 @@ reservations. Reservations cover complete lava feature regions, so cached plans
 remain independent of which subchunk requests them first.
 Chunk order, negative coordinates and unloaded neighbors do not change placement.
 
-Deserts additionally search each 192² region for one suitable pool, independently
-of the rare candidate roll. A seeded eight-block grid retries alternate sites and
-falls back to radius 3 when a larger pool does not fit. The complete pool and
-its two-block bank must remain in desert, above beach level, with solid support.
-This gives broad deserts repeated coverage and small deserts a pool wherever a
-sampled site fits; tiny, steep or cave-pierced patches can still be unsuitable.
-Biomes are a continuous climate field without IDs for connected desert areas, so
-coverage is regional rather than a global connected-biome guarantee. Searches
-and rejected plans share the existing cache; chunk loading order does not change
-placement. Setting `surfaceChance = 0` disables all surface lava.
-
-Occasional surface pools in other terrain use independent 192² regions with a 12% candidate chance,
-radii 3–6 and one/two blocks of lava depth. Sites must be above sea level +12,
-have no more than three blocks of relief, and have solid containment. Forest,
-snow, ocean and beach locations are rejected. A stone floor and complete two-block
-stone bank surround the actual shoreline, including its corners. Pool sources
-replace blocks at the midpoint of the local terrain elevation range; the bank
-is graded to that same level, leaving only the normal 2/15-block source-surface
-offset below its stone edge. Lava columns are
-cleared to the sky; the two-block bank also keeps nearby tree canopies out of them.
-The surface plan is stamped before biome caps/decorations; reserved
-columns skip those writes. Failed sites are rejected rather than cutting large
-craters. Ocean generation is unchanged.
-
 The optional `ChunkLoader` constructor argument after water settings accepts
-`LavaSettings`: `caveFrequency`, `caveMinY`, `caveMaxY`, `surfaceChance`,
-`surfaceRegionSize`, `deepFrequencyMultiplier` (4), `upperFrequencyMultiplier`
-(0.15) and `springChance` (relative weight 0.25).
-Zero frequencies disable either type. Generated caves use full resolution;
-surface plans are also sampled at the current chunk LOD.
+`LavaSettings`: `caveFrequency`, `caveMinY`, `caveMaxY`, `deepFrequencyMultiplier` (4),
+`upperFrequencyMultiplier` (0.15) and `springChance` (relative weight 0.25).
+Setting `caveFrequency` to zero disables lava generation. Cave lava generates
+at full resolution.
 Production generation caches complete cave water/lava features across subchunks.
 Water reservations are constructed lazily when a new lava feature needs geometry;
 reusing a lava plan needs no additional cave noise or reservation analysis.
-Surface features also share a bounded cache of 512 complete plans, including
-rejections, across subchunks and worker threads. Custom height/geometry/biome
-samplers remain uncached unless explicitly opted in. Water-separation reservations
-use a hash set; containment and the separation distance are unchanged.
 
 ## Light and immersion
 
@@ -108,16 +79,16 @@ lava.
 
 ## Validation
 
-`make test-lava` checks deterministic caves, two-block water separation, contained
-surface pools/two-block stone banks/open sky, wall-spring outflow and falls,
-chunk borders (including reverse cached generation), surface rarity, opacity and
-light bounds. `make test-fluid-generation` checks small/large pools and the depth
+`make test-lava` checks deterministic caves, two-block water separation, wall-spring
+outflow and falls, chunk borders (including reverse cached generation), opacity
+and light bounds. `make test-fluid-generation` checks small/large pools and the depth
 profile against identical geometry at different elevations; its fixed sample
 found lava in 105 bottom-layer regions versus six upper-layer regions.
-`make test-caves-integration` checks real lava/water terrain and rare surface
-candidate validation against actual heights/biomes. `make test-water-integration`
-checks actual eye immersion, half-speed horizontal/vertical swimming, fly mode,
-and light-emitter invalidation after placing/removing lava and closing a face.
+`make test-caves-integration` checks cave lava and water on generated terrain
+and verifies that the former desert pool site has a sand surface.
+`make test-water-integration` checks actual eye immersion, half-speed
+horizontal/vertical swimming, fly mode, and light-emitter invalidation after
+placing/removing lava and closing a face.
 GPU suites (`test-player-light`, `test-water-lighting`) render the real shaders to
 check orange four-block emission, its removal/range cutoff, lava distance shading,
 98–99% opacity and dense fog. Existing water, meshing, raycast and swimming targets

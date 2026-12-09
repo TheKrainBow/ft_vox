@@ -22,4 +22,15 @@ enum TextureType {
 	T_LAVA_FULL = 16,
 	T_LAVA_FLOW_1 = 17, T_LAVA_FLOW_2, T_LAVA_FLOW_3, T_LAVA_FLOW_4,
 	T_LAVA_FLOW_5, T_LAVA_FLOW_6, T_LAVA_FLOW_7,
+	T_COAL_ORE, T_IRON_ORE, T_GOLD_ORE, T_DIAMOND_ORE,
 };
+
+// The liquid-only mesh IDs do not occupy layers in the block texture array.
+constexpr int blockTextureLayer(TextureType texture) {
+	return texture >= T_COAL_ORE ? T_CACTUS_TOP + 1 + (texture - T_COAL_ORE) : int(texture);
+}
+constexpr int N_TEXTURES = blockTextureLayer(T_DIAMOND_ORE) + 1;
+
+// Opaque mesh instances share seven bits between the atlas layer and direction.
+constexpr int SOLID_FACE_DIRECTIONS = 6;
+static_assert(N_TEXTURES * SOLID_FACE_DIRECTIONS <= 128);

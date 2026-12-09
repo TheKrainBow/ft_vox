@@ -8,8 +8,9 @@ int floorMod(int a, int b) { return a - floorDiv(a, b) * b; }
 ivec2 columnOf(ivec3 p) { return {floorDiv(p.x, CHUNK_SIZE), floorDiv(p.z, CHUNK_SIZE)}; }
 }
 
-ServerChunks::ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance)
-	: _pool(pool), _distance(simulationDistance), _noise(seed), _caves(seed), _water(seed), _lava(seed)
+ServerChunks::ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance, OreGenerationConfig oreConfig)
+	: _pool(pool), _distance(simulationDistance), _noise(seed), _caves(seed), _water(seed), _lava(seed),
+	_ores(seed, std::move(oreConfig))
 {
 	_worker = std::thread([this] { run(); });
 }
