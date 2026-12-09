@@ -74,7 +74,7 @@ int main() {
 	CaveWaterSettings dry; dry.caveWaterFrequency=0;
 	CaveWaterGenerator noWater(42,dry);
 	LavaSettings uniform;
-	uniform.caveFrequency=4; uniform.caveMaxY=64; uniform.surfaceChance=0;
+	uniform.caveFrequency=4; uniform.caveMaxY=64;
 	uniform.deepFrequencyMultiplier=uniform.upperFrequencyMultiplier=1; uniform.springChance=0;
 	auto hot=components(positions(LavaGenerator(42,uniform).caves(min,max,variedBasins,noWater)));
 	assert(std::any_of(hot.begin(),hot.end(),[](size_t n) { return n>=400; }));
@@ -84,7 +84,6 @@ int main() {
 	// Identical cave geometry repeated at different elevations isolates the
 	// depth bias from changes in the terrain/cave shape.
 	LavaSettings depth;
-	depth.surfaceChance=0;
 	auto plan=LavaGenerator(42,depth).caves({min.x,4,min.z},{max.x,180,max.z},variedBasins,noWater);
 	std::set<std::pair<int,int>> bottom,top;
 	for (auto p:plan) {

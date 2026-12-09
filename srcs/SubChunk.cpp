@@ -72,45 +72,6 @@ void SubChunk::loadHeight(int prevResolution)
 			}
 		}
 	}
-	_surfaceLavaColumns.reset();
-	// Stamp rare surface features before biome caps/decorations, which skip
-	// their reserved columns. Sampling never depends on loaded neighbors.
-	std::unique_ptr<NoiseGenerator> terrain;
-	std::unordered_map<CaveWaterPos,CaveGenerator::Column,CaveWaterPosHash> columns;
-	auto height = [&](int x,int z) {
-		CaveWaterPos key{x,0,z};
-		auto it=columns.find(key);
-		if (it==columns.end()) {
-			if (!terrain) terrain=std::make_unique<NoiseGenerator>(_host.getCaveWaterGenerator().seed());
-			it=columns.emplace(key,_caveGen.prepareColumn(x,z,int(terrain->getHeight({x,z})))).first;
-		}
-		return it->second.surfaceY;
-	};
-	auto geometry = [&](CaveWaterPos p) {
-		int surface=height(p.x,p.z);
-		if (p.y<=0) return CaveWaterVoxel::Protected;
-		if (p.y>surface) return CaveWaterVoxel::Air;
-		return _caveGen.classify(columns.at({p.x,0,p.z}),p.y)==CaveKind::Solid ? CaveWaterVoxel::Solid : CaveWaterVoxel::Air;
-	};
-	auto allowed = [&](int x,int z) {
-		int surface=height(x,z);
-		Biome biome=terrain->getBiome({x,z},surface);
-		return biome==PLAINS || biome==DESERT || biome==MOUNTAINS;
-	};
-	auto desert = [&](int x,int z) {
-		int surface=height(x,z);
-		return terrain->getBiome({x,z},surface)==DESERT;
-	};
-	CaveWaterPos origin{_position.x*32,_position.y*32,_position.z*32};
-	bool cacheSurface = &_caveGen == &_host.getCaveGenerator();
-	for (auto placement:_host.getLavaGenerator().surface(origin,{origin.x+32,origin.y+32,origin.z+32},height,geometry,allowed,cacheSurface,desert)) {
-		auto p=placement.position;
-		int x=p.x-origin.x,z=p.z-origin.z;
-		_surfaceLavaColumns[z*32+x]=true;
-		if (p.y>=origin.y && p.y<origin.y+32 && x%_resolution==0 && z%_resolution==0 && (p.y-origin.y)%_resolution==0)
-			setBlockLocal(x,p.y-origin.y,z,placement.block);
-	}
-
 }
 
 // Ocean and beach run on every layer of their column and their blocks depend only
@@ -675,7 +636,6 @@ void SubChunk::loadBiome(int prevResolution)
 	{
 		for (int z = 0; z < CHUNK_SIZE ; z += _resolution)
 		{
-			if (_surfaceLavaColumns[z*CHUNK_SIZE+x]) continue;
 			Biome biome = (*_biomeMap)[z * CHUNK_SIZE + x];
 			double surfaceLevel = (*_heightMap)[z * CHUNK_SIZE + x];
 			surfaceLevel = surfaceLevel - (int(surfaceLevel) % _resolution);
@@ -942,7 +902,6 @@ void SubChunk::adoptGeneratedBlocks(SubChunk& generated)
 	for (size_t i = 0; i < size; ++i)
 		if (_blocks[i] != AIR) generated._blocks[i] = _blocks[i];
 	_blocks = std::move(generated._blocks);
-	_surfaceLavaColumns = generated._surfaceLavaColumns;
 	_isFullyLoaded = true;
 	_hasSentFaces = false; // a placeholder's mesh does not show the generated terrain
 }
@@ -957,7 +916,6 @@ void SubChunk::adoptResolution(SubChunk& generated, PerlinMap *map)
 		_chunkSize = generated._chunkSize;
 		_memorySize = generated._memorySize;
 		adoptMap(map);
-		_surfaceLavaColumns = generated._surfaceLavaColumns;
 		liquidCells = std::move(generated.liquidCells);
 		lavaCells = std::move(generated.lavaCells);
 		liquidsScanned = generated.liquidsScanned;

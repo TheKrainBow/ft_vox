@@ -97,9 +97,9 @@ int main() {
 	assert(save::readWorld(world, saved) && saved.seed == 42);
 	auto alice = save::readPlayer(world, "alice");
 	assert(alice && alice->position == glm::vec3(100.5f, 91.0f, -39.5f) && alice->yaw == 45.0f);
-	// Version 1 worlds use the same edit format. Reopening with ores keeps their edits.
-	saved.generator = 1;
-	assert(save::supportsGenerator(saved.generator) && save::supportsGenerator(2));
+	// Reopening a version 6 world with the new terrain keeps its edits.
+	saved.generator = 6;
+	assert(save::supportsGenerator(1) && save::supportsGenerator(saved.generator));
 	assert(!save::supportsGenerator(GENERATOR_VERSION + 1));
 	assert(save::writeWorld(world, saved));
 	{

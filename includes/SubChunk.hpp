@@ -9,7 +9,6 @@
 #include <memory>
 #include <mutex>
 #include <vector>
-#include <bitset>
 #include <cstdint>
 
 class Chunk;
@@ -18,7 +17,6 @@ class GenerationHost;
 
 class SubChunk
 {
-	std::bitset<CHUNK_SIZE*CHUNK_SIZE> _surfaceLavaColumns;
 	public:
 		typedef struct s_Face
 		{

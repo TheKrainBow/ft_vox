@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
 	CaveGenerator& caves = loader.getCaveGenerator();
 	CaveWaterSettings drySettings;
 	drySettings.caveWaterFrequency = 0;
-	LavaSettings noLava; noLava.caveFrequency=0; noLava.surfaceChance=0;
+	LavaSettings noLava; noLava.caveFrequency=0;
 	ChunkLoader dryLoader(42, camera, pool, chrono, &running, drawMutex, solids, transparent, drySettings,noLava,caveSettings,noOres);
 	size_t checked = 0, crossings = 0, waterVoxels = 0, wetChunks = 0, lavaVoxels = 0;
 	std::set<std::tuple<int,int,int>> waterPositions, lavaPositions;
@@ -38,15 +38,6 @@ int main(int argc, char** argv) {
 		chunk.loadBlocks(); // Production worker pool: height, then surface pass.
 		Chunk repeated(pos, map, caves, loader, pool, 1);
 		repeated.loadBlocks();
-		std::map<std::tuple<int,int,int>,char> surfacePlan;
-		auto heightAt=[&](int x,int z) { return int(terrain.getHeight({x,z})); };
-		auto baseGeometry=[&](CaveWaterPos p) {
-			int h=heightAt(p.x,p.z);
-			return p.y>h || caves.isAir(p.x,p.y,p.z,h) ? CaveWaterVoxel::Air : CaveWaterVoxel::Solid;
-		};
-		auto allowed=[&](int x,int z) { auto b=terrain.getBiome({x,z},heightAt(x,z)); return b==PLAINS || b==DESERT || b==MOUNTAINS; };
-		for (auto p:loader.getLavaGenerator().surface({cx*32,0,cz*32},{cx*32+32,640,cz*32+32},heightAt,baseGeometry,allowed,false,[&](int x,int z) { return terrain.getBiome({x,z},heightAt(x,z))==DESERT; }))
-			surfacePlan[{p.position.x,p.position.y,p.position.z}]=p.block;
 		Chunk dry(pos, map, caves, dryLoader, pool, 1);
 		dry.loadBlocks();
 		for (int z = 0; z < 32; ++z) for (int x = 0; x < 32; ++x) {
@@ -79,9 +70,7 @@ int main(int argc, char** argv) {
 				auto* wetSub = chunk.getSubChunk(y/32);
 				auto* drySub = dry.getSubChunk(y/32);
 				assert(wetSub && drySub);
-				auto planned=surfacePlan.find({cx*32+x,y,cz*32+z});
-				char expected=planned==surfacePlan.end() ? drySub->getBlock({x,y%32,z}) : planned->second;
-				assert(wetSub->getBlock({x,y%32,z}) == expected);
+				assert(wetSub->getBlock({x,y%32,z}) == drySub->getBlock({x,y%32,z}));
 			}
 		}
 		wetChunks += waterVoxels > waterBefore;
@@ -157,43 +146,19 @@ int main(int argc, char** argv) {
 		}
 	}
 	assert(openings > 0);
-	// Verify the rare surface planner also finds valid pools on actual terrain,
-	// rather than only on the flat synthetic fixture.
-	std::map<std::pair<int,int>,CaveGenerator::Column> surfaceColumns;
-	auto surfaceHeight=[&](int x,int z) {
-		auto key=std::make_pair(x,z);
-		auto it=surfaceColumns.find(key);
-		if (it==surfaceColumns.end()) it=surfaceColumns.emplace(key,caves.prepareColumn(x,z,int(terrain.getHeight({x,z})))).first;
-		return it->second.surfaceY;
-	};
-	auto surfaceGeometry=[&](CaveWaterPos p) {
-		int h=surfaceHeight(p.x,p.z);
-		return p.y>h || caves.classify(surfaceColumns.at({p.x,p.z}),p.y)!=CaveKind::Solid ? CaveWaterVoxel::Air : CaveWaterVoxel::Solid;
-	};
-	auto surfaceAllowed=[&](int x,int z) { auto b=terrain.getBiome({x,z},surfaceHeight(x,z)); return b==PLAINS || b==DESERT || b==MOUNTAINS; };
-	auto surfacePools=loader.getLavaGenerator().surface({-8192,0,-8192},{8192,640,8192},surfaceHeight,surfaceGeometry,surfaceAllowed);
-	// Seed 42 has a low desert here. Check the completed production terrain,
-	// including biome caps, rather than only the surface placement plan.
-	assert(terrain.getBiome({984,177},terrain.getHeight({984,177}))==DESERT);
+	// This seed 42 desert column previously had a generated surface pool.
 	{
-		ivec2 desertPos{30,5};
+		const ivec2 site{779,41};
+		ivec2 desertPos=site/CHUNK_SIZE;
+		const ivec2 local=site-desertPos*CHUNK_SIZE;
+		int ground=int(terrain.getHeight(site));
+		assert(terrain.getBiome(site,ground)==DESERT);
 		Chunk desert(desertPos,terrain.getPerlinMap(desertPos),caves,loader,pool,1);
 		desert.loadBlocks();
-		int ground=int(terrain.getHeight({984,177})), top=-1;
-		for (int y=ground-4;y<=ground+3;++y) {
-			auto* sub=desert.getSubChunk(y/32);
-			if (sub && sub->getBlock({24,y%32,17})==LAVA) top=y;
-		}
-		assert(top>=ground-1); // Pool stays near the local surface elevation.
-		for (int y=top+1;y<=ground+10;++y) {
-			auto* sub=desert.getSubChunk(y/32);
-			assert(!sub || sub->getBlock({24,y%32,17})==AIR);
-		}
+		auto* surface=desert.getSubChunk(ground/CHUNK_SIZE);
+		assert(surface && surface->getBlock({local.x,ground%CHUNK_SIZE,local.y})==SAND);
 	}
-	size_t realSurfaceLava=0;
-	for (auto p:surfacePools) if (p.block==LAVA) ++realSurfaceLava;
-	assert(realSurfaceLava>0);
 	std::cout << "Production chunks: " << checked << " underground stone/air checks, "
-		<< realSurfaceLava << " planned rare surface lava voxels, " << lavaVoxels << " cave lava voxels (" << deepLava << " below Y48, " << lavaSprings << " wall springs), " << waterVoxels << " cave water voxels in " << wetChunks << "/81 chunks, " << springs << " water wall springs, " << crossings << " border crossings, " << openings << " preserved biome mouths; "
+		<< lavaVoxels << " cave lava voxels (" << deepLava << " below Y48, " << lavaSprings << " wall springs), " << waterVoxels << " cave water voxels in " << wetChunks << "/81 chunks, " << springs << " water wall springs, " << crossings << " border crossings, " << openings << " preserved biome mouths; "
 		<< std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count() << " seconds\n";
 }
