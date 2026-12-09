@@ -13,7 +13,7 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 3;
+constexpr uint16_t PROTOCOL_VERSION = 4;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 1;
@@ -21,7 +21,7 @@ constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
-	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly };
+	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
 inline bool validUsername(const std::string &name)
@@ -148,6 +148,19 @@ struct Fly {
 	bool on = false;
 };
 
+// Client -> server, only when the player turned on "Send debug logs to the server":
+// the game's console output since the last batch (DebugLog), or a snapshot of the
+// machine and its settings (DebugInfo). The server appends them to logs/<name>/.
+struct DebugLog {
+	static constexpr Msg TYPE = Msg::DebugLog;
+	static constexpr size_t MAX_LINES = 2000; // keeps a batch under MAX_MESSAGE
+	std::vector<std::string> lines;
+};
+struct DebugInfo {
+	static constexpr Msg TYPE = Msg::DebugInfo;
+	std::vector<std::string> lines;
+};
+
 // Each message's fields, once, for both Writer and Reader.
 template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.generator); x(m.username); }
 template <class IO> void io(IO &x, Welcome &m) { x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); }
@@ -168,6 +181,9 @@ template <class IO> void io(IO &x, Ping &m) { x(m.sequence); }
 template <class IO> void io(IO &x, Op &m) { x(m.granted); }
 template <class IO> void io(IO &x, Chat &m) { x(m.id); x(m.name); x(m.text); x(m.op); }
 template <class IO> void io(IO &x, Fly &m) { x(m.on); }
+template <class IO> void io(IO &x, std::string &m) { x(m); }
+template <class IO> void io(IO &x, DebugLog &m) { x(m.lines); }
+template <class IO> void io(IO &x, DebugInfo &m) { x(m.lines); }
 
 struct Writer {
 	std::vector<uint8_t> bytes;

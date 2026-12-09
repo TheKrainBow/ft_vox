@@ -6,6 +6,7 @@ ft_voxDebug
 ft_vox_server
 debug_obj
 logs.txt
+logs
 # Fetched header-only deps
 includes/stb_image.h
 includes/stb_truetype.hpp

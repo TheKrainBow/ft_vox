@@ -3,6 +3,7 @@
 #include "WorldSave.hpp"
 #include <algorithm>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -12,6 +13,14 @@ using namespace net;
 namespace {
 int floorDiv(int a, int b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); }
 ivec2 columnOf(ivec3 p) { return {floorDiv(p.x, CHUNK_SIZE), floorDiv(p.z, CHUNK_SIZE)}; }
+// Server thread only (localtime).
+std::string timestamp(const char *format)
+{
+	const std::time_t now = std::time(nullptr);
+	char text[32];
+	std::strftime(text, sizeof text, format, std::localtime(&now));
+	return text;
+}
 int regionOf(int column) { return floorDiv(column, save::REGION_COLUMNS); }
 std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, BlockType>> &edits)
 {
@@ -223,6 +232,7 @@ void ServerCore::run()
 			if (client->conn->closed()) {
 				savePlayer(*client);
 				logLeave(*client);
+				if (client->joined) broadcast(encode(Chat{0, "", client->name + " left the server."}), client.get());
 			}
 		_clients.erase(std::remove_if(_clients.begin(), _clients.end(),
 			[](const std::unique_ptr<Client> &c) { return c->conn->closed(); }), _clients.end());
@@ -347,6 +357,13 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		onChat(client, m.text);
 		return true;
 	}
+	case Msg::DebugLog:
+	case Msg::DebugInfo: {
+		DebugLog m; // DebugInfo has the same fields
+		if (!decode(payload, m)) return false;
+		if (_config.debugLogs) writeDebug(client, m.lines, type == Msg::DebugInfo);
+		return true;
+	}
 	case Msg::EditRequest: {
 		EditRequest m;
 		if (!decode(payload, m)) return false;
@@ -394,6 +411,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.conn->send(encode(_config.rules));
 	client.conn->send(encode(Time{_config.time}));
 	broadcast(encode(playerList()));
+	broadcast(encode(Chat{0, "", client.name + " joined the server."}), &client);
 	log(client.name + " joined from " + client.conn->describe() + " (" + std::to_string(_playerCount) + "/"
 		+ std::to_string(_config.maxPlayers) + ")");
 	return true;
@@ -537,6 +555,35 @@ PlayerList ServerCore::playerList() const
 		if (c->joined && !c->conn->closed())
 			list.players.push_back({c->id, c->name, c->pingMs, c->state.position});
 	return list;
+}
+
+// Appends to logs/<name>/<session start>.log, each line stamped with the server's time.
+void ServerCore::writeDebug(Client &client, const std::vector<std::string> &lines, bool info)
+{
+	if (client.debugFull) return;
+	if (!client.debugLog.is_open()) {
+		// Safe in a path: join() let only names of letters, digits and _ in (validUsername).
+		const std::filesystem::path dir = std::filesystem::path(_config.logDir) / client.name;
+		std::error_code ec;
+		std::filesystem::create_directories(dir, ec);
+		client.debugLog.open(dir / (timestamp("%Y-%m-%d_%H-%M-%S") + ".log"), std::ios::app);
+		if (!client.debugLog) {
+			client.debugFull = true;
+			return log("Cannot write the debug log of " + client.name + " in " + dir.string());
+		}
+		log(client.name + " sends debug logs to " + dir.string());
+	}
+	const std::string stamp = "[" + timestamp("%H:%M:%S") + "] ";
+	std::string text;
+	if (info) text += stamp + "==== debug info ====\n";
+	for (const std::string &line : lines) text += stamp + utf8::clean(line, MAX_STRING) + "\n";
+	if (info) text += stamp + "====\n";
+	if (client.debugBytes + text.size() > _config.debugLogCap) {
+		client.debugFull = true;
+		text = stamp + "[truncated: the session's debug log is full]\n";
+	}
+	client.debugBytes += text.size();
+	client.debugLog << text << std::flush; // flushed: readable with tail -f
 }
 
 // Valid UTF-8 without control characters, trimmed, at most Chat::MAX_TEXT bytes.
@@ -709,10 +756,7 @@ void ServerCore::saveOps() const
 
 void ServerCore::log(const std::string &line) const
 {
-	const std::time_t now = std::time(nullptr);
-	char stamp[16];
-	std::strftime(stamp, sizeof stamp, "%H:%M:%S", std::localtime(&now)); // server thread only
-	std::cout << "[" << stamp << "] " << line << std::endl;
+	std::cout << "[" << timestamp("%H:%M:%S") << "] " << line << std::endl;
 }
 
 void ServerCore::logLeave(const Client &client) const
@@ -724,8 +768,8 @@ void ServerCore::logLeave(const Client &client) const
 		log(who + " disconnected before joining: " + (client.leaveReason.empty() ? "connection closed" : client.leaveReason));
 }
 
-void ServerCore::broadcast(const std::vector<uint8_t> &bytes)
+void ServerCore::broadcast(const std::vector<uint8_t> &bytes, const Client *except)
 {
 	for (auto &client : _clients)
-		if (client->joined) client->conn->send(bytes);
+		if (client->joined && client.get() != except) client->conn->send(bytes);
 }

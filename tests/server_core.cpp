@@ -4,6 +4,9 @@
 #include "ServerCore.hpp"
 #include <cassert>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <iostream>
 #include <thread>
@@ -56,7 +59,11 @@ static Hello named(const std::string &name) { Hello h; h.username = name; return
 static EntityState at(glm::vec3 p) { EntityState s; s.position = p; return s; }
 
 int main() {
+	const std::string logDir = "/tmp/ft_vox-server-core-logs";
+	std::filesystem::remove_all(logDir);
 	ServerConfig config;
+	config.logDir = logDir;
+	config.debugLogCap = 400;
 	config.seed = 42;
 	config.playerDistance = 100.0f;
 	config.rules.tickRate = 20;
@@ -86,6 +93,37 @@ int main() {
 	const uint32_t bobId = w.playerId;
 	assert(bobId != aliceId);
 	assert(server.playerCount() == 2);
+
+	// Join and leave lines go to the others, never to that player.
+	Chat c;
+	assert(alice.waitFor<Chat>(c, [](const Chat &m) { return m.id == 0 && m.text == "bob joined the server."; }));
+	assert(bob.never<Chat>([](const Chat &m) { return m.text.find("joined") != std::string::npos; }));
+	{
+		TestClient eve = connect(server, false, named("eve"));
+		assert(eve.waitFor(w));
+		eve.conn->close();
+		assert(alice.waitFor<Chat>(c, [](const Chat &m) { return m.id == 0 && m.text == "eve left the server."; }));
+	}
+
+	// Debug logs: one file per session in logDir/<name>/, stamped lines, cut at the cap.
+	bob.send(DebugInfo{{"CPU: test"}});
+	bob.send(DebugLog{{"[perf] one", std::string("bad\x01line")}});
+	bob.send(DebugLog{{std::string(500, 'x')}}); // past the 400-byte cap
+	bob.send(DebugLog{{"after the cap"}});
+	auto readLog = [&] {
+		std::ostringstream text;
+		if (std::filesystem::exists(logDir + "/bob"))
+			for (auto &entry : std::filesystem::directory_iterator(logDir + "/bob")) text << std::ifstream(entry.path()).rdbuf();
+		return text.str();
+	};
+	std::string text;
+	for (int i = 0; i < 300 && (text = readLog()).find("truncated") == std::string::npos; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	assert(text.find("==== debug info ====") != std::string::npos && text.find("] CPU: test\n") != std::string::npos);
+	assert(text.find("] [perf] one\n") != std::string::npos && text.find("] badline\n") != std::string::npos);
+	assert(text.find("truncated") != std::string::npos && text.find("xxxx") == std::string::npos);
+	assert(text.find("after the cap") == std::string::npos);
+	assert(std::distance(std::filesystem::directory_iterator(logDir), {}) == 1); // only bob sent any
 
 	// Relay within range, with the sender's real id whatever it claims.
 	alice.send(at({0, 100, 0}));
@@ -153,5 +191,19 @@ int main() {
 	bob.conn->send(junk);
 	assert(alice.waitFor<PlayerList>(l, [](const PlayerList &p) { return p.players.size() == 2; }));
 	assert(bob.conn->closed() && server.playerCount() == 2);
-	std::cout << "Server core handshake, relay, range, speed check, op rules, time, tp and list checks passed" << std::endl;
+	{
+		// debugLogs off: nothing is written.
+		const std::string offDir = "/tmp/ft_vox-server-core-logs-off";
+		std::filesystem::remove_all(offDir);
+		ServerConfig off;
+		off.logDir = offDir;
+		off.debugLogs = false;
+		ServerCore quiet(off);
+		TestClient frank = connect(quiet, false, named("frank"));
+		assert(frank.waitFor(w));
+		frank.send(DebugLog{{"dropped"}});
+		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		assert(!std::filesystem::exists(offDir));
+	}
+	std::cout << "Server core handshake, relay, range, speed check, op rules, time, tp, list, join/leave lines and debug log checks passed" << std::endl;
 }

@@ -52,6 +52,7 @@ struct Settings {
 	net::Rules rules;
 	float playerDistance = 512.0f;
 	int simulationDistance = 8;
+	bool debugLogs = true;
 };
 
 Settings readSettings()
@@ -73,7 +74,9 @@ Settings readSettings()
 			<< "# Blocks: other players are seen this far.\n"
 			<< "playerDistance=" << s.playerDistance << "\n"
 			<< "# Columns of 32 blocks around each player where water and lava flow.\n"
-			<< "simulationDistance=" << s.simulationDistance << "\n";
+			<< "simulationDistance=" << s.simulationDistance << "\n"
+			<< "# Keep the debug logs players choose to send, in logs/<name>/ (1) or drop them (0).\n"
+			<< "debugLogs=" << s.debugLogs << "\n";
 		if (save::writeFile(CONFIG_FILE, out.str())) std::cout << "Wrote " << CONFIG_FILE << " with defaults" << std::endl;
 	}
 	const auto keys = save::readKeys(CONFIG_FILE);
@@ -89,6 +92,7 @@ Settings readSettings()
 	s.rules.tickRate = std::clamp<uint16_t>(s.rules.tickRate, net::Rules::MIN_TICK_RATE, net::Rules::MAX_TICK_RATE);
 	save::readNumber(keys, "playerDistance", s.playerDistance);
 	save::readNumber(keys, "simulationDistance", s.simulationDistance);
+	flag = s.debugLogs; save::readNumber(keys, "debugLogs", flag); s.debugLogs = flag != 0;
 	s.maxPlayers = std::clamp(s.maxPlayers, 1, 256);
 	s.simulationDistance = std::clamp(s.simulationDistance, 0, 32);
 	return s;
@@ -134,6 +138,7 @@ int main(int argc, char **argv)
 	config.rules = settings.rules;
 	config.maxPlayers = settings.maxPlayers;
 	config.playerDistance = settings.playerDistance;
+	config.debugLogs = settings.debugLogs;
 	config.simulationDistance = settings.simulationDistance;
 	config.saveDir = save::worldDir(settings.world);
 	save::WorldInfo info;

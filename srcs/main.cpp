@@ -1,4 +1,5 @@
 #include "PerfLog.hpp"
+#include "DebugCapture.hpp"
 #include "ft_vox.hpp"
 #include "StoneEngine.hpp"
 #include "Seed.hpp"
@@ -195,6 +196,10 @@ int main(int argc, char **argv)
 	std::atexit(waitIfOwnConsole);
 	SetUnhandledExceptionFilter(onCrash);
 #endif
+	// Log mode: the console goes through debugcapture, for "Send debug logs to the server".
+	struct Capture { Capture() { debugcapture::start(); } ~Capture() { debugcapture::stop(); } };
+	std::optional<Capture> capture;
+	if (perf::enabled()) capture.emplace();
 	configureDefaultGpuPreference();
 	glfwSetErrorCallback(glfwErrorCallback);
 

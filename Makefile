@@ -73,7 +73,8 @@ SRC_NAME	=	stb_truetype.cpp		\
 				LavaGenerator.cpp		\
 				Raycaster.cpp			\
 				Player.cpp				\
-				EntityRenderer.cpp
+				EntityRenderer.cpp		\
+				DebugCapture.cpp
 
 OBJ_NAME	=	$(SRC_NAME:.cpp=.o)
 OBJ		=	$(addprefix $(OBJ_PATH), $(OBJ_NAME))

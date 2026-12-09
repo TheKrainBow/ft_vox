@@ -2,6 +2,7 @@
 #include "WorldSave.hpp"
 #include <filesystem>
 #include "PerfLog.hpp"
+#include "DebugCapture.hpp"
 #include "Reveal.hpp"
 #include "Seed.hpp"
 #include "stb_image.h"
@@ -629,6 +630,43 @@ void StoneEngine::sendPlayerState()
 	_world->link->send(net::encode(s));
 }
 
+static const std::string &gameVersion();
+
+// Log mode, "Send debug logs to the server" on: the machine and settings once (again
+// after each settings change), then the console lines once a second.
+void StoneEngine::sendDebugLogs()
+{
+	const bool on = perf::enabled() && _settings.sendDebugLogs && _world->link && _world->playerId;
+	debugcapture::setCollecting(on);
+	if (!on)
+	{
+		_world->debugInfoSent = false;
+		return;
+	}
+	if (!_world->debugInfoSent)
+	{
+		net::DebugInfo info{debugcapture::systemInfo()};
+		auto gl = [](GLenum name) { const GLubyte *s = glGetString(name); return s ? std::string(reinterpret_cast<const char *>(s)) : "?"; };
+		info.lines.push_back("GPU: " + gl(GL_RENDERER) + " (" + gl(GL_VENDOR) + ")");
+		info.lines.push_back("OpenGL: " + gl(GL_VERSION));
+		info.lines.push_back("MSAA samples supported: " + std::to_string(_maxSamples));
+		info.lines.push_back("Generation workers: " + std::to_string(_pool.workerCount()));
+		info.lines.push_back("Game version: " + gameVersion());
+		std::stringstream settings;
+		_settings.save(settings);
+		for (std::string line; std::getline(settings, line);)
+			if (line.rfind("lastServer=", 0) != 0) // where the player plays is not debug info
+				info.lines.push_back("setting " + line);
+		_world->link->send(net::encode(info));
+		_world->debugInfoSent = true;
+	}
+	const auto now = std::chrono::steady_clock::now();
+	if (now - _world->debugSent < std::chrono::seconds(1)) return;
+	_world->debugSent = now;
+	net::DebugLog batch{debugcapture::take(net::DebugLog::MAX_LINES)};
+	if (!batch.lines.empty()) _world->link->send(net::encode(batch));
+}
+
 int StoneEngine::randomSeed()
 {
 	return std::uniform_int_distribution<int>(INT_MIN, INT_MAX)(_rng);
@@ -828,6 +866,7 @@ void StoneEngine::run()
 			{
 				pollServer();
 				sendPlayerState();
+				sendDebugLogs();
 			}
 			glfwWaitEventsTimeout(0.05);
 			continue;
@@ -1724,6 +1763,9 @@ void StoneEngine::drawSettings()
 				cx, row(i), rowW, rowH);
 			distances[i].value = int(std::lround(value));
 		}
+		if (perf::enabled()) // started with log: ft_voxDebug.exe or FT_VOX_PERF=1
+			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(3), rowW, rowH))
+				p.sendDebugLogs = !p.sendDebugLogs;
 	}
 	else if (_settingsTab == TAB_SERVER)
 	{
@@ -1761,6 +1803,8 @@ void StoneEngine::applySettings(const ClientSettings &next)
 {
 	const ClientSettings old = _settings;
 	_settings = next;
+	if (_world && next != old)
+		_world->debugInfoSent = false; // the debug log gets the new settings
 	const bool lodChanged = next.lod != old.lod || (next.lod && next.lodDistance != old.lodDistance);
 	if ((next.renderDistance != old.renderDistance || lodChanged) && _world)
 	{
@@ -4036,6 +4080,7 @@ void StoneEngine::update()
 	_world->entities.resize(1);
 	_world->remotes.update(glfwGetTime(), float(delta.count()) / 1000.0f, _world->entities);
 	sendPlayerState();
+	sendDebugLogs();
 	perf::mark("movement");
 	updateBiomeData();
 	perf::mark("biome");

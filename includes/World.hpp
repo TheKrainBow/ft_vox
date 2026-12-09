@@ -90,6 +90,9 @@ public:
 	RemoteEntities remotes;  // other players, appended to `entities` each frame
 	net::PlayerList players; // everyone on the server, for the Tab list
 	std::chrono::steady_clock::time_point stateSent{};
+	// Send debug logs: the snapshot went out (reset by a settings change), last batch time.
+	bool debugInfoSent = false;
+	std::chrono::steady_clock::time_point debugSent{};
 	// Set by a render distance change: the chunk thread reruns the loading pass.
 	std::atomic_bool passRequested{false};
 	std::atomic_bool generationEnabled{ENABLE_WORLD_GENERATION};

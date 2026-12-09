@@ -41,6 +41,8 @@ struct ClientSettings {
 	bool foliageSway = true;
 	bool riseAnimation = true;
 	int msaa = 8; // samples, 0 = off; capped by the GPU
+	// Debug (log mode only)
+	bool sendDebugLogs = false; // console output and a machine/settings snapshot to the server
 	// Multiplayer (not on the Settings screen)
 	std::string username = "Player"; // also the name of this player's save in a hosted world
 	std::string lastServer;          // the Multiplayer screen's address
@@ -49,7 +51,8 @@ struct ClientSettings {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
 			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
-			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa;
+			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
+			&& sendDebugLogs == o.sendDebugLogs;
 	}
 	bool operator!=(const ClientSettings &o) const { return !(*this == o); }
 
@@ -81,6 +84,7 @@ struct ClientSettings {
 			else if (key == "waterEffects") readBool(value, waterEffects);
 			else if (key == "foliageSway") readBool(value, foliageSway);
 			else if (key == "riseAnimation") readBool(value, riseAnimation);
+			else if (key == "sendDebugLogs") readBool(value, sendDebugLogs);
 			else if (key == "username") { if (net::validUsername(value)) username = value; }
 			else if (key == "lastServer") { if (value.size() <= 255) lastServer = value; }
 			else if (key == "msaa") {
@@ -110,6 +114,7 @@ struct ClientSettings {
 			<< "foliageSway=" << foliageSway << "\n"
 			<< "riseAnimation=" << riseAnimation << "\n"
 			<< "msaa=" << msaa << "\n"
+			<< "sendDebugLogs=" << sendDebugLogs << "\n"
 			<< "username=" << username << "\n"
 			<< "lastServer=" << lastServer << "\n";
 	}

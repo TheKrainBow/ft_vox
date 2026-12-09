@@ -10,6 +10,7 @@
 #include "ServerChunks.hpp"
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -26,6 +27,9 @@ struct ServerConfig {
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
 	std::string saveDir;           // a saved world (WorldSave.hpp), loaded at start; empty: nothing saved
+	bool debugLogs = true;         // keep the debug logs players send, in logDir/<name>/<date>.log
+	std::string logDir = "logs";
+	uint64_t debugLogCap = 200ull << 20; // bytes per session file, then the rest is dropped
 };
 
 class ServerCore {
@@ -99,6 +103,9 @@ private:
 		float chatTokens = CHAT_BURST;
 		Clock::time_point chatTime = Clock::now();
 		std::vector<std::pair<net::EditRequest, Clock::time_point>> deferred; // waiting for their column, until
+		std::ofstream debugLog; // opened at the first DebugLog/DebugInfo
+		uint64_t debugBytes = 0;
+		bool debugFull = false; // past debugLogCap, or the file could not be opened
 	};
 	ServerConfig _config;
 	std::unique_ptr<ThreadPool> _ownPool;
@@ -136,6 +143,7 @@ private:
 	bool join(Client &client, const net::Hello &hello);
 	void onState(Client &client, net::EntityState state);
 	void onChat(Client &client, std::string text);
+	void writeDebug(Client &client, const std::vector<std::string> &lines, bool info);
 	// from: the op who typed it in the chat; null: the console.
 	void runCommand(const std::string &line, Client *from);
 	void reply(Client *to, const std::string &line); // to the chat of `to`, or the log
@@ -157,5 +165,5 @@ private:
 	net::PlayerList playerList() const;
 	void log(const std::string &line) const;
 	void logLeave(const Client &client) const;
-	void broadcast(const std::vector<uint8_t> &bytes);
+	void broadcast(const std::vector<uint8_t> &bytes, const Client *except = nullptr);
 };

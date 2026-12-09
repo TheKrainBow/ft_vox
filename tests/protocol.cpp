@@ -41,6 +41,10 @@ int main() {
 	Chat chat = roundTrip(Chat{7, "alice", "hello world", true});
 	assert(chat.id == 7 && chat.name == "alice" && chat.text == "hello world" && chat.op);
 	assert(roundTrip(Fly{true}).on && !roundTrip(Fly{false}).on);
+	assert(roundTrip(DebugLog{{"[perf] a", "", "[gl] b"}}).lines == std::vector<std::string>({"[perf] a", "", "[gl] b"}));
+	assert(roundTrip(DebugInfo{{"CPU: x"}}).lines.at(0) == "CPU: x");
+	// A full batch of the longest lines still fits in one message.
+	assert(encode(DebugLog{std::vector<std::string>(DebugLog::MAX_LINES, std::string(MAX_STRING, 'x'))}).size() <= MAX_MESSAGE);
 	assert(w2.seed == w.seed && w2.playerId == 7);
 
 	EntityState e; e.id = 3; e.position = {1.5f, -64.25f, 1e6f}; e.velocity = {0, -9.8f, 0};

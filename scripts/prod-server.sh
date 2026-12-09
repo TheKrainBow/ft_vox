@@ -25,6 +25,9 @@ install_binary() {
 	# Copy then rename: the running server keeps its file until it restarts.
 	cp "$REPO/ft_vox_server" "$PROD_DIR/.ft_vox_server.new"
 	mv -f "$PROD_DIR/.ft_vox_server.new" "$PROD_DIR/ft_vox_server"
+	# The players' debug logs, readable from the repo through logs/ (kept if it already exists).
+	mkdir -p "$PROD_DIR/logs"
+	[ -e "$REPO/logs" ] || [ -L "$REPO/logs" ] || ln -s "$PROD_DIR/logs" "$REPO/logs"
 }
 
 install_units() {

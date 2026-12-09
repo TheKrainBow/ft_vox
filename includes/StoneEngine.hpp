@@ -389,5 +389,6 @@ class StoneEngine {
 		void openChat(bool open);
 		void completeName();
 		void sendPlayerState();
+		void sendDebugLogs();
 		void updateViewPosition(float dt);
 };
