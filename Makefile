@@ -669,6 +669,13 @@ test-server-list: $(OBJ_PATH)Net.o
 
 test: test-server-list
 
+.PHONY: test-text-edit
+test-text-edit: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/text_edit.cpp -o /tmp/ft_vox-text-edit-test
+	/tmp/ft_vox-text-edit-test
+
+test: test-text-edit
+
 .PHONY: test-host-world
 test-host-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/host_world.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-host-world-test $(LDFLAGS)

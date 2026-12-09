@@ -2,6 +2,7 @@
 #include "ft_vox.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -88,18 +89,24 @@ void UI::onMouseButton(int button, int action)
 
 void UI::onChar(unsigned int codepoint)
 {
-	if (glyphIndex(int32_t(codepoint)) >= 0)
-		utf8::append(_typed, codepoint);
+	if (glyphIndex(int32_t(codepoint)) < 0)
+		return;
+	textedit::Input in;
+	utf8::append(in.text, codepoint);
+	_input.push_back(in);
 }
 
-void UI::onKey(int key, int action)
+void UI::onKey(int key, int scancode, int action, int mods)
 {
 	if (action == GLFW_RELEASE)
 		return;
-	if (key == GLFW_KEY_BACKSPACE)
-		++_backspaces;
 	if ((key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && action == GLFW_PRESS)
 		_enter = true;
+	// Shortcuts follow the layout's letters: Ctrl+A on AZERTY is where QWERTY has Q.
+	if (mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER))
+		if (const char *name = glfwGetKeyName(key, scancode); name && name[0] && !name[1] && std::isalpha(static_cast<unsigned char>(name[0])))
+			key = std::toupper(static_cast<unsigned char>(name[0])); // GLFW_KEY_A..Z are 'A'..'Z'
+	_input.push_back({key, mods, {}});
 }
 
 void UI::beginFrame(int width, int height, double cursorX, double cursorY)
@@ -122,8 +129,7 @@ void UI::endFrame()
 	if (_mouseReleased || !_mouseDown)
 		_activeId.clear();
 	_mousePressed = _mouseReleased = false;
-	_typed.clear();
-	_backspaces = 0;
+	_input.clear();
 	_enter = false;
 }
 
@@ -318,10 +324,40 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 	size_t maxLength, bool (*accept)(char))
 {
 	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
+	const float px = h * 0.45f, pad = h * 0.3f;
+	const float t = std::max(1.0f, std::round(2.0f * scale()));
+	auto offsetX = [&](size_t i) { return x + pad + textWidth(value.substr(0, i), REGULAR, px); };
+	// The code point boundary nearest the mouse.
+	auto underMouse = [&] {
+		size_t best = 0;
+		float bestDistance = 1e30f;
+		for (size_t i = 0;; i = textedit::next(value, i)) {
+			const float d = std::abs(offsetX(i) - float(_mouseX));
+			if (d < bestDistance) { bestDistance = d; best = i; }
+			if (i >= value.size()) return best;
+		}
+	};
+	// Another field, or the value changed outside (cleared, completed): caret at the end.
+	auto adopt = [&] {
+		if (_editId != id || _editValue != value) {
+			_editId = id;
+			_editValue = value;
+			_edit.caret = _edit.anchor = value.size();
+		}
+	};
 	if (_mousePressed && _interactive)
 	{
 		if (hovered(id, x, y, w, h))
+		{
 			_focusId = id;
+			adopt();
+			_edit.caret = underMouse();
+			if (!(glfwGetCurrentContext() && (glfwGetKey(glfwGetCurrentContext(), GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS
+				|| glfwGetKey(glfwGetCurrentContext(), GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)))
+				_edit.anchor = _edit.caret; // shift+click extends the selection
+			_activeId = id;
+			_caretTime = _time;
+		}
 		else if (_focusId == id)
 			_focusId.clear();
 	}
@@ -329,31 +365,31 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 	bool submitted = false;
 	if (focused && _interactive)
 	{
-		const size_t before = value.size();
-		for (int i = 0; i < _backspaces && !value.empty(); ++i)
-			utf8::popBack(value);
-		// Whole code points; accept sees the first byte (>= 0x80 for non-ASCII).
-		for (size_t i = 0; i < _typed.size();)
-		{
-			const size_t start = i;
-			utf8::next(_typed, i);
-			const std::string one = _typed.substr(start, i - start);
-			if (value.size() + one.size() <= maxLength && accept(one[0]))
-				value += one;
-		}
-		if (value.size() != before || _backspaces)
+		adopt();
+		if (_activeId == id && _mouseDown && !_mousePressed)
+			_edit.caret = underMouse(); // dragging selects
+		const textedit::Clipboard clipboard{
+			[] { const char *text = glfwGetClipboardString(nullptr); return std::string(text ? text : ""); },
+			[](const std::string &text) { glfwSetClipboardString(nullptr, text.c_str()); }};
+		for (const textedit::Input &in : _input)
+			textedit::apply(_edit, value, in, maxLength, accept, clipboard);
+		if (!_input.empty())
 			_caretTime = _time;
+		_editValue = value;
 		submitted = _enter;
 	}
 	WidgetState &s = animate(id, focused, false);
-	const float t = std::max(1.0f, std::round(2.0f * scale()));
 	rect(x, y, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 0.60f));
 	frame(x, y, w, h, t, glm::mix(glm::vec4(1.0f, 1.0f, 1.0f, 0.30f), glm::vec4(1.0f, 1.0f, 1.0f, 0.95f), smooth(s.hover)));
-	const float px = h * 0.45f, pad = h * 0.3f;
+	if (focused && _edit.lo() != _edit.hi() && _edit.hi() <= value.size())
+	{
+		const float from = offsetX(_edit.lo()), to = offsetX(_edit.hi());
+		rect(from, cy - h * 0.3f, to - from, h * 0.6f, glm::vec4(0.25f, 0.45f, 0.95f, 0.65f));
+	}
 	text(value, x + pad, cy, REGULAR, px, glm::vec4(1.0f));
 	if (focused && std::fmod(_time - _caretTime, 1.0) < 0.5)
 	{
-		const float caretX = std::round(x + pad + textWidth(value, REGULAR, px) + t);
+		const float caretX = std::round(offsetX(std::min(_edit.caret, value.size())) + (_edit.caret >= value.size() ? t : 0.0f));
 		rect(caretX, cy - h * 0.25f, t, h * 0.5f, glm::vec4(1.0f));
 	}
 	return submitted;

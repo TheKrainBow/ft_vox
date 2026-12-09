@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "stb_truetype.hpp"
+#include "TextEdit.hpp"
 
 // Immediate-mode 2D UI drawn over the frame: flat rectangles, TrueType text,
 // and widgets (buttons, a text field, a toast) that keep their animation state
@@ -27,7 +28,7 @@ public:
 	// Input, fed by the engine's GLFW callbacks.
 	void onMouseButton(int button, int action);
 	void onChar(unsigned int codepoint);
-	void onKey(int key, int action);
+	void onKey(int key, int scancode, int action, int mods);
 
 	// The cursor is in framebuffer pixels.
 	void beginFrame(int width, int height, double cursorX, double cursorY);
@@ -90,14 +91,15 @@ private:
 
 	double _mouseX = 0.0, _mouseY = 0.0;
 	bool _mouseDown = false, _mousePressed = false, _mouseReleased = false;
-	std::string _typed;
-	int _backspaces = 0;
+	std::vector<textedit::Input> _input; // keys and typed text of this frame, in order
 	bool _enter = false;
 
 	std::unordered_map<std::string, WidgetState> _widgets;
 	std::string _activeId; // button pressed, waiting for release
 	std::string _focusId;  // text field receiving keys
 	double _caretTime = 0.0;
+	textedit::State _edit;          // caret and selection of the focused field
+	std::string _editId, _editValue; // which field, and its value as left last frame
 	std::string _openDropdown; // takes the mouse while open
 	struct DropdownList { float x = 0, y = 0, w = 0, rowH = 0, alpha = 1; int selected = 0, hover = -1;
 		std::vector<std::string> options; bool visible = false; } _dropList;

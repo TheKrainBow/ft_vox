@@ -4535,9 +4535,7 @@ void StoneEngine::reshape(GLFWwindow *window, int width, int height)
 
 void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 {
-	(void)scancode;
-	(void)mods;
-	_ui.onKey(key, action);
+	_ui.onKey(key, scancode, action, mods);
 	if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
 	{
 		if (_ui.closePopup())
