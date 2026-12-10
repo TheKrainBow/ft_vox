@@ -1,7 +1,7 @@
 # Sound credits
 
-Every file here is CC0 (public domain) from OpenGameArt.org. Placeholders until our own
-sounds replace them: drop files into a folder and the game picks one at random per play
+Every file here is CC0 (public domain) from OpenGameArt.org, except our own (marked below).
+The others are placeholders until our own sounds replace them: drop files into a folder and the game picks one at random per play
 (`srcs/Audio.cpp`); a missing `break/`, `place/` or `hit/` family falls back to `step/`.
 
 | Folder | Files | Source (author) |
@@ -24,4 +24,4 @@ sounds replace them: drop files into a folder and the game picks one at random p
 | `music/forest.mp3` | The Field Of Dreams | [OpenGameArt](https://opengameart.org/content/the-field-of-dreams) (pauliuw) |
 | `music/ocean.ogg` | Eyes of the Ocean | [OpenGameArt](https://opengameart.org/content/eyes-of-the-ocean) (Tsorthan Grove) |
 | `music/beach.mp3` | Crystal Beach | [OpenGameArt](https://opengameart.org/content/crystal-beach) (iamoneabe) |
-| `music/menu.mp3` | Town Theme RPG | [OpenGameArt](https://opengameart.org/content/town-theme-rpg) (cynicmusic) |
+| `music/menu.mp3` | Menu theme | Our own: written for ft_vox by the project's author (not CC0) |
