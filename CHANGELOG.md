@@ -1,4 +1,6 @@
 [next]
+
+[v1.7.5]
 Launcher
 • Changes: see what each version brings (from this version on)
 • Uninstall removes the selected version from your PC; Play downloads it again
