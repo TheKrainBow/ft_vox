@@ -18,7 +18,7 @@ import export_ftvox_model  # found through the path added above
 # 4x2 texels, row 0 is the bottom one in Blender.
 COLORS = [
     (0.86, 0.67, 0.52, 1),  # 0 skin
-    (0.36, 0.25, 0.20, 1),  # 1 face (front of the head, shows which way it looks)
+    (0.86, 0.67, 0.52, 1),  # 1 face: skin, the eyes and mouth go over it (textures/face/)
     (0.20, 0.55, 0.60, 1),  # 2 shirt
     (0.15, 0.42, 0.47, 1),  # 3 sleeves
     (0.25, 0.25, 0.32, 1),  # 4 trousers

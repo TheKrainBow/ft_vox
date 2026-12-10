@@ -203,5 +203,27 @@ int main(int argc, char **argv)
 	assert(followDistance(4.0f, 1.0f, 0.016f) == 1.0f);
 	assert(std::abs(followDistance(1.0f, 4.0f, 0.1f) - 1.6f) < 1e-4f);
 	assert(followDistance(3.9f, 4.0f, 0.1f) == 4.0f);
-	std::cout << "entity model: loads, rejects broken files, poses; third person distance" << std::endl;
+
+	// Face: each entity blinks once per 4 s cycle (0 1 2 1 0), at its own moment; the
+	// mouth opens with the voice.
+	for (uint32_t seed : {0u, 7u, 123456u}) {
+		int blinks = 0, closed = 0, last = 0;
+		for (double t = 0.0; t < 40.0; t += 0.005) {
+			const int f = blinkFrame(seed, t, 3);
+			assert(f >= 0 && f <= 2 && std::abs(f - last) <= 1); // never skips a frame
+			blinks += last == 0 && f == 1;
+			closed += f == 2;
+			last = f;
+		}
+		assert(blinks >= 9 && blinks <= 11 && closed > 0);
+	}
+	int same = 0;
+	for (double t = 0.0; t < 40.0; t += 0.005) same += blinkFrame(1, t, 3) != 0 && blinkFrame(2, t, 3) != 0;
+	assert(same < 40); // not in step
+	assert(blinkFrame(5, 1.0, 1) == 0 && blinkFrame(5, 1.0, 0) == 0); // no blink frames: open
+	assert(mouthFrame(0.0f, 4) == 0 && mouthFrame(MOUTH_QUIET * 0.5f, 4) == 0);
+	assert(mouthFrame(MOUTH_QUIET + 0.01f, 4) == 1 && mouthFrame(MOUTH_LOUD, 4) == 3 && mouthFrame(1.0f, 4) == 3);
+	assert(mouthFrame(0.1f, 4) >= 1 && mouthFrame(0.1f, 4) <= mouthFrame(0.15f, 4));
+	assert(mouthFrame(1.0f, 1) == 0 && mouthFrame(1.0f, 2) == 1);
+	std::cout << "entity model: loads, rejects broken files, poses; third person distance; blinks and mouth" << std::endl;
 }

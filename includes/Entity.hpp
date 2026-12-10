@@ -36,6 +36,7 @@ struct Entity {
 	float crawlAmount = 0.0f; // 0 upright .. 1 front crawl
 	float kickAmount = 0.0f;  // leg flutter while swimming up
 	float swimPhase = 0.0f;
+	float voice = 0.0f;       // loudness of what they say now, 0..1 (the mouth)
 };
 
 constexpr float WALK_SPEED = 5.0f;    // blocks per second (MOVEMENT_SPEED in world units)
@@ -54,6 +55,38 @@ inline float wrapDegrees(float a)
 	a = std::fmod(a + 180.0f, 360.0f);
 	if (a < 0.0f) a += 360.0f;
 	return a - 180.0f;
+}
+
+// Face (textures/face/): eyes.png and mouths.png, 16x16 frames side by side.
+// Eyes: frame 0 open; a blink every 2 to 6 s plays frames 0..2 and back in BLINK_SECONDS
+// (later frames are free for expressions). `seed` makes each entity blink on its own.
+constexpr double BLINK_SECONDS = 0.15;
+inline int blinkFrame(uint32_t seed, double now, int frames)
+{
+	const int n = std::min(frames, 3);
+	if (n < 2) return 0;
+	auto hash = [](uint64_t v) {
+		v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ULL;
+		v = (v ^ (v >> 27)) * 0x94d049bb133111ebULL;
+		return double((v ^ (v >> 31)) >> 11) / 9007199254740992.0; // 0..1
+	};
+	constexpr double CYCLE = 4.0;
+	const double t = now + hash(seed + 1) * CYCLE;
+	const double cycle = std::floor(t / CYCLE);
+	const double start = 0.5 + hash((uint64_t(seed) << 32) ^ uint64_t(int64_t(cycle))) * (CYCLE - 1.0); // one blink per cycle
+	const double d = t - cycle * CYCLE - start;
+	if (d < 0.0 || d >= BLINK_SECONDS) return 0;
+	const int step = int(d / BLINK_SECONDS * (2 * n - 1)); // 0 1 2 1 0 for 3 frames
+	return step < n ? step : 2 * n - 2 - step;
+}
+
+// Mouth: frame 0 closed (silence); louder speech opens it through the next frames.
+constexpr float MOUTH_QUIET = 0.02f, MOUTH_LOUD = 0.2f; // voice RMS levels
+inline int mouthFrame(float voice, int frames)
+{
+	if (frames < 2 || voice < MOUTH_QUIET) return 0;
+	const float k = std::clamp((voice - MOUTH_QUIET) / (MOUTH_LOUD - MOUTH_QUIET), 0.0f, 1.0f);
+	return 1 + std::min(frames - 2, int(k * float(frames - 1)));
 }
 
 // Procedural walk: limbs swing with the horizontal speed, the body turns toward

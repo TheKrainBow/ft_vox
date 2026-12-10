@@ -39,6 +39,8 @@ public:
 	bool transmitting() const { return _transmitting; }
 	float level() const { return _level; } // the microphone's last RMS level, 0..1
 	bool speaking(uint32_t id, double now) const;
+	// How loud this player is speaking now, 0..1 (their mouth): 0 when not heard lately.
+	float voiceLevel(uint32_t id, double now) const;
 	std::vector<uint32_t> broadcasters(double now) const;
 
 	// Pure rules, tested.
@@ -55,7 +57,7 @@ private:
 	bool _transmitting = false;
 	float _level = 0.0f;
 	std::vector<int16_t> _mic;
-	struct Speaker { uint16_t sequence = 0; double last = -1.0; bool broadcast = false; };
+	struct Speaker { uint16_t sequence = 0; double last = -1.0; bool broadcast = false; float level = 0.0f; };
 	std::unordered_map<uint32_t, Speaker> _speakers;
 
 	void receive(Audio &audio, double now);

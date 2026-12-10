@@ -3424,7 +3424,7 @@ void StoneEngine::renderPlayerPreview()
 	glUniform1i(glGetUniformLocation(program, "fullBright"), 1);
 	glUniform3f(glGetUniformLocation(program, "lightColor"), 1.0f, 1.0f, 1.0f);
 	glFrontFace(GL_CW); // the flip turns the winding over
-	_entityRenderer.render({e}, glm::mat4(1.0f), projection, glm::vec3(0.0f, 0.95f, 4.6f));
+	_entityRenderer.render({e}, glm::mat4(1.0f), projection, glm::vec3(0.0f, 0.95f, 4.6f), glfwGetTime());
 	glFrontFace(GL_CCW);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
@@ -3966,7 +3966,7 @@ void StoneEngine::renderEntities()
 	glUseProgram(program);
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
-	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos);
+	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos, glfwGetTime());
 }
 
 void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)
@@ -4556,6 +4556,8 @@ void StoneEngine::updateAudio()
 	talk.talkKey = wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED) && glfwGetKey(_window, GLFW_KEY_V) == GLFW_PRESS;
 	talk.threshold = _settings.micThreshold;
 	_voiceChat.update(_audio, talk, now);
+	for (Entity &e : _world->entities) // the mouths
+		e.voice = &e == &_world->entities[0] ? (_voiceChat.transmitting() ? _voiceChat.level() : 0.0f) : _voiceChat.voiceLevel(e.id, now);
 	_audio.setVoicePositions(_world->entities);
 	auto blockAt = [this](const glm::ivec3 &p) {
 		return _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);

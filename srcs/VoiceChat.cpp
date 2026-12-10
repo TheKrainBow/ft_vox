@@ -96,6 +96,7 @@ void VoiceChat::receive(Audio &audio, double now)
 		speaker.last = now;
 		speaker.broadcast = buf[8] & voice::FLAG_BROADCAST;
 		for (int i = 0; i < voice::FRAME; ++i) samples[i] = voice::decodeMuLaw(buf[9 + i]);
+		speaker.level = std::max(rms(samples, voice::FRAME), speaker.level * 0.6f); // opens at once, closes over ~60 ms
 		audio.voiceFrame(id, samples, voice::FRAME, speaker.broadcast);
 	}
 }
@@ -104,6 +105,12 @@ bool VoiceChat::speaking(uint32_t id, double now) const
 {
 	const auto it = _speakers.find(id);
 	return it != _speakers.end() && now - it->second.last < SPEAKING_HOLD;
+}
+
+float VoiceChat::voiceLevel(uint32_t id, double now) const
+{
+	const auto it = _speakers.find(id);
+	return it != _speakers.end() && now - it->second.last < 0.1 ? it->second.level : 0.0f;
 }
 
 std::vector<uint32_t> VoiceChat::broadcasters(double now) const
