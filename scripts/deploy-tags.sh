@@ -73,7 +73,8 @@ if [ "${1:-}" = one ]; then
 		grep -q '[^[:space:]]' "$notes" || fail "no [v$version] notes in CHANGELOG.md (rename [next] to [v$version] under a fresh [next])"
 		build ft_vox-windows.zip ft_vox-launcher.exe
 		want=$(DRY_RUN=1 "$bin/publish-update.sh" "$work/dist_win/ft_vox" "$UPDATES_DIR" "$protocol")
-		[ "$want" = "$version" ] || fail "this build is version ${want:-none (no file changed since the last version)}, not $version: tag v$want instead"
+		[ -n "$want" ] || fail "no file changed since the last version: nothing to publish"
+		[ "$want" = "$version" ] || fail "this build is version $want, not $version: tag v$want instead"
 		NOTES=$notes "$bin/publish-update.sh" "$work/dist_win/ft_vox" "$UPDATES_DIR" "$protocol" "$work/ft_vox-launcher.exe"
 		log "$tag: published"
 	elif [[ $tag == snapshot/* ]]; then
