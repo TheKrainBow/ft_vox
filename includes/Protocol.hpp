@@ -13,12 +13,12 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 10;
+constexpr uint16_t PROTOCOL_VERSION = 11;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
-constexpr uint16_t GENERATOR_VERSION = 10;
+constexpr uint16_t GENERATOR_VERSION = 11;
 // A generation change is a protocol change (Version.hpp): bump both, then this line.
-static_assert(PROTOCOL_VERSION == 10 && GENERATOR_VERSION == 10, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 11 && GENERATOR_VERSION == 11, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 

@@ -334,7 +334,8 @@ double NoiseGenerator::getHeight(ivec2 pos)
 
 	double coast = getOceanNoise(world);
 	double floor = OCEAN_HEIGHT - 9 - 56 * ramp(-coast, 0.17, 0.75) + 7 * detail;
-	return smoothBlend(floor, land, ramp(coast, -0.24, 0.04));
+	// The lowest terrain surface sits one block above the bedrock plane.
+	return std::max(1.0, smoothBlend(floor, land, ramp(coast, -0.24, 0.04)));
 }
 
 void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution)

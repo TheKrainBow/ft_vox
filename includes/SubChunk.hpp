@@ -82,7 +82,7 @@ class SubChunk
 		void addFace(ivec3 position, Direction dir, TextureType texture, bool isTransparent);
 		void loadHeight(int prevResolution);
 		void loadBiome(int prevResolution);
-		void loadOcean(int x, int z, size_t ground, size_t adjustedOceanHeight);
+		void loadOcean(int x, int z, int ground, int seaLevel);
 		void loadPlaine(int x, int z, size_t ground);
 		void loadPlainsRare(int x, int z, size_t ground);
 		void loadPlainsPatches(int x, int z, size_t ground);

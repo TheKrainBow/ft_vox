@@ -109,27 +109,17 @@ void SubChunk::scanLiquids()
 	liquidsScanned = true;
 }
 
-void SubChunk::loadOcean(int x, int z, size_t ground, size_t adjustOceanHeight)
+void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 {
-	int y;
+	const int bottom = _position.y * CHUNK_SIZE;
+	const int top = std::min(seaLevel, bottom + CHUNK_SIZE - _resolution);
+	for (int y = std::max(ground + _resolution, bottom); y <= top; y += _resolution)
+		setBlockInLayer(x, y - bottom, z, WATER);
 
-	// Fill water from sea level down to ground
-	for (y = adjustOceanHeight; y > (int)ground; y--)
-		setBlockInLayer(x, y - _position.y * CHUNK_SIZE, z, WATER);
-
-	// Sea floor composition: thinner sand near shore, thicker slightly deeper
-	// Depth measured in blocks below sea level
-	int depth = (int)adjustOceanHeight - (int)ground;
-	int sandLayers = std::clamp(depth / 3, 1, 2); // 1 for very shallow, 2 for moderate
-
-	// Place a sand cap at ground and a few layers beneath
-	setBlockInLayer(x, ((int)ground) - _position.y * CHUNK_SIZE, z, SAND);
-	for (int i = 1; i <= sandLayers; ++i)
-		setBlockInLayer(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, SAND);
-
-	// Transition to dirt below sand
-	for (int i = sandLayers + 1; i <= sandLayers + 4; ++i)
-		setBlockInLayer(x, ((int)ground - i) - _position.y * CHUNK_SIZE, z, DIRT);
+	// Sediment is measured in world blocks, including at coarse resolutions.
+	int sandLayers = std::clamp((seaLevel - ground) / 3, 1, 2);
+	for (int depth = 0; depth <= sandLayers + 4; ++depth)
+		setBlockInLayer(x, ground - depth - bottom, z, depth <= sandLayers ? SAND : DIRT);
 }
 
 void SubChunk::plantTree(int x, int y, int z, double /*proba*/) {
@@ -646,8 +636,10 @@ void SubChunk::loadBiome(int prevResolution)
 		for (int z = 0; z < CHUNK_SIZE ; z += _resolution)
 		{
 			Biome biome = (*_biomeMap)[z * CHUNK_SIZE + x];
-			double surfaceLevel = (*_heightMap)[z * CHUNK_SIZE + x];
-			surfaceLevel = surfaceLevel - (int(surfaceLevel) % _resolution);
+			// Keep at least one seafloor cell above the bedrock cell, even for
+			// an unusually low height sample or a coarse LOD.
+			int surfaceLevel = std::max(_resolution, int((*_heightMap)[z * CHUNK_SIZE + x]));
+			surfaceLevel -= surfaceLevel % _resolution;
 			int adjustOceanHeight = OCEAN_HEIGHT - (OCEAN_HEIGHT % _resolution);
 			// These biomes only touch their local cap (trees require local grass).
 			// Other layers would just query out-of-range AIR five or six times.
@@ -851,6 +843,9 @@ void SubChunk::setBlock(int x, int y, int z, char block)
 	const int wx = x + _position.x * CHUNK_SIZE;
 	const int wy = y + _position.y * CHUNK_SIZE;
 	const int wz = z + _position.z * CHUNK_SIZE;
+
+	// loadHeight owns the bottom cell. A coarse cell covers [0, resolution).
+	if (wy < _resolution) return;
 
 	// floor-div that works with negatives
 	auto fdiv = [](int a, int b) -> int {

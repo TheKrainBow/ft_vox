@@ -146,6 +146,29 @@ int main(int argc, char** argv) {
 		}
 	}
 	assert(openings > 0);
+	// Force seabeds through the world boundary, including the coarse cell
+	// that represents several world blocks above Y=0.
+	for (int resolution : {1, 2, 4, 8, 16, 32}) {
+		PerlinMap map;
+		map.heightMap = new double[CHUNK_SIZE * CHUNK_SIZE];
+		map.biomeMap = new Biome[CHUNK_SIZE * CHUNK_SIZE];
+		const double depths[] = {-80.5, 0.0, 1.0, 4.0, 31.0, 32.0};
+		for (double height : depths) {
+			std::fill_n(map.heightMap, CHUNK_SIZE * CHUNK_SIZE, height);
+			std::fill_n(map.biomeMap, CHUNK_SIZE * CHUNK_SIZE, OCEAN);
+			map.heighest = map.lowest = height;
+			Chunk chunk({0,0}, &map, caves, loader, pool, resolution);
+			chunk.loadBlocks();
+			const int floor = std::max(resolution, int(height) / resolution * resolution);
+			for (int z = 0; z < CHUNK_SIZE; z += resolution)
+			for (int x = 0; x < CHUNK_SIZE; x += resolution) {
+				assert(chunk.getSubChunk(0)->getBlock({x,0,z}) == BEDROCK);
+				assert(chunk.getSubChunk(floor / CHUNK_SIZE)->getBlock({x,floor % CHUNK_SIZE,z}) == SAND);
+				for (int y = floor + resolution; y <= OCEAN_HEIGHT; y += resolution)
+					assert(chunk.getSubChunk(y / CHUNK_SIZE)->getBlock({x,y % CHUNK_SIZE,z}) == WATER);
+			}
+		}
+	}
 	// Check real surface caps, including two seed 42 shores next to ocean water.
 	struct SurfaceSite { ivec2 pos; Biome biome; char cap; };
 	for (const SurfaceSite& site : {SurfaceSite{{1632,240}, DESERT, SAND},
