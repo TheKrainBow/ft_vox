@@ -611,7 +611,8 @@ void title(HDC dc, int x, int y, int block)
 // Layout.
 constexpr RECT LIST{32, 150, 700, 440};
 constexpr int ROW_H = 40, VISIBLE_ROWS = (LIST.bottom - LIST.top - 8) / ROW_H;
-constexpr RECT PLAY{732, 250, 968, 314}, PLAY_LOG{732, 326, 968, 370}, KEEP_OPEN{732, 384, 968, 408};
+constexpr RECT PLAY{732, 250, 968, 314}, PLAY_LOG{732, 326, 968, 370}, KEEP_OPEN{732, 384, 968, 408},
+	UNINSTALL{732, 418, 968, 456};
 POINT mouse{-1, -1};
 
 bool inside(const RECT &r, POINT p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
@@ -640,12 +641,6 @@ void paint(HDC dc)
 	// What is on this PC: a version not listed here downloads on Play.
 	const update::Version *latest = nullptr;
 	for (const Row &r : rows) if (r.published && r.snapshot.empty()) { latest = &r.version; break; }
-	std::wstring installedList;
-	for (const Row &r : rows)
-		if (r.installed) installedList += (installedList.empty() ? L"" : L", ") + widen(r.version.name);
-	if (!busy || !rows.empty())
-		text(dc, installedList.empty() ? L"Nothing installed yet" : L"Installed: " + installedList, {600, 30, 968, 56},
-			RGB(255, 255, 255), look.bold, DT_RIGHT);
 	if (!online && !busy) text(dc, L"Offline", {600, 56, 968, 80}, RGB(200, 200, 200), look.small, DT_RIGHT);
 	update::Version server;
 	const bool knowServer = update::parseVersion(serverVersion, server);
@@ -690,6 +685,7 @@ void paint(HDC dc)
 	text(dc, selected >= 0 ? L"Selected: " + chosen : L"", {PLAY.left, PLAY.top - 40, PLAY.right, PLAY.top - 8}, RGB(255, 255, 255), look.text, DT_CENTER);
 	button(dc, PLAY, selected >= 0 && !rows[size_t(selected)].installed ? L"Install and play" : L"Play", true, canPlay);
 	button(dc, PLAY_LOG, L"Play with debug log", false, canPlay);
+	button(dc, UNINSTALL, L"Uninstall", false, canPlay && rows[size_t(selected)].installed);
 	RECT box{KEEP_OPEN.left, KEEP_OPEN.top + 3, KEEP_OPEN.left + 18, KEEP_OPEN.top + 21};
 	HBRUSH boxBack = CreateSolidBrush(RGB(28, 22, 18));
 	FillRect(dc, &box, boxBack);
@@ -728,6 +724,36 @@ void startPlay(bool withLog)
 	}
 	std::thread(play, row, withLog).detach();
 	InvalidateRect(window, nullptr, FALSE);
+}
+
+// Deletes the selected version's folder; Play downloads it again. UI thread.
+void uninstallSelected()
+{
+	std::string name;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (busy || selected < 0 || !rows[size_t(selected)].installed) return;
+		name = rows[size_t(selected)].version.name;
+	}
+	const std::wstring question = L"Uninstall " + widen(name) + L"? Your worlds and settings stay.";
+	if (MessageBoxW(window, question.c_str(), L"ft_vox", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+	const std::wstring folder = versionFolder(name);
+	deleteTree(folder.substr(0, folder.size() - 1)); // without the trailing backslash
+	const bool installed = exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME); // a running game keeps its exe
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		for (size_t i = 0; i < rows.size(); ++i) {
+			if (rows[i].version.name != name) continue;
+			rows[i].installed = installed;
+			if (!installed && !rows[i].published) { // offline only: nothing left to show
+				rows.erase(rows.begin() + long(i));
+				selected = std::min(selected, int(rows.size()) - 1);
+				scroll = std::max(0, std::min(scroll, int(rows.size()) - VISIBLE_ROWS));
+			}
+			break;
+		}
+	}
+	setStatus(installed ? L"Could not uninstall " + widen(name) + L": close the game first." : L"Uninstalled " + widen(name) + L".");
 }
 
 void select(int index)
@@ -769,6 +795,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		const POINT p{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		if (inside(PLAY, p)) startPlay(false);
 		else if (inside(PLAY_LOG, p)) startPlay(true);
+		else if (inside(UNINSTALL, p)) uninstallSelected();
 		else if (inside(KEEP_OPEN, p)) {
 			bool on;
 			{
