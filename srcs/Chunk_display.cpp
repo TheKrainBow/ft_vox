@@ -85,7 +85,7 @@ std::array<size_t,6> Chunk::displaySizes() {
 std::array<size_t,6> Chunk::displaySizes(const std::vector<SubChunk*>& subs) {
 	std::array<size_t,6> sizes{};
 	for (SubChunk* sc : subs) {
-		sizes[0] += sc->getVertices().size();
+		sizes[0] += sc->getVertices().size() + (sc->getVertices().empty() ? 0 : SOLID_DRAW_HEADER);
 		sizes[1] += sc->getTransparentVertices().size();
 		for (int d = 0; d < 6; ++d) {
 			int lava = sc->getLavaShapedCounts()[d];
@@ -158,9 +158,14 @@ void Chunk::snapshotDisplayData(
 		ivec3 pos = sc->getPosition();
 		const vec4 origin{ pos.x * CHUNK_SIZE, pos.y * CHUNK_SIZE, pos.z * CHUNK_SIZE, sc->meshResolution() };
 
-		// One draw for every SOLID face of the layer: each face carries its direction
-		// (SubChunk::addTextureVertex). Direction 7 in the meta: mixed, never culled
-		// as facing away (frustum_cull.glsl).
+		// One draw for every SOLID face of the layer (AMD pays per draw). The faces are
+		// in Direction order, behind a header of SOLID_DRAW_HEADER ints: where directions
+		// 1..5 start, counted from the draw's first face (terrain.vert). Direction 7 in
+		// the meta: mixed, never culled as facing away (frustum_cull.glsl).
+		if (!vertices.empty()) {
+			const int* dirCounts = sc->getDirCounts();
+			for (int d = 1, start = 0; d < 6; ++d) outSolidVerts.push_back(start += dirCounts[d - 1]);
+		}
 		uint32_t running = (uint32_t)outSolidVerts.size();
 		outSolidVerts.insert(outSolidVerts.end(), vertices.begin(), vertices.end());
 		if (!vertices.empty()) {

@@ -684,12 +684,12 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 	newVertex |= (z & 0x1F) << 10;			// 5 bits for z
 	// bits 15..19: lengthX (5)
 	// bits 20..24: lengthY (5)
-	// Solid faces encode atlas layer * 6 + direction in bits 25..31 so one draw
-	// holds all directions. Transparent faces carry the mesh ID in those bits.
+	// bits 25..31: atlas layer (solid faces) or mesh ID (transparent faces). The
+	// direction is per draw, or for solid faces from the draw's header (terrain.vert).
 	newVertex |= (lengthX & 0x1F) << 15;
 	newVertex |= (lengthY & 0x1F) << 20;
 	const int material = vertexData == &_vertexData
-		? blockTextureLayer(face.texture) * SOLID_FACE_DIRECTIONS + direction : textureID;
+		? blockTextureLayer(face.texture) : textureID;
 	newVertex |= uint32_t(material) << 25;
 	vertexData->push_back(static_cast<int>(newVertex));
 }
@@ -745,25 +745,16 @@ void SubChunk::processFaces(bool isTransparent)
 	}
 	else
 	{
-		for (int i=0;i<6;++i) _dirCounts[i]=0;
-		size_t before = _vertexData.size();
-		processUpVertex(_faces, &_vertexData);
-		_dirCounts[UP] = (int)(_vertexData.size() - before);
-		before = _vertexData.size();
-		processDownVertex(_faces, &_vertexData);
-		_dirCounts[DOWN] = (int)(_vertexData.size() - before);
-		before = _vertexData.size();
-		processNorthVertex(_faces, &_vertexData);
-		_dirCounts[NORTH] = (int)(_vertexData.size() - before);
-		before = _vertexData.size();
-		processSouthVertex(_faces, &_vertexData);
-		_dirCounts[SOUTH] = (int)(_vertexData.size() - before);
-		before = _vertexData.size();
-		processEastVertex(_faces, &_vertexData);
-		_dirCounts[EAST] = (int)(_vertexData.size() - before);
-		before = _vertexData.size();
-		processWestVertex(_faces, &_vertexData);
-		_dirCounts[WEST] = (int)(_vertexData.size() - before);
+		// Emitted in Direction order: terrain.vert finds a face's direction from where
+		// each direction starts (Chunk::snapshotDisplayData).
+		void (SubChunk::*process[6])(std::vector<Face>*, std::vector<int>*) = {
+			&SubChunk::processNorthVertex, &SubChunk::processSouthVertex, &SubChunk::processWestVertex,
+			&SubChunk::processEastVertex, &SubChunk::processDownVertex, &SubChunk::processUpVertex };
+		for (int d = 0; d < 6; ++d) {
+			size_t before = _vertexData.size();
+			(this->*process[d])(_faces, &_vertexData);
+			_dirCounts[d] = (int)(_vertexData.size() - before);
+		}
 	}
 }
 

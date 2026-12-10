@@ -19,14 +19,8 @@ is not: a saved spectator loads as creative.
 - Plants and cacti falling with a broken block (`ServerCore::dropUnsupported`) drop nothing.
 - Armor: the 4 slots accept nothing yet.
 - Crafting: only one-item recipes (log -> 4 planks); shaped recipes and the 3x3 crafting
-  table, which needs the texture re-encoding below first.
+  table.
 - The server does not check line of sight for breaking (reach only).
-
-## Textures
-
-- The texture array is full at 21 layers (`TextureType.hpp`: 7 bits hold layer * 6 +
-  direction), 19 used. Before new blocks (crafting table, tools' blocks): 64-bit faces, or
-  the direction out of those bits.
 
 ## Inventory
 

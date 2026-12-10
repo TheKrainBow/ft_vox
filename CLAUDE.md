@@ -59,7 +59,7 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - Test binaries are written to `/tmp/ft_vox-*`.
 - The `test` target is spread across the Makefile (`test: test-...` lines are appended after each new target).
 - Subject rule on libraries: only image loading, window management, audio and math libraries are allowed, and none may be committed (fetch them with a script, as `make deps` does). No UI library and no terrain or biome generation library.
-- Block textures: an opaque face packs `layer * 6 + direction` in 7 bits, so the texture array holds 21 layers at most (`static_assert` in `TextureType.hpp`); 19 are used. Re-encode before adding more (`docs/TODO.md`).
+- Block textures: an opaque face packs its atlas layer in 7 bits (128 layers, `static_assert` in `TextureType.hpp`). Its direction is not in the face: a layer's solid faces are one draw, in `Direction` order, behind a 5-int header saying where directions 1..5 start (`Chunk::snapshotDisplayData`, read by `solidDirection()` in `terrain.vert` and `terrain_shadow.vert`). So solid draws do not tile the instance buffer: each starts `SOLID_DRAW_HEADER` ints after the previous one ends.
 - OpenGL 4.6 is required, so macOS (capped at 4.1) cannot run it. Supported platforms: Linux and Windows.
 - Windows threads (main included) get a 1 MB stack, against 8 MB on Linux: keep large objects (`StoneEngine` is ~6 MB) on the heap.
 - Windows build: POSIX-only calls are guarded with `#ifdef _WIN32` where they are used (`setenv` in `main.cpp`; X11 confinement in `MouseCapture.cpp` is `__linux__`). Use standard C++ instead of POSIX (`std::memset`, not `bzero`). If the guards pile up, move them into a small platform header.
