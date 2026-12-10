@@ -19,12 +19,13 @@ namespace {
 		assert(layer.getTransparentVertices().empty());
 		assert(layer.getVertices().size() == 22); // Five material runs on four sides, two ends.
 		std::array<bool, 6> tops{};
-		for (uint32_t face : layer.getVertices()) {
-			const int material = face >> 25;
-			if (material % SOLID_FACE_DIRECTIONS != UP) continue;
+		// Solid faces come in Direction order, UP last; bits 25..31 hold the atlas layer.
+		const std::vector<int>& faces = layer.getVertices();
+		for (size_t i = faces.size() - size_t(layer.getDirCounts()[UP]); i < faces.size(); ++i) {
+			const uint32_t face = uint32_t(faces[i]);
 			const size_t index = (face & 31u) - 5u;
 			assert(index < blocks.size());
-			assert(material / SOLID_FACE_DIRECTIONS == blockTextureLayer(textures[index]));
+			assert(int(face >> 25) == blockTextureLayer(textures[index]));
 			assert(((face >> 15) & 31u) == unsigned(index == 1)); // Only the two coal blocks merge.
 			tops[index] = true;
 		}

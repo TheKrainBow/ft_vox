@@ -92,15 +92,21 @@ struct ConcurrentInstallMeshingTest {
 
 	// Structural integrity of a mesh observed at any time, even mid-install.
 	static bool wellFormed(const Mesh& m) {
-		auto fits = [](const std::vector<DrawArraysIndirectCommand>& cmds, size_t verts) {
+		// Solid draws start after a header of SOLID_DRAW_HEADER ints: where face
+		// directions 1..5 start in the draw, never decreasing, within its faces.
+		auto fits = [](const std::vector<DrawArraysIndirectCommand>& cmds, const std::vector<int>& verts, size_t header) {
 			size_t next = 0;
 			for (auto& c : cmds) {
-				if (c.count != 4 || c.instanceCount == 0 || c.baseInstance != next) return false;
-				next += c.instanceCount;
+				if (c.count != 4 || c.instanceCount == 0 || c.baseInstance != next + header
+					|| c.baseInstance + c.instanceCount > verts.size()) return false;
+				const int* starts = verts.data() + (c.baseInstance - header);
+				for (size_t i = 0; i < header; ++i)
+					if (starts[i] < (i ? starts[i - 1] : 0) || starts[i] > int(c.instanceCount)) return false;
+				next = c.baseInstance + c.instanceCount;
 			}
-			return next == verts;
+			return next == verts.size();
 		};
-		return fits(m.sCmds, m.sVerts.size()) && fits(m.tCmds, m.tVerts.size()) &&
+		return fits(m.sCmds, m.sVerts, SOLID_DRAW_HEADER) && fits(m.tCmds, m.tVerts, 0) &&
 		       m.ssboS.size() == m.sCmds.size() && m.metaS.size() == m.sCmds.size() &&
 		       m.ssboT.size() == m.tCmds.size() && m.metaT.size() == m.tCmds.size();
 	}
