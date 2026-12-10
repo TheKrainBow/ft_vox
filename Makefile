@@ -260,7 +260,9 @@ ft_vox-launcher.exe: launcher/launcher.cpp launcher/Update.hpp $(WIN_OBJ_PATH)la
 	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp $(WIN_OBJ_PATH)launcher-icon.o -o $@ -mwindows -static -Wl,--no-insert-timestamp -lwinhttp -lbcrypt -lgdi32 -lshell32 -lole32 -luuid -ladvapi32
 
 # From main, clean tree: next version, CHANGELOG.md [next] -> [v1.x.y], tag v1.x.y
-# (scripts/release.sh); any failure before the push undoes it all.
+# (scripts/release.sh); any failure before the push undoes it all. On a machine without
+# UPDATES_DIR (collaborators), it only pushes the tag: scripts/deploy-tags.sh on the
+# server publishes it and restarts the server (make snapshot likewise pushes snapshot/<branch>).
 publish:
 	scripts/release.sh $(UPDATES_DIR)
 
@@ -300,8 +302,9 @@ PROD_ENV		=	PROD_DIR=$(PROD_DIR) UPDATES_DIR=$(UPDATES_DIR) UPDATES_PORT=$(UPDAT
 prod-install: server
 	$(PROD_ENV) scripts/prod-server.sh install
 
-# Client and server together: a protocol change needs both.
-prod: publish prod-server
+# Client and server together: a protocol change needs both. Away from the server's machine
+# (no UPDATES_DIR) publish only pushes the tag, and the server deploys both itself.
+prod: publish $(if $(wildcard $(UPDATES_DIR)),prod-server)
 
 prod-server: server
 	$(PROD_ENV) scripts/prod-server.sh deploy

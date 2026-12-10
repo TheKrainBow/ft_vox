@@ -9,6 +9,19 @@ set -euo pipefail
 updates=$1
 branch=${2:-}
 
+# Without the updates folder (any machine but the server's): push the tag
+# snapshot/<branch>, the server's scripts/deploy-tags.sh builds and publishes it.
+if [ ! -d "$updates" ]; then
+	if [ -z "$branch" ]; then
+		git diff --quiet HEAD || { echo "Uncommitted changes: commit them first, a snapshot is a commit." >&2; exit 1; }
+		branch=$(git rev-parse --abbrev-ref HEAD)
+	fi
+	[[ $branch =~ ^[A-Za-z0-9._/-]{1,64}$ ]] || { echo "Branch name $branch: letters, digits, . _ / - only (64 at most)." >&2; exit 1; }
+	git push -f origin "$branch^{commit}:refs/tags/snapshot/$branch"
+	echo "Pushed snapshot/$branch: published within a few minutes, see ${UPDATES_URL:-https://vox.launcher.maagosti.fr}/deploy.log"
+	exit 0
+fi
+
 make ft_vox-launcher.exe # this checkout's launcher: it knows snapshots
 if [ -z "$branch" ]; then
 	git diff --quiet HEAD || { echo "Uncommitted changes: commit them first, a snapshot is a commit." >&2; exit 1; }
