@@ -19,9 +19,11 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 - `srcs/MouseCapture.cpp`: mouse capture. On Linux it adds X11 pointer confinement (`#if __linux__`).
 - `includes/`: headers. Several are header-only logic (`Water.hpp`, `Lava*.hpp`, `GenerationPriority.hpp`…).
 - `includes/Entity.hpp`, `EntityModel.hpp`, `srcs/EntityRenderer.cpp`: entities (players now, mobs later) drawn with rigid-part models. `World::entities[0]` is the local player, copied from `Player` each frame; the procedural walk and head turn are in `Entity.hpp`. Entities cast into their own small shadow map around the camera.
+- `srcs/Audio.cpp` (`includes/Audio.hpp`): sound through miniaudio (+ stb_vorbis for `.ogg`, both fetched by `make deps`; implementations in `srcs/miniaudio.cpp`). Effects are placed in the world (linear fade to silence at 32 blocks), routed with the music through a low-pass that closes underwater. Steps, swim strokes, splashes, others' punches and wind (with Doppler on others) are derived each frame from `World::entities`, so remote players need no sound messages; breaks and places come from the edits (`pollServer`, `breakTargetedBlock`, placing). Music: one looping track per biome, crossfaded once the biome holds 3 s; the menu has its own. Files in `sounds/` (`CREDITS.md`): each effect plays a random file of its folder. No device: silent, never an error.
 - `models/`: entity models (`<name>.ftm` text + `<name>.png`), exported from Blender by `tools/blender/export_ftvox_model.py` (format and conventions in its header). `player.blend` is the placeholder's scene, rebuilt by `tools/blender/make_placeholder_player.py`.
 - `shaders/`: GLSL (`render/`, `postProcess/`, `compute/`, `ui/`), loaded at runtime. `#include "file"` (path relative to the shader) is expanded by the loader (`ShaderSource.hpp`); `render/lighting.glsl` is the scene lighting shared by terrain and entities.
 - `textures/`: textures and fonts, loaded at runtime.
+- `sounds/`: effects (`step|break|place/<family>/`, `swing/`, `splash/`, `stroke/`, `wind/`) and `music/<biome|menu>.ogg|mp3`, all CC0 placeholders (`sounds/CREDITS.md`).
 - `docs/`: design notes for caves, water, cave water and lava.
 - `tests/`: one `.cpp` per test target.
 - Main flow: `main` → `StoneEngine::run` (main menu over a background `World`, or the played `World`) → `ChunkLoader`/`ThreadPool` generate and mesh chunks → `ChunkRenderer` culls (compute) and draws (indirect) → post-process (fog, light shafts, sky, UI).
@@ -49,7 +51,7 @@ The repo is named `ft_vox`, but the work targets the 42 **ft_minecraft** subject
 
 ## Gotchas
 - Saved worlds go to `worlds/<name>/` under the working directory (git-ignored, like `settings.cfg` and `server.cfg`).
-- Shaders, textures and models are opened by relative paths (`"shaders/..."`, `"textures/..."`, `"models/..."`), so the binary must run from the repo root.
+- Shaders, textures, models and sounds are opened by relative paths (`"shaders/..."`, `"textures/..."`, `"models/..."`, `"sounds/..."`), so the binary must run from the repo root.
 - `glslangValidator` has no `#include`: test targets inline includes first with the Makefile's `expand_glsl`.
 - `make fclean` also deletes the fetched deps (`glm/`, `third_party/`, `lib64/`, stb and GLEW headers). The next build downloads them again and needs network access.
 - New source files must be added to `SRC_NAME` in the `Makefile`.

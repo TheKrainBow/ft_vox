@@ -253,6 +253,8 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 	initData();
 	_settings.loadFile(version::dataPath(SETTINGS_FILE));
 	_fov = _settings.fov;
+	_audio.init();
+	_audio.setVolumes(_settings.masterVolume, _settings.musicVolume, _settings.effectsVolume);
 	_seedText = std::to_string(seed.value_or(DEFAULT_SEED));
 	if (!initGLFW() || !initGLEW())
 		return;
@@ -286,6 +288,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_world->lavaLightChunks = _settings.lavaLightDistance;
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
+	_audio.stopEntities();
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
 	_inventoryOpen = false;
@@ -642,8 +645,17 @@ void StoneEngine::pollServer()
 		{
 			for (const net::Edits::Cell &cell : edits.cells)
 				if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
-					_world->chunkMgr.applyServerEdit({edits.x, edits.z},
-						{edits.x * CHUNK_SIZE + cell.x, cell.y, edits.z * CHUNK_SIZE + cell.z}, BlockType(cell.block));
+				{
+					const ivec3 p{edits.x * CHUNK_SIZE + cell.x, cell.y, edits.z * CHUNK_SIZE + cell.z};
+					const BlockType block = BlockType(cell.block), before = _world->chunkMgr.getBlock({edits.x, edits.z}, p);
+					_world->chunkMgr.applyServerEdit({edits.x, edits.z}, p, block);
+					// Others' breaks and places (ours already changed the block); liquids flowing make no sound.
+					if (before != block && !isLiquid(block) && !(block == AIR && isLiquid(before)))
+					{
+						if (block == AIR) _audio.blockBroken(p, before);
+						else _audio.blockPlaced(p, block);
+					}
+				}
 		}
 		else if (type == net::Msg::Welcome && net::decode(payload, welcome))
 			applyWelcome(welcome);
@@ -668,7 +680,10 @@ void StoneEngine::pollServer()
 		{
 			const ivec3 p{progress.x, progress.y, progress.z};
 			if (progress.stage < net::BreakProgress::STAGES)
+			{
 				_world->breakStages[p] = progress.stage;
+				_audio.blockHit(p);
+			}
 			else
 				_world->breakStages.erase(p);
 		}
@@ -1936,7 +1951,7 @@ void StoneEngine::drawSettings()
 	ClientSettings &p = _pendingSettings;
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
-	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Simulation", "Server"};
+	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Simulation", "Audio", "Server"};
 	const int tabCount = serverTabVisible() ? TAB_COUNT : TAB_SERVER; // Server: ops of a played world only
 	if (_settingsTab >= tabCount)
 		_settingsTab = TAB_VIDEO; // deopped while on it
@@ -2048,6 +2063,25 @@ void StoneEngine::drawSettings()
 			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(3), rowW, rowH))
 				p.sendDebugLogs = !p.sendDebugLogs;
 	}
+	else if (_settingsTab == TAB_AUDIO)
+	{
+		struct Volume { const char *id, *name; float &value; } volumes[] = {
+			{"settings.masterVolume", "Master volume", p.masterVolume},
+			{"settings.musicVolume", "Music", p.musicVolume},
+			{"settings.effectsVolume", "Effects", p.effectsVolume},
+		};
+		for (int i = 0; i < 3; ++i)
+		{
+			float percent = volumes[i].value * 100.0f;
+			const std::string name = volumes[i].name;
+			_ui.slider(volumes[i].id, percent, 0.0f, 100.0f, 5.0f,
+				[&name](float v) { return name + ": " + std::to_string(int(std::lround(v))) + "%"; }, cx, row(i), rowW, rowH);
+			volumes[i].value = percent / 100.0f;
+		}
+		if (!_audio.ready())
+			_ui.text("No audio device: the game is silent.",
+				cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
+	}
 	else if (_settingsTab == TAB_SERVER)
 	{
 		net::Rules &server = _pendingServer;
@@ -2100,6 +2134,7 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		_world->lavaLightChunks = next.lavaLightDistance;
 		_world->lavaLightRecenters++; // re-gather at the new distance
 	}
+	_audio.setVolumes(next.masterVolume, next.musicVolume, next.effectsVolume);
 	if (next.flowerDistance != old.flowerDistance && _world)
 		_world->flowersDirty = true;
 	if (next.fov != old.fov)
@@ -4418,6 +4453,23 @@ void StoneEngine::updateGameTick()
 	_world->player.updateSwimSpeed();
 }
 
+// Sounds follow the camera; music follows the biome (the menu has its own).
+void StoneEngine::updateAudio()
+{
+	const double now = glfwGetTime();
+	_audio.update(now);
+	_audio.setListener(_viewPos, _world->camera.getDirection(), _world->entities[0].velocity, _world->player.isUnderWater());
+	if (_menuWorld)
+	{
+		_audio.setMusic(Audio::MENU_TRACK, now);
+		return;
+	}
+	_audio.setMusic(_biome, now);
+	_audio.updateEntities(_world->entities, [this](const glm::ivec3 &p) {
+		return _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
+	});
+}
+
 void StoneEngine::updateBiomeData()
 {
 	vec3 viewPos = _world->camera.getWorldPosition();
@@ -4500,8 +4552,12 @@ void StoneEngine::update()
 	perf::mark("player-states");
 
 	// Update player data
-	if (_world->player.updatePlacing())
+	glm::ivec3 placedAt;
+	if (_world->player.updatePlacing(placedAt))
+	{
+		_audio.blockPlaced(placedAt, _world->player.getSelectedBlock());
 		consumeHeld();
+	}
 	if (_world->player.isPlacing())
 		startSwing(_world->entities[0], false); // keeps swinging while held
 	_world->player.updatePlayerDirection();
@@ -4514,6 +4570,7 @@ void StoneEngine::update()
 	updateBreath(float(delta.count()) / 1000.0f);
 	_world->entities.resize(1);
 	_world->remotes.update(glfwGetTime(), float(delta.count()) / 1000.0f, _world->entities);
+	updateAudio();
 	sendPlayerState();
 	sendDebugLogs();
 	perf::mark("movement");
@@ -4629,6 +4686,7 @@ void StoneEngine::breakTargetedBlock()
 	bool deleted = _world->chunkMgr.raycastDeleteOne(origin, dir, 5.0f);
 	if (deleted)
 	{
+		_audio.blockBroken(peek, toDelete);
 		if (toDelete == FLOWER_POPPY || toDelete == FLOWER_DANDELION || toDelete == FLOWER_CYAN || toDelete == FLOWER_SHORT_GRASS || toDelete == FLOWER_DEAD_BUSH)
 		{
 			removeFlowerAtCell(peek);
@@ -4665,6 +4723,9 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	{
 		_breakingBlocks = true;
 		_nextBlockBreakTime = glfwGetTime() + BLOCK_BREAK_INTERVAL;
+		glm::ivec3 target;
+		if (_world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, target) == AIR)
+			_audio.swing(_world->camera.getWorldPosition() + _world->camera.getDirection() * 0.6f); // a punch into the air
 		if (!survival) // survival hits until the server breaks it (updateBlockBreaking)
 			breakTargetedBlock();
 		startSwing(_world->entities[0]);
@@ -4680,6 +4741,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		bool placed = _world->chunkMgr.raycastPlaceOne(origin, dir, 5.0f, selectedBlock, placedAt);
 		if (placed)
 		{
+			_audio.blockPlaced(placedAt, selectedBlock);
 			consumeHeld();
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
 			if (!(selectedBlock == FLOWER_POPPY || selectedBlock == FLOWER_DANDELION ||

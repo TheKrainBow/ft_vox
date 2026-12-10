@@ -10,6 +10,8 @@ logs
 # Fetched header-only deps
 includes/stb_image.h
 includes/stb_truetype.hpp
+includes/miniaudio.h
+includes/stb_vorbis.c
 glm/
 third_party/
 lib64/

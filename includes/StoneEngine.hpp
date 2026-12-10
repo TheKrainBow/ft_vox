@@ -19,6 +19,7 @@
 #include "MouseCapture.hpp"
 #include "World.hpp"
 #include "Net.hpp"
+#include "Audio.hpp"
 #include <optional>
 #include <random>
 #include <cstddef>
@@ -226,7 +227,7 @@ class StoneEngine {
 
 		// Menus
 		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS, SCREEN_JOIN, SCREEN_SERVER_EDIT };
-		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_SERVER, TAB_COUNT };
+		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_AUDIO, TAB_SERVER, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU, ACTION_JOIN };
 		static constexpr int DEFAULT_SEED = 42;
 		Screen _screen = SCREEN_MAIN;
@@ -285,6 +286,7 @@ class StoneEngine {
 		// Client settings: applied, and edited on the Settings screen until Apply.
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";
 		ClientSettings _settings;
+		Audio _audio;
 		ClientSettings _pendingSettings;
 		int _settingsTab = TAB_VIDEO;
 		std::string _distanceText; // render distance typed in Settings, applied on Enter or focus loss
@@ -408,6 +410,7 @@ class StoneEngine {
 		ivec2 getChunkPos(vec2 camPosXZ);
 		void activateTransparentShader();
 		void updateBiomeData();
+		void updateAudio();
 		void renderChunkGrid();
 		void swapPingPongBuffers();
 		void blitColor(FBODatas& src, FBODatas& dst);

@@ -11,6 +11,7 @@ int main()
 	a.lod = false; a.lodDistance = 8; a.mouseSensitivity = 0.25f; a.shadows = false; a.godRays = false; a.fog = false;
 	a.waterEffects = false; a.foliageSway = false; a.riseAnimation = false; a.msaa = 2;
 	a.simulationDistance = 5; a.lavaLightDistance = 9; a.flowerDistance = 20;
+	a.masterVolume = 0.75f; a.musicVolume = 0.25f; a.effectsVolume = 0.5f;
 	std::stringstream file;
 	a.save(file);
 	ClientSettings b;

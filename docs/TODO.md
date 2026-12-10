@@ -32,3 +32,10 @@ is not: a saved spectator loads as creative.
 
 - 3D block icons (isometric) instead of the flat side texture.
 - Lava icon: drawn as a flat orange square (lava has no texture file).
+
+## Sound
+- Replace the CC0 placeholders in `sounds/` with our own (same folders; `sounds/CREDITS.md`).
+- Mob sounds (walk, attack, swim): `Audio::updateEntities` already derives them from any `Entity`; give mobs their own folders when they exist.
+- Hitting a player (with damage): a hit sound instead of the punch-into-air swing.
+- Survival mining: a hit sound per swing on the block being broken.
+- Music is ~22 MB (mp3/ogg as published); re-encode smaller if the repo size matters.

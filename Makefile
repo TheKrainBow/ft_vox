@@ -4,7 +4,7 @@ DEBUG_NAME	=	ft_voxDebug
 LDFLAGS =	-lGL -lGLU -Llib64 -lGLEW -lglfw
 
 ifeq ($(shell uname -s),Linux)
-LDFLAGS += -lX11
+LDFLAGS += -lX11 -ldl -lpthread
 endif
 
 CFLAGS	=	-Wall -Wextra -Werror -O3 -std=c++17 -g3 #-fsanitize=address
@@ -33,6 +33,10 @@ GIT			?=	git
 # Third-party headers we vendor locally if missing
 STB_IMAGE		=	includes/stb_image.h
 STB_TRUETYPE	=	includes/stb_truetype.hpp
+# Audio (Audio.cpp): miniaudio pinned to a release, stb_vorbis for .ogg files
+MINIAUDIO		=	includes/miniaudio.h
+MINIAUDIO_URL	=	https://raw.githubusercontent.com/mackron/miniaudio/0.11.21/miniaudio.h
+STB_VORBIS		=	includes/stb_vorbis.c
 GLM_DIR		=	glm
 # Provide GLEW header locally if the system one is not present
 GLEW_HDR		=	includes/GL/glew.h
@@ -75,7 +79,9 @@ SRC_NAME	=	stb_truetype.cpp		\
 				Raycaster.cpp			\
 				Player.cpp				\
 				EntityRenderer.cpp		\
-				DebugCapture.cpp
+				DebugCapture.cpp		\
+				Audio.cpp				\
+				miniaudio.cpp
 
 OBJ_NAME	=	$(SRC_NAME:.cpp=.o)
 OBJ		=	$(addprefix $(OBJ_PATH), $(OBJ_NAME))
@@ -111,6 +117,14 @@ headers:
 		@if [ ! -f $(STB_TRUETYPE) ]; then \
 			echo "$(CYAN)Fetching stb_truetype as .hpp$(WHITE)"; \
 			$(CURL) https://raw.githubusercontent.com/nothings/stb/master/stb_truetype.h -o $(STB_TRUETYPE); \
+		fi
+		@if [ ! -f $(MINIAUDIO) ]; then \
+			echo "$(CYAN)Fetching miniaudio.h$(WHITE)"; \
+			$(CURL) $(MINIAUDIO_URL) -o $(MINIAUDIO); \
+		fi
+		@if [ ! -f $(STB_VORBIS) ]; then \
+			echo "$(CYAN)Fetching stb_vorbis.c$(WHITE)"; \
+			$(CURL) https://raw.githubusercontent.com/nothings/stb/master/stb_vorbis.c -o $(STB_VORBIS); \
 		fi
 		@if [ ! -d $(GLM_DIR)/glm ]; then \
 			echo "$(CYAN)Cloning GLM headers$(WHITE)"; \
@@ -221,10 +235,10 @@ ft_vox_server.exe: $(addprefix $(WIN_OBJ_PATH), $(SERVER_OBJ_NAME))
 
 -include $(WIN_OBJ_PATH)server_main.d
 
-$(WIN_ZIP): ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt $(shell find shaders textures models -type f)
+$(WIN_ZIP): ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt $(shell find shaders textures models sounds -type f)
 	rm -rf $(WIN_DIST) $@
 	mkdir -p $(WIN_DIST)/models
-	cp -r ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt shaders textures $(WIN_DIST)
+	cp -r ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt shaders textures sounds $(WIN_DIST)
 	cp models/*.ftm models/*.png $(WIN_DIST)/models
 	cd $(dir $(WIN_DIST)) && zip -qr ../$@ $(notdir $(WIN_DIST))
 	@echo "$(GREEN)$@ ready ✅ $(EOC)"
@@ -298,7 +312,7 @@ fclean: clean
 		rm -rf $(NAME)
 		rm -rf $(DEBUG_NAME) ft_vox.exe ft_voxDebug.exe $(WIN_ZIP)
 		@echo "$(CYAN)♻  Removing fetched headers/libs ♻ $(WHITE)"
-		rm -rf $(STB_IMAGE) $(STB_TRUETYPE) $(GLEW_HDR) $(GLEW_LIB) third_party
+		rm -rf $(STB_IMAGE) $(STB_TRUETYPE) $(MINIAUDIO) $(STB_VORBIS) $(GLEW_HDR) $(GLEW_LIB) third_party
 		rm -rf $(GLM_DIR)
 		@echo "$(GREEN)Done !✅ $(EOC)"
 
@@ -595,6 +609,13 @@ test-client-settings:
 	/tmp/ft_vox-client-settings-test
 
 test: test-client-settings
+
+.PHONY: test-audio
+test-audio: $(OBJ_PATH)Audio.o $(OBJ_PATH)miniaudio.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/audio.cpp $^ -o /tmp/ft_vox-audio-test -ldl -lpthread -lm
+	/tmp/ft_vox-audio-test
+
+test: test-audio
 
 .PHONY: test-instance-arena
 test-instance-arena:

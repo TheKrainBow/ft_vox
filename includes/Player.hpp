@@ -89,7 +89,7 @@ public:
 	void updateMovement();
 	void updateSwimSpeed();
 	void findMoveRotationSpeed();
-	bool updatePlacing();
+	bool updatePlacing(glm::ivec3 &placedAt);
 	void updatePlayerDirection();
 
 	BlockType getSelectedBlock() const;

@@ -420,7 +420,7 @@ void Player::updateMovement()
 	}
 }
 
-bool Player::updatePlacing()
+bool Player::updatePlacing(glm::ivec3 &placedAt)
 {
 	if (_placing && _now > _placeCooldown)
 	{
@@ -429,7 +429,7 @@ bool Player::updatePlacing()
 		glm::vec3 dir = _cam.getDirection();
 
 		// Place block 5 block range
-		bool placed = _chunkMgr.raycastPlaceOne(origin, dir, 5.0f, _selectedBlock);
+		bool placed = _chunkMgr.raycastPlaceOne(origin, dir, 5.0f, _selectedBlock, placedAt);
 		_placeCooldown = _now + std::chrono::milliseconds(150);
 		if (placed)
 		{

@@ -1,0 +1,64 @@
+#pragma once
+
+#include "Core.hpp"
+#include "Entity.hpp"
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+// Game sounds through miniaudio: one-shot effects placed in the world, looping wind,
+// and music. World positions are absolute; the listener is the camera. Without an
+// audio device every call does nothing. Sound files are read from sounds/ (CREDITS.md):
+// each effect plays a random file of its folder, so files can be added or replaced
+// without code changes.
+class Audio {
+public:
+	// Material families: sounds/<step|break|place>/<family>/.
+	enum Family { STONE_F, WOOD_F, GRASS_F, SAND_F, LEAVES_F, WATER_F, FAMILY_COUNT };
+	// Music: one track per biome (NoiseGenerator.hpp's Biome order), then the menu's.
+	static constexpr int MENU_TRACK = 7;
+
+	Audio();
+	~Audio();
+	Audio(const Audio &) = delete;
+	Audio &operator=(const Audio &) = delete;
+
+	// False (and silent from then on) without a usable device. `nullDevice`: no
+	// output at all, for tests.
+	bool init(bool nullDevice = false);
+	bool ready() const;
+
+	void setVolumes(float master, float music, float effects); // 0..1 each
+	// The camera; underwater muffles everything (low-pass).
+	void setListener(const glm::vec3 &eye, const glm::vec3 &forward, const glm::vec3 &velocity, bool underwater);
+
+	void blockBroken(const glm::ivec3 &cell, BlockType block);
+	void blockPlaced(const glm::ivec3 &cell, BlockType block);
+	// Someone is breaking this block (a survival break stage): their swings are hits, not punches.
+	void blockHit(const glm::ivec3 &cell);
+	void swing(const glm::vec3 &at); // a punch into the air
+
+	// Steps, swim strokes, splashes, wind and remote punches from what the entities do
+	// this frame. entities[0] is the local player: its own wind is not placed in space.
+	// `blockAt` reads a loaded block (AIR when unknown).
+	void updateEntities(const std::vector<Entity> &entities, const std::function<BlockType(const glm::ivec3 &)> &blockAt);
+	void stopEntities(); // menu or world change: silence the wind loops
+
+	// The biome under the player (or MENU_TRACK): switched after it holds a few seconds,
+	// with a crossfade. -1 fades the music out.
+	void setMusic(int track, double now);
+
+	// Ends finished one-shots; call once a frame.
+	void update(double now);
+
+	static Family familyOf(BlockType block);
+	// A step lands each time the walk phase passes 0 or pi.
+	static bool stepCrossed(float previousPhase, float phase);
+	// Wind loudness 0..1 for a speed in blocks per second (flying or falling).
+	static float windLevel(float speed);
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> _impl;
+};

@@ -33,6 +33,10 @@ struct ClientSettings {
 	int flowerDistance = 12; // rings around the player where flowers and grass show
 	// Controls
 	float mouseSensitivity = 1.0f;
+	// Audio (0..1)
+	float masterVolume = 1.0f;
+	float musicVolume = 0.5f;
+	float effectsVolume = 1.0f;
 	// Shaders
 	bool shadows = true;
 	bool godRays = true;
@@ -49,7 +53,8 @@ struct ClientSettings {
 
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
-			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && mouseSensitivity == o.mouseSensitivity && shadows == o.shadows
+			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && mouseSensitivity == o.mouseSensitivity
+			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
 			&& sendDebugLogs == o.sendDebugLogs;
@@ -78,6 +83,9 @@ struct ClientSettings {
 			else if (key == "lavaLightDistance") readInt(value, lavaLightDistance, MIN_LAVA_LIGHT_DISTANCE, MAX_LAVA_LIGHT_DISTANCE);
 			else if (key == "flowerDistance") readInt(value, flowerDistance, MIN_FLOWER_DISTANCE, MAX_FLOWER_DISTANCE);
 			else if (key == "mouseSensitivity") readFloat(value, mouseSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
+			else if (key == "masterVolume") readFloat(value, masterVolume, 0.0f, 1.0f);
+			else if (key == "musicVolume") readFloat(value, musicVolume, 0.0f, 1.0f);
+			else if (key == "effectsVolume") readFloat(value, effectsVolume, 0.0f, 1.0f);
 			else if (key == "shadows") readBool(value, shadows);
 			else if (key == "godRays") readBool(value, godRays);
 			else if (key == "fog") readBool(value, fog);
@@ -107,6 +115,9 @@ struct ClientSettings {
 			<< "lavaLightDistance=" << lavaLightDistance << "\n"
 			<< "flowerDistance=" << flowerDistance << "\n"
 			<< "mouseSensitivity=" << mouseSensitivity << "\n"
+			<< "masterVolume=" << masterVolume << "\n"
+			<< "musicVolume=" << musicVolume << "\n"
+			<< "effectsVolume=" << effectsVolume << "\n"
 			<< "shadows=" << shadows << "\n"
 			<< "godRays=" << godRays << "\n"
 			<< "fog=" << fog << "\n"

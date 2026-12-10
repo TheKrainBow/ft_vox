@@ -1,0 +1,26 @@
+# Sound credits
+
+Every file here is CC0 (public domain) from OpenGameArt.org. Placeholders until our own
+sounds replace them: drop files into a folder and the game picks one at random per play
+(`srcs/Audio.cpp`); a missing `break/` or `place/` family falls back to `step/`.
+
+| Folder | Files | Source (author) |
+|---|---|---|
+| `step/stone` | `footstep00-04.ogg` | [50 RPG sound effects](https://opengameart.org/content/50-rpg-sound-effects) (Kenney) |
+| `step/stone`, `step/wood`, `step/grass`, `step/leaves` | `kdd_*.ogg` | [Different steps on wood, stone, leaves, gravel and mud](https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud) (TinyWorlds) |
+| `step/wood`, `step/grass`, `step/water` | `sfx100v2_footstep_*.ogg` | [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2) (rubberduck) |
+| `step/grass` | `footstep05,06,09.ogg` | [50 RPG sound effects](https://opengameart.org/content/50-rpg-sound-effects) (Kenney) |
+| `step/sand` | `sand_1-4.wav` (cut from `sand_footsteps.mp3`) | [Water Splash and sand footsteps](https://opengameart.org/content/water-splash-and-sand-footsteps) (Peludo) |
+| `break/stone`, `break/wood`, `place/stone`, `place/wood` | `bfh1_*.ogg` | [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) (rubberduck) |
+| `break/grass`, `break/sand` | `shovel.ogg` | [Shovel Sound](https://opengameart.org/content/shovel-sound) |
+| `swing` | `swish-*.wav` | [Swishes Sound Pack](https://opengameart.org/content/swishes-sound-pack) (artisticdude) |
+| `splash`, `stroke` | `splash_*.ogg` | [40 CC0 water / splash / slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) (rubberduck) |
+| `wind` | `wind_woosh_loop.ogg` | [wind whoosh loop](https://opengameart.org/content/wind-whoosh-loop) (SketchMan3) |
+| `music/plains.ogg` | Lost in the meadows | [OpenGameArt](https://opengameart.org/content/lost-in-the-meadows) (HaelDB, CC0 option of a dual licence) |
+| `music/desert.ogg` | Desert theme (caravan) | [OpenGameArt](https://opengameart.org/content/desert-theme) (yd) |
+| `music/snowy.ogg` | Snow Globe (expanded) | [OpenGameArt](https://opengameart.org/content/snow-globe) (Bobjt) |
+| `music/mountains.ogg` | Harmony in the Mists | [OpenGameArt](https://opengameart.org/content/harmony-in-the-mists) (Tsorthan Grove) |
+| `music/forest.mp3` | The Field Of Dreams | [OpenGameArt](https://opengameart.org/content/the-field-of-dreams) (pauliuw) |
+| `music/ocean.ogg` | Eyes of the Ocean | [OpenGameArt](https://opengameart.org/content/eyes-of-the-ocean) (Tsorthan Grove) |
+| `music/beach.mp3` | Crystal Beach | [OpenGameArt](https://opengameart.org/content/crystal-beach) (iamoneabe) |
+| `music/menu.mp3` | Town Theme RPG | [OpenGameArt](https://opengameart.org/content/town-theme-rpg) (cynicmusic) |
