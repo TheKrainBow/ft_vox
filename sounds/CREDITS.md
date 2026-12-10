@@ -2,7 +2,7 @@
 
 Every file here is CC0 (public domain) from OpenGameArt.org. Placeholders until our own
 sounds replace them: drop files into a folder and the game picks one at random per play
-(`srcs/Audio.cpp`); a missing `break/` or `place/` family falls back to `step/`.
+(`srcs/Audio.cpp`); a missing `break/`, `place/` or `hit/` family falls back to `step/`.
 
 | Folder | Files | Source (author) |
 |---|---|---|
@@ -13,6 +13,7 @@ sounds replace them: drop files into a folder and the game picks one at random p
 | `step/sand` | `sand_1-4.wav` (cut from `sand_footsteps.mp3`) | [Water Splash and sand footsteps](https://opengameart.org/content/water-splash-and-sand-footsteps) (Peludo) |
 | `break/stone`, `break/wood`, `place/stone`, `place/wood` | `bfh1_*.ogg` | [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) (rubberduck) |
 | `break/grass`, `break/sand` | `shovel.ogg` | [Shovel Sound](https://opengameart.org/content/shovel-sound) |
+| `click` | `click1.wav` | [UI SFX Set](https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks) (Kenney) |
 | `swing` | `swish-*.wav` | [Swishes Sound Pack](https://opengameart.org/content/swishes-sound-pack) (artisticdude) |
 | `splash`, `stroke` | `splash_*.ogg` | [40 CC0 water / splash / slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) (rubberduck) |
 | `wind` | `wind_woosh_loop.ogg` | [wind whoosh loop](https://opengameart.org/content/wind-whoosh-loop) (SketchMan3) |

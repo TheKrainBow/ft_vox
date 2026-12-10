@@ -144,12 +144,12 @@ void ChunkLoader::initSpawn()
 }
 
 // Edits (queue if chunk not ready)
-bool ChunkLoader::setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer) {
+bool ChunkLoader::setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer, bool spill) {
 	std::unique_lock<std::recursive_mutex> editLock(_blockEditMutex,std::try_to_lock);
 	if (!editLock.owns_lock()) {
 		{
 			std::lock_guard<std::mutex> lock(_pendingMutex);
-			_pendingEdits[chunkPos].push_back({worldPos,value,byPlayer});
+			_pendingEdits[chunkPos].push_back({worldPos,value,byPlayer,spill});
 		}
 		scheduleDisplayUpdate();
 		return false;
@@ -157,17 +157,17 @@ bool ChunkLoader::setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType valu
 	auto chunk = getChunk(chunkPos);
 	if (!chunk) {
 		std::lock_guard<std::mutex> lk(_pendingMutex);
-		_pendingEdits[chunkPos].push_back({worldPos, value, byPlayer});
+		_pendingEdits[chunkPos].push_back({worldPos, value, byPlayer, spill});
 		return false;
 	}
 
 	if (chunk->isBuilding() || chunk->needsGeneration(floor_div(worldPos.y, CHUNK_SIZE))) {
 		std::lock_guard<std::mutex> lk(_pendingMutex);
-		_pendingEdits[chunkPos].push_back({worldPos, value, byPlayer});
+		_pendingEdits[chunkPos].push_back({worldPos, value, byPlayer, spill});
 		return false;
 	}
 
-	bool written = setBlock(chunkPos, worldPos, value, byPlayer);
+	bool written = setBlock(chunkPos, worldPos, value, byPlayer, spill);
 	if (written && byPlayer) {
 		markBlockDirty(worldPos, true);
 		scheduleDisplayUpdate();
@@ -232,7 +232,7 @@ void ChunkLoader::applyPendingFor(const ivec2& pos) {
 		if (waiting.empty()) _pendingEdits.erase(it);
 	}
 	for (const auto& edit : edits) {
-		if (setBlock(pos, edit.worldPos, edit.value, edit.byPlayer) && edit.byPlayer)
+		if (setBlock(pos, edit.worldPos, edit.value, edit.byPlayer, edit.spill) && edit.byPlayer)
 			markBlockDirty(edit.worldPos, true);
 	}
 	if (!edits.empty()) scheduleDisplayUpdate();
@@ -1317,10 +1317,14 @@ BlockType ChunkLoader::getBlock(ivec2 chunkPos, ivec3 worldPos) {
 }
 
 // Shared chunk setters
-bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer) {
+bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer, bool spill) {
     std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 	auto chunk = getChunk(chunkPos);
 	if (!chunk) return false;
+	// A layer generated after a player's or the server's edit spills its trees and
+	// cacti over it: the edit stays (else a broken cactus comes back on this client only).
+	if (spill && chunk->editedCells.count(worldPos)) return false;
+	if (byPlayer) chunk->editedCells.insert(worldPos);
 	// Written into the coarse layers, it would be lost when the finer ones replace them.
 	if (!byPlayer && chunk->deferUpgradeSpill(worldPos, value)) return false;
 

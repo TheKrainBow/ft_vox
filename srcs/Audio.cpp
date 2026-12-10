@@ -284,10 +284,10 @@ bool Audio::init(bool nullDevice)
 	ma_engine_listener_set_world_up(&a.engine, 0, 0.0f, 1.0f, 0.0f);
 	a.ready = true;
 
-	for (const char *kind : {"step", "break", "place"})
+	for (const char *kind : {"step", "break", "place", "hit"})
 		for (const char *family : FAMILY_NAMES)
 			a.loadFolder(std::string(kind) + "/" + family);
-	for (const char *folder : {"swing", "splash", "stroke", "wind"})
+	for (const char *folder : {"swing", "splash", "stroke", "wind", "click"})
 		a.loadFolder(folder);
 	std::error_code error;
 	for (const auto &entry : std::filesystem::directory_iterator("sounds/music", error))
@@ -350,9 +350,20 @@ void Audio::blockPlaced(const glm::ivec3 &cell, BlockType block)
 	_impl->play({"place/" + family, "step/" + family}, &at, 0.8f);
 }
 
-void Audio::blockHit(const glm::ivec3 &cell)
+void Audio::blockHit(const glm::ivec3 &cell, BlockType block)
 {
-	_impl->blockActions.push_back({glm::vec3(cell) + 0.5f, _impl->now});
+	Impl &a = *_impl;
+	const glm::vec3 at = glm::vec3(cell) + 0.5f;
+	for (const auto &[p, t] : a.blockActions)
+		if (p == at && a.now - t < HIT_INTERVAL) return;
+	a.blockActions.push_back({at, a.now});
+	const std::string family = FAMILY_NAMES[familyOf(block)];
+	a.play({"hit/" + family, "step/" + family}, &at, 0.4f);
+}
+
+void Audio::click()
+{
+	_impl->play({"click"}, nullptr, 0.5f, 0.05f);
 }
 
 void Audio::swing(const glm::vec3 &at)

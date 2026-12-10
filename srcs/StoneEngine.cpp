@@ -270,6 +270,7 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 	initRenderShaders();
 	initShadowMapping();
 	_ui.init();
+	_ui.onClick = [this] { _audio.click(); };
 	loadItemIcons();
 	// Nice soft sky blue
 	glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
@@ -685,10 +686,7 @@ void StoneEngine::pollServer()
 		{
 			const ivec3 p{progress.x, progress.y, progress.z};
 			if (progress.stage < net::BreakProgress::STAGES)
-			{
-				_world->breakStages[p] = progress.stage;
-				_audio.blockHit(p);
-			}
+				_world->breakStages[p] = progress.stage; // its hit sounds: updateAudio
 			else
 				_world->breakStages.erase(p);
 		}
@@ -4559,9 +4557,15 @@ void StoneEngine::updateAudio()
 	talk.threshold = _settings.micThreshold;
 	_voiceChat.update(_audio, talk, now);
 	_audio.setVoicePositions(_world->entities);
-	_audio.updateEntities(_world->entities, [this](const glm::ivec3 &p) {
+	auto blockAt = [this](const glm::ivec3 &p) {
 		return _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
-	});
+	};
+	// Blocks being broken, by anyone (ours also before the server's first stage).
+	for (const auto &[p, stage] : _world->breakStages)
+		_audio.blockHit(p, blockAt(p));
+	if (_breakTarget)
+		_audio.blockHit(*_breakTarget, _breakTargetBlock);
+	_audio.updateEntities(_world->entities, blockAt);
 }
 
 void StoneEngine::updateBiomeData()

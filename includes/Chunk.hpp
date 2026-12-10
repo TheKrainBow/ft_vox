@@ -138,6 +138,9 @@ class Chunk
 		bool isBuilding() const;
 		void setAsModified();
 		bool getModified() const;
+		// Cells a player or the server set: generation spills from a layer generated
+		// later skip them, as ServerChunks::spillBlock does. Guarded by ChunkLoader::_blockEditMutex.
+		std::unordered_set<ivec3, ivec3_hash> editedCells;
 		// Enumerate existing subchunk Y indices (thread-safe snapshot)
 		void getSubIndices(std::vector<int>& out);
 	private:	

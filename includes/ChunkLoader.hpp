@@ -79,6 +79,7 @@ private:
 		glm::ivec3 worldPos;
 		BlockType  value;
 		bool       byPlayer; // true if edit comes from player action
+		bool       spill = false; // from generation: never over an edited cell
 	};
 	std::unordered_map<glm::ivec2, std::vector<PendingBlock>, ivec2_hash> _pendingEdits;
 
@@ -378,7 +379,7 @@ public:
 	const LavaGenerator& getLavaGenerator() const override { return _lavaGen; }
 	const OreGenerator& getOreGenerator() const override { return _oreGen; }
 	void spillBlock(ivec2 chunkPos, ivec3 worldPos, BlockType block) override {
-		setBlockOrQueue(chunkPos, worldPos, block, /*byPlayer=*/false);
+		setBlockOrQueue(chunkPos, worldPos, block, /*byPlayer=*/false, /*spill=*/true);
 		markChunkDirty(chunkPos);
 	}
 	uint64_t lavaLightRevision() const { return _lavaLightRevision.load(); }
@@ -389,9 +390,9 @@ public:
 	bool			hasRenderableChunks();
 
 	// Shared data setters
-	bool	setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer = true);
+	bool	setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer = true, bool spill = false);
 	void	markChunkDirty(const ivec2& pos);
-	bool	setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer);
+	bool	setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer, bool spill = false);
 	void	setViewProj(Frustum &f);
 
 	// Flowers: scan a subchunk once and stage its flower cells for the renderer

@@ -19,6 +19,7 @@ public:
 	enum Family { STONE_F, WOOD_F, GRASS_F, SAND_F, LEAVES_F, WATER_F, FAMILY_COUNT };
 	// Music: one track per biome (NoiseGenerator.hpp's Biome order), then the menu's.
 	static constexpr int MENU_TRACK = 7;
+	static constexpr double HIT_INTERVAL = 0.25; // seconds between hit sounds on a block being broken
 
 	Audio();
 	~Audio();
@@ -36,8 +37,10 @@ public:
 
 	void blockBroken(const glm::ivec3 &cell, BlockType block);
 	void blockPlaced(const glm::ivec3 &cell, BlockType block);
-	// Someone is breaking this block (a survival break stage): their swings are hits, not punches.
-	void blockHit(const glm::ivec3 &cell);
+	// Someone is breaking this block (call it each frame while they are): a hit sound of
+	// its family every HIT_INTERVAL, and their swings are hits, not punches.
+	void blockHit(const glm::ivec3 &cell, BlockType block);
+	void click(); // a menu button, slider or list entry
 	void swing(const glm::vec3 &at); // a punch into the air
 
 	// Steps, swim strokes, splashes, wind and remote punches from what the entities do

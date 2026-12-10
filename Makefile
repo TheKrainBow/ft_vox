@@ -728,6 +728,13 @@ test-remote-entities: | deps
 
 test: test-remote-entities
 
+.PHONY: test-desert-edits
+test-desert-edits: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/desert_edits.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-desert-edits-test $(LDFLAGS)
+	timeout 300s /tmp/ft_vox-desert-edits-test
+
+test: test-desert-edits
+
 .PHONY: test-remote-world
 test-remote-world: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/remote_world.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-remote-world-test $(LDFLAGS)

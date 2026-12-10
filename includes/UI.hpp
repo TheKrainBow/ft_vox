@@ -77,6 +77,9 @@ public:
 	// A texture the caller made and owns (a render target), drawn by image() as RGBA.
 	void addImage(GLuint texture) { _ownedElsewhere.push_back(texture); }
 
+	// Called on each click of a button, a slider or a dropdown entry (the click sound).
+	std::function<void()> onClick;
+
 	// Short message near the bottom of the screen, fading out after about 2 s.
 	void toast(const std::string &message);
 

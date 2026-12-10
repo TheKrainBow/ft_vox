@@ -338,6 +338,7 @@ bool UI::button(const std::string &id, const std::string &label, float cx, float
 	if (over && _mousePressed)
 		_activeId = id;
 	const bool clicked = over && _mouseReleased && _activeId == id;
+	if (clicked && onClick) onClick();
 	WidgetState &s = animate(id, over, over && _mouseDown && _activeId == id);
 
 	const float hover = smooth(s.hover);
@@ -438,7 +439,10 @@ bool UI::slider(const std::string &id, float &value, float min, float max, float
 	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
 	const bool over = hovered(id, x, y, w, h);
 	if (over && _mousePressed)
+	{
 		_activeId = id;
+		if (onClick) onClick();
+	}
 	const bool dragging = _activeId == id && _interactive && (_mouseDown || _mouseReleased);
 	const float before = value;
 	if (dragging)
@@ -477,6 +481,7 @@ bool UI::dropdown(const std::string &id, const std::string &label, int &selected
 		{
 			selected = hover;
 			_openDropdown.clear();
+			if (onClick) onClick();
 			_mousePressed = _mouseReleased = false; // the click was for the list only
 		}
 		else if (_mousePressed && hover < 0 && !overHeader)
