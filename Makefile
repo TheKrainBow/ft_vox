@@ -427,6 +427,7 @@ test-water-lighting:
 	/tmp/ft_vox-water-lighting-test
 	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
 	glslangValidator -l shaders/ui/ui.vert shaders/ui/ui.frag
+	glslangValidator -l shaders/render/ores.vert shaders/render/ores.frag
 	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/fog.frag
 	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/underwater.frag
 

@@ -30,26 +30,21 @@ namespace {
 		}
 		assert((tops == std::array<bool, 6>{true, true, false, true, true, true}));
 
-		// A diamond completely enclosed in stone appears with all six sides in ore view.
+		// A diamond completely enclosed in stone has no faces, but meshing lists it for the
+		// ore view (F8 draws that list, without remeshing).
 		for (const auto delta : directions) {
 			const ivec3 p = ivec3(20) + delta;
 			layer.setBlockLocal(p.x, p.y, p.z, STONE);
 		}
 		layer.setBlockLocal(20, 20, 20, DIAMOND_ORE);
-		auto countBuriedFaces = [&] {
-			return std::count_if(layer.getVertices().begin(), layer.getVertices().end(), [](uint32_t face) {
-				return (face & 0x7fffu) == (20u | (20u << 5) | (20u << 10));
-			});
-		};
-		layer.sendFacesToDisplay(true);
-		assert(countBuriedFaces() == 6);
-		assert(layer.getTransparentVertices().empty());
-		for (uint32_t face : layer.getVertices()) {
-			const int texture = (face >> 25) / SOLID_FACE_DIRECTIONS;
-			assert(texture >= blockTextureLayer(T_COAL_ORE) && texture <= blockTextureLayer(T_DIAMOND_ORE));
-		}
 		layer.sendFacesToDisplay();
-		assert(countBuriedFaces() == 0 && layer.getBlock(ivec3(20)) == DIAMOND_ORE);
+		assert(std::none_of(layer.getVertices().begin(), layer.getVertices().end(), [](uint32_t face) {
+			return (face & 0x7fffu) == (20u | (20u << 5) | (20u << 10));
+		}));
+		const ivec3 diamond = layer.getPosition() * CHUNK_SIZE + ivec3(20);
+		assert(std::count_if(layer.ores().begin(), layer.ores().end(), [&](const SubChunk::Ore &o) {
+			return o.position == diamond && o.block == DIAMOND_ORE && o.size == 1;
+		}) == 1);
 	}
 }
 

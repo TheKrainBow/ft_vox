@@ -253,7 +253,11 @@ private:
 		return !_firstPassPublished && std::max(std::abs(d.x), std::abs(d.y)) > LOADING_RADIUS + 1;
 	}
 	std::atomic_bool _oreView{false};
-	void updateFillData(bool incremental = false, std::optional<bool> oreView = std::nullopt);
+	void updateFillData(bool incremental = false);
+	void collectOres();
+	std::mutex _oresMutex;
+	std::vector<SubChunk::Ore> _oreSnapshot; // the F8 view's, from the last display pass
+	bool _oresFresh = false;
 
 	// Chunks edit tracking
 	// Returns true when it flushed player edits (urgent layers).
@@ -354,7 +358,10 @@ public:
 	// Synchronous rebuild of staged DisplayData snapshot (used for compaction)
 	void	rebuildDisplayDataNow();
 	bool oreView() const { return _oreView.load(); }
-	void setOreView(bool enabled) { updateFillData(false, enabled); }
+	// F8: draws only the ores (StoneEngine), from the meshes as they are: no remesh.
+	void setOreView(bool enabled) { _oreView = enabled; if (enabled) scheduleDisplayUpdate(); }
+	// The ores collected since the last call (each display pass while the view is on); false: none new.
+	bool takeOres(std::vector<SubChunk::Ore> &out);
 	// Snapshot atomics into UI-visible plain fields (call on main thread)
 	void	snapshotDebugCounters();
 
