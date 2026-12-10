@@ -32,7 +32,7 @@ namespace {
 constexpr const char *DEFAULT_URL = "https://vox.launcher.maagosti.fr/";
 constexpr const char *INSTALLED_MANIFEST = "installed.txt";
 constexpr const wchar_t *GAME = L"ft_vox.exe", *GAME_LOG = L"ft_voxDebug.exe";
-constexpr int WIDTH = 800, HEIGHT = 500;
+constexpr int WIDTH = 1000, HEIGHT = 520;
 enum { WM_REFRESH = WM_APP, WM_STARTED };
 
 HWND window;
@@ -44,6 +44,7 @@ std::wstring selfPath;  // this exe
 struct Row {
 	update::Version version;
 	bool published = false, installed = false;
+	std::string snapshot; // "<branch> <commit>" for the snapshot row (snapshot.txt), else empty
 };
 std::mutex mutex;
 std::vector<Row> rows; // newest first
@@ -379,7 +380,7 @@ void loadVersions()
 	std::vector<Row> found;
 	auto row = [&](const update::Version &v) -> Row & {
 		for (Row &r : found) if (r.version.name == v.name) return r;
-		found.push_back({v});
+		found.push_back({v, false, false, {}});
 		return found.back();
 	};
 	WIN32_FIND_DATAW entry;
@@ -411,14 +412,27 @@ void loadVersions()
 	} else
 		server.clear();
 	std::sort(found.begin(), found.end(), [](const Row &a, const Row &b) { return a.version.newerThan(b.version); });
+	// The snapshot (make snapshot): listed first, never picked by default. Once the server
+	// has none, the installed copy is deleted.
+	std::string snapText;
+	update::Snapshot snap;
+	if (reached && httpText(base + "snapshot.txt", snapText, error) && update::parseSnapshot(snapText, snap)) {
+		const std::wstring folder = versionFolder(snap.version.name);
+		found.insert(found.begin(), {snap.version, true, exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME),
+			snap.branch + " " + snap.commit});
+	} else if (reached)
+		deleteTree(home + L"versions\\snapshot");
 	std::lock_guard<std::mutex> lock(mutex);
 	rows = found;
 	serverVersion = server;
 	online = reached;
 	busy = false;
-	selected = rows.empty() ? -1 : 0;
+	selected = -1;
 	for (int i = 0; i < int(rows.size()); ++i)
-		if (!server.empty() && rows[i].version.protocol == s.protocol) { selected = i; break; } // newest that can join
+		if (rows[i].snapshot.empty() && selected < 0) selected = i; // newest version
+	for (int i = 0; i < int(rows.size()); ++i)
+		if (rows[i].snapshot.empty() && !server.empty() && rows[i].version.protocol == s.protocol) { selected = i; break; } // newest that can join
+	if (selected < 0 && !rows.empty()) selected = 0; // only the snapshot
 	if (!reached) status = rows.empty() ? L"Cannot reach the update server, and nothing is installed yet."
 		: L"Offline: only installed versions can start.";
 	else status = rows.empty() ? L"No version published yet." : L"Pick a version, then Play.";
@@ -595,9 +609,10 @@ void title(HDC dc, int x, int y, int block)
 }
 
 // Layout.
-constexpr RECT LIST{32, 150, 500, 440};
+constexpr RECT LIST{32, 150, 700, 440};
 constexpr int ROW_H = 40, VISIBLE_ROWS = (LIST.bottom - LIST.top - 8) / ROW_H;
-constexpr RECT PLAY{532, 250, 768, 314}, PLAY_LOG{532, 326, 768, 370}, KEEP_OPEN{532, 384, 768, 408};
+constexpr RECT PLAY{732, 250, 968, 314}, PLAY_LOG{732, 326, 968, 370}, KEEP_OPEN{732, 384, 968, 408},
+	UNINSTALL{732, 418, 968, 456};
 POINT mouse{-1, -1};
 
 bool inside(const RECT &r, POINT p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
@@ -625,17 +640,11 @@ void paint(HDC dc)
 
 	// What is on this PC: a version not listed here downloads on Play.
 	const update::Version *latest = nullptr;
-	for (const Row &r : rows) if (r.published) { latest = &r.version; break; }
-	std::wstring installedList;
-	for (const Row &r : rows)
-		if (r.installed) installedList += (installedList.empty() ? L"" : L", ") + widen(r.version.name);
-	if (!busy || !rows.empty())
-		text(dc, installedList.empty() ? L"Nothing installed yet" : L"Installed: " + installedList, {400, 30, 768, 56},
-			RGB(255, 255, 255), look.bold, DT_RIGHT);
-	if (!online && !busy) text(dc, L"Offline", {400, 56, 768, 80}, RGB(200, 200, 200), look.small, DT_RIGHT);
+	for (const Row &r : rows) if (r.published && r.snapshot.empty()) { latest = &r.version; break; }
+	if (!online && !busy) text(dc, L"Offline", {600, 56, 968, 80}, RGB(200, 200, 200), look.small, DT_RIGHT);
 	update::Version server;
 	const bool knowServer = update::parseVersion(serverVersion, server);
-	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {400, 80, 768, 104},
+	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {600, 80, 968, 104},
 		RGB(220, 220, 220), look.small, DT_RIGHT);
 
 	// The versions.
@@ -653,7 +662,7 @@ void paint(HDC dc)
 		text(dc, widen(row.version.name), name, RGB(255, 255, 255), look.bold);
 		RECT date = r;
 		date.left += 100;
-		text(dc, widen(row.version.date), date, RGB(160, 160, 160), look.small);
+		text(dc, widen(row.version.date + (row.snapshot.empty() ? "" : "  " + row.snapshot)), date, RGB(160, 160, 160), look.small);
 		std::wstring tags;
 		COLORREF tagColor = RGB(170, 255, 140);
 		if (knowServer && row.version.protocol == server.protocol) tags = L"joins the server";
@@ -676,6 +685,7 @@ void paint(HDC dc)
 	text(dc, selected >= 0 ? L"Selected: " + chosen : L"", {PLAY.left, PLAY.top - 40, PLAY.right, PLAY.top - 8}, RGB(255, 255, 255), look.text, DT_CENTER);
 	button(dc, PLAY, selected >= 0 && !rows[size_t(selected)].installed ? L"Install and play" : L"Play", true, canPlay);
 	button(dc, PLAY_LOG, L"Play with debug log", false, canPlay);
+	button(dc, UNINSTALL, L"Uninstall", false, canPlay && rows[size_t(selected)].installed);
 	RECT box{KEEP_OPEN.left, KEEP_OPEN.top + 3, KEEP_OPEN.left + 18, KEEP_OPEN.top + 21};
 	HBRUSH boxBack = CreateSolidBrush(RGB(28, 22, 18));
 	FillRect(dc, &box, boxBack);
@@ -689,9 +699,9 @@ void paint(HDC dc)
 	text(dc, L"Keep the launcher open", {box.right + 10, KEEP_OPEN.top, KEEP_OPEN.right, KEEP_OPEN.bottom}, RGB(230, 230, 230), look.small);
 
 	// Status and progress.
-	text(dc, status, {32, 448, 768, 470}, RGB(230, 230, 230), look.small);
+	text(dc, status, {32, 468, 968, 490}, RGB(230, 230, 230), look.small);
 	if (progress >= 0.0f) {
-		RECT bar{32, 474, 768, 486};
+		RECT bar{32, 494, 968, 506};
 		HBRUSH back = CreateSolidBrush(RGB(20, 20, 20)), green = CreateSolidBrush(RGB(96, 190, 60));
 		FillRect(dc, &bar, back);
 		RECT done = bar;
@@ -714,6 +724,36 @@ void startPlay(bool withLog)
 	}
 	std::thread(play, row, withLog).detach();
 	InvalidateRect(window, nullptr, FALSE);
+}
+
+// Deletes the selected version's folder; Play downloads it again. UI thread.
+void uninstallSelected()
+{
+	std::string name;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (busy || selected < 0 || !rows[size_t(selected)].installed) return;
+		name = rows[size_t(selected)].version.name;
+	}
+	const std::wstring question = L"Uninstall " + widen(name) + L"? Your worlds and settings stay.";
+	if (MessageBoxW(window, question.c_str(), L"ft_vox", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+	const std::wstring folder = versionFolder(name);
+	deleteTree(folder.substr(0, folder.size() - 1)); // without the trailing backslash
+	const bool installed = exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME); // a running game keeps its exe
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		for (size_t i = 0; i < rows.size(); ++i) {
+			if (rows[i].version.name != name) continue;
+			rows[i].installed = installed;
+			if (!installed && !rows[i].published) { // offline only: nothing left to show
+				rows.erase(rows.begin() + long(i));
+				selected = std::min(selected, int(rows.size()) - 1);
+				scroll = std::max(0, std::min(scroll, int(rows.size()) - VISIBLE_ROWS));
+			}
+			break;
+		}
+	}
+	setStatus(installed ? L"Could not uninstall " + widen(name) + L": close the game first." : L"Uninstalled " + widen(name) + L".");
 }
 
 void select(int index)
@@ -755,6 +795,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		const POINT p{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 		if (inside(PLAY, p)) startPlay(false);
 		else if (inside(PLAY_LOG, p)) startPlay(true);
+		else if (inside(UNINSTALL, p)) uninstallSelected();
 		else if (inside(KEEP_OPEN, p)) {
 			bool on;
 			{

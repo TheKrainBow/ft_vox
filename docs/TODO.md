@@ -34,3 +34,8 @@ is not: a saved spectator loads as creative.
 - Survival mining: a hit sound per swing on the block being broken.
 - Music is ~22 MB (mp3/ogg as published); re-encode smaller if the repo size matters.
 - Voice chat: Opus instead of mu-law (~3 KB/s instead of 16 KB/s per speaker) if bandwidth matters; per-player mute; IPv6 servers (UDP is IPv4 only, like the TCP listener).
+
+## Windows
+- Fullscreen: the mouse cursor stays invisible in the menus and after M releases the
+  capture (seen on 1.7.4 and later; windowed is fine). `MouseCapture::release` sets
+  `GLFW_CURSOR_NORMAL`; look at GLFW's fullscreen cursor handling and the focus events.
