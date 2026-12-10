@@ -60,7 +60,7 @@ public:
 	// A peer that does not read: past this much queued output it is dropped.
 	static constexpr size_t MAX_PENDING = 64u << 20;
 
-	TcpConnection(intptr_t s, std::string peer) : _socket(s), _peer(std::move(peer))
+	TcpConnection(intptr_t s, std::string peer, std::string address) : _socket(s), _peer(std::move(peer)), _address(std::move(address))
 	{
 		setNonBlocking(s);
 		int on = 1;
@@ -91,12 +91,13 @@ public:
 	}
 	bool closed() override { std::lock_guard<std::mutex> lock(_mutex); return _closed; }
 	std::string describe() const override { return _peer; }
+	std::string peerAddress() const override { return _address; }
 	void close() override { std::lock_guard<std::mutex> lock(_mutex); closeLocked(); }
 
 private:
 	std::mutex _mutex;
 	intptr_t _socket;
-	const std::string _peer;
+	const std::string _peer, _address;
 	std::vector<uint8_t> _out;
 	size_t _outStart = 0;
 	bool _closed = false;
@@ -195,7 +196,7 @@ std::unique_ptr<Connection> TcpListener::accept()
 	if (s == BAD_SOCKET) return nullptr;
 	char host[NI_MAXHOST] = "?", port[NI_MAXSERV] = "?";
 	getnameinfo(reinterpret_cast<sockaddr *>(&from), fromLen, host, sizeof host, port, sizeof port, NI_NUMERICHOST | NI_NUMERICSERV);
-	return std::make_unique<TcpConnection>(s, std::string(host) + ":" + port);
+	return std::make_unique<TcpConnection>(s, std::string(host) + ":" + port, host);
 }
 
 std::unique_ptr<Connection> tcpConnect(const std::string &address, uint16_t defaultPort, std::string &error)
@@ -229,12 +230,89 @@ std::unique_ptr<Connection> tcpConnect(const std::string &address, uint16_t defa
 			ok = select(int(s + 1), nullptr, &writable, &failed, &timeout) > 0
 				&& getsockopt(Sock(s), SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&err), &len) == 0 && err == 0;
 		}
-		if (ok) result = std::make_unique<TcpConnection>(s, host + ":" + std::to_string(port));
+		if (ok) {
+			char numeric[NI_MAXHOST] = "";
+			getnameinfo(a->ai_addr, SocketLen(a->ai_addrlen), numeric, sizeof numeric, nullptr, 0, NI_NUMERICHOST);
+			result = std::make_unique<TcpConnection>(s, host + ":" + std::to_string(port), numeric);
+		}
 		else closeSocket(s);
 	}
 	freeaddrinfo(found);
 	if (result) error.clear();
 	return result;
+}
+
+std::unique_ptr<UdpSocket> UdpSocket::open(uint16_t port, std::string &error)
+{
+	if (!startup()) { error = "Cannot start networking"; return nullptr; }
+	const intptr_t s = intptr_t(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+	if (s == BAD_SOCKET) { error = "socket: " + lastError(); return nullptr; }
+	sockaddr_in addr{};
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_ANY);
+	addr.sin_port = htons(port);
+	SocketLen len = sizeof addr;
+	if (bind(Sock(s), reinterpret_cast<sockaddr *>(&addr), sizeof addr) != 0
+		|| getsockname(Sock(s), reinterpret_cast<sockaddr *>(&addr), &len) != 0) {
+		error = "UDP port " + std::to_string(port) + ": " + lastError();
+		closeSocket(s);
+		return nullptr;
+	}
+	setNonBlocking(s);
+	auto socket = std::unique_ptr<UdpSocket>(new UdpSocket());
+	socket->_socket = s;
+	socket->_port = ntohs(addr.sin_port);
+	return socket;
+}
+
+bool UdpSocket::endpoint(const std::string &ip, uint16_t port, Endpoint &out)
+{
+	in_addr addr{};
+	if (inet_pton(AF_INET, ip.c_str(), &addr) != 1) return false;
+	out.ip = addr.s_addr;
+	out.port = htons(port);
+	return true;
+}
+
+UdpSocket::~UdpSocket() { if (_socket != BAD_SOCKET) closeSocket(_socket); }
+
+void UdpSocket::sendTo(const Endpoint &to, const uint8_t *data, size_t size)
+{
+	sockaddr_in addr{};
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = to.ip;
+	addr.sin_port = to.port;
+	// Lost or refused datagrams are the voice chat's normal life: no error.
+	sendto(Sock(_socket), reinterpret_cast<const char *>(data), int(size), MSG_NOSIGNAL, reinterpret_cast<sockaddr *>(&addr), sizeof addr);
+}
+
+int UdpSocket::receive(uint8_t *data, size_t capacity, Endpoint &from)
+{
+	for (;;) {
+		sockaddr_in addr{};
+		SocketLen len = sizeof addr;
+		const auto n = recvfrom(Sock(_socket), reinterpret_cast<char *>(data), int(capacity), 0, reinterpret_cast<sockaddr *>(&addr), &len);
+		if (n >= 0) {
+			from.ip = addr.sin_addr.s_addr;
+			from.port = addr.sin_port;
+			return int(n);
+		}
+#ifdef _WIN32
+		// ICMP "port unreachable" from an earlier send, and datagrams cut to capacity: skip them.
+		const int e = WSAGetLastError();
+		if (e == WSAECONNRESET || e == WSAEMSGSIZE) continue;
+#endif
+		return -1;
+	}
+}
+
+bool UdpSocket::wait(int ms)
+{
+	fd_set readable;
+	FD_ZERO(&readable);
+	FD_SET(Sock(_socket), &readable);
+	timeval timeout{ms / 1000, (ms % 1000) * 1000};
+	return select(int(_socket + 1), &readable, nullptr, nullptr, &timeout) > 0;
 }
 
 }

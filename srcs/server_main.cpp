@@ -55,6 +55,8 @@ struct Settings {
 	int simulationDistance = 8;
 	bool debugLogs = true;
 	std::string motd = "An ft_vox server";
+	bool voice = true;
+	float voiceDistance = 32.0f;
 };
 
 Settings readSettings()
@@ -80,7 +82,11 @@ Settings readSettings()
 			<< "# Keep the debug logs players choose to send, in logs/<name>/ (1) or drop them (0).\n"
 			<< "debugLogs=" << s.debugLogs << "\n"
 			<< "# The description players see in their server list.\n"
-			<< "motd=" << s.motd << "\n";
+			<< "motd=" << s.motd << "\n"
+			<< "# Proximity voice chat (1) or none (0), over UDP on the same port number: open it too.\n"
+			<< "voice=" << s.voice << "\n"
+			<< "# Blocks: voices fade to silence this far.\n"
+			<< "voiceDistance=" << s.voiceDistance << "\n";
 		if (save::writeFile(CONFIG_FILE, out.str())) std::cout << "Wrote " << CONFIG_FILE << " with defaults" << std::endl;
 	}
 	const auto keys = save::readKeys(CONFIG_FILE);
@@ -98,6 +104,9 @@ Settings readSettings()
 	save::readNumber(keys, "playerDistance", s.playerDistance);
 	save::readNumber(keys, "simulationDistance", s.simulationDistance);
 	flag = s.debugLogs; save::readNumber(keys, "debugLogs", flag); s.debugLogs = flag != 0;
+	flag = s.voice; save::readNumber(keys, "voice", flag); s.voice = flag != 0;
+	save::readNumber(keys, "voiceDistance", s.voiceDistance);
+	s.voiceDistance = std::clamp(s.voiceDistance, 4.0f, 1000.0f);
 	s.maxPlayers = std::clamp(s.maxPlayers, 1, 256);
 	s.simulationDistance = std::clamp(s.simulationDistance, 0, 32);
 	return s;
@@ -145,6 +154,8 @@ int main(int argc, char **argv)
 	config.playerDistance = settings.playerDistance;
 	config.debugLogs = settings.debugLogs;
 	config.motd = settings.motd;
+	config.voice = settings.voice;
+	config.voiceDistance = settings.voiceDistance;
 	config.simulationDistance = settings.simulationDistance;
 	config.saveDir = save::worldDir(settings.world);
 	save::WorldInfo info;
@@ -219,6 +230,8 @@ int main(int argc, char **argv)
 				if (next.world != fromFile.world) restart += " world";
 				if (next.seed != fromFile.seed) restart += " seed";
 				if (next.simulationDistance != fromFile.simulationDistance) restart += " simulationDistance";
+				if (next.voice != fromFile.voice) restart += " voice";
+				if (next.voiceDistance != fromFile.voiceDistance) restart += " voiceDistance";
 				std::cout << "Reloaded " << CONFIG_FILE << ": rules, maxPlayers, playerDistance" << std::endl;
 				if (!restart.empty()) std::cout << "Changed, applied at the next start:" << restart << std::endl;
 			} else if (!line.empty())

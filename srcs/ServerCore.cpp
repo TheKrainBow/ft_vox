@@ -5,6 +5,7 @@
 #include "WorldSave.hpp"
 #include <algorithm>
 #include <ctime>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -121,8 +122,15 @@ bool ServerCore::listen(uint16_t port, std::string &error)
 {
 	auto listener = net::TcpListener::open(port, error);
 	if (!listener) return false;
+	std::unique_ptr<VoiceRelay> voice;
+	if (_config.voice) {
+		std::string voiceError;
+		voice = VoiceRelay::open(port, voiceError);
+		log(voice ? "Voice chat on UDP port " + std::to_string(port) : "Voice chat off: " + voiceError);
+	}
 	std::lock_guard<std::mutex> lock(_pendingMutex);
 	_listener = std::move(listener);
+	if (voice) _newVoice = std::move(voice);
 	_listeningPort = port;
 	return true;
 }
@@ -213,6 +221,11 @@ void ServerCore::run()
 				if (rulesChanged) broadcast(encode(_config.rules));
 				log("Settings reloaded");
 			}
+			if (_newVoice) {
+				_voice = std::move(_newVoice);
+				for (auto &client : _clients)
+					if (client->joined) sendVoiceSetup(*client);
+			}
 			for (const Teleport &t : _teleports) doTeleport(t, nullptr);
 			_teleports.clear();
 			if (_setTime) {
@@ -254,6 +267,7 @@ void ServerCore::run()
 		}
 		stepBreaks();
 		flushEdits();
+		updateVoice();
 		if (Clock::now() >= nextSave) {
 			save();
 			nextSave = Clock::now() + SAVE_INTERVAL;
@@ -464,6 +478,9 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	if (client.op) client.conn->send(encode(Op{true}));
 	client.conn->send(encode(_config.rules));
 	client.conn->send(encode(Time{_config.time}));
+	std::random_device random;
+	client.voiceToken = (uint64_t(random()) << 32) ^ random();
+	sendVoiceSetup(client);
 	broadcast(encode(playerList()));
 	broadcast(encode(Chat{0, "", client.name + " joined the server."}), &client);
 	log(client.name + " joined with " + version::name(hello.protocol, hello.patch == 0xFFFF ? -1 : hello.patch)
@@ -834,6 +851,11 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		if (!number(words[2], to.x) || !number(words[3], to.y) || !number(words[4], to.z))
 			return reply(from, "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>");
 		doTeleport({words[1], "", to}, from);
+	} else if (cmd == "broadcast" && words.size() == 1) {
+		if (!from) return reply(from, "broadcast is for players: their voice to everyone");
+		from->broadcasting = !from->broadcasting;
+		log(from->name + (from->broadcasting ? " broadcasts their voice" : " stopped broadcasting"));
+		reply(from, from->broadcasting ? "Broadcast on: everyone hears you" : "Broadcast off: only players near you hear you");
 	} else if ((cmd == "stop" || cmd == "reload") && words.size() == 1 && from) {
 		std::lock_guard<std::mutex> lock(_pendingMutex);
 		if (!_hostTakesCommands) return reply(from, cmd + " works on a dedicated server only");
@@ -919,4 +941,20 @@ void ServerCore::broadcast(const std::vector<uint8_t> &bytes, const Client *exce
 {
 	for (auto &client : _clients)
 		if (client->joined && client.get() != except) client->conn->send(bytes);
+}
+
+void ServerCore::sendVoiceSetup(Client &client)
+{
+	if (_voice) client.conn->send(encode(VoiceSetup{_voice->port(), client.voiceToken, uint16_t(_config.voiceDistance)}));
+}
+
+// Who the voice relay serves, each tick.
+void ServerCore::updateVoice()
+{
+	if (!_voice) return;
+	std::vector<VoiceRelay::Peer> peers;
+	for (const auto &client : _clients)
+		if (client->joined && !client->conn->closed())
+			peers.push_back({client->id, client->voiceToken, client->state.position, client->hasState, client->broadcasting});
+	_voice->setPeers(peers, _config.voiceDistance);
 }

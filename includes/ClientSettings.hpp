@@ -37,6 +37,11 @@ struct ClientSettings {
 	float masterVolume = 1.0f;
 	float musicVolume = 0.5f;
 	float effectsVolume = 1.0f;
+	float voiceVolume = 1.0f;
+	bool micEnabled = true;
+	bool pushToTalk = true;     // V held; else open mic over micThreshold
+	float micThreshold = 0.05f; // RMS level 0..1
+	std::string microphone;     // device name; empty: the system's default
 	// Shaders
 	bool shadows = true;
 	bool godRays = true;
@@ -54,7 +59,9 @@ struct ClientSettings {
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
 			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && mouseSensitivity == o.mouseSensitivity
-			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume && shadows == o.shadows
+			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume
+			&& voiceVolume == o.voiceVolume && micEnabled == o.micEnabled && pushToTalk == o.pushToTalk
+			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
 			&& sendDebugLogs == o.sendDebugLogs;
@@ -86,6 +93,11 @@ struct ClientSettings {
 			else if (key == "masterVolume") readFloat(value, masterVolume, 0.0f, 1.0f);
 			else if (key == "musicVolume") readFloat(value, musicVolume, 0.0f, 1.0f);
 			else if (key == "effectsVolume") readFloat(value, effectsVolume, 0.0f, 1.0f);
+			else if (key == "voiceVolume") readFloat(value, voiceVolume, 0.0f, 1.0f);
+			else if (key == "micEnabled") readBool(value, micEnabled);
+			else if (key == "pushToTalk") readBool(value, pushToTalk);
+			else if (key == "micThreshold") readFloat(value, micThreshold, 0.0f, 1.0f);
+			else if (key == "microphone") { if (value.size() <= 255) microphone = value; }
 			else if (key == "shadows") readBool(value, shadows);
 			else if (key == "godRays") readBool(value, godRays);
 			else if (key == "fog") readBool(value, fog);
@@ -118,6 +130,11 @@ struct ClientSettings {
 			<< "masterVolume=" << masterVolume << "\n"
 			<< "musicVolume=" << musicVolume << "\n"
 			<< "effectsVolume=" << effectsVolume << "\n"
+			<< "voiceVolume=" << voiceVolume << "\n"
+			<< "micEnabled=" << micEnabled << "\n"
+			<< "pushToTalk=" << pushToTalk << "\n"
+			<< "micThreshold=" << micThreshold << "\n"
+			<< "microphone=" << microphone << "\n"
 			<< "shadows=" << shadows << "\n"
 			<< "godRays=" << godRays << "\n"
 			<< "fog=" << fog << "\n"

@@ -13,18 +13,18 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 6;
+constexpr uint16_t PROTOCOL_VERSION = 7;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 7;
 // A generation change is a protocol change (Version.hpp): bump both, then this line.
-static_assert(PROTOCOL_VERSION == 6 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 7 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
-	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress,
+	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -230,6 +230,16 @@ struct BreakProgress {
 	uint8_t stage = NONE;
 };
 
+// Server -> client: voice chat is on (Voice.hpp). Its UDP port on the server's
+// address, the secret that names this player's packets, and how far voices carry.
+// At join, or once a hosted world opens to the network.
+struct VoiceSetup {
+	static constexpr Msg TYPE = Msg::VoiceSetup;
+	uint16_t port = 0;
+	uint64_t token = 0;
+	uint16_t distance = 32; // blocks
+};
+
 // The server list's query, sent instead of Hello: the server answers StatusReply
 // and closes. Never change these two: any version must read any server's status.
 struct Status {
@@ -279,6 +289,7 @@ template <class IO> void io(IO &x, GameModeSet &m) { x(m.mode); }
 template <class IO> void io(IO &x, BreakStart &m) { x(m.x); x(m.y); x(m.z); }
 template <class IO> void io(IO &, BreakStop &) {}
 template <class IO> void io(IO &x, BreakProgress &m) { x(m.x); x(m.y); x(m.z); x(m.stage); }
+template <class IO> void io(IO &x, VoiceSetup &m) { x(m.port); x(m.token); x(m.distance); }
 template <class IO> void io(IO &, Status &) {}
 template <class IO> void io(IO &x, StatusReply &m) { x(m.version); x(m.motd); x(m.players); x(m.maxPlayers); }
 
@@ -291,6 +302,7 @@ struct Writer {
 	void operator()(uint32_t v) { raw(v, 4); }
 	void operator()(int32_t v) { raw(uint32_t(v), 4); }
 	void operator()(int64_t v) { raw(uint64_t(v), 8); }
+	void operator()(uint64_t v) { raw(v, 8); }
 	void operator()(float v) { uint32_t u; std::memcpy(&u, &v, 4); raw(u, 4); }
 	void operator()(const glm::vec3 &v) { (*this)(v.x); (*this)(v.y); (*this)(v.z); }
 	void operator()(const std::string &s) {
@@ -317,6 +329,7 @@ struct Reader {
 	void operator()(uint32_t &v) { v = uint32_t(raw(4)); }
 	void operator()(int32_t &v) { v = int32_t(uint32_t(raw(4))); }
 	void operator()(int64_t &v) { v = int64_t(raw(8)); }
+	void operator()(uint64_t &v) { v = raw(8); }
 	void operator()(float &v) {
 		uint32_t u = uint32_t(raw(4));
 		std::memcpy(&v, &u, 4);

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 // Game sounds through miniaudio: one-shot effects placed in the world, looping wind,
@@ -51,6 +52,19 @@ public:
 
 	// Ends finished one-shots; call once a frame.
 	void update(double now);
+
+	// Voice chat (VoiceChat.hpp). Microphones by name; "" is the system's default.
+	std::vector<std::string> microphones();
+	bool startCapture(const std::string &name);
+	void stopCapture();
+	bool capturing() const;
+	void takeMic(std::vector<int16_t> &out); // appends what was recorded: 16 kHz mono
+	// A remote player's 16 kHz samples; broadcast ones are heard everywhere, unplaced.
+	void voiceFrame(uint32_t speaker, const int16_t *samples, size_t count, bool broadcast);
+	void setVoicePositions(const std::vector<Entity> &entities); // each speaker's mouth
+	void setVoiceVolume(float volume);
+	void setVoiceDistance(float distance); // full to 8 blocks, silent here
+	void clearVoices();
 
 	static Family familyOf(BlockType block);
 	// A step lands each time the walk phase passes 0 or pi.

@@ -19,6 +19,9 @@ public:
 	virtual void close() = 0;
 	// Who is on the other end, for logs: "address:port" over TCP.
 	virtual std::string describe() const { return "local"; }
+	// The peer's numeric IPv4 address, for the voice chat's UDP; the in-memory pipe's
+	// peer is this machine.
+	virtual std::string peerAddress() const { return "127.0.0.1"; }
 };
 
 // Two connected ends: what one sends, the other receives.

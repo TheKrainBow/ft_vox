@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <list>
@@ -21,6 +22,84 @@ constexpr ma_uint64 MUSIC_FADE_MS = 5000;
 constexpr double BIOME_HOLD_SECONDS = 3.0; // the biome must hold this long before the music follows
 constexpr size_t MAX_ONE_SHOTS = 48;
 constexpr float UNDERWATER_CUTOFF = 600.0f, OPEN_CUTOFF = 20000.0f;
+constexpr ma_uint32 VOICE_RATE = 16000; // Voice.hpp's
+constexpr ma_uint32 JITTER_FRAMES = VOICE_RATE * 60 / 1000;       // buffered before a voice plays
+constexpr ma_uint32 MAX_LATENCY_FRAMES = VOICE_RATE * 250 / 1000; // more queued: skip ahead to stay live
+constexpr float VOICE_FULL_DISTANCE = 8.0f;
+constexpr double VOICE_IDLE_SECONDS = 10.0; // a silent speaker's stream is freed
+constexpr size_t MAX_VOICES = 64;
+
+// Ring buffers wrap: a write or read may take two pieces.
+ma_uint32 ringWrite(ma_pcm_rb *ring, const int16_t *in, ma_uint32 count)
+{
+	ma_uint32 done = 0;
+	while (done < count) {
+		ma_uint32 n = count - done;
+		void *at = nullptr;
+		if (ma_pcm_rb_acquire_write(ring, &n, &at) != MA_SUCCESS || n == 0) break; // full: the rest is dropped
+		std::memcpy(at, in + done, n * sizeof(int16_t));
+		ma_pcm_rb_commit_write(ring, n);
+		done += n;
+	}
+	return done;
+}
+
+ma_uint32 ringRead(ma_pcm_rb *ring, int16_t *out, ma_uint32 count)
+{
+	ma_uint32 done = 0;
+	while (done < count) {
+		ma_uint32 n = count - done;
+		void *at = nullptr;
+		if (ma_pcm_rb_acquire_read(ring, &n, &at) != MA_SUCCESS || n == 0) break;
+		std::memcpy(out + done, at, n * sizeof(int16_t));
+		ma_pcm_rb_commit_read(ring, n);
+		done += n;
+	}
+	return done;
+}
+
+// One remote voice: 16 kHz mono samples the network writes and the mixer reads. It
+// never ends: silence while empty, then it waits for JITTER_FRAMES again.
+struct VoiceStream {
+	ma_data_source_base base{}; // first: miniaudio sees a VoiceStream as its data source
+	ma_pcm_rb ring{};
+	bool priming = true; // mixer thread only
+	ma_sound sound{};
+	double last = 0.0;
+	bool broadcast = false;
+};
+
+ma_result voiceRead(ma_data_source *source, void *out, ma_uint64 count, ma_uint64 *read)
+{
+	VoiceStream &v = *static_cast<VoiceStream *>(source);
+	const ma_uint32 queued = ma_pcm_rb_available_read(&v.ring);
+	if (v.priming && queued >= JITTER_FRAMES) v.priming = false;
+	if (queued > MAX_LATENCY_FRAMES) ma_pcm_rb_seek_read(&v.ring, queued - JITTER_FRAMES);
+	int16_t *samples = static_cast<int16_t *>(out);
+	const ma_uint32 got = v.priming ? 0 : ringRead(&v.ring, samples, ma_uint32(count));
+	if (got < count) {
+		std::memset(samples + got, 0, size_t(count - got) * sizeof(int16_t));
+		v.priming = true; // ran dry: wait for a fresh cushion
+	}
+	*read = count;
+	return MA_SUCCESS;
+}
+
+ma_result voiceFormat(ma_data_source *, ma_format *format, ma_uint32 *channels, ma_uint32 *rate, ma_channel *map, size_t mapCap)
+{
+	*format = ma_format_s16;
+	*channels = 1;
+	*rate = VOICE_RATE;
+	if (map && mapCap) map[0] = MA_CHANNEL_MONO;
+	return MA_SUCCESS;
+}
+
+ma_data_source_vtable VOICE_VTABLE = {voiceRead, nullptr, voiceFormat, nullptr, nullptr, nullptr, 0};
+
+void micCallback(ma_device *device, void *, const void *in, ma_uint32 count)
+{
+	ringWrite(static_cast<ma_pcm_rb *>(device->pUserData), static_cast<const int16_t *>(in), count);
+}
 }
 
 struct Audio::Impl {
@@ -44,6 +123,28 @@ struct Audio::Impl {
 	std::vector<std::pair<glm::vec3, double>> blockActions; // recent hits, breaks and places
 	double now = 0.0;
 	std::minstd_rand random{std::random_device{}()};
+	// Voice chat
+	ma_sound_group voice{};
+	std::unordered_map<uint32_t, std::unique_ptr<VoiceStream>> voices;
+	float voiceDistance = 32.0f;
+	ma_context context{};
+	bool contextReady = false;
+	ma_device mic{};
+	bool micOpen = false;
+	ma_pcm_rb micRing{};
+
+	bool ensureContext()
+	{
+		if (!contextReady) contextReady = ma_context_init(nullptr, 0, nullptr, &context) == MA_SUCCESS;
+		return contextReady;
+	}
+
+	void freeVoice(VoiceStream &v)
+	{
+		ma_sound_uninit(&v.sound);
+		ma_data_source_uninit(&v.base);
+		ma_pcm_rb_uninit(&v.ring);
+	}
 
 	float uniform(float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(random); }
 
@@ -136,6 +237,11 @@ Audio::~Audio()
 	Impl &a = *_impl;
 	if (!a.ready) return;
 	a.stopAll();
+	stopCapture();
+	clearVoices();
+	ma_pcm_rb_uninit(&a.micRing);
+	if (a.contextReady) ma_context_uninit(&a.context);
+	ma_sound_group_uninit(&a.voice);
 	for (auto &sound : a.playing) ma_sound_uninit(sound.get());
 	for (auto &track : a.tracks)
 		if (track) ma_sound_uninit(track.get());
@@ -165,7 +271,9 @@ bool Audio::init(bool nullDevice)
 	ma_lpf_node_config lpf = ma_lpf_node_config_init(channels, rate, OPEN_CUTOFF, 2);
 	if (ma_lpf_node_init(ma_engine_get_node_graph(&a.engine), &lpf, nullptr, &a.muffle) != MA_SUCCESS
 		|| ma_sound_group_init(&a.engine, 0, nullptr, &a.effects) != MA_SUCCESS
-		|| ma_sound_group_init(&a.engine, 0, nullptr, &a.music) != MA_SUCCESS) {
+		|| ma_sound_group_init(&a.engine, 0, nullptr, &a.music) != MA_SUCCESS
+		|| ma_sound_group_init(&a.engine, 0, nullptr, &a.voice) != MA_SUCCESS // straight out: voices are not muffled
+		|| ma_pcm_rb_init(ma_format_s16, 1, VOICE_RATE, nullptr, nullptr, &a.micRing) != MA_SUCCESS) {
 		std::cerr << "[audio] cannot build the mixer: the game runs silent" << std::endl;
 		ma_engine_uninit(&a.engine);
 		return false;
@@ -350,6 +458,11 @@ void Audio::update(double now)
 {
 	Impl &a = *_impl;
 	a.now = now;
+	for (auto it = a.voices.begin(); it != a.voices.end();) {
+		if (now - it->second->last < VOICE_IDLE_SECONDS) { ++it; continue; }
+		a.freeVoice(*it->second);
+		it = a.voices.erase(it);
+	}
 	a.blockActions.erase(std::remove_if(a.blockActions.begin(), a.blockActions.end(),
 		[now](const auto &action) { return now - action.second > 1.0; }), a.blockActions.end());
 	for (auto it = a.playing.begin(); it != a.playing.end();) {
@@ -385,4 +498,125 @@ float Audio::windLevel(float speed)
 {
 	if (speed > 200.0f) return 0.0f; // a teleport
 	return std::clamp((speed - 9.0f) / 40.0f, 0.0f, 1.0f);
+}
+
+std::vector<std::string> Audio::microphones()
+{
+	Impl &a = *_impl;
+	std::vector<std::string> names;
+	ma_device_info *playback = nullptr, *capture = nullptr;
+	ma_uint32 playbackCount = 0, captureCount = 0;
+	if (a.ready && a.ensureContext()
+		&& ma_context_get_devices(&a.context, &playback, &playbackCount, &capture, &captureCount) == MA_SUCCESS)
+		for (ma_uint32 i = 0; i < captureCount; ++i) names.push_back(capture[i].name);
+	return names;
+}
+
+bool Audio::startCapture(const std::string &name)
+{
+	Impl &a = *_impl;
+	stopCapture();
+	if (!a.ready || !a.ensureContext()) return false;
+	ma_device_info *playback = nullptr, *capture = nullptr;
+	ma_uint32 playbackCount = 0, captureCount = 0;
+	ma_device_config config = ma_device_config_init(ma_device_type_capture);
+	if (!name.empty() && ma_context_get_devices(&a.context, &playback, &playbackCount, &capture, &captureCount) == MA_SUCCESS)
+		for (ma_uint32 i = 0; i < captureCount; ++i)
+			if (name == capture[i].name) config.capture.pDeviceID = &capture[i].id;
+	config.capture.format = ma_format_s16;
+	config.capture.channels = 1;
+	config.sampleRate = VOICE_RATE;
+	config.dataCallback = micCallback;
+	config.pUserData = &a.micRing;
+	ma_pcm_rb_reset(&a.micRing);
+	if (ma_device_init(&a.context, &config, &a.mic) != MA_SUCCESS) {
+		std::cerr << "[audio] no microphone" << (name.empty() ? "" : " named " + name) << std::endl;
+		return false;
+	}
+	if (ma_device_start(&a.mic) != MA_SUCCESS) {
+		ma_device_uninit(&a.mic);
+		std::cerr << "[audio] the microphone does not start" << std::endl;
+		return false;
+	}
+	a.micOpen = true;
+	return true;
+}
+
+void Audio::stopCapture()
+{
+	Impl &a = *_impl;
+	if (!a.micOpen) return;
+	ma_device_uninit(&a.mic);
+	a.micOpen = false;
+}
+
+bool Audio::capturing() const { return _impl->micOpen; }
+
+void Audio::takeMic(std::vector<int16_t> &out)
+{
+	Impl &a = *_impl;
+	if (!a.micOpen) return;
+	const size_t start = out.size();
+	out.resize(start + ma_pcm_rb_available_read(&a.micRing));
+	out.resize(start + ringRead(&a.micRing, out.data() + start, ma_uint32(out.size() - start)));
+}
+
+void Audio::voiceFrame(uint32_t speaker, const int16_t *samples, size_t count, bool broadcast)
+{
+	Impl &a = *_impl;
+	if (!a.ready) return;
+	if (!a.voices.count(speaker) && a.voices.size() >= MAX_VOICES) return; // a server cannot make us allocate without end
+	std::unique_ptr<VoiceStream> &v = a.voices[speaker];
+	if (!v) {
+		v = std::make_unique<VoiceStream>();
+		ma_data_source_config config = ma_data_source_config_init();
+		config.vtable = &VOICE_VTABLE;
+		if (ma_pcm_rb_init(ma_format_s16, 1, VOICE_RATE, nullptr, nullptr, &v->ring) != MA_SUCCESS) {
+			a.voices.erase(speaker);
+			return;
+		}
+		if (ma_data_source_init(&config, &v->base) != MA_SUCCESS
+			|| ma_sound_init_from_data_source(&a.engine, &v->base, 0, &a.voice, &v->sound) != MA_SUCCESS) {
+			ma_pcm_rb_uninit(&v->ring);
+			a.voices.erase(speaker);
+			return;
+		}
+		ma_sound_set_attenuation_model(&v->sound, ma_attenuation_model_linear);
+		ma_sound_set_min_distance(&v->sound, VOICE_FULL_DISTANCE);
+		ma_sound_set_max_distance(&v->sound, a.voiceDistance);
+		ma_sound_set_doppler_factor(&v->sound, 0.0f);
+		ma_sound_start(&v->sound);
+	}
+	if (v->broadcast != broadcast || v->last == 0.0)
+		ma_sound_set_spatialization_enabled(&v->sound, !broadcast); // a broadcast is heard as if beside you
+	v->broadcast = broadcast;
+	v->last = a.now;
+	ringWrite(&v->ring, samples, ma_uint32(count));
+}
+
+void Audio::setVoicePositions(const std::vector<Entity> &entities)
+{
+	for (auto &[id, v] : _impl->voices)
+		for (const Entity &e : entities)
+			if (e.id == id && id != 0) {
+				const glm::vec3 mouth = e.position + glm::vec3(0.0f, 1.6f, 0.0f);
+				ma_sound_set_position(&v->sound, mouth.x, mouth.y, mouth.z);
+			}
+}
+
+void Audio::setVoiceVolume(float volume)
+{
+	if (_impl->ready) ma_sound_group_set_volume(&_impl->voice, std::clamp(volume, 0.0f, 1.0f));
+}
+
+void Audio::setVoiceDistance(float distance)
+{
+	_impl->voiceDistance = std::max(distance, VOICE_FULL_DISTANCE + 1.0f);
+	for (auto &[id, v] : _impl->voices) ma_sound_set_max_distance(&v->sound, _impl->voiceDistance);
+}
+
+void Audio::clearVoices()
+{
+	for (auto &[id, v] : _impl->voices) _impl->freeVoice(*v);
+	_impl->voices.clear();
 }

@@ -81,7 +81,9 @@ SRC_NAME	=	stb_truetype.cpp		\
 				EntityRenderer.cpp		\
 				DebugCapture.cpp		\
 				Audio.cpp				\
-				miniaudio.cpp
+				miniaudio.cpp			\
+				VoiceRelay.cpp			\
+				VoiceChat.cpp
 
 OBJ_NAME	=	$(SRC_NAME:.cpp=.o)
 OBJ		=	$(addprefix $(OBJ_PATH), $(OBJ_NAME))
@@ -89,7 +91,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o OreGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -616,6 +618,13 @@ test-audio: $(OBJ_PATH)Audio.o $(OBJ_PATH)miniaudio.o
 	/tmp/ft_vox-audio-test
 
 test: test-audio
+
+.PHONY: test-voice
+test-voice: $(OBJ_PATH)Audio.o $(OBJ_PATH)miniaudio.o $(OBJ_PATH)VoiceChat.o $(OBJ_PATH)VoiceRelay.o $(OBJ_PATH)Net.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/voice.cpp $^ -o /tmp/ft_vox-voice-test -ldl -lpthread -lm
+	timeout 60s /tmp/ft_vox-voice-test
+
+test: test-voice
 
 .PHONY: test-instance-arena
 test-instance-arena:

@@ -20,6 +20,7 @@
 #include "World.hpp"
 #include "Net.hpp"
 #include "Audio.hpp"
+#include "VoiceChat.hpp"
 #include <optional>
 #include <random>
 #include <cstddef>
@@ -203,7 +204,7 @@ class StoneEngine {
 		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
 		double _scrollAccum = 0.0;
 		std::unordered_map<uint8_t, GLuint> _itemIcons; // block code -> UI image
-		GLuint _heartIcon = 0, _bubbleIcon = 0;
+		GLuint _heartIcon = 0, _bubbleIcon = 0, _speakerIcon = 0, _broadcastIcon = 0;
 		struct SlotBox { float x, y; int id; }; // id: an InventoryClick slot (Inventory.hpp)
 		struct InventoryLayout {
 			float size, x, y, w, h;
@@ -287,6 +288,8 @@ class StoneEngine {
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";
 		ClientSettings _settings;
 		Audio _audio;
+		VoiceChat _voiceChat;
+		std::vector<std::string> _microphones; // Settings > Audio, listed when Settings opens
 		ClientSettings _pendingSettings;
 		int _settingsTab = TAB_VIDEO;
 		std::string _distanceText; // render distance typed in Settings, applied on Enter or focus loss
@@ -442,6 +445,8 @@ class StoneEngine {
 		void pollServer();
 		void drawPlayerList();
 		void drawNameTags();
+		void drawSettingsButtons();
+		void drawVoiceHud();
 		void drawChat();
 		void loadItemIcons();
 		void drawItem(uint8_t block, float x, float y, float size);

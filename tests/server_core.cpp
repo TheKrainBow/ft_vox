@@ -217,5 +217,25 @@ int main() {
 		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 		assert(!std::filesystem::exists(offDir));
 	}
-	std::cout << "Server core handshake, relay, range, speed check, op rules, time, tp, list, join/leave lines and debug log checks passed" << std::endl;
+	{
+		// Voice chat: nothing before the world opens to the network; then each player
+		// gets its VoiceSetup (UDP on the same port), and an op can broadcast.
+		ServerConfig voiced;
+		voiced.logDir = logDir;
+		ServerCore hosted(voiced);
+		TestClient host = connect(hosted, true, named("host"));
+		assert(host.waitFor(w));
+		assert(host.never<VoiceSetup>([](const VoiceSetup &) { return true; }));
+		std::string error;
+		uint16_t port = 0;
+		for (uint16_t p = 41000; p < 41100 && !port; ++p)
+			if (hosted.listen(p, error)) port = p;
+		assert(port);
+		VoiceSetup v;
+		assert(host.waitFor(v) && v.port == port && v.token != 0 && v.distance == 32);
+		host.send(Chat{0, "", "/broadcast"});
+		Chat said;
+		assert(host.waitFor<Chat>(said, [](const Chat &m) { return m.text.rfind("Broadcast on", 0) == 0; }));
+	}
+	std::cout << "Server core handshake, relay, range, speed check, op rules, time, tp, list, join/leave lines, debug log and voice checks passed" << std::endl;
 }

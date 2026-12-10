@@ -255,6 +255,7 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 	_fov = _settings.fov;
 	_audio.init();
 	_audio.setVolumes(_settings.masterVolume, _settings.musicVolume, _settings.effectsVolume);
+	_audio.setVoiceVolume(_settings.voiceVolume);
 	_seedText = std::to_string(seed.value_or(DEFAULT_SEED));
 	if (!initGLFW() || !initGLEW())
 		return;
@@ -289,6 +290,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_world->chunkMgr.initGLBuffer();
 	_menuWorld = menuBackground;
 	_audio.stopEntities();
+	_voiceChat.stop(_audio);
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
 	_inventoryOpen = false;
@@ -617,7 +619,10 @@ void StoneEngine::pollServer()
 		net::InventorySync sync;
 		net::GameModeSet mode;
 		net::BreakProgress progress;
-		if (type == net::Msg::Op && net::decode(payload, op))
+		net::VoiceSetup voice;
+		if (type == net::Msg::VoiceSetup && net::decode(payload, voice))
+			_voiceChat.start(_audio, _world->link->peerAddress(), voice, _settings.microphone, _settings.micEnabled, glfwGetTime());
+		else if (type == net::Msg::Op && net::decode(payload, op))
 			_world->isOp = op.granted;
 		else if (type == net::Msg::Chat && net::decode(payload, chat))
 		{
@@ -1938,6 +1943,7 @@ void StoneEngine::openSettings()
 	_pendingServer = rules();
 	_settingsReturn = _screen;
 	_settingsTab = TAB_VIDEO;
+	_microphones = _audio.microphones();
 	setScreen(SCREEN_SETTINGS);
 }
 
@@ -2065,22 +2071,64 @@ void StoneEngine::drawSettings()
 	}
 	else if (_settingsTab == TAB_AUDIO)
 	{
+		// Two columns of volumes, the microphone list, then how the voice chat sends.
+		const float colW = 420.0f * s, colGap = 20.0f * s, fullW = colW * 2 + colGap;
+		const float left = cx - (colW + colGap) * 0.5f, right = cx + (colW + colGap) * 0.5f;
 		struct Volume { const char *id, *name; float &value; } volumes[] = {
-			{"settings.masterVolume", "Master volume", p.masterVolume},
+			{"settings.masterVolume", "Master", p.masterVolume},
 			{"settings.musicVolume", "Music", p.musicVolume},
 			{"settings.effectsVolume", "Effects", p.effectsVolume},
+			{"settings.voiceVolume", "Voices", p.voiceVolume},
 		};
-		for (int i = 0; i < 3; ++i)
+		for (int i = 0; i < 4; ++i)
 		{
 			float percent = volumes[i].value * 100.0f;
 			const std::string name = volumes[i].name;
 			_ui.slider(volumes[i].id, percent, 0.0f, 100.0f, 5.0f,
-				[&name](float v) { return name + ": " + std::to_string(int(std::lround(v))) + "%"; }, cx, row(i), rowW, rowH);
+				[&name](float v) { return name + ": " + std::to_string(int(std::lround(v))) + "%"; },
+				i % 2 ? right : left, row(i / 2), colW, rowH);
 			volumes[i].value = percent / 100.0f;
 		}
+		const glm::vec4 note(0.8f, 0.8f, 0.8f, 1.0f);
 		if (!_audio.ready())
-			_ui.text("No audio device: the game is silent.",
-				cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
+		{
+			_ui.text("No audio device: the game is silent.", cx, row(2), UI::REGULAR, 24.0f * s, note, UI::CENTER);
+			return drawSettingsButtons();
+		}
+		if (_ui.button("settings.mic", std::string("Microphone: ") + (p.micEnabled ? "ON" : "OFF"), left, row(3), colW, rowH))
+			p.micEnabled = !p.micEnabled;
+		if (_ui.button("settings.ptt", p.pushToTalk ? "Push to talk (V)" : "Open mic", right, row(3), colW, rowH))
+			p.pushToTalk = !p.pushToTalk;
+		std::string status;
+		switch (_voiceChat.status())
+		{
+		case VoiceChat::OFF: status = "Voice chat: not on this server"; break;
+		case VoiceChat::CONNECTING: status = "Voice chat: connecting..."; break;
+		case VoiceChat::READY: status = "Voice chat: connected"; break;
+		case VoiceChat::BLOCKED: status = "Voice chat unavailable (UDP blocked)"; break;
+		}
+		if (!p.pushToTalk)
+		{
+			float percent = p.micThreshold * 100.0f;
+			_ui.slider("settings.micThreshold", percent, 0.0f, 30.0f, 0.5f,
+				[](float v) { char t[48]; std::snprintf(t, sizeof t, "Open mic above %.1f%%", v); return std::string(t); },
+				right, row(4), colW, rowH);
+			p.micThreshold = percent / 100.0f;
+			// The live level under the slider, on its scale.
+			const float level = std::min(_voiceChat.level() / 0.3f, 1.0f);
+			_ui.rect(right - colW * 0.5f, row(4) + rowH * 0.5f + 4.0f * s, colW * level, 6.0f * s,
+				_voiceChat.level() >= p.micThreshold ? glm::vec4(0.4f, 0.9f, 0.4f, 1.0f) : glm::vec4(0.7f, 0.7f, 0.7f, 1.0f));
+		}
+		_ui.text(status, p.pushToTalk ? cx : left, row(4), UI::REGULAR, 24.0f * s, note, UI::CENTER);
+		// Last: its list opens downward over the rows below.
+		std::vector<std::string> names{"Default microphone"};
+		names.insert(names.end(), _microphones.begin(), _microphones.end());
+		int selected = 0;
+		for (int i = 1; i < int(names.size()); ++i)
+			if (names[i] == p.microphone)
+				selected = i;
+		if (_ui.dropdown("settings.microphone", "Input", selected, names, cx, row(2), fullW, rowH))
+			p.microphone = selected ? names[selected] : "";
 	}
 	else if (_settingsTab == TAB_SERVER)
 	{
@@ -2102,6 +2150,13 @@ void StoneEngine::drawSettings()
 			cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
 	}
 
+	drawSettingsButtons();
+}
+
+void StoneEngine::drawSettingsButtons()
+{
+	const float s = _ui.scale(), h = float(_ui.height()), cx = _ui.width() * 0.5f;
+	auto y = [&](float at1080) { return h * 0.5f + (at1080 - 540.0f) * s; };
 	const float bw = 320.0f * s, bh = 70.0f * s;
 	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
 	{
@@ -2135,6 +2190,9 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		_world->lavaLightRecenters++; // re-gather at the new distance
 	}
 	_audio.setVolumes(next.masterVolume, next.musicVolume, next.effectsVolume);
+	_audio.setVoiceVolume(next.voiceVolume);
+	if (next.microphone != old.microphone || next.micEnabled != old.micEnabled)
+		_voiceChat.restartCapture(_audio, next.microphone, next.micEnabled);
 	if (next.flowerDistance != old.flowerDistance && _world)
 		_world->flowersDirty = true;
 	if (next.fov != old.fov)
@@ -4110,7 +4168,10 @@ void StoneEngine::renderOverlayAndUI()
 		drawToolbar();
 	}
 	if (!_menuWorld && _screen == SCREEN_GAME)
+	{
 		drawChat();
+		drawVoiceHud();
+	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _inventoryOpen)
 		drawInventory();
 	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
@@ -4183,6 +4244,8 @@ void StoneEngine::drawNameTags()
 			const float tw = _ui.textWidth(name, UI::REGULAR, px);
 			_ui.rect(x - tw * 0.5f - pad, y - px * 0.6f - pad * 0.5f, tw + pad * 2.0f, px * 1.2f + pad, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
 			_ui.text(name, x, y, UI::REGULAR, px, glm::vec4(1.0f), UI::CENTER);
+			if (_voiceChat.speaking(id, now)) // talking in the voice chat
+				_ui.image(x - tw * 0.5f - pad * 2.0f - px, y - px * 0.5f, px, px, _speakerIcon);
 		}
 		if (!talking)
 			continue;
@@ -4200,6 +4263,27 @@ void StoneEngine::drawNameTags()
 			_ui.text(lines[k], x, bottom - bh + pad + line * (float(k) + 0.5f), UI::REGULAR, bpx, glm::vec4(0.1f, 0.1f, 0.1f, 1.0f), UI::CENTER);
 		_ui.setAlpha(1.0f);
 	}
+}
+
+// Who broadcasts their voice to everyone (top center), and our own microphone
+// while it sends (bottom right).
+void StoneEngine::drawVoiceHud()
+{
+	const float s = _ui.scale(), icon = 36.0f * s, px = 26.0f * s;
+	float y = 20.0f * s;
+	for (uint32_t id : _voiceChat.broadcasters(glfwGetTime()))
+		for (const auto &p : _world->players.players)
+			if (p.id == id)
+			{
+				const float tw = _ui.textWidth(p.name, UI::REGULAR, px), w = icon + 12.0f * s + tw;
+				const float x = _ui.width() * 0.5f - w * 0.5f;
+				_ui.rect(x - 10.0f * s, y - 6.0f * s, w + 20.0f * s, icon + 12.0f * s, glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
+				_ui.image(x, y, icon, icon, _broadcastIcon);
+				_ui.text(p.name, x + icon + 12.0f * s, y + icon * 0.5f, UI::REGULAR, px, glm::vec4(1.0f, 0.85f, 0.3f, 1.0f));
+				y += icon + 20.0f * s;
+			}
+	if (_voiceChat.transmitting())
+		_ui.image(_ui.width() - icon * 1.6f, _ui.height() - icon * 1.6f, icon, icon, _speakerIcon);
 }
 
 void StoneEngine::openChat(bool open)
@@ -4309,10 +4393,13 @@ void StoneEngine::drawPlayerList()
 	_ui.text("Player", x + 20.0f * s, y, UI::REGULAR, px, head);
 	_ui.text("Ping", x + 330.0f * s, y, UI::REGULAR, px, head);
 	_ui.text("Position", x + 470.0f * s, y, UI::REGULAR, px, head);
+	const double now = glfwGetTime();
 	for (const auto &p : players)
 	{
 		y += row;
 		const glm::ivec3 at = glm::ivec3(glm::floor(p.position));
+		if (p.id == _world->playerId ? _voiceChat.transmitting() : _voiceChat.speaking(p.id, now))
+			_ui.image(x + 270.0f * s, y - px * 0.5f, px, px, _speakerIcon);
 		_ui.text(p.name, x + 20.0f * s, y, UI::REGULAR, px, p.id == _world->playerId ? glm::vec4(1.0f, 0.9f, 0.4f, 1.0f) : body);
 		_ui.text(std::to_string(p.pingMs) + " ms", x + 330.0f * s, y, UI::MONO, px, body);
 		_ui.text(std::to_string(at.x) + " " + std::to_string(at.y) + " " + std::to_string(at.z), x + 470.0f * s, y, UI::MONO, px, body);
@@ -4465,6 +4552,13 @@ void StoneEngine::updateAudio()
 		return;
 	}
 	_audio.setMusic(_biome, now);
+	VoiceChat::Input talk;
+	talk.micEnabled = _settings.micEnabled;
+	talk.pushToTalk = _settings.pushToTalk;
+	talk.talkKey = wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED) && glfwGetKey(_window, GLFW_KEY_V) == GLFW_PRESS;
+	talk.threshold = _settings.micThreshold;
+	_voiceChat.update(_audio, talk, now);
+	_audio.setVoicePositions(_world->entities);
 	_audio.updateEntities(_world->entities, [this](const glm::ivec3 &p) {
 		return _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
 	});
@@ -5358,6 +5452,8 @@ void StoneEngine::loadItemIcons()
 		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
 		{PLANKS, "textures/planks.ppm"}};
 	_heartIcon = _ui.loadImage("textures/ui/heart.png");
+	_speakerIcon = _ui.loadImage("textures/ui/speaker.png");
+	_broadcastIcon = _ui.loadImage("textures/ui/broadcast.png");
 	_bubbleIcon = _ui.loadImage("textures/ui/bubble.png");
 	_itemIcons.clear();
 	for (const auto &[block, path] : files)

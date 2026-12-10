@@ -8,6 +8,7 @@
 #include "Net.hpp"
 #include "Protocol.hpp"
 #include "ServerChunks.hpp"
+#include "VoiceRelay.hpp"
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -31,6 +32,8 @@ struct ServerConfig {
 	bool debugLogs = true;         // keep the debug logs players send, in logDir/<name>/<date>.log
 	std::string logDir = "logs";
 	uint64_t debugLogCap = 200ull << 20; // bytes per session file, then the rest is dropped
+	bool voice = true;           // voice chat over UDP on the same port number, once listening
+	float voiceDistance = 32.0f; // blocks: voices fade to silence here
 };
 
 class ServerCore {
@@ -53,7 +56,7 @@ public:
 	// Commands of the console and of ops in the chat (runCommand). stop and reload
 	// belong to the dedicated server: takeHostCommands hands them over.
 	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
-		"gamemode survival|creative [name], time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>, reload, stop";
+		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>, reload, stop";
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -113,6 +116,8 @@ private:
 		std::ofstream debugLog; // opened at the first DebugLog/DebugInfo
 		uint64_t debugBytes = 0;
 		bool debugFull = false; // past debugLogCap, or the file could not be opened
+		uint64_t voiceToken = 0;   // names its voice datagrams (VoiceSetup)
+		bool broadcasting = false; // an op's voice to everyone (the broadcast command)
 	};
 	ServerConfig _config;
 	std::unique_ptr<ThreadPool> _ownPool;
@@ -129,6 +134,8 @@ private:
 	std::vector<std::unique_ptr<Client>> _pending;
 	std::unique_ptr<net::TcpListener> _listener; // set under _pendingMutex, used on the server thread
 	std::atomic<uint16_t> _listeningPort{0};
+	std::unique_ptr<VoiceRelay> _newVoice; // opened by listen, under _pendingMutex
+	std::unique_ptr<VoiceRelay> _voice;    // server thread
 	std::vector<std::pair<std::string, std::string>> _kicks; // name, reason; under _pendingMutex
 	std::optional<ServerConfig> _reload;                    // under _pendingMutex
 	std::optional<int32_t> _setTime;                        // under _pendingMutex
@@ -180,4 +187,6 @@ private:
 	void log(const std::string &line) const;
 	void logLeave(const Client &client) const;
 	void broadcast(const std::vector<uint8_t> &bytes, const Client *except = nullptr);
+	void sendVoiceSetup(Client &client);
+	void updateVoice();
 };

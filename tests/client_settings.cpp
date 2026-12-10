@@ -12,6 +12,7 @@ int main()
 	a.waterEffects = false; a.foliageSway = false; a.riseAnimation = false; a.msaa = 2;
 	a.simulationDistance = 5; a.lavaLightDistance = 9; a.flowerDistance = 20;
 	a.masterVolume = 0.75f; a.musicVolume = 0.25f; a.effectsVolume = 0.5f;
+	a.voiceVolume = 0.5f; a.micEnabled = false; a.pushToTalk = false; a.micThreshold = 0.125f; a.microphone = "USB Mic (2)";
 	std::stringstream file;
 	a.save(file);
 	ClientSettings b;
