@@ -89,6 +89,8 @@ if [ "${1:-}" = one ]; then
 		[ "$(tail -n 1 "$UPDATES_DIR/versions.txt" | cut -d' ' -f1)" = "$version" ] || exit 0
 		[ "$(cat "$PROD_DIR/version.txt" 2>/dev/null)" != "$version" ] || exit 0
 		[ -f "$work/ft_vox_server" ] || build ft_vox_server
+		# A moved tag of a published version: its server must still speak that version's protocol.
+		[ "1.$protocol" = "${version%.*}" ] || fail "this commit has protocol $protocol, version $version is protocol $(cut -d. -f2 <<< "$version"): server not deployed"
 		cp "$work/ft_vox_server" "$DEPLOY_DIR/ft_vox_server"
 		PROD_DIR=$PROD_DIR UPDATES_DIR=$UPDATES_DIR "$bin/prod-server.sh" deploy || fail "the server was not restarted"
 		log "$tag: server restarted on $version"
