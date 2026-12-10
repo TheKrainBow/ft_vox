@@ -68,6 +68,7 @@ void UI::shutdownGL()
 	_baked.clear();
 	if (!_images.empty()) glDeleteTextures(GLsizei(_images.size()), _images.data());
 	_images.clear();
+	_ownedElsewhere.clear();
 	if (_vbo) glDeleteBuffers(1, &_vbo);
 	if (_vao) glDeleteVertexArrays(1, &_vao);
 	if (_program) glDeleteProgram(_program);
@@ -213,7 +214,8 @@ void UI::flush()
 		return;
 	glUseProgram(_program);
 	glUniform2f(glGetUniformLocation(_program, "screenSize"), float(_width), float(_height));
-	const bool image = std::find(_images.begin(), _images.end(), _batchTexture) != _images.end();
+	const bool image = std::find(_images.begin(), _images.end(), _batchTexture) != _images.end()
+		|| std::find(_ownedElsewhere.begin(), _ownedElsewhere.end(), _batchTexture) != _ownedElsewhere.end();
 	glUniform1i(glGetUniformLocation(_program, "textured"), image ? 2 : _batchTexture != 0);
 	glUniform1i(glGetUniformLocation(_program, "atlas"), 0);
 	glActiveTexture(GL_TEXTURE0);

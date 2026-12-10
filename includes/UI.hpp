@@ -74,6 +74,8 @@ public:
 	// prepare, if given, edits its pixels first. 0 when it cannot be read. Deleted by shutdownGL.
 	GLuint loadImage(const std::string &path, void (*prepare)(unsigned char *rgba, int w, int h) = nullptr);
 	void image(float x, float y, float w, float h, GLuint texture, glm::vec4 tint = glm::vec4(1.0f));
+	// A texture the caller made and owns (a render target), drawn by image() as RGBA.
+	void addImage(GLuint texture) { _ownedElsewhere.push_back(texture); }
 
 	// Short message near the bottom of the screen, fading out after about 2 s.
 	void toast(const std::string &message);
@@ -89,6 +91,7 @@ private:
 	std::vector<Vertex> _batch;
 	GLuint _batchTexture = 0;
 	std::vector<GLuint> _images; // loadImage's: sampled as RGBA, glyph atlases as coverage
+	std::vector<GLuint> _ownedElsewhere; // addImage's: RGBA too, not deleted here
 
 	int _width = 1, _height = 1;
 	float _alpha = 1.0f;

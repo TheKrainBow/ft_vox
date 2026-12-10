@@ -3282,6 +3282,7 @@ void StoneEngine::renderPlayerPreview()
 			glGenFramebuffers(1, &_previewFbo);
 			glGenTextures(1, &_previewTex);
 			glGenRenderbuffers(1, &_previewDepth);
+			_ui.addImage(_previewTex);
 		}
 		glBindTexture(GL_TEXTURE_2D, _previewTex);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
