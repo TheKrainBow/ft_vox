@@ -4,24 +4,29 @@
 #   v1.x.y           an official version. The tagged commit must be on main, have a
 #                    non-empty [v1.x.y] in CHANGELOG.md, and build exactly version 1.x.y
 #                    (scripts/publish-update.sh: next patch, or 1.<protocol>.0); its
-#                    launcher is published too. A version already published is skipped
-#                    (make publish pushes its own tag).
+#                    launcher is published too. Then the production server restarts on it
+#                    (scripts/prod-server.sh deploy), if it is the latest version and the
+#                    server runs another. A version already published is not published
+#                    again (make publish pushes its own tag), but still reaches the server.
 #   snapshot/<name>  the tagged commit as snapshot <name> (its [next] as notes), no
 #                    launcher. Moving the tag replaces it, deleting the tag removes it.
-# A tag is handled once per commit: to retry a failed one, move the tag to a new commit.
-# Pushed code is never run on this machine: each build runs in a Docker container with
-# no network that only sees the exported source and the deps install copied. The
-# scripts that publish are copies made by install, not the tag's.
+# A tag is handled once per commit: to retry a failed one, move the tag to a new commit
+# (or to any commit, for a published version whose server deploy failed).
+# Pushed code never runs on this machine outside a container: each build runs in one
+# with no network that only sees the exported source and the deps install copied, and
+# the server runs in one (scripts/systemd/ft_vox-server.service). The scripts that
+# publish and deploy are the copies install made of scripts/, not the tag's.
 # What happens goes to <updates>/deploy.log, served with the updates, for collaborators.
 #   deploy-tags.sh install <repo checkout>   (make deploy-install)
 #   deploy-tags.sh                           poll once (the timer)
 set -euo pipefail
 DEPLOY_DIR=${DEPLOY_DIR:-$HOME/ft_vox-deploy}
 UPDATES_DIR=${UPDATES_DIR:-$HOME/ft_vox-updates}
+PROD_DIR=${PROD_DIR:-$HOME/ft_vox-server}
 DEPLOY_REPO=${DEPLOY_REPO:-https://github.com/TheKrainBow/ft_vox.git}
 IMAGE=ft_vox-build
 repo=$DEPLOY_DIR/repo.git
-bin=$DEPLOY_DIR/bin
+bin=$DEPLOY_DIR/scripts # prod-server.sh takes $DEPLOY_DIR as its repo: ft_vox_server, scripts/systemd
 seen=$DEPLOY_DIR/seen.txt # "<commit> <tag>" per handled tag
 work=$DEPLOY_DIR/work
 
@@ -31,8 +36,8 @@ tags() { git -C "$repo" for-each-ref refs/tags --format='%(if)%(*objectname)%(th
 
 if [ "${1:-}" = install ]; then
 	src=$2
-	mkdir -p "$bin" "$DEPLOY_DIR/deps/includes" "$UPDATES_DIR"
-	for f in deploy-tags.sh publish-update.sh changelog-section.sh; do cp "$src/scripts/$f" "$bin/"; done
+	mkdir -p "$DEPLOY_DIR" "$UPDATES_DIR"
+	rm -rf "$bin" "$DEPLOY_DIR/bin" && cp -r "$src/scripts" "$bin"
 	docker build -q -t "$IMAGE" "$src/scripts/deploy"
 	# The fetched deps (make windows-deps): the sandbox has no network to fetch them.
 	rm -rf "$DEPLOY_DIR/deps" && mkdir -p "$DEPLOY_DIR/deps/includes"
@@ -67,16 +72,26 @@ if [ "${1:-}" = one ]; then
 	git -C "$repo" show "$commit:CHANGELOG.md" > "$DEPLOY_DIR/CHANGELOG.md" 2>/dev/null || : > "$DEPLOY_DIR/CHANGELOG.md"
 	if [[ $tag =~ ^v(1\.[0-9]+\.[0-9]+)$ ]]; then
 		version=${BASH_REMATCH[1]}
-		[ ! -f "$UPDATES_DIR/versions/$version.txt" ] || { log "$tag: already published"; exit 0; }
 		git -C "$repo" merge-base --is-ancestor "$commit" main || fail "the tagged commit is not on main"
-		"$bin/changelog-section.sh" "$DEPLOY_DIR/CHANGELOG.md" "v$version" > "$notes"
-		grep -q '[^[:space:]]' "$notes" || fail "no [v$version] notes in CHANGELOG.md (rename [next] to [v$version] under a fresh [next])"
-		build ft_vox-windows.zip ft_vox-launcher.exe
-		want=$(DRY_RUN=1 "$bin/publish-update.sh" "$work/dist_win/ft_vox" "$UPDATES_DIR" "$protocol")
-		[ -n "$want" ] || fail "no file changed since the last version: nothing to publish"
-		[ "$want" = "$version" ] || fail "this build is version $want, not $version: tag v$want instead"
-		NOTES=$notes "$bin/publish-update.sh" "$work/dist_win/ft_vox" "$UPDATES_DIR" "$protocol" "$work/ft_vox-launcher.exe"
-		log "$tag: published"
+		if [ -f "$UPDATES_DIR/versions/$version.txt" ]; then
+			log "$tag: already published"
+		else
+			"$bin/changelog-section.sh" "$DEPLOY_DIR/CHANGELOG.md" "v$version" > "$notes"
+			grep -q '[^[:space:]]' "$notes" || fail "no [v$version] notes in CHANGELOG.md (rename [next] to [v$version] under a fresh [next])"
+			build ft_vox-windows.zip ft_vox-launcher.exe ft_vox_server
+			want=$(DRY_RUN=1 "$bin/publish-update.sh" "$work/dist_win/ft_vox" "$UPDATES_DIR" "$protocol")
+			[ -n "$want" ] || fail "no file changed since the last version: nothing to publish"
+			[ "$want" = "$version" ] || fail "this build is version $want, not $version: tag v$want instead"
+			NOTES=$notes "$bin/publish-update.sh" "$work/dist_win/ft_vox" "$UPDATES_DIR" "$protocol" "$work/ft_vox-launcher.exe"
+			log "$tag: published for the launcher"
+		fi
+		# The server runs the latest version (the launcher reads server.txt): never an older one.
+		[ "$(tail -n 1 "$UPDATES_DIR/versions.txt" | cut -d' ' -f1)" = "$version" ] || exit 0
+		[ "$(cat "$PROD_DIR/version.txt" 2>/dev/null)" != "$version" ] || exit 0
+		[ -f "$work/ft_vox_server" ] || build ft_vox_server
+		cp "$work/ft_vox_server" "$DEPLOY_DIR/ft_vox_server"
+		PROD_DIR=$PROD_DIR UPDATES_DIR=$UPDATES_DIR "$bin/prod-server.sh" deploy || fail "the server was not restarted"
+		log "$tag: server restarted on $version"
 	elif [[ $tag == snapshot/* ]]; then
 		name=${tag#snapshot/}
 		[[ $name =~ ^[A-Za-z0-9._/-]{1,64}$ ]] || fail "snapshot name: letters, digits, . _ / - only (64 at most)"
@@ -110,7 +125,7 @@ while read -r commit tag; do
 	[ -n "$tag" ] || continue
 	grep -qxF "$commit $tag" "$seen" && continue
 	if [[ $tag =~ ^v || $tag == snapshot/* ]]; then
-		"$0" one "$commit" "$tag" < /dev/null || log "$tag: FAILED, not published"
+		"$0" one "$commit" "$tag" < /dev/null || log "$tag: FAILED"
 	fi
 	mark "$tag" "$commit $tag"
 done <<< "$now"

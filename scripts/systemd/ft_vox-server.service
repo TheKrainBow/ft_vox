@@ -1,17 +1,25 @@
 # ft_vox dedicated server (installed by `make prod-install`, see scripts/prod-server.sh).
-# Runs from @PROD_DIR@ (server.cfg, worlds/). Console commands: `make prod-cmd CMD="..."`
-# writes them to the `console` FIFO; output: `make prod-log`.
+# Runs from @PROD_DIR@ (server.cfg, worlds/), inside the ft_vox-build container
+# (scripts/deploy/Dockerfile): its binary may come from a collaborator's tag
+# (scripts/deploy-tags.sh), so it only sees @PROD_DIR@ and its port from server.cfg (TCP,
+# and UDP for voice). Console commands: `make prod-cmd CMD="..."` writes them to the
+# `console` FIFO; output: `make prod-log`.
 [Unit]
 Description=ft_vox dedicated server
-After=network-online.target
+After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 WorkingDirectory=@PROD_DIR@
 ExecStartPre=/bin/sh -c 'test -p console || mkfifo -m 600 console'
+ExecStartPre=-/usr/bin/docker rm -f ft_vox-server
 # Read-write open: the server's stdin never reaches end of file between commands.
-ExecStart=/bin/sh -c 'exec ./ft_vox_server <>console'
-# SIGTERM: the server saves the world and the players, then exits.
+# docker run passes SIGTERM on: the server saves the world and the players, then exits.
+ExecStart=/bin/sh -c 'port=$$(sed -n "s/^port=//p" server.cfg); port=$${port:-25585}; \
+	exec /usr/bin/docker run --rm -i --init --name ft_vox-server --user "$$(id -u):$$(id -g)" \
+	--cap-drop ALL --security-opt no-new-privileges --memory 4g --pids-limit 512 \
+	-p "$$port:$$port/tcp" -p "$$port:$$port/udp" -v "$$PWD:/srv" -w /srv ft_vox-build ./ft_vox_server <>console'
+ExecStopPost=-/usr/bin/docker rm -f ft_vox-server
 KillSignal=SIGTERM
 TimeoutStopSec=60
 Restart=on-failure

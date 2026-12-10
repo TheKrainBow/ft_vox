@@ -318,18 +318,20 @@ prod-log:
 prod-status:
 	systemctl --user --no-pager status ft_vox-server ft_vox-updates
 
-# Tags pushed to GitHub publish themselves (scripts/deploy-tags.sh): v1.x.y a version,
-# snapshot/<name> a snapshot, built in a sandbox container, polled every minute.
-#   make deploy-install   once, and again after a change to scripts/deploy-tags.sh,
-#                         publish-update.sh, changelog-section.sh, scripts/deploy/ or the deps
+# Tags pushed to GitHub publish themselves (scripts/deploy-tags.sh): v1.x.y a version and
+# the server restarted on it, snapshot/<name> a snapshot; built in a sandbox container,
+# polled every minute.
+#   make deploy-install   once, and again after a change to scripts/ or the deps (it runs
+#                         its own copy of scripts/)
 #   make deploy-now       poll now; make deploy-log  what happened (also <updates>/deploy.log)
 DEPLOY_DIR		?=	$(HOME)/ft_vox-deploy
 .PHONY: deploy-install deploy-now deploy-log
 deploy-install: windows-deps
-	DEPLOY_DIR=$(DEPLOY_DIR) UPDATES_DIR=$(UPDATES_DIR) scripts/deploy-tags.sh install $(CURDIR)
+	DEPLOY_DIR=$(DEPLOY_DIR) $(PROD_ENV) scripts/deploy-tags.sh install $(CURDIR)
 	mkdir -p $(HOME)/.config/systemd/user
 	for u in service timer; do \
 		sed -e "s|@DEPLOY_DIR@|$(DEPLOY_DIR)|g" -e "s|@UPDATES_DIR@|$(UPDATES_DIR)|g" \
+			-e "s|@PROD_DIR@|$(PROD_DIR)|g" -e "s|@UPDATES_PORT@|$(UPDATES_PORT)|g" \
 			scripts/systemd/ft_vox-deploy.$$u > $(HOME)/.config/systemd/user/ft_vox-deploy.$$u; \
 	done
 	systemctl --user daemon-reload
