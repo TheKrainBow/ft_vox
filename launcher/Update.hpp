@@ -141,13 +141,20 @@ inline bool parseVersions(const std::string &text, std::vector<Version> &out)
 	return true;
 }
 
-// snapshot.txt (make snapshot, scripts/publish-update.sh): "<protocol> <date> <branch>
-// <commit>". The launcher lists it as one more version named "snapshot": its manifest
-// is versions/snapshot.txt, its folder versions\snapshot\. False on anything else.
+// snapshots.txt (make snapshot, scripts/publish-update.sh): one snapshot per branch,
+// "<protocol> <date> <branch> <commit>" per line. Each is listed as a version named
+// snapshot-<branch, '/' as '+'>: manifest versions/<name>.txt, folder versions\<name>\.
 struct Snapshot {
 	Version version;
 	std::string branch, commit;
 };
+
+inline std::string snapshotName(const std::string &branch)
+{
+	std::string name = "snapshot-" + branch;
+	for (char &c : name) if (c == '/') c = '+';
+	return name;
+}
 
 inline bool parseSnapshot(const std::string &text, Snapshot &out)
 {
@@ -162,9 +169,24 @@ inline bool parseSnapshot(const std::string &text, Snapshot &out)
 		|| out.branch.size() > 64 || out.branch.find_first_not_of(branchChars) != std::string::npos
 		|| out.commit.size() < 4 || out.commit.size() > 40 || out.commit.find_first_not_of(hex) != std::string::npos)
 		return false;
-	out.version.name = "snapshot";
+	out.version.name = snapshotName(out.branch);
 	out.version.protocol = std::stoi(protocol);
 	out.version.patch = -1;
+	return true;
+}
+
+// False on any bad line or a branch twice.
+inline bool parseSnapshots(const std::string &text, std::vector<Snapshot> &out)
+{
+	out.clear();
+	std::istringstream in(text);
+	for (std::string line; std::getline(in, line);) {
+		if (line.find_first_not_of(" \r") == std::string::npos) continue;
+		Snapshot s;
+		if (!parseSnapshot(line, s)) return false;
+		for (const Snapshot &o : out) if (o.branch == s.branch) return false;
+		out.push_back(s);
+	}
 	return true;
 }
 

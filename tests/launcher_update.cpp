@@ -51,11 +51,17 @@ int main()
 
 	// The snapshot: one line, display text only from a safe set.
 	Snapshot snap;
-	assert(parseSnapshot("7 2026-12-10 feat/texture-bits 8f70922\n", snap) && snap.version.name == "snapshot"
+	assert(parseSnapshot("7 2026-12-10 feat/texture-bits 8f70922\n", snap) && snap.version.name == "snapshot-feat+texture-bits"
 		&& snap.version.protocol == 7 && snap.version.date == "2026-12-10" && snap.branch == "feat/texture-bits" && snap.commit == "8f70922");
 	for (const char *bad : {"", "7 2026-12-10 feat/x", "7 2026-12-10 feat/x 8f70922 more", "x 2026-12-10 feat/x 8f70922",
 			"7 <b>2026-12 feat/x 8f70922", "7 2026-12-10 feat\\x 8f70922", "7 2026-12-10 feat/x 8F70922", "7 2026-12-10 feat/x abc"})
 		assert(!parseSnapshot(bad, snap));
+	std::vector<Snapshot> snaps;
+	assert(parseSnapshots("7 2026-12-10 feat/a 8f70922\r\n\n6 2026-12-11 main abcd\n", snaps) && snaps.size() == 2
+		&& snaps[1].version.name == "snapshot-main" && snaps[1].version.protocol == 6);
+	assert(parseSnapshots("", snaps) && snaps.empty());
+	assert(!parseSnapshots("7 2026-12-10 feat/a 8f70922\n7 2026-12-11 feat/a abcd\n", snaps)); // a branch twice
+	assert(!parseSnapshots("7 2026-12-10 feat/a 8f70922\nnonsense\n", snaps));
 
 	std::cout << "Launcher update: manifest parsing, unsafe paths, download and remove plan, versions, snapshot passed" << std::endl;
 	return 0;

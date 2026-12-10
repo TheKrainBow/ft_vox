@@ -259,19 +259,25 @@ $(WIN_OBJ_PATH)launcher-icon.o: launcher/launcher.rc launcher/ft_vox.ico
 ft_vox-launcher.exe: launcher/launcher.cpp launcher/Update.hpp $(WIN_OBJ_PATH)launcher-icon.o
 	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp $(WIN_OBJ_PATH)launcher-icon.o -o $@ -mwindows -static -lwinhttp -lbcrypt -lgdi32 -lshell32 -lole32 -luuid -ladvapi32
 
-PROTOCOL		=	$(shell sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' includes/Protocol.hpp)
-publish: $(WIN_ZIP) ft_vox-launcher.exe
-	scripts/publish-update.sh $(WIN_DIST) $(UPDATES_DIR) $(PROTOCOL) ft_vox-launcher.exe
+# From main, clean tree: next version, CHANGELOG.md [next] -> [v1.x.y], tag v1.x.y
+# (scripts/release.sh); any failure before the push undoes it all.
+publish:
+	scripts/release.sh $(UPDATES_DIR)
 
 # `make snapshot` publishes the current commit (BRANCH=<branch>: that local branch, built
-# in a temporary worktree) as the launcher's one snapshot, with this checkout's launcher:
-# no new version, nothing added to versions.txt. `make delete-snapshot` takes it down.
-.PHONY: snapshot delete-snapshot
+# in a temporary worktree) as that branch's snapshot, replacing its previous one, with
+# this checkout's launcher: no new version, nothing added to versions.txt.
+# `make delete-snapshot [BRANCH=<branch>]` takes one down (default: the current branch;
+# the git branch may be gone), `make delete-all-snapshots` all of them.
+.PHONY: snapshot delete-snapshot delete-all-snapshots
 snapshot:
 	scripts/snapshot.sh $(UPDATES_DIR) $(BRANCH)
 
 delete-snapshot:
-	scripts/publish-update.sh --delete-snapshot $(UPDATES_DIR)
+	scripts/publish-update.sh --delete-snapshot $(UPDATES_DIR) "$(or $(BRANCH),$(shell git rev-parse --abbrev-ref HEAD))"
+
+delete-all-snapshots:
+	scripts/publish-update.sh --delete-all-snapshots $(UPDATES_DIR)
 
 serve-updates:
 	python3 -m http.server --bind 0.0.0.0 --directory $(UPDATES_DIR) $(UPDATES_PORT)

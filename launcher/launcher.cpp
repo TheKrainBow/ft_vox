@@ -44,18 +44,34 @@ std::wstring selfPath;  // this exe
 struct Row {
 	update::Version version;
 	bool published = false, installed = false;
-	std::string snapshot; // "<branch> <commit>" for the snapshot row (snapshot.txt), else empty
+	std::string snapshot; // "<branch> <commit>" for a snapshot row (snapshots.txt), else empty
 };
 std::mutex mutex;
 std::vector<Row> rows; // newest first
 std::string serverVersion; // the official server's, from server.txt; empty: unknown
 bool online = false, busy = true;
 bool keepOpen = false; // after Play; keepOpen= in launcher.cfg
+bool showSnapshots = false; // showSnapshots= in launcher.cfg; hidden ones wait in hiddenSnapshots
+std::vector<Row> hiddenSnapshots;
 std::wstring status = L"Looking for versions...";
 float progress = -1.0f; // 0..1 while downloading
 int selected = -1, scroll = 0;
+// The selected version's notes (versions/<v>.md, from CHANGELOG.md), shown in place of the list.
+bool showNotes = false;
+std::string notesFor;           // the version they belong to
+std::wstring notesTitle;        // its name as shown
+std::wstring notes;             // "Loading...", the notes, or why there are none
+int notesScroll = 0, notesHeight = 0; // pixels
 
 std::wstring widen(const std::string &s) { return std::wstring(s.begin(), s.end()); } // ASCII only (safePath, parseVersion)
+
+std::wstring fromUtf8(const std::string &s)
+{
+	const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+	std::wstring w(size_t(std::max(n, 0)), L'\0');
+	if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+	return w;
+}
 
 void refresh() { PostMessageW(window, WM_REFRESH, 0, 0); }
 void setStatus(const std::wstring &text, float p = -1.0f)
@@ -370,6 +386,27 @@ bool selfUpdate()
 	return false; // not fatal: this launcher still works
 }
 
+// A row's name as shown: a snapshot by its branch.
+std::wstring displayName(const Row &r)
+{
+	return r.snapshot.empty() ? widen(r.version.name) : L"snapshot " + widen(r.snapshot.substr(0, r.snapshot.find(' ')));
+}
+
+// Selects the newest version that can join the server, else the newest version, else the
+// first row; never a snapshot when a version exists. `mutex` held.
+void pickDefault()
+{
+	update::Version s;
+	const bool known = update::parseVersion(serverVersion, s);
+	selected = -1;
+	for (int i = 0; i < int(rows.size()); ++i)
+		if (rows[i].snapshot.empty() && selected < 0) selected = i;
+	for (int i = 0; i < int(rows.size()); ++i)
+		if (rows[i].snapshot.empty() && known && rows[i].version.protocol == s.protocol) { selected = i; break; }
+	if (selected < 0 && !rows.empty()) selected = 0;
+	scroll = 0;
+}
+
 // Worker: the installed versions, then the published ones and the server's.
 void loadVersions()
 {
@@ -412,41 +449,65 @@ void loadVersions()
 	} else
 		server.clear();
 	std::sort(found.begin(), found.end(), [](const Row &a, const Row &b) { return a.version.newerThan(b.version); });
-	// The snapshot (make snapshot): listed first, never picked by default. Once the server
-	// has none, the installed copy is deleted.
+	// Snapshots (make snapshot), one per branch: listed first with Show snapshots, never
+	// picked by default. Online, the folders of snapshots the server no longer has go.
 	std::string snapText;
-	update::Snapshot snap;
-	if (reached && httpText(base + "snapshot.txt", snapText, error) && update::parseSnapshot(snapText, snap)) {
-		const std::wstring folder = versionFolder(snap.version.name);
-		found.insert(found.begin(), {snap.version, true, exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME),
-			snap.branch + " " + snap.commit});
-	} else if (reached)
-		deleteTree(home + L"versions\\snapshot");
+	std::vector<update::Snapshot> snaps;
+	if (!reached || !httpText(base + "snapshots.txt", snapText, error) || !update::parseSnapshots(snapText, snaps)) snaps.clear();
+	std::vector<Row> snapRows;
+	for (const update::Snapshot &sn : snaps) {
+		const std::wstring folder = versionFolder(sn.version.name);
+		snapRows.push_back({sn.version, true, exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME), sn.branch + " " + sn.commit});
+	}
+	if (reached) {
+		HANDLE old = FindFirstFileW((home + L"versions\\snapshot*").c_str(), &entry);
+		if (old != INVALID_HANDLE_VALUE) {
+			do {
+				const std::wstring name = entry.cFileName;
+				bool listed = false;
+				for (const update::Snapshot &sn : snaps) listed = listed || name == widen(sn.version.name);
+				if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !listed && (name == L"snapshot" || name.rfind(L"snapshot-", 0) == 0))
+					deleteTree(home + L"versions\\" + name);
+			} while (FindNextFileW(old, &entry));
+			FindClose(old);
+		}
+	}
 	std::lock_guard<std::mutex> lock(mutex);
 	rows = found;
+	hiddenSnapshots = snapRows;
+	if (showSnapshots) {
+		rows.insert(rows.begin(), hiddenSnapshots.begin(), hiddenSnapshots.end());
+		hiddenSnapshots.clear();
+	}
 	serverVersion = server;
 	online = reached;
 	busy = false;
-	selected = -1;
-	for (int i = 0; i < int(rows.size()); ++i)
-		if (rows[i].snapshot.empty() && selected < 0) selected = i; // newest version
-	for (int i = 0; i < int(rows.size()); ++i)
-		if (rows[i].snapshot.empty() && !server.empty() && rows[i].version.protocol == s.protocol) { selected = i; break; } // newest that can join
-	if (selected < 0 && !rows.empty()) selected = 0; // only the snapshot
+	pickDefault();
 	if (!reached) status = rows.empty() ? L"Cannot reach the update server, and nothing is installed yet."
 		: L"Offline: only installed versions can start.";
 	else status = rows.empty() ? L"No version published yet." : L"Pick a version, then Play.";
 	refresh();
 }
 
-// launcher.cfg in .ft_vox: its lines, keepOpen= replaced. UI thread.
-void saveKeepOpen(bool on)
+// Worker: the notes of version `name`; dropped if another version's were asked meanwhile.
+void loadNotes(std::string name)
+{
+	std::string text, error;
+	const std::wstring shown = httpText(baseUrl() + "versions/" + name + ".md", text, error) && !text.empty()
+		? fromUtf8(text) : L"No notes for this version.";
+	std::lock_guard<std::mutex> lock(mutex);
+	if (notesFor == name) notes = shown;
+	refresh();
+}
+
+// launcher.cfg in .ft_vox: its lines, <key>= replaced. UI thread.
+void saveOption(const std::string &key, bool on)
 {
 	std::istringstream in(readFile(home + L"launcher.cfg"));
 	std::string out;
 	for (std::string line; std::getline(in, line);)
-		if (line.rfind("keepOpen=", 0) != 0) out += line + "\n";
-	std::ofstream((home + L"launcher.cfg").c_str(), std::ios::binary) << out << "keepOpen=" << (on ? 1 : 0) << "\n";
+		if (line.rfind(key + "=", 0) != 0) out += line + "\n";
+	std::ofstream((home + L"launcher.cfg").c_str(), std::ios::binary) << out << key << "=" << (on ? 1 : 0) << "\n";
 }
 
 bool startGame(const std::wstring &folder, bool withLog)
@@ -612,7 +673,8 @@ void title(HDC dc, int x, int y, int block)
 constexpr RECT LIST{32, 150, 700, 440};
 constexpr int ROW_H = 40, VISIBLE_ROWS = (LIST.bottom - LIST.top - 8) / ROW_H;
 constexpr RECT PLAY{732, 250, 968, 314}, PLAY_LOG{732, 326, 968, 370}, KEEP_OPEN{732, 384, 968, 408},
-	UNINSTALL{732, 418, 968, 456};
+	UNINSTALL{732, 418, 968, 456}, CHANGES{732, 150, 968, 188},
+	SHOW_SNAPSHOTS{LIST.right - 190, LIST.top - 30, LIST.right, LIST.top - 4};
 POINT mouse{-1, -1};
 
 bool inside(const RECT &r, POINT p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
@@ -627,6 +689,50 @@ void button(HDC dc, RECT r, const std::wstring &label, bool primary, bool enable
 	InflateRect(&inner, -2, -2);
 	frame(dc, inner, hover ? RGB(255, 255, 255) : shade(RGB(160, 160, 160), primary ? 20 : 0), 1);
 	text(dc, label, r, enabled ? RGB(255, 255, 255) : RGB(150, 150, 150), primary ? look.bold : look.text, DT_CENTER);
+}
+
+void checkbox(HDC dc, RECT r, const std::wstring &label, bool on)
+{
+	RECT box{r.left, r.top + 3, r.left + 18, r.top + 21};
+	HBRUSH boxBack = CreateSolidBrush(RGB(28, 22, 18));
+	FillRect(dc, &box, boxBack);
+	DeleteObject(boxBack);
+	frame(dc, box, inside(r, mouse) ? RGB(255, 255, 255) : RGB(170, 170, 170), 1);
+	if (on) {
+		RECT tick = box;
+		InflateRect(&tick, -4, -4);
+		fill(dc, tick, look.accent);
+	}
+	text(dc, label, {box.right + 10, r.top, r.right, r.bottom}, RGB(230, 230, 230), look.small);
+}
+
+// The notes, wrapped, scrolled by notesScroll. A line not starting with a bullet is a heading.
+void drawNotes(HDC dc)
+{
+	const RECT area{LIST.left + 16, LIST.top + 10, LIST.right - 16, LIST.bottom - 10};
+	HRGN clip = CreateRectRgn(area.left, area.top, area.right, area.bottom);
+	SelectClipRgn(dc, clip);
+	int y = area.top - notesScroll;
+	std::wistringstream in(notes);
+	for (std::wstring line; std::getline(in, line);) {
+		if (!line.empty() && line.back() == L'\r') line.pop_back();
+		if (line.empty()) { y += 10; continue; }
+		const bool heading = line[0] != L'\x2022' && line[0] != L'-';
+		SelectObject(dc, heading ? look.text : look.small);
+		RECT r{area.left + (heading ? 0 : 12), y, area.right, y};
+		const UINT flags = DT_WORDBREAK | DT_NOPREFIX;
+		DrawTextW(dc, line.c_str(), -1, &r, flags | DT_CALCRECT);
+		RECT shadow = r;
+		OffsetRect(&shadow, 2, 2);
+		SetTextColor(dc, RGB(30, 30, 30));
+		DrawTextW(dc, line.c_str(), -1, &shadow, flags);
+		SetTextColor(dc, heading ? RGB(255, 255, 255) : RGB(225, 225, 225));
+		DrawTextW(dc, line.c_str(), -1, &r, flags);
+		y = r.bottom + (heading ? 4 : 2);
+	}
+	notesHeight = y + notesScroll - area.top;
+	SelectClipRgn(dc, nullptr);
+	DeleteObject(clip);
 }
 
 void paint(HDC dc)
@@ -647,19 +753,21 @@ void paint(HDC dc)
 	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {600, 80, 968, 104},
 		RGB(220, 220, 220), look.small, DT_RIGHT);
 
-	// The versions.
+	// The versions, or the selected one's notes.
 	HBRUSH panel = CreateSolidBrush(RGB(28, 22, 18)), pick = CreateSolidBrush(RGB(70, 60, 50));
 	FillRect(dc, &LIST, panel);
 	frame(dc, LIST, RGB(0, 0, 0), 2);
-	text(dc, L"Versions", {LIST.left, LIST.top - 30, LIST.right, LIST.top - 4}, RGB(255, 255, 255), look.bold);
-	for (int i = 0; i < VISIBLE_ROWS && scroll + i < int(rows.size()); ++i) {
+	text(dc, showNotes ? L"Changes in " + notesTitle : L"Versions", {LIST.left, LIST.top - 30, LIST.right, LIST.top - 4},
+		RGB(255, 255, 255), look.bold);
+	if (showNotes) drawNotes(dc);
+	for (int i = 0; !showNotes && i < VISIBLE_ROWS && scroll + i < int(rows.size()); ++i) {
 		const Row &row = rows[size_t(scroll + i)];
 		RECT r = rowRect(i);
 		if (scroll + i == selected) { FillRect(dc, &r, pick); frame(dc, r, RGB(255, 255, 255), 1); }
 		else if (inside(r, mouse)) frame(dc, r, RGB(110, 100, 90), 1);
 		RECT name = r;
 		name.left += 12;
-		text(dc, widen(row.version.name), name, RGB(255, 255, 255), look.bold);
+		text(dc, row.snapshot.empty() ? widen(row.version.name) : L"snapshot", name, RGB(255, 255, 255), look.bold);
 		RECT date = r;
 		date.left += 100;
 		text(dc, widen(row.version.date + (row.snapshot.empty() ? "" : "  " + row.snapshot)), date, RGB(160, 160, 160), look.small);
@@ -673,7 +781,7 @@ void paint(HDC dc)
 		tag.right -= 12;
 		text(dc, tags, tag, tagColor, look.small, DT_RIGHT);
 	}
-	if (rows.size() > size_t(VISIBLE_ROWS))
+	if (!showNotes && rows.size() > size_t(VISIBLE_ROWS))
 		text(dc, std::to_wstring(scroll + 1) + L"-" + std::to_wstring(std::min<int>(scroll + VISIBLE_ROWS, int(rows.size()))) + L" of "
 			+ std::to_wstring(rows.size()) + L"  (wheel to scroll)", {LIST.left, LIST.bottom + 2, LIST.right, LIST.bottom + 22}, RGB(180, 180, 180), look.small);
 	DeleteObject(panel);
@@ -681,22 +789,14 @@ void paint(HDC dc)
 
 	// Play.
 	const bool canPlay = !busy && selected >= 0;
-	std::wstring chosen = selected >= 0 ? widen(rows[size_t(selected)].version.name) : L"";
+	std::wstring chosen = selected >= 0 ? displayName(rows[size_t(selected)]) : L"";
 	text(dc, selected >= 0 ? L"Selected: " + chosen : L"", {PLAY.left, PLAY.top - 40, PLAY.right, PLAY.top - 8}, RGB(255, 255, 255), look.text, DT_CENTER);
 	button(dc, PLAY, selected >= 0 && !rows[size_t(selected)].installed ? L"Install and play" : L"Play", true, canPlay);
 	button(dc, PLAY_LOG, L"Play with debug log", false, canPlay);
 	button(dc, UNINSTALL, L"Uninstall", false, canPlay && rows[size_t(selected)].installed);
-	RECT box{KEEP_OPEN.left, KEEP_OPEN.top + 3, KEEP_OPEN.left + 18, KEEP_OPEN.top + 21};
-	HBRUSH boxBack = CreateSolidBrush(RGB(28, 22, 18));
-	FillRect(dc, &box, boxBack);
-	DeleteObject(boxBack);
-	frame(dc, box, inside(KEEP_OPEN, mouse) ? RGB(255, 255, 255) : RGB(170, 170, 170), 1);
-	if (keepOpen) {
-		RECT tick = box;
-		InflateRect(&tick, -4, -4);
-		fill(dc, tick, look.accent);
-	}
-	text(dc, L"Keep the launcher open", {box.right + 10, KEEP_OPEN.top, KEEP_OPEN.right, KEEP_OPEN.bottom}, RGB(230, 230, 230), look.small);
+	button(dc, CHANGES, showNotes ? L"Back to versions" : L"Changes", false, showNotes || selected >= 0);
+	checkbox(dc, KEEP_OPEN, L"Keep the launcher open", keepOpen);
+	if (!showNotes) checkbox(dc, SHOW_SNAPSHOTS, L"Show snapshots", showSnapshots);
 
 	// Status and progress.
 	text(dc, status, {32, 468, 968, 490}, RGB(230, 230, 230), look.small);
@@ -756,6 +856,48 @@ void uninstallSelected()
 	setStatus(installed ? L"Could not uninstall " + widen(name) + L": close the game first." : L"Uninstalled " + widen(name) + L".");
 }
 
+// Shows or hides the snapshot rows, keeping the selection when it stays. UI thread.
+void setShowSnapshots(bool on)
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		const std::string keep = selected >= 0 ? rows[size_t(selected)].version.name : "";
+		showSnapshots = on;
+		if (on) {
+			rows.insert(rows.begin(), hiddenSnapshots.begin(), hiddenSnapshots.end());
+			hiddenSnapshots.clear();
+		} else {
+			for (const Row &r : rows) if (!r.snapshot.empty()) hiddenSnapshots.push_back(r);
+			rows.erase(std::remove_if(rows.begin(), rows.end(), [](const Row &r) { return !r.snapshot.empty(); }), rows.end());
+		}
+		pickDefault();
+		for (int i = 0; i < int(rows.size()); ++i)
+			if (rows[i].version.name == keep) selected = i;
+		scroll = std::clamp(scroll, std::max(0, selected - VISIBLE_ROWS + 1), std::max(0, selected));
+	}
+	saveOption("showSnapshots", on);
+	InvalidateRect(window, nullptr, FALSE);
+}
+
+// Shows the selected version's notes, or the list again. UI thread.
+void toggleNotes()
+{
+	std::string name;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (showNotes) showNotes = false;
+		else if (selected >= 0) {
+			showNotes = true;
+			notesScroll = 0;
+			name = notesFor = rows[size_t(selected)].version.name;
+			notesTitle = displayName(rows[size_t(selected)]);
+			notes = L"Loading...";
+		}
+	}
+	if (!name.empty()) std::thread(loadNotes, name).detach();
+	InvalidateRect(window, nullptr, FALSE);
+}
+
 void select(int index)
 {
 	{
@@ -763,6 +905,10 @@ void select(int index)
 		if (busy || rows.empty()) return;
 		selected = std::clamp(index, 0, int(rows.size()) - 1);
 		scroll = std::clamp(scroll, std::max(0, selected - VISIBLE_ROWS + 1), selected);
+	}
+	if (showNotes) { // follow the selection
+		showNotes = false;
+		toggleNotes();
 	}
 	InvalidateRect(window, nullptr, FALSE);
 }
@@ -796,13 +942,16 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		if (inside(PLAY, p)) startPlay(false);
 		else if (inside(PLAY_LOG, p)) startPlay(true);
 		else if (inside(UNINSTALL, p)) uninstallSelected();
+		else if (inside(CHANGES, p)) toggleNotes();
+		else if (showNotes) {}
+		else if (inside(SHOW_SNAPSHOTS, p)) { if (!busy) setShowSnapshots(!showSnapshots); }
 		else if (inside(KEEP_OPEN, p)) {
 			bool on;
 			{
 				std::lock_guard<std::mutex> lock(mutex);
 				on = keepOpen = !keepOpen;
 			}
-			saveKeepOpen(on);
+			saveOption("keepOpen", on);
 			InvalidateRect(hwnd, nullptr, FALSE);
 		}
 		else
@@ -815,7 +964,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 	}
 	case WM_MOUSEWHEEL: {
 		std::lock_guard<std::mutex> lock(mutex);
-		scroll = std::clamp(scroll - GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA, 0, std::max(0, int(rows.size()) - VISIBLE_ROWS));
+		const int notches = GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA;
+		if (showNotes)
+			notesScroll = std::clamp(notesScroll - notches * 40, 0, std::max(0, notesHeight - int(LIST.bottom - LIST.top - 20)));
+		else
+			scroll = std::clamp(scroll - notches, 0, std::max(0, int(rows.size()) - VISIBLE_ROWS));
 		InvalidateRect(hwnd, nullptr, FALSE);
 		return 0;
 	}
@@ -884,6 +1037,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show)
 		size.right - size.left, size.bottom - size.top, nullptr, nullptr, instance, nullptr);
 	ShowWindow(window, show);
 	keepOpen = readFile(home + L"launcher.cfg").find("keepOpen=1") != std::string::npos;
+	showSnapshots = readFile(home + L"launcher.cfg").find("showSnapshots=1") != std::string::npos;
 	std::thread(loadVersions).detach();
 
 	MSG msg;

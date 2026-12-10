@@ -1,0 +1,6 @@
+[next]
+Launcher
+• Changes: see what each version brings (from this version on)
+• Uninstall removes the selected version from your PC; Play downloads it again
+• Show snapshots: test builds of work in progress, one per feature, hidden unless you tick it
+• Wider window, so long names fit

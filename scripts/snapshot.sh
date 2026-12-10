@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# make snapshot [BRANCH=<branch>]: builds the Windows game and publishes it as the
-# launcher's one snapshot (scripts/publish-update.sh), with this checkout's launcher.
+# make snapshot [BRANCH=<branch>]: builds the Windows game and publishes it as that
+# branch's snapshot, replacing its previous one (scripts/publish-update.sh), with this
+# checkout's launcher. Its notes are the branch's [next] in CHANGELOG.md.
 #   snapshot.sh <updates folder> [branch]
 # Without a branch: the current commit (uncommitted changes refused). With one: that
 # local branch, built in a temporary worktree that borrows this checkout's fetched deps.
@@ -29,4 +30,9 @@ commit=$(git -C "$src" rev-parse --short HEAD)
 protocol=$(sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' "$src/includes/Protocol.hpp")
 
 make -C "$src" ft_vox-windows.zip
-SNAPSHOT="$(date -u +%Y-%m-%d) $branch $commit" scripts/publish-update.sh "$src/dist_win/ft_vox" "$updates" "$protocol" ft_vox-launcher.exe
+# Its notes: the branch's [next], what it brings over the last version.
+notes=$(mktemp)
+scripts/changelog-section.sh "$src/CHANGELOG.md" next > "$notes"
+[ -s "$notes" ] || echo "No notes in this branch's [next]." > "$notes"
+NOTES=$notes SNAPSHOT="$(date -u +%Y-%m-%d) $branch $commit" scripts/publish-update.sh "$src/dist_win/ft_vox" "$updates" "$protocol" ft_vox-launcher.exe
+rm -f "$notes"
