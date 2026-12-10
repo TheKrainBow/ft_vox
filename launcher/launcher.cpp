@@ -32,7 +32,7 @@ namespace {
 constexpr const char *DEFAULT_URL = "https://vox.launcher.maagosti.fr/";
 constexpr const char *INSTALLED_MANIFEST = "installed.txt";
 constexpr const wchar_t *GAME = L"ft_vox.exe", *GAME_LOG = L"ft_voxDebug.exe";
-constexpr int WIDTH = 800, HEIGHT = 500;
+constexpr int WIDTH = 1000, HEIGHT = 520;
 enum { WM_REFRESH = WM_APP, WM_STARTED };
 
 HWND window;
@@ -609,9 +609,9 @@ void title(HDC dc, int x, int y, int block)
 }
 
 // Layout.
-constexpr RECT LIST{32, 150, 500, 440};
+constexpr RECT LIST{32, 150, 700, 440};
 constexpr int ROW_H = 40, VISIBLE_ROWS = (LIST.bottom - LIST.top - 8) / ROW_H;
-constexpr RECT PLAY{532, 250, 768, 314}, PLAY_LOG{532, 326, 768, 370}, KEEP_OPEN{532, 384, 768, 408};
+constexpr RECT PLAY{732, 250, 968, 314}, PLAY_LOG{732, 326, 968, 370}, KEEP_OPEN{732, 384, 968, 408};
 POINT mouse{-1, -1};
 
 bool inside(const RECT &r, POINT p) { return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom; }
@@ -644,12 +644,12 @@ void paint(HDC dc)
 	for (const Row &r : rows)
 		if (r.installed) installedList += (installedList.empty() ? L"" : L", ") + widen(r.version.name);
 	if (!busy || !rows.empty())
-		text(dc, installedList.empty() ? L"Nothing installed yet" : L"Installed: " + installedList, {400, 30, 768, 56},
+		text(dc, installedList.empty() ? L"Nothing installed yet" : L"Installed: " + installedList, {600, 30, 968, 56},
 			RGB(255, 255, 255), look.bold, DT_RIGHT);
-	if (!online && !busy) text(dc, L"Offline", {400, 56, 768, 80}, RGB(200, 200, 200), look.small, DT_RIGHT);
+	if (!online && !busy) text(dc, L"Offline", {600, 56, 968, 80}, RGB(200, 200, 200), look.small, DT_RIGHT);
 	update::Version server;
 	const bool knowServer = update::parseVersion(serverVersion, server);
-	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {400, 80, 768, 104},
+	text(dc, knowServer ? L"Server runs " + widen(serverVersion) : L"Server version unknown", {600, 80, 968, 104},
 		RGB(220, 220, 220), look.small, DT_RIGHT);
 
 	// The versions.
@@ -703,9 +703,9 @@ void paint(HDC dc)
 	text(dc, L"Keep the launcher open", {box.right + 10, KEEP_OPEN.top, KEEP_OPEN.right, KEEP_OPEN.bottom}, RGB(230, 230, 230), look.small);
 
 	// Status and progress.
-	text(dc, status, {32, 448, 768, 470}, RGB(230, 230, 230), look.small);
+	text(dc, status, {32, 468, 968, 490}, RGB(230, 230, 230), look.small);
 	if (progress >= 0.0f) {
-		RECT bar{32, 474, 768, 486};
+		RECT bar{32, 494, 968, 506};
 		HBRUSH back = CreateSolidBrush(RGB(20, 20, 20)), green = CreateSolidBrush(RGB(96, 190, 60));
 		FillRect(dc, &bar, back);
 		RECT done = bar;
