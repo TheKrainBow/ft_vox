@@ -29,8 +29,14 @@ int main() {
     }
 
     glm::ivec3 hit;
+    // From an air cell (the generated one may be stone: that cell would be hit itself).
+    assert(loader.setBlock({0, 0}, {1, 1, 2}, AIR, false));
     assert(raycaster.raycastHit({1.5f, 1.5f, 2.5f}, {1, 0, 0}, 5.0f, hit));
     assert(hit == glm::ivec3(2, 1, 2));
+    // The camera inside a block hits that block, not the one behind it.
+    assert(raycaster.raycastHit({2.5f, 5.5f, 2.5f}, {1, 0, 0}, 5.0f, hit));
+    assert(hit == glm::ivec3(2, 5, 2));
+    assert(raycaster.raycastHitFetch({2.5f, 5.5f, 2.5f}, {1, 0, 0}, 5.0f, hit, true) == STONE && hit == glm::ivec3(2, 5, 2));
     assert(loader.getBlock({0, 0}, {2, 0, 2}) == BEDROCK);
     // Empty space above the generated terrain remains a miss too.
     assert(!raycaster.raycastHit({1.5f, 10000.5f, 2.5f}, {1, 0, 0}, 5.0f, hit));
