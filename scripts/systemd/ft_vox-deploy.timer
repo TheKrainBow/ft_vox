@@ -1,0 +1,9 @@
+[Unit]
+Description=ft_vox: look for pushed tags every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

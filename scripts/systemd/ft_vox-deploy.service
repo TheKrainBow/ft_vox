@@ -1,0 +1,10 @@
+# Publishes the v1.x.y and snapshot/<name> tags pushed to GitHub (scripts/deploy-tags.sh,
+# installed by `make deploy-install`), started by ft_vox-deploy.timer. Log: deploy.log in
+# the updates folder.
+[Unit]
+Description=ft_vox: publish pushed tags for the launcher
+
+[Service]
+Type=oneshot
+Environment=DEPLOY_DIR=@DEPLOY_DIR@ UPDATES_DIR=@UPDATES_DIR@
+ExecStart=@DEPLOY_DIR@/bin/deploy-tags.sh
