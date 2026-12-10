@@ -17,7 +17,7 @@ namespace save {
 constexpr int REGION_COLUMNS = 32;
 constexpr const char *WORLDS_DIR = "worlds";
 
-// Absolute block edits from older worlds replay over the current terrain.
+// Player edits replay over current terrain. Simulated flow requires matching terrain.
 constexpr bool supportsGenerator(uint16_t version) {
 	return version >= 1 && version <= net::GENERATOR_VERSION;
 }

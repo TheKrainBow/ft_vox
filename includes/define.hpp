@@ -115,10 +115,10 @@ constexpr bool isOre(char block) {
 # define FLOWER_DEAD_BUSH    'j'
 
 
-constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n';
+constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 25
+#define NB_BLOCKS 26
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -145,7 +145,8 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n';
 		diamond_ore,
 		planks,
 		red_mushroom,
-		brown_mushroom
+		brown_mushroom,
+		snow_bush
 };
 struct block_correspondance
 {
@@ -178,6 +179,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{diamond_ore, DIAMOND_ORE},
 	{planks, PLANKS},
 	{red_mushroom, RED_MUSHROOM},
-	{brown_mushroom, BROWN_MUSHROOM}
+	{brown_mushroom, BROWN_MUSHROOM},
+	{snow_bush, SNOW_BUSH}
 };
 // AND blockNames in srcs/StoneEngine.cpp

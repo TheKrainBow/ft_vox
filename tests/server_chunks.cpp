@@ -35,7 +35,7 @@ int main() {
 	const vec3 p = camera.getPosition();
 	camera.setPos({p.x - 0.5, p.y, p.z - 0.5});
 	const ivec2 center = camera.getChunkPosition(CHUNK_SIZE);
-	const uint64_t golden = 0x7ab88efd53af69feull;
+	const uint64_t golden = 0xaabc288c77034336ull;
 	const size_t wantedCount = (2 * (RADIUS + 1) + 1) * (2 * (RADIUS + 1) + 1);
 
 	ThreadPool pool(std::max(2u, std::thread::hardware_concurrency()));

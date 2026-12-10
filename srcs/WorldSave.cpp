@@ -1,5 +1,6 @@
 #include "Version.hpp"
 #include "WorldSave.hpp"
+#include "Lava.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -14,7 +15,8 @@ namespace save {
 
 namespace {
 
-constexpr char REGION_MAGIC[4] = {'F', 'V', 'R', '1'};
+constexpr char REGION_MAGIC[] = "FVR2";
+constexpr char LEGACY_REGION_MAGIC[] = "FVR1";
 
 bool readFile(const fs::path &path, std::string &out)
 {
@@ -136,18 +138,31 @@ std::vector<net::Edits> readRegions(const std::string &dir)
 	for (const auto &entry : fs::directory_iterator(fs::path(dir) / "regions", ec)) {
 		if (entry.path().extension() != ".bin") continue;
 		std::string bytes;
-		if (!readFile(entry.path(), bytes) || bytes.size() < 4 || bytes.compare(0, 4, REGION_MAGIC, 4) != 0) {
+		if (!readFile(entry.path(), bytes) || bytes.size() < 4 || (bytes.compare(0, 4, REGION_MAGIC) != 0 && bytes.compare(0, 4, LEGACY_REGION_MAGIC) != 0)) {
 			std::cerr << "Skipping unreadable region " << entry.path().string() << std::endl;
 			continue;
 		}
 		std::vector<net::Edits> region;
 		net::Reader r{reinterpret_cast<const uint8_t *>(bytes.data()) + 4, reinterpret_cast<const uint8_t *>(bytes.data()) + bytes.size()};
+		// world.cfg can be newer than an untouched region. Each region needs
+		// its own terrain version before its simulated flow is safe to replay.
+		uint16_t generator = 0;
+		if (bytes.compare(0, 4, REGION_MAGIC) == 0) r(generator);
 		r(region);
 		if (!r.ok || r.p != r.end) {
 			std::cerr << "Skipping corrupt region " << entry.path().string() << std::endl;
 			continue;
 		}
-		columns.insert(columns.end(), region.begin(), region.end());
+		for (auto &column : region) {
+			if (generator != net::GENERATOR_VERSION) {
+				auto &cells = column.cells;
+				cells.erase(std::remove_if(cells.begin(), cells.end(), [](const net::Edits::Cell &cell) {
+					char b = char(cell.block);
+					return isLiquid(b) && b != WATER && b != LAVA;
+				}), cells.end());
+			}
+			columns.push_back(std::move(column));
+		}
 	}
 	return columns;
 }
@@ -156,6 +171,7 @@ bool writeRegion(const std::string &dir, int rx, int rz, const std::vector<net::
 {
 	net::Writer w;
 	std::vector<net::Edits> copy = columns; // Writer takes non-const vectors
+	w(net::GENERATOR_VERSION);
 	w(copy);
 	std::string bytes(REGION_MAGIC, 4);
 	bytes.append(w.bytes.begin(), w.bytes.end());

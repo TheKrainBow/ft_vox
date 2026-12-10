@@ -243,7 +243,8 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 	temp = std::clamp(temp + tempBias, -1.0, 1.0);
 	humidity = std::clamp(humidity + humidBias, -1.0, 1.0);
 
-	if (temp <= -0.2) return SNOWY;
+	if (temp <= -0.2)
+		return !shore && humidity > 0.43 ? SNOW_FOREST : SNOWY;
 	if (shore) return BEACH;
 
 	// Climate-driven biomes
@@ -320,6 +321,17 @@ double NoiseGenerator::getHeight(ivec2 pos)
 		land += strength * (23 * spur - 11 * hollow + 3 * hummocks);
 	}
 
+	// The climate fields set biome size. These independent, shorter fields
+	// change the shape and spacing of individual contours inside each region.
+	double u = 0.6 * world.x - 0.8 * world.y + 46 * rolls;
+	double v = 0.8 * world.x + 0.6 * world.y + 33 * detail;
+	double rise = singleNoise(u * 0.009 + 18.3, v * 0.006 - 2.9);
+	double knoll = singleNoise((v + 12 * rise) * 0.025 + 8.6, u * 0.021 - 1.4);
+	double roughness = singleNoise(world.x * 0.0028 + 30.1, world.y * 0.0028 - 12.9);
+	// Sheltered plains retain quiet stretches. Exposed slopes carry more relief.
+	double amplitude = smoothBlend(1.0, 9.0, ramp(roughness, -0.5, 0.45)) + 4.0 * flank;
+	land += amplitude * (rise + 0.34 * knoll);
+
 	// Follow contours of a regional field so river systems can turn in any direction.
 	// Shorter bends shift the course locally, while rolls broaden or narrow the banks.
 	double riverX = world.x + 185 * singleNoise(world.x * 0.0024 + 6.1, world.y * 0.0024 - 2.8);
@@ -334,6 +346,15 @@ double NoiseGenerator::getHeight(ivec2 pos)
 
 	double coast = getOceanNoise(world);
 	double floor = OCEAN_HEIGHT - 9 - 56 * ramp(-coast, 0.17, 0.75) + 7 * detail;
+	if (coast < 0.04) {
+		// Submerged hills have their own axes and spacing; regional depth
+		// still sets the continental shelf and leaves room above each crest.
+		double mound = singleNoise(u * 0.0038 - 7.4, v * 0.0048 + 9.3);
+		double depth = std::max(1.0, OCEAN_HEIGHT - floor);
+		double seabedRelief = 24 * mound + (11 + 5 * roughness) * rise + 4 * knoll;
+		// Limit upward displacement smoothly in shallow water.
+		floor += seabedRelief > 0 ? depth * seabedRelief / (depth + seabedRelief) : seabedRelief;
+	}
 	// The lowest terrain surface sits one block above the bedrock plane.
 	return std::max(1.0, smoothBlend(floor, land, ramp(coast, -0.24, 0.04)));
 }

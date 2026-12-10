@@ -1,4 +1,5 @@
 #include "Lava.hpp"
+#include "DetMath.hpp"
 #include "SubChunk.hpp"
 #include "Chunk.hpp"
 #include "GenerationHost.hpp"
@@ -122,7 +123,7 @@ void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 		setBlockInLayer(x, ground - depth - bottom, z, depth <= sandLayers ? SAND : DIRT);
 }
 
-void SubChunk::plantTree(int x, int y, int z, double /*proba*/) {
+void SubChunk::plantTree(int x, int y, int z) {
 	// vertical unit step in WORLD voxels
 	const int trunkH = 10;
 	const int totalH = 13;
@@ -554,20 +555,29 @@ float SubChunk::treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>&
 	return (float)noise->getTreeProbability({x + _position.x * CHUNK_SIZE, z + _position.z * CHUNK_SIZE});
 }
 
-void SubChunk::loadForest(int x, int z, size_t ground)
+void SubChunk::loadForest(int x, int z, size_t ground, bool snowy)
 {
-	// Base like plains
-	loadPlaine(x, z, ground);
+	if (snowy) loadSnowy(x, z, ground);
+	else loadPlaine(x, z, ground);
 
 	// Denser than plains, but enforce spacing via local maxima
 	const int groundSnap = (int)ground - ((int)ground % _resolution);
 	const int yLocal = groundSnap - _position.y * CHUNK_SIZE;
 	if (yLocal < 0 || yLocal >= CHUNK_SIZE) return;
 
-	if (getBlock({x, yLocal, z}) != GRASS) return;
+	if (getBlock({x, yLocal, z}) != (snowy ? SNOW : GRASS)) return;
 
 	const double treeP = (*_treeMap)[z * CHUNK_SIZE + x];
-	if (treeP <= 0.64) return; // base density gate
+	if (treeP <= 0.64) {
+		if (snowy && _resolution == 1) {
+			uint32_t wx = _position.x * CHUNK_SIZE + x;
+			uint32_t wz = _position.z * CHUNK_SIZE + z;
+			uint64_t cell = (uint64_t(wx) << 32) | wz;
+			if (detmath::splitmix64(cell ^ _host.getCaveWaterGenerator().seed()) % 128 == 0)
+				setBlock(x, yLocal + 1, z, SNOW_BUSH);
+		}
+		return;
+	}
 
 	// Softer spacing: enforce a small local-maximum radius with tolerance
 	// to avoid trees being glued together, but not as restrictive as before.
@@ -587,7 +597,7 @@ void SubChunk::loadForest(int x, int z, size_t ground)
 		}
 	}
 
-	plantTree(x, yLocal + 1, z, treeP);
+	plantTree(x, yLocal + 1, z);
 }
 
 void SubChunk::loadTree(int x, int z)
@@ -620,7 +630,7 @@ void SubChunk::loadTree(int x, int z)
 	}
 
 	// base just above groundSnap
-	plantTree(x, yLocal + 1, z, treeP);
+	plantTree(x, yLocal + 1, z);
 }
 
 void SubChunk::markLoaded(bool loaded) {
@@ -643,7 +653,7 @@ void SubChunk::loadBiome(int prevResolution)
 			int adjustOceanHeight = OCEAN_HEIGHT - (OCEAN_HEIGHT % _resolution);
 			// These biomes only touch their local cap (trees require local grass).
 			// Other layers would just query out-of-range AIR five or six times.
-			if (biome == PLAINS || biome == FOREST || biome == MOUNTAINS || biome == SNOWY) {
+			if (biome == PLAINS || biome == FOREST || biome == SNOW_FOREST || biome == MOUNTAINS || biome == SNOWY) {
 				int bottom = _position.y*CHUNK_SIZE;
 				if (surfaceLevel < bottom-(_resolution-1) || surfaceLevel-5*_resolution >= bottom+CHUNK_SIZE)
 					continue;
@@ -666,7 +676,8 @@ void SubChunk::loadBiome(int prevResolution)
 					loadSnowy(x, z, surfaceLevel);
 					break;
 				case FOREST:
-					loadForest(x, z, surfaceLevel);
+				case SNOW_FOREST:
+					loadForest(x, z, surfaceLevel, biome == SNOW_FOREST);
 					break;
 				case STONE_PLATEAU:
 					break; // Base terrain already exposes stone here.
@@ -824,7 +835,7 @@ void SubChunk::loadOres()
 // 			if (treeP <= 0.72) continue;
 
 // 			// base just above groundSnap
-// 			plantTree(x, yLocal + 1, z, treeP);
+// 			plantTree(x, yLocal + 1, z);
 // 		}
 // 	}
 // 	_isFullyLoaded = true;

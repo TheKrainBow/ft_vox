@@ -1532,7 +1532,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -1544,7 +1544,7 @@ static const char *itemName(uint8_t block)
 	return "None";
 }
 static const char *const biomeNames[NB_BIOMES] = {
-	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Stone plateau"};
+	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Stone plateau", "Snow forest"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
 
@@ -2847,7 +2847,8 @@ void StoneEngine::initFlowerResources()
 		"textures/flowers/short_grass.png",
 		"textures/flowers/dead_bush.png",
 		"textures/flowers/red_mushroom.png",
-		"textures/flowers/brown_mushroom.png"};
+		"textures/flowers/brown_mushroom.png",
+		"textures/flowers/snow_bush.png"};
 	// Keep only files that exist
 	std::vector<std::string> files;
 	for (const auto &f : fileList)
@@ -2931,7 +2932,7 @@ void StoneEngine::initFlowerResources()
 		// Record layer indices by filename (robust to missing files)
 		flowerShortGrassLayer = -1;
 		_layerPoppy = _layerDandelion = _layerCyan = -1;
-		_layerDeadBush = _layerRedMushroom = _layerBrownMushroom = -1;
+		_layerDeadBush = _layerRedMushroom = _layerBrownMushroom = _layerSnowBush = -1;
 		for (int i = 0; i < nfiles; ++i)
 		{
 			const std::string &nm = files[i];
@@ -2949,6 +2950,8 @@ void StoneEngine::initFlowerResources()
 				_layerRedMushroom = i;
 			else if (nm.find("brown_mushroom") != std::string::npos)
 				_layerBrownMushroom = i;
+			else if (nm.find("snow_bush") != std::string::npos)
+				_layerSnowBush = i;
 		}
 	}
 	else
@@ -2971,6 +2974,7 @@ int StoneEngine::plantLayer(BlockType block) const
 		case FLOWER_DEAD_BUSH: return _layerDeadBush;
 		case RED_MUSHROOM: return _layerRedMushroom;
 		case BROWN_MUSHROOM: return _layerBrownMushroom;
+		case SNOW_BUSH: return _layerSnowBush;
 		default: return -1;
 	}
 }
@@ -3521,6 +3525,7 @@ void StoneEngine::renderAimHighlight()
 			bboxScale.y = 0.65f;
 		}
 		// Short grass: make wireframe almost a full block tall for visibility
+		if (hitBlock == SNOW_BUSH) bboxScale.y = 0.75f;
 		if (hitBlock == RED_MUSHROOM || hitBlock == BROWN_MUSHROOM)
 			bboxScale.y = 0.5f;
 		if (hitBlock == FLOWER_SHORT_GRASS)
@@ -4558,7 +4563,7 @@ void StoneEngine::updateAudio()
 		_audio.setMusic(Audio::MENU_TRACK, now);
 		return;
 	}
-	_audio.setMusic(_biome == RIVER ? OCEAN : _biome == STONE_PLATEAU ? MOUNTAINS : _biome, now);
+	_audio.setMusic(_biome == RIVER ? OCEAN : _biome == STONE_PLATEAU ? MOUNTAINS : _biome == SNOW_FOREST ? SNOWY : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
@@ -4781,10 +4786,10 @@ void StoneEngine::breakTargetedBlock()
 	// Pre-fetch the block about to be deleted
 	glm::ivec3 peek;
 	BlockType toDelete = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, peek);
-	// If deleting dirt/grass/sand, prefetch above cell type for flower instance cleanup
+	// Remember the plant above its support for immediate sprite cleanup.
 	glm::ivec3 abovePeek = {peek.x, peek.y + 1, peek.z};
 	BlockType aboveBefore = AIR;
-	if (toDelete == DIRT || toDelete == GRASS || toDelete == SAND)
+	if (toDelete == DIRT || toDelete == GRASS || toDelete == SAND || toDelete == SNOW)
 	{
 		glm::ivec2 aboveChunkPos(
 			(int)std::floor((float)abovePeek.x / (float)CHUNK_SIZE),
@@ -4800,9 +4805,7 @@ void StoneEngine::breakTargetedBlock()
 		{
 			removeFlowerAtCell(peek);
 		}
-		// If the broken block is dirt/grass/sand and there was a flower above, remove its instance as well
-		if ((toDelete == DIRT || toDelete == GRASS || toDelete == SAND) &&
-			(isFlower(aboveBefore)))
+		if (isFlower(aboveBefore))
 		{
 			removeFlowerAtCell(abovePeek);
 		}
@@ -5448,6 +5451,7 @@ void StoneEngine::loadItemIcons()
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
 		{FLOWER_SHORT_GRASS, "textures/flowers/short_grass.png"}, {FLOWER_DEAD_BUSH, "textures/flowers/dead_bush.png"},
 		{RED_MUSHROOM, "textures/flowers/red_mushroom.png"}, {BROWN_MUSHROOM, "textures/flowers/brown_mushroom.png"},
+		{SNOW_BUSH, "textures/flowers/snow_bush.png"},
 		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
 		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
 		{PLANKS, "textures/planks.ppm"}};

@@ -6,7 +6,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 9
+#define NB_BIOMES 10
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -16,7 +16,8 @@ enum Biome {
 	OCEAN,
 	BEACH,
 	RIVER,
-	STONE_PLATEAU
+	STONE_PLATEAU,
+	SNOW_FOREST
 };
 
 struct NoiseData {

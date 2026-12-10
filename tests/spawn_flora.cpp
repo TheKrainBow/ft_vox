@@ -45,6 +45,27 @@ int main()
 		assert(plants.empty());
 	}
 	SpawnFloraTest::load(loader, neighbor);
+	// This seed 42 column is inside an inland snow forest.
+	glm::ivec2 snowyForest(53, 35);
+	SpawnFloraTest::load(loader, snowyForest);
+	auto *snowMap = loader.getNoiseGenerator().getPerlinMap(snowyForest, 1);
+	int snowBushes = 0, trunks = 0;
+	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) {
+		const int i = z * CHUNK_SIZE + x;
+		ivec3 cell(snowyForest.x * CHUNK_SIZE + x, int(snowMap->heightMap[i]) + 1,
+			snowyForest.y * CHUNK_SIZE + z);
+		BlockType plant = loader.getBlock(snowyForest, cell);
+		if (plant == LOG) {
+			assert(loader.getBlock(snowyForest, cell + ivec3(0,13,0)) == LEAF);
+			++trunks;
+		}
+		if (plant == SNOW_BUSH) {
+			assert(snowMap->biomeMap[i] == SNOW_FOREST);
+			assert(loader.getBlock(snowyForest, cell - ivec3(0,1,0)) == SNOW);
+			++snowBushes;
+		}
+	}
+	assert(trunks > 0 && snowBushes > 0 && snowBushes < CHUNK_SIZE);
 	// Finish asynchronous builds before touching their staging queues.
 	pool.joinThreads();
 	// The splash polls readiness while workers remesh neighboring terrain.
@@ -63,12 +84,14 @@ int main()
 	plants.clear();
 	loader.fetchAndClearDiscoveredFlowers(plants);
 	size_t neighborPlants = 0;
+	bool foundSnowBush = false;
 	for (const auto &plant : plants) {
+		if (std::get<0>(plant) == snowyForest && std::get<3>(plant) == SNOW_BUSH) foundSnowBush = true;
 		if (std::get<0>(plant) != neighbor) continue;
 		assert(loader.getBlock(neighbor, std::get<2>(plant)) == std::get<3>(plant));
 		++neighborPlants;
 	}
-	assert(neighborPlants > 0);
+	assert(neighborPlants > 0 && foundSnowBush);
 
 	// A flat surface at the top of a subchunk puts its plants in the next
 	// layer. That layer emits no terrain faces, but must still render plants.
