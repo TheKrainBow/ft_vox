@@ -39,6 +39,8 @@ install_binary() {
 }
 
 install_units() {
+	# The server runs in this image (scripts/systemd/ft_vox-server.service).
+	docker build -q -t ft_vox-build "$REPO/scripts/deploy" > /dev/null
 	mkdir -p "$UNIT_DIR"
 	for unit in ft_vox-server ft_vox-updates; do
 		sed -e "s|@PROD_DIR@|$PROD_DIR|g" -e "s|@UPDATES_DIR@|$UPDATES_DIR|g" -e "s|@UPDATES_PORT@|$UPDATES_PORT|g" \

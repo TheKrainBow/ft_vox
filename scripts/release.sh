@@ -20,6 +20,31 @@ dist=dist_win/ft_vox
 [ "$(git rev-parse --abbrev-ref HEAD)" = main ] || { echo "Publish from main (make snapshot builds a branch)." >&2; exit 1; }
 git diff --quiet HEAD || { echo "Uncommitted changes: commit them first, the tag must match the build." >&2; exit 1; }
 
+# Without the updates folder (any machine but the server's): only commit, tag and push;
+# the server's scripts/deploy-tags.sh builds and publishes the tag, and restarts the server.
+if [ ! -d "$updates" ]; then
+	url=${UPDATES_URL:-https://vox.launcher.maagosti.fr}
+	git fetch -q origin main
+	[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "main is not origin/main: pull (or push) first." >&2; exit 1; }
+	protocol=$(sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' includes/Protocol.hpp)
+	last=$(curl -fsS "$url/versions.txt" | tail -n 1 | cut -d' ' -f1)
+	[[ $last =~ ^1\.[0-9]+\.[0-9]+$ ]] || { echo "Cannot read the last version from $url/versions.txt." >&2; exit 1; }
+	if [ "${last%.*}" = "1.$protocol" ]; then version="1.$protocol.$(( ${last##*.} + 1 ))"; else version="1.$protocol.0"; fi
+	[ -n "$(scripts/changelog-section.sh "$log" next | grep '[^[:space:]]' || true)" ] \
+		|| { echo "[next] in $log is empty: write what v$version changes for players first." >&2; exit 1; }
+	start=$(git rev-parse HEAD)
+	sed -i "s/^\[next\]$/[next]\n\n[v$version]/" "$log"
+	git commit -q -m "Release v$version" -- "$log"
+	git tag -a "v$version" -m "Release v$version"
+	if ! git push --atomic origin HEAD "v$version"; then
+		git tag -d "v$version" > /dev/null; git reset -q --hard "$start"
+		echo "Push failed: back to $(git rev-parse --short "$start"), nothing released." >&2; exit 1
+	fi
+	echo "Pushed v$version. The server publishes it and restarts on it within a few minutes:"
+	echo "  $url/deploy.log"
+	exit 0
+fi
+
 make ft_vox-windows.zip "$launcher"
 protocol=$(sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' includes/Protocol.hpp)
 version=$(DRY_RUN=1 scripts/publish-update.sh "$dist" "$updates" "$protocol")
