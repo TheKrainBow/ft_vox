@@ -30,7 +30,7 @@ static int chunkOf(int block) { return int(std::floor(float(block) / float(CHUNK
 
 static bool passable(BlockType b)
 {
-	return b == AIR || isLiquid(b) || b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH;
+	return b == AIR || isLiquid(b) || isFlower(b);
 }
 
 // True if no solid block overlaps the hitbox standing at feet.

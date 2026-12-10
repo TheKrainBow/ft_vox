@@ -6,7 +6,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 7
+#define NB_BIOMES 9
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -14,7 +14,9 @@ enum Biome {
 	MOUNTAINS,
 	FOREST,
 	OCEAN,
-	BEACH
+	BEACH,
+	RIVER,
+	STONE_PLATEAU
 };
 
 struct NoiseData {
@@ -95,6 +97,7 @@ class NoiseGenerator {
 		double lerp(double a, double b, double t) const;
 		double grad(int hash, double x, double y) const;
 		double getErosionNoise(ivec2 pos);
+		double plateauNoise(ivec2 pos) const;
 		double getOceanNoise(ivec2 pos);
 		double getPeaksValleysNoise(ivec2 pos);
 		double getTreeNoise(ivec2 pos);

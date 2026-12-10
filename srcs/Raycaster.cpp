@@ -19,10 +19,7 @@ static inline bool flowerPlaceCondition(BlockType support, BlockType placing)
 	return (
 		// Flowers and grass on grass block and dirt
 		((support == GRASS || support == DIRT) &&
-			(placing == FLOWER_POPPY
-			|| placing == FLOWER_DANDELION
-			|| placing == FLOWER_CYAN
-			|| placing == FLOWER_SHORT_GRASS))
+			(isFlower(placing) && placing != FLOWER_DEAD_BUSH))
 		// Cactus and dead bush on sand
 		|| ((support == SAND) &&
 			(placing == FLOWER_DEAD_BUSH || placing == CACTUS))

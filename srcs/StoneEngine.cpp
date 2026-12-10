@@ -188,7 +188,7 @@ bool isTransparent(char block)
 {
 	// Treat CACTUS like LOG for face-visibility decisions so ground caps render
 	// under the inset mesh (prevents a visible ring gap around the base).
-	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || block == FLOWER_POPPY || block == FLOWER_DANDELION || block == FLOWER_CYAN || block == FLOWER_SHORT_GRASS || block == FLOWER_DEAD_BUSH;
+	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || isFlower(block);
 }
 
 // Display logs only if sides
@@ -1532,7 +1532,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -1544,7 +1544,7 @@ static const char *itemName(uint8_t block)
 	return "None";
 }
 static const char *const biomeNames[NB_BIOMES] = {
-	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach"};
+	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Stone plateau"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
 
@@ -2845,7 +2845,9 @@ void StoneEngine::initFlowerResources()
 		"textures/flowers/dandelion.png",
 		"textures/flowers/cyan_flower.png",
 		"textures/flowers/short_grass.png",
-		"textures/flowers/dead_bush.png"};
+		"textures/flowers/dead_bush.png",
+		"textures/flowers/red_mushroom.png",
+		"textures/flowers/brown_mushroom.png"};
 	// Keep only files that exist
 	std::vector<std::string> files;
 	for (const auto &f : fileList)
@@ -2929,7 +2931,7 @@ void StoneEngine::initFlowerResources()
 		// Record layer indices by filename (robust to missing files)
 		flowerShortGrassLayer = -1;
 		_layerPoppy = _layerDandelion = _layerCyan = -1;
-		_layerDeadBush = -1;
+		_layerDeadBush = _layerRedMushroom = _layerBrownMushroom = -1;
 		for (int i = 0; i < nfiles; ++i)
 		{
 			const std::string &nm = files[i];
@@ -2943,6 +2945,10 @@ void StoneEngine::initFlowerResources()
 				_layerCyan = i;
 			else if (nm.find("dead_bush") != std::string::npos)
 				_layerDeadBush = i;
+			else if (nm.find("red_mushroom") != std::string::npos)
+				_layerRedMushroom = i;
+			else if (nm.find("brown_mushroom") != std::string::npos)
+				_layerBrownMushroom = i;
 		}
 	}
 	else
@@ -2955,6 +2961,20 @@ void StoneEngine::initFlowerResources()
 	glBindBuffer(GL_ARRAY_BUFFER, flowerInstanceVBO);
 	glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
 }
+int StoneEngine::plantLayer(BlockType block) const
+{
+	switch (block) {
+		case FLOWER_POPPY: return _layerPoppy;
+		case FLOWER_DANDELION: return _layerDandelion;
+		case FLOWER_CYAN: return _layerCyan;
+		case FLOWER_SHORT_GRASS: return flowerShortGrassLayer;
+		case FLOWER_DEAD_BUSH: return _layerDeadBush;
+		case RED_MUSHROOM: return _layerRedMushroom;
+		case BROWN_MUSHROOM: return _layerBrownMushroom;
+		default: return -1;
+	}
+}
+
 void StoneEngine::rebuildVisibleFlowersVBO()
 {
 	{
@@ -2971,17 +2991,7 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 				const int subY = std::get<1>(t);
 				const glm::ivec3 cell = std::get<2>(t);
 				const BlockType bt = std::get<3>(t);
-				int typeId = (_layerPoppy >= 0) ? _layerPoppy : 0;
-				if (bt == FLOWER_POPPY && _layerPoppy >= 0)
-					typeId = _layerPoppy;
-				else if (bt == FLOWER_DANDELION && _layerDandelion >= 0)
-					typeId = _layerDandelion;
-				else if (bt == FLOWER_CYAN && _layerCyan >= 0)
-					typeId = _layerCyan;
-				else if (bt == FLOWER_SHORT_GRASS && flowerShortGrassLayer >= 0)
-					typeId = flowerShortGrassLayer;
-				else if (bt == FLOWER_DEAD_BUSH && _layerDeadBush >= 0)
-					typeId = _layerDeadBush;
+				int typeId = std::max(plantLayer(bt), 0);
 				glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
 				// Poppy can appear slightly above ground; nudge it down a bit
 				if (bt == FLOWER_POPPY)
@@ -3005,8 +3015,7 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 			removeFlowerAtCell(cell);
 			if (!isFlower(bt))
 				continue;
-			const int layer = bt == FLOWER_POPPY ? _layerPoppy : bt == FLOWER_DANDELION ? _layerDandelion
-				: bt == FLOWER_CYAN ? _layerCyan : bt == FLOWER_SHORT_GRASS ? flowerShortGrassLayer : _layerDeadBush;
+			const int layer = plantLayer(bt);
 			glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
 			if (bt == FLOWER_POPPY)
 				center.y -= 0.1f;
@@ -3491,9 +3500,7 @@ void StoneEngine::renderAimHighlight()
 	}
 	// Decorative plants (flowers/short grass) render as X-cross quads of width ~0.70m.
 	// Adapt the aim highlight to their smaller footprint so the wireframe hugs the plant.
-	else if (hitBlock == FLOWER_POPPY || hitBlock == FLOWER_DANDELION ||
-			 hitBlock == FLOWER_CYAN  || hitBlock == FLOWER_SHORT_GRASS ||
-			 hitBlock == FLOWER_DEAD_BUSH)
+	else if (isFlower(hitBlock))
 	{
 		// Base mesh half-width W = 0.35 (see initFlowerResources), so baseline total ~0.70.
 		// Cyan sprite is visually slimmer; match poppy/dandelion to cyan width.
@@ -3514,6 +3521,8 @@ void StoneEngine::renderAimHighlight()
 			bboxScale.y = 0.65f;
 		}
 		// Short grass: make wireframe almost a full block tall for visibility
+		if (hitBlock == RED_MUSHROOM || hitBlock == BROWN_MUSHROOM)
+			bboxScale.y = 0.5f;
 		if (hitBlock == FLOWER_SHORT_GRASS)
 		{
 			// Make the wireframe almost a full block tall for visibility
@@ -4549,7 +4558,7 @@ void StoneEngine::updateAudio()
 		_audio.setMusic(Audio::MENU_TRACK, now);
 		return;
 	}
-	_audio.setMusic(_biome, now);
+	_audio.setMusic(_biome == RIVER ? OCEAN : _biome == STONE_PLATEAU ? MOUNTAINS : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
@@ -4787,15 +4796,13 @@ void StoneEngine::breakTargetedBlock()
 	if (deleted)
 	{
 		_audio.blockBroken(peek, toDelete);
-		if (toDelete == FLOWER_POPPY || toDelete == FLOWER_DANDELION || toDelete == FLOWER_CYAN || toDelete == FLOWER_SHORT_GRASS || toDelete == FLOWER_DEAD_BUSH)
+		if (isFlower(toDelete))
 		{
 			removeFlowerAtCell(peek);
 		}
 		// If the broken block is dirt/grass/sand and there was a flower above, remove its instance as well
 		if ((toDelete == DIRT || toDelete == GRASS || toDelete == SAND) &&
-			(aboveBefore == FLOWER_POPPY || aboveBefore == FLOWER_DANDELION ||
-			 aboveBefore == FLOWER_CYAN  || aboveBefore == FLOWER_SHORT_GRASS ||
-			 aboveBefore == FLOWER_DEAD_BUSH))
+			(isFlower(aboveBefore)))
 		{
 			removeFlowerAtCell(abovePeek);
 		}
@@ -4844,23 +4851,9 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			_audio.blockPlaced(placedAt, selectedBlock);
 			consumeHeld();
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
-			if (!(selectedBlock == FLOWER_POPPY || selectedBlock == FLOWER_DANDELION ||
-				  selectedBlock == FLOWER_CYAN  || selectedBlock == FLOWER_SHORT_GRASS))
-			{
+			if (!isFlower(selectedBlock))
 				removeFlowerAtCell(placedAt);
-			}
-			// If placing a flower, spawn a render instance too
-			int typeId = -1;
-			if (selectedBlock == FLOWER_POPPY)
-				typeId = (_layerPoppy >= 0) ? _layerPoppy : 0;
-			else if (selectedBlock == FLOWER_DANDELION)
-				typeId = (_layerDandelion >= 0) ? _layerDandelion : 0;
-			else if (selectedBlock == FLOWER_CYAN)
-				typeId = (_layerCyan >= 0) ? _layerCyan : 0;
-			else if (selectedBlock == FLOWER_SHORT_GRASS)
-				typeId = (flowerShortGrassLayer >= 0) ? flowerShortGrassLayer : 0;
-			else if (selectedBlock == FLOWER_DEAD_BUSH)
-				typeId = (_layerDeadBush >= 0) ? _layerDeadBush : 0;
+			int typeId = plantLayer(selectedBlock);
 			if (typeId >= 0)
 			{
 				static std::mt19937 rng{std::random_device{}()};
@@ -5454,6 +5447,7 @@ void StoneEngine::loadItemIcons()
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
 		{FLOWER_SHORT_GRASS, "textures/flowers/short_grass.png"}, {FLOWER_DEAD_BUSH, "textures/flowers/dead_bush.png"},
+		{RED_MUSHROOM, "textures/flowers/red_mushroom.png"}, {BROWN_MUSHROOM, "textures/flowers/brown_mushroom.png"},
 		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
 		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
 		{PLANKS, "textures/planks.ppm"}};

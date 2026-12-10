@@ -111,19 +111,14 @@ double NoiseGenerator::getPeaksValleysNoise(ivec2 pos)
 
 double NoiseGenerator::getOceanNoise(ivec2 pos)
 {
-	double _noise = 0.0;
-	NoiseData nData = {
-		1.0,  // amplitude
-		0.0008, // frequency
-		0.6,  // persistence
-		1.8,  // lacunarity
-		5     // nb_octaves
-	};
+	// Continental basins span thousands of blocks; a smaller field breaks up the shelf.
+	return singleNoise(pos.x * 0.00024 + 17.4, pos.y * 0.00024 - 8.6)
+		+ 0.16 * singleNoise(pos.x * 0.00095, pos.y * 0.00095);
+}
 
-	setNoiseData(nData);
-	_noise = noise(pos.x, pos.y);
-	setNoiseData(NoiseData());
-	return _noise;
+double NoiseGenerator::plateauNoise(ivec2 pos) const
+{
+	return singleNoise(pos.x * 0.00083 - 33.2, pos.y * 0.00083 + 19.7);
 }
 
 ivec2 NoiseGenerator::getBorderWarping(double x, double z)
@@ -158,8 +153,8 @@ double NoiseGenerator::getTemperatureNoise(ivec2 pos)
 	ivec2 p2 = { (int)(pos.x + wx * 260.0), (int)(pos.y + wy * 260.0) };
 	NoiseData tempData = {
 		1.0,    // amplitude
-		0.0006, // lower frequency -> slower change while walking
-		0.55,   // persistence
+		0.00032, // lower frequency -> slower change while walking
+		0.35,   // persistence
 		2.1,    // lacunarity
 		5       // octaves
 	};
@@ -181,8 +176,8 @@ double NoiseGenerator::getHumidityNoise(ivec2 pos)
 	ivec2 p2 = { (int)(pos.x + wx * 300.0), (int)(pos.y + wy * 300.0) };
 	NoiseData humidData = {
 		1.0,
-		0.0009, // a bit faster than temp, still slow
-		0.6,
+		0.00043, // a bit faster than temp, still slow
+		0.35,
 		2.1,
 		5
 	};
@@ -215,6 +210,12 @@ ivec2 NoiseGenerator::getBiomeBorderWarping(int x, int z)
 
 Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 {
+	if (height >= MOUNT_HEIGHT) return MOUNTAINS;
+	if (height < OCEAN_HEIGHT)
+		return getOceanNoise(pos) < -0.10 ? OCEAN : RIVER;
+	const bool shore = height <= OCEAN_HEIGHT + 3 && getOceanNoise(pos) < -0.08;
+	if (height > OCEAN_HEIGHT + 42 && plateauNoise(pos) > 0.51) return STONE_PLATEAU;
+
 	// Domain warp to avoid grid-aligned borders for sampling
 	pos = getBiomeBorderWarping(pos.x, pos.y);
 
@@ -242,15 +243,8 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 	temp = std::clamp(temp + tempBias, -1.0, 1.0);
 	humidity = std::clamp(humidity + humidBias, -1.0, 1.0);
 
-	// Height-gated biomes first
-	if (height >= MOUNT_HEIGHT)
-		return Biome::MOUNTAINS;
-
-	// Oceans and beaches around sea level
-	if (height <= OCEAN_HEIGHT - 2)
-		return Biome::OCEAN;
-	if (height <= OCEAN_HEIGHT + 3)
-		return Biome::BEACH;
+	if (temp <= -0.2) return SNOWY;
+	if (shore) return BEACH;
 
 	// Climate-driven biomes
 	// Desert selection
@@ -264,12 +258,8 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 		return Biome::DESERT;
 	}
 
-	// Snowy/taiga: cold
-	if (temp <= -0.2)
-		return Biome::SNOWY;
-
 	// Forest: raise humidity threshold so moderate climates become plains
-	if (humidity > 0.55 && temp > -0.2)
+	if (humidity > 0.55)
 		return Biome::FOREST;
 
 	// Default mid conditions
@@ -285,6 +275,7 @@ double smoothBlend(double a, double b, double blendFactor)
 
 double NoiseGenerator::getHeight(ivec2 pos)
 {
+	const ivec2 world = pos;
 	pos = getBorderWarping(pos.x, pos.y);
 	double continentalNoise = getContinentalNoise(pos);
 	double surfaceHeight = spline.continentalSpline.interpolate(continentalNoise);
@@ -295,53 +286,55 @@ double NoiseGenerator::getHeight(ivec2 pos)
 	double peaksHeight = spline.peaksValleysSpline.interpolate(peaksNoise) * 1.8; // slightly reduce global peak scale
 	double peaksMask = (peaksNoise + 1.0) * 0.5;
 
-	// Large-scale "flatness" modulation to create occasional flatter regions
-	// Uses a very low-frequency noise field to locally damp erosion/peaks contributions
-	NoiseData flatData = {
-		1.0,      // amplitude
-		0.000015, // frequency: very low for broad patches
-		0.5,      // persistence
-		2.0,      // lacunarity
-		3         // octaves
+	double hills = smoothBlend(surfaceHeight, erosionHeight, erosionMask);
+	hills = smoothBlend(hills, peaksHeight, peaksMask);
+	auto ramp = [](double value, double low, double high) {
+		return std::clamp((value - low) / (high - low), 0.0, 1.0);
 	};
-	setNoiseData(flatData);
-	double flatNoise = noise(pos.x, pos.y); // [-1, 1]
-	setNoiseData(NoiseData());
-	double flat01 = (flatNoise + 1.0) * 0.5; // [0, 1]
-	// Smoothstep and threshold gate so flats are rare
-	double flatSupp = flat01 * flat01 * (3.0 - 2.0 * flat01); // [0, 1]
-	// Only engage when very flat (top ~15%)
-	double gateT = std::clamp((flatSupp - 0.85) / 0.15, 0.0, 1.0);
-	double flatGate = gateT * gateT * (3.0 - 2.0 * gateT);
 
-	// Suppress roughness only when gate is active
-	double erosionWeight = 1.0 - 0.65 * flatGate; // keep some erosion
-	double peaksWeight   = 1.0 - 0.75 * flatGate; // strongly reduce peaks
-	erosionMask = std::clamp(erosionMask * erosionWeight, 0.0, 1.0);
-	peaksMask   = std::clamp(peaksMask   * peaksWeight,   0.0, 1.0);
-	peaksHeight *= (1.0 - 0.5 * flatGate);
+	double detail = singleNoise(pos.x * 0.0015, pos.y * 0.0015);
+	// Broad swells and smaller hummocks vary independently of the mountain relief.
+	double rolls = singleNoise(world.x * 0.006 + 7.3, world.y * 0.006 - 3.8);
+	double hummocks = singleNoise(world.x * 0.018 - 5.2, world.y * 0.018 + 9.1);
+	double lowland = OCEAN_HEIGHT + 15 + 10 * detail + 5 * rolls + 2 * hummocks;
+	double relief = singleNoise(world.x * 0.00055 + 4.7, world.y * 0.00055 - 11.3);
+	double land = smoothBlend(lowland, std::max(lowland, hills), ramp(relief, -0.32, 0.12));
 
-	// Calculate ocean noise and mask
-	// double oceanNoise = 0.2 * getOceanNoise(pos);
-	// double oceanMask = (oceanNoise + 1.0) * 0.5; // Normalize to 0-1
-	// double oceanThreshold = 0.48;  // Controls ocean frequency (lower = more oceans)
+	// Rounded shoulders lead onto a gently uneven rock cap. Peaks rise through it.
+	double shelf = smoothBlend(land, OCEAN_HEIGHT + 70 + 4 * detail,
+		ramp(plateauNoise(world), 0.36, 0.56));
+	land = std::max(land, shelf);
 
-	// Base terrain height
-	double height;
-	height = smoothBlend(surfaceHeight, erosionHeight, erosionMask);
-	height = smoothBlend(height,         peaksHeight,   peaksMask);
+	// Shape the flanks independently of the climate map. Warp two drainage
+	// fields at different scales so hollows cut into the sides of broad spurs.
+	double flank = ramp(land - lowland, 1, 42);
+	if (flank > 0) {
+		double u = 0.8 * world.x + 0.6 * world.y + 38 * rolls;
+		double v = 0.8 * world.y - 0.6 * world.x
+			+ 42 * singleNoise(world.x * 0.004 - 2.7, world.y * 0.004 + 7.1);
+		double spur = singleNoise(u * 0.007 + 11.6, v * 0.007 - 5.3);
+		double fold = singleNoise(u * 0.012 - 7.1, v * 0.012 + 13.4);
+		double hollow = smoothBlend(1, 0, ramp(std::abs(fold + 0.35 * spur), 0, 0.42));
+		// Let the original rounded summit and the low plain emerge at either end.
+		double strength = flank * (1 - 0.78 * ramp(land, MOUNT_HEIGHT - 25, MOUNT_HEIGHT + 45));
+		land += strength * (23 * spur - 11 * hollow + 3 * hummocks);
+	}
 
-	// // Apply ocean mask
-	// if (oceanMask < oceanThreshold)
-	// {
-	// 	//std::cout << "Ocean" << std::endl;
-	// 	double blendFactor = (oceanThreshold - oceanMask) / oceanThreshold; // Blend smoothly
-	// 	blendFactor = clamp(blendFactor, 0.0, 1.0);
-	// 	height = smoothBlend(height, -50.0, blendFactor); // 50.0 is the ocean level
-	// }
+	// Follow contours of a regional field so river systems can turn in any direction.
+	// Shorter bends shift the course locally, while rolls broaden or narrow the banks.
+	double riverX = world.x + 185 * singleNoise(world.x * 0.0024 + 6.1, world.y * 0.0024 - 2.8);
+	double riverZ = world.y + 185 * singleNoise(world.x * 0.0024 - 9.6, world.y * 0.0024 + 4.5);
+	double course = singleNoise(riverX * 0.00072 + 14.3, riverZ * 0.00072 - 21.7)
+		+ 0.22 * singleNoise(riverX * 0.0019 - 3.7, riverZ * 0.0019 + 12.6);
+	double channel = std::abs(course + 0.014 * hummocks);
+	double bed = OCEAN_HEIGHT - 5 + 2 * detail + 1.5 * rolls;
+	double valley = smoothBlend(bed, land, ramp(channel, 0.006, 0.063 + 0.022 * rolls));
+	// Taper valleys into headwaters before reaching high peaks.
+	land = smoothBlend(valley, land, ramp(hills, 205, MOUNT_HEIGHT));
 
-	//height = pow(height, 1.05); // Slightly bias towards higher values
-	return height;
+	double coast = getOceanNoise(world);
+	double floor = OCEAN_HEIGHT - 9 - 56 * ramp(-coast, 0.17, 0.75) + 7 * detail;
+	return smoothBlend(floor, land, ramp(coast, -0.24, 0.04));
 }
 
 void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution)

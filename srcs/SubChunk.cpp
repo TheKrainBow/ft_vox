@@ -267,7 +267,9 @@ void SubChunk::loadPlaine(int x, int z, size_t ground)
 	if (getBlock({x, y+1, z}) != AIR)
 		return;
 
-	if (spawnFlower) {
+	if (g > 0.48 && rand01(WX, WZ, 19) < 0.026) {
+		setBlock(x, y + 1, z, j2 < 0.45 ? RED_MUSHROOM : BROWN_MUSHROOM);
+	} else if (spawnFlower) {
 		// weighted color pick
 		double sum = rC + yC + bC + 1e-6;
 		double pr = rC / sum, py = yC / sum; // pb = rest
@@ -654,7 +656,7 @@ void SubChunk::loadBiome(int prevResolution)
 				if (surfaceLevel < bottom-(_resolution-1) || surfaceLevel-5*_resolution >= bottom+CHUNK_SIZE)
 					continue;
 			}
-			if (CAVES && _resolution == 1 && _chunk.surfaceCave(x,z))
+			if (CAVES && _resolution == 1 && biome != OCEAN && biome != RIVER && _chunk.surfaceCave(x,z))
 				continue;
 			switch (biome)
 			{
@@ -674,9 +676,11 @@ void SubChunk::loadBiome(int prevResolution)
 				case FOREST:
 					loadForest(x, z, surfaceLevel);
 					break;
+				case STONE_PLATEAU:
+					break; // Base terrain already exposes stone here.
+				case RIVER:
 				case OCEAN:
-					// Use a smaller offset to reduce visible sand walls near shores
-					loadOcean(x, z, surfaceLevel + 1, adjustOceanHeight);
+					loadOcean(x, z, surfaceLevel, adjustOceanHeight);
 					break;
 				case BEACH:
 					loadBeach(x, z, surfaceLevel);

@@ -22,7 +22,8 @@ constexpr bool isWater(char b) {
     return b == WATER || (b >= WATER_FLOW_1 && b <= WATER_FLOW_7);
 }
 constexpr bool isFlower(char b) {
-    return b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH;
+    return b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH
+        || b == RED_MUSHROOM || b == BROWN_MUSHROOM;
 }
 constexpr bool waterReplaceable(char b) {
     return b == AIR || isWater(b) || isFlower(b);

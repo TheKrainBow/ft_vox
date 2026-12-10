@@ -146,17 +146,19 @@ int main(int argc, char** argv) {
 		}
 	}
 	assert(openings > 0);
-	// This seed 42 desert column previously had a generated surface pool.
-	{
-		const ivec2 site{779,41};
-		ivec2 desertPos=site/CHUNK_SIZE;
-		const ivec2 local=site-desertPos*CHUNK_SIZE;
-		int ground=int(terrain.getHeight(site));
-		assert(terrain.getBiome(site,ground)==DESERT);
-		Chunk desert(desertPos,terrain.getPerlinMap(desertPos),caves,loader,pool,1);
-		desert.loadBlocks();
-		auto* surface=desert.getSubChunk(ground/CHUNK_SIZE);
-		assert(surface && surface->getBlock({local.x,ground%CHUNK_SIZE,local.y})==SAND);
+	// Check real surface caps, including two seed 42 shores next to ocean water.
+	struct SurfaceSite { ivec2 pos; Biome biome; char cap; };
+	for (const SurfaceSite& site : {SurfaceSite{{1632,240}, DESERT, SAND},
+			SurfaceSite{{-9824,-3776}, SNOWY, SNOW}, SurfaceSite{{-1344,-12000}, BEACH, SAND}}) {
+		ivec2 column = glm::floor(glm::dvec2(site.pos) / double(CHUNK_SIZE));
+		const ivec2 local = site.pos - column * CHUNK_SIZE;
+		double height = terrain.getHeight(site.pos);
+		assert(terrain.getBiome(site.pos,height) == site.biome);
+		int ground = int(height);
+		Chunk chunk(column,terrain.getPerlinMap(column),caves,loader,pool,1);
+		chunk.loadBlocks();
+		auto* surface = chunk.getSubChunk(ground/CHUNK_SIZE);
+		assert(surface && surface->getBlock({local.x,ground%CHUNK_SIZE,local.y}) == site.cap);
 	}
 	std::cout << "Production chunks: " << checked << " underground stone/air checks, "
 		<< lavaVoxels << " cave lava voxels (" << deepLava << " below Y48, " << lavaSprings << " wall springs), " << waterVoxels << " cave water voxels in " << wetChunks << "/81 chunks, " << springs << " water wall springs, " << crossings << " border crossings, " << openings << " preserved biome mouths; "
