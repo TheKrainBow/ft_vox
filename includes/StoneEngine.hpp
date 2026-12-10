@@ -58,6 +58,10 @@ class StoneEngine {
 		GLuint sunProgram = 0;
 
 		GLuint sunShaderProgram = 0;
+		// F8 ore view: one instanced cube per ore (renderOres).
+		GLuint _oreProgram = 0, _oreVAO = 0, _oreVBO = 0;
+		GLsizei _oreCount = 0;
+		std::vector<SubChunk::Ore> _ores; // reused between uploads
 		GLuint sunVAO = 0;
 		GLuint sunVBO = 0;
 
@@ -383,6 +387,7 @@ class StoneEngine {
 		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection);
 		void renderShadowMap();
 		void activateRenderShader();
+		size_t renderOres();
 		void renderPlanarReflection();
 		void setShadowCascadeRenderSync(bool enable);
 		ivec2 getChunkPos(vec2 camPosXZ);

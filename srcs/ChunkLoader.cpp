@@ -830,7 +830,7 @@ bool ChunkLoader::hasMoved(const ivec2 &oldPos)
 }
 
 // Update data to be rendered
-void ChunkLoader::updateFillData(bool incremental, std::optional<bool> oreView)
+void ChunkLoader::updateFillData(bool incremental)
 {
 	// Other callers (rebuildDisplayDataNow, startup) would starve behind the worker too.
 	auto buildLock = std::this_thread::get_id() == _displayWorker.get_id()
@@ -842,20 +842,6 @@ void ChunkLoader::updateFillData(bool incremental, std::optional<bool> oreView)
 	// Avoid piling up heavy builds and starving the render thread
 	if (_buildingDisplay.exchange(true))
 		return;
-	if (oreView) {
-		_oreView = *oreView;
-		std::vector<ivec2> positions;
-		{
-			std::lock_guard<std::mutex> lock(_chunksMutex);
-			positions.reserve(_chunks.size());
-			for (const auto& entry : _chunks) positions.push_back(entry.first);
-		}
-		std::lock_guard<std::mutex> lock(_dirtyMutex);
-		for (auto pos : positions) {
-			_dirtyChunks.insert(pos);
-			_dirtyLayers.erase(pos);
-		}
-	}
 	std::vector<ivec2> pending;
 	{
 		std::lock_guard<std::mutex> lock(_pendingMutex);
@@ -866,6 +852,8 @@ void ChunkLoader::updateFillData(bool incremental, std::optional<bool> oreView)
 		if (chunk && !chunk->isBuilding()) applyPendingFor(pos);
 	}
 	bool urgent = flushDirtyChunks(incremental);
+	if (_oreView)
+		collectOres();
 	// Background meshing runs every pass, but the world buffer is rebuilt and
 	// re-uploaded whole: publish it at most once per PUBLISH_INTERVAL while
 	// loading or while water flows. Player edits and full rebuilds publish at once.
@@ -888,7 +876,7 @@ void ChunkLoader::updateFillData(bool incremental, std::optional<bool> oreView)
 	bool published = false;
 	// If the build produced no draw commands at all, skip publishing this
 	// empty frame to avoid wiping renderer buffers and causing a blank frame.
-	if (!oreView && !_oreView && fillData->indirectBufferData.empty() && transparentData->indirectBufferData.empty())
+	if (fillData->indirectBufferData.empty() && transparentData->indirectBufferData.empty())
 	{
 		delete fillData;
 		delete transparentData;
@@ -1469,6 +1457,32 @@ bool ChunkLoader::hasRenderableChunks() {
 			return true;
 	}
 	return false;
+}
+
+// The displayed columns' ores, as last meshed. Under the display build lock (updateFillData):
+// eviction, which deletes columns, waits for it. The column pointers are copied first:
+// meshing takes _displayedChunksMutex while holding a column's face lock.
+void ChunkLoader::collectOres() {
+	std::vector<Chunk *> snapshot;
+	{
+		std::lock_guard<std::mutex> lk(_displayedChunksMutex);
+		snapshot.reserve(_displayedChunks.size());
+		for (auto &kv : _displayedChunks) snapshot.push_back(kv.second);
+	}
+	std::vector<SubChunk::Ore> ores;
+	for (Chunk *chunk : snapshot)
+		chunk->appendOres(ores);
+	std::lock_guard<std::mutex> lock(_oresMutex);
+	_oreSnapshot.swap(ores);
+	_oresFresh = true;
+}
+
+bool ChunkLoader::takeOres(std::vector<SubChunk::Ore> &out) {
+	std::lock_guard<std::mutex> lock(_oresMutex);
+	if (!_oresFresh) return false;
+	out.swap(_oreSnapshot);
+	_oresFresh = false;
+	return true;
 }
 
 void ChunkLoader::scheduleDisplayUpdate() {

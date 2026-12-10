@@ -51,12 +51,11 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 	auto subs = subChunkList();
 	// Layer meshes change only under this lock: snapshotDisplayData reads them coherently.
 	std::lock_guard<std::mutex> lkSend(_sendFacesMutex);
-	const bool oreView = static_cast<ChunkLoader&>(_host).oreView();
 	for (SubChunk* sc : subs) {
 		// Explicit layers mesh only those, even the first time: a layer waiting for its
 		// neighbors stays unmeshed (empty) until its own dirty mark is flushed.
 		if (!layers || layers->count(sc->getPosition().y))
-			sc->sendFacesToDisplay(oreView);
+			sc->sendFacesToDisplay();
 		// Discover and record any flower cells in this subchunk for the renderer
 		if (_resolution == 1)
 			static_cast<ChunkLoader&>(_host).scanAndRecordFlowersFor(_position, sc->getPosition().y, sc, _resolution.load());
@@ -64,6 +63,14 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 	static std::atomic<uint64_t> revisions{0};
 	_meshRevision = ++revisions;
 	_facesSent = true;
+}
+
+void Chunk::appendOres(std::vector<SubChunk::Ore> &out)
+{
+	auto subs = subChunkList();
+	std::lock_guard<std::mutex> lock(_sendFacesMutex);
+	for (SubChunk *sc : subs)
+		out.insert(out.end(), sc->ores().begin(), sc->ores().end());
 }
 
 // Draw commands per layer: one per solid direction with faces, and per transparent

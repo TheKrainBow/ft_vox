@@ -290,6 +290,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_breakingBlocks = false;
 	_inventoryOpen = false;
 	_cursorItem = {};
+	_oreCount = 0; // the last world's
 	_thirdPerson = false;
 	_viewDistance = 0.0f;
 	if (menuBackground)
@@ -806,6 +807,9 @@ StoneEngine::~StoneEngine()
 	glDeleteProgram(sunShaderProgram);
 	if (shadowShaderProgram) glDeleteProgram(shadowShaderProgram);
 	glDeleteProgram(flowerProgram);
+	glDeleteProgram(_oreProgram);
+	glDeleteVertexArrays(1, &_oreVAO);
+	glDeleteBuffers(1, &_oreVBO);
 
 	// Clean up post-process shaders
 	for (auto &[type, shader] : postProcessShaders)
@@ -1198,6 +1202,15 @@ void StoneEngine::initRenderShaders()
 	alphaShaderProgram = createShaderProgram("shaders/render/alpha.vert", "shaders/render/alpha.frag");
 	sunShaderProgram = createShaderProgram("shaders/render/sun.vert", "shaders/render/sun.frag");
 	shadowShaderProgram = createShaderProgram("shaders/render/terrain_shadow.vert", "shaders/render/terrain_shadow.frag");
+	_oreProgram = createShaderProgram("shaders/render/ores.vert", "shaders/render/ores.frag");
+	glGenVertexArrays(1, &_oreVAO);
+	glGenBuffers(1, &_oreVBO);
+	glBindVertexArray(_oreVAO);
+	glBindBuffer(GL_ARRAY_BUFFER, _oreVBO);
+	glEnableVertexAttribArray(0);
+	glVertexAttribIPointer(0, 4, GL_INT, sizeof(glm::ivec4), nullptr);
+	glVertexAttribDivisor(0, 1);
+	glBindVertexArray(0);
 	initSunQuad(sunVAO, sunVBO);
 	initWireframeResources();
 	initFlowerResources();
@@ -2167,6 +2180,36 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	_entityRenderer.setShadowUniforms(program);
 }
 
+// F8: every ore of the displayed columns as a cube, from the lists their meshing keeps
+// (ChunkLoader::collectOres): switching needs no remesh. Returns the triangles drawn.
+size_t StoneEngine::renderOres()
+{
+	if (_world->chunkMgr.loader().takeOres(_ores))
+	{
+		std::vector<glm::ivec4> instances;
+		instances.reserve(_ores.size());
+		for (const SubChunk::Ore &o : _ores)
+		{
+			const TextureType texture = o.block == COAL_ORE ? T_COAL_ORE : o.block == IRON_ORE ? T_IRON_ORE
+				: o.block == GOLD_ORE ? T_GOLD_ORE : T_DIAMOND_ORE;
+			instances.push_back({o.position, blockTextureLayer(texture) | (o.size << 8)});
+		}
+		glBindBuffer(GL_ARRAY_BUFFER, _oreVBO);
+		glBufferData(GL_ARRAY_BUFFER, instances.size() * sizeof(glm::ivec4), instances.data(), GL_DYNAMIC_DRAW);
+		_oreCount = GLsizei(instances.size());
+	}
+	glUseProgram(_oreProgram);
+	glUniformMatrix4fv(glGetUniformLocation(_oreProgram, "viewProj"), 1, GL_FALSE, value_ptr(projectionMatrix * viewMatrix));
+	glUniform1i(glGetUniformLocation(_oreProgram, "textureArray"), 0);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
+	glDisable(GL_CULL_FACE);
+	glBindVertexArray(_oreVAO);
+	glDrawArraysInstanced(GL_TRIANGLES, 0, 36, _oreCount);
+	glBindVertexArray(0);
+	return size_t(_oreCount) * 12;
+}
+
 void StoneEngine::activateRenderShader()
 {
 	mat4 modelMatrix = mat4(1.0f);
@@ -3026,10 +3069,8 @@ void StoneEngine::display()
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		glEnable(GL_DEPTH_TEST);
 		glDepthFunc(GL_LESS);
-		activateRenderShader();
-		glUniform1i(glGetUniformLocation(shaderProgram, "fullBright"), GL_TRUE);
-		glUniform1ui(glGetUniformLocation(shaderProgram, "revealNowMs"), revealClockMs());
-		drawnTriangles = _world->chunkMgr.renderSolidBlocks();
+		activateRenderShader(); // sets viewMatrix
+		drawnTriangles = renderOres();
 		glCleanupTextureState();
 		renderOverlayAndUI();
 		finalizeFrame();

@@ -18,6 +18,8 @@ class GenerationHost;
 class SubChunk
 {
 	public:
+		// An ore block (or a coarse cell holding one) at its world position.
+		struct Ore { ivec3 position; int size; char block; };
 		typedef struct s_Face
 		{
 			ivec3	position;
@@ -63,7 +65,7 @@ class SubChunk
 		int _transpDirCounts[6] = {0,0,0,0,0,0};
 		int _lavaShapedCounts[6] = {0,0,0,0,0,0};
 		int _meshResolution = 1; // resolution of the current mesh
-		bool _meshOresOnly = false;
+		std::vector<Ore> _ores; // of the last meshing, for the F8 view
 
 		bool						_needUpdate;
 		bool						_needTransparentUpdate;
@@ -94,7 +96,7 @@ class SubChunk
 		float treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
-		bool isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution, bool oresOnly = false);
+		bool isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution);
 		void setBlock(int x, int y, int z, char block);
 		void setBlockInLayer(int x, int y, int z, char block);
 		char lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const;
@@ -110,7 +112,8 @@ class SubChunk
 		void scanLiquids();
 		// Direct local write (coords in [0..CHUNK_SIZE)) used by ChunkLoader
 		void setBlockLocal(int x, int y, int z, char block);
-		void sendFacesToDisplay(bool oresOnly = false);
+		void sendFacesToDisplay();
+		const std::vector<Ore> &ores() const { return _ores; }
 		ivec2 getBorderWarping(double x, double z,  NoiseGenerator &noise_gen) const;
 		size_t getMemorySize();
 		// Takes the blocks and maps of the same layer generated at another resolution.
