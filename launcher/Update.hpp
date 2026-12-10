@@ -141,6 +141,33 @@ inline bool parseVersions(const std::string &text, std::vector<Version> &out)
 	return true;
 }
 
+// snapshot.txt (make snapshot, scripts/publish-update.sh): "<protocol> <date> <branch>
+// <commit>". The launcher lists it as one more version named "snapshot": its manifest
+// is versions/snapshot.txt, its folder versions\snapshot\. False on anything else.
+struct Snapshot {
+	Version version;
+	std::string branch, commit;
+};
+
+inline bool parseSnapshot(const std::string &text, Snapshot &out)
+{
+	out = Snapshot();
+	std::istringstream in(text);
+	std::string protocol, extra;
+	if (!(in >> protocol >> out.version.date >> out.branch >> out.commit) || (in >> extra)) return false;
+	const std::string digits = "0123456789", hex = "0123456789abcdef";
+	const std::string branchChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-";
+	if (protocol.size() > 4 || protocol.find_first_not_of(digits) != std::string::npos
+		|| out.version.date.size() != 10 || out.version.date.find_first_not_of(digits + "-") != std::string::npos
+		|| out.branch.size() > 64 || out.branch.find_first_not_of(branchChars) != std::string::npos
+		|| out.commit.size() < 4 || out.commit.size() > 40 || out.commit.find_first_not_of(hex) != std::string::npos)
+		return false;
+	out.version.name = "snapshot";
+	out.version.protocol = std::stoi(protocol);
+	out.version.patch = -1;
+	return true;
+}
+
 struct Plan {
 	std::vector<std::string> download; // paths of `latest` to fetch
 	std::vector<std::string> remove;   // installed by an earlier update, gone from `latest`

@@ -44,6 +44,7 @@ std::wstring selfPath;  // this exe
 struct Row {
 	update::Version version;
 	bool published = false, installed = false;
+	std::string snapshot; // "<branch> <commit>" for the snapshot row (snapshot.txt), else empty
 };
 std::mutex mutex;
 std::vector<Row> rows; // newest first
@@ -379,7 +380,7 @@ void loadVersions()
 	std::vector<Row> found;
 	auto row = [&](const update::Version &v) -> Row & {
 		for (Row &r : found) if (r.version.name == v.name) return r;
-		found.push_back({v});
+		found.push_back({v, false, false, {}});
 		return found.back();
 	};
 	WIN32_FIND_DATAW entry;
@@ -411,14 +412,27 @@ void loadVersions()
 	} else
 		server.clear();
 	std::sort(found.begin(), found.end(), [](const Row &a, const Row &b) { return a.version.newerThan(b.version); });
+	// The snapshot (make snapshot): listed first, never picked by default. Once the server
+	// has none, the installed copy is deleted.
+	std::string snapText;
+	update::Snapshot snap;
+	if (reached && httpText(base + "snapshot.txt", snapText, error) && update::parseSnapshot(snapText, snap)) {
+		const std::wstring folder = versionFolder(snap.version.name);
+		found.insert(found.begin(), {snap.version, true, exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME),
+			snap.branch + " " + snap.commit});
+	} else if (reached)
+		deleteTree(home + L"versions\\snapshot");
 	std::lock_guard<std::mutex> lock(mutex);
 	rows = found;
 	serverVersion = server;
 	online = reached;
 	busy = false;
-	selected = rows.empty() ? -1 : 0;
+	selected = -1;
 	for (int i = 0; i < int(rows.size()); ++i)
-		if (!server.empty() && rows[i].version.protocol == s.protocol) { selected = i; break; } // newest that can join
+		if (rows[i].snapshot.empty() && selected < 0) selected = i; // newest version
+	for (int i = 0; i < int(rows.size()); ++i)
+		if (rows[i].snapshot.empty() && !server.empty() && rows[i].version.protocol == s.protocol) { selected = i; break; } // newest that can join
+	if (selected < 0 && !rows.empty()) selected = 0; // only the snapshot
 	if (!reached) status = rows.empty() ? L"Cannot reach the update server, and nothing is installed yet."
 		: L"Offline: only installed versions can start.";
 	else status = rows.empty() ? L"No version published yet." : L"Pick a version, then Play.";
@@ -625,7 +639,7 @@ void paint(HDC dc)
 
 	// What is on this PC: a version not listed here downloads on Play.
 	const update::Version *latest = nullptr;
-	for (const Row &r : rows) if (r.published) { latest = &r.version; break; }
+	for (const Row &r : rows) if (r.published && r.snapshot.empty()) { latest = &r.version; break; }
 	std::wstring installedList;
 	for (const Row &r : rows)
 		if (r.installed) installedList += (installedList.empty() ? L"" : L", ") + widen(r.version.name);
@@ -653,7 +667,7 @@ void paint(HDC dc)
 		text(dc, widen(row.version.name), name, RGB(255, 255, 255), look.bold);
 		RECT date = r;
 		date.left += 100;
-		text(dc, widen(row.version.date), date, RGB(160, 160, 160), look.small);
+		text(dc, widen(row.version.date + (row.snapshot.empty() ? "" : "  " + row.snapshot)), date, RGB(160, 160, 160), look.small);
 		std::wstring tags;
 		COLORREF tagColor = RGB(170, 255, 140);
 		if (knowServer && row.version.protocol == server.protocol) tags = L"joins the server";

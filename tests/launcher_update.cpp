@@ -49,6 +49,14 @@ int main()
 	assert(parseVersions("1.4.0 2026-12-09\r\n1.4.1 2026-12-10\n", list) && list.size() == 2 && list[1].name == "1.4.1" && list[1].date == "2026-12-10");
 	assert(!parseVersions("1.4.0\n", list) && !parseVersions("../x 2026-12-09\n", list) && !parseVersions("1.4.0 <script>\n", list));
 
-	std::cout << "Launcher update: manifest parsing, unsafe paths, download and remove plan, versions passed" << std::endl;
+	// The snapshot: one line, display text only from a safe set.
+	Snapshot snap;
+	assert(parseSnapshot("7 2026-12-10 feat/texture-bits 8f70922\n", snap) && snap.version.name == "snapshot"
+		&& snap.version.protocol == 7 && snap.version.date == "2026-12-10" && snap.branch == "feat/texture-bits" && snap.commit == "8f70922");
+	for (const char *bad : {"", "7 2026-12-10 feat/x", "7 2026-12-10 feat/x 8f70922 more", "x 2026-12-10 feat/x 8f70922",
+			"7 <b>2026-12 feat/x 8f70922", "7 2026-12-10 feat\\x 8f70922", "7 2026-12-10 feat/x 8F70922", "7 2026-12-10 feat/x abc"})
+		assert(!parseSnapshot(bad, snap));
+
+	std::cout << "Launcher update: manifest parsing, unsafe paths, download and remove plan, versions, snapshot passed" << std::endl;
 	return 0;
 }

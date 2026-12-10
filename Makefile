@@ -263,6 +263,16 @@ PROTOCOL		=	$(shell sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' includes/
 publish: $(WIN_ZIP) ft_vox-launcher.exe
 	scripts/publish-update.sh $(WIN_DIST) $(UPDATES_DIR) $(PROTOCOL) ft_vox-launcher.exe
 
+# `make snapshot` publishes the current commit (BRANCH=<branch>: that local branch, built
+# in a temporary worktree) as the launcher's one snapshot, with this checkout's launcher:
+# no new version, nothing added to versions.txt. `make delete-snapshot` takes it down.
+.PHONY: snapshot delete-snapshot
+snapshot:
+	scripts/snapshot.sh $(UPDATES_DIR) $(BRANCH)
+
+delete-snapshot:
+	scripts/publish-update.sh --delete-snapshot $(UPDATES_DIR)
+
 serve-updates:
 	python3 -m http.server --bind 0.0.0.0 --directory $(UPDATES_DIR) $(UPDATES_PORT)
 
