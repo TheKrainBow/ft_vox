@@ -132,11 +132,13 @@ int main() {
 	}
 	assert(save::readWorld(world, saved) && saved.generator == GENERATOR_VERSION);
 
-	// Toolbar and gamemode: a new player (or a save older than the inventory) gets the
-	// default toolbar in creative; ToolbarSync is cleaned, saved, and sent back at the next join.
+	// Gamemode and inventory: a new player starts in survival with nothing; a save older
+	// than the inventory (no gamemode) loads in creative. The gamemode command, the
+	// slots (counts and places, what the open screen holds too) and the selected slot
+	// are saved and sent back at the next join.
 	{ std::ofstream(fs::path(world) / "players" / "old.cfg") << "x=1\ny=80\nz=1\n"; }
 	auto old = save::readPlayer(world, "old");
-	assert(old && !old->hasToolbar);
+	assert(old && !old->hasInventory);
 	{
 		ServerConfig config;
 		config.seed = 42;
@@ -145,24 +147,30 @@ int main() {
 		ServerCore server(config);
 		auto carol = join(server, "carol");
 		const Welcome w = welcomeOf(*carol);
-		assert(w.gamemode == uint8_t(GameMode::CREATIVE) && w.toolbar.slots[0] == inventory::item(STONE)
-			&& w.toolbar.slots[8] == inventory::item(LAVA) && w.toolbar.selected == 0);
-		assert(welcomeOf(*join(server, "old")).toolbar.slots[7] == inventory::item(WATER));
-		Toolbar t;
-		t.slots[0] = {uint8_t(BEDROCK), 64}; // creative: always 1
-		t.slots[1] = {200, 1};               // not a block
-		t.slots[2] = {uint8_t(AIR), 5};
-		t.selected = 12;
-		carol->send(encode(ToolbarSync{t}));
+		assert(w.gamemode == uint8_t(GameMode::SURVIVAL));
+		for (const Slot &slot : w.inventory.slots) assert(slot == Slot{});
+		assert(welcomeOf(*join(server, "old")).gamemode == uint8_t(GameMode::CREATIVE));
+		server.command("gamemode creative carol");
+		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		uint32_t seq = 0;
+		auto click = [&](uint8_t slot, uint8_t action) { carol->send(encode(InventoryClick{slot, action, ++seq})); };
+		click(inventory::GRID_SLOT + 2, inventory::SHIFT); // bedrock (3rd in the grid): a stack of 64
+		click(0, inventory::LEFT);                         // into slot 0
+		click(inventory::GRID_SLOT + 0, inventory::LEFT);  // one stone on the mouse...
+		click(35, inventory::LEFT);                        // ...into the last storage slot
+		click(inventory::GRID_SLOT + 0, inventory::LEFT);  // one more held while the server saves
+		carol->send(encode(SelectSlot{12}));               // 12 % 9
 		EntityState s; s.position = {100.5f, 91.0f, -39.5f};
 		carol->send(encode(s));
-		std::this_thread::sleep_for(std::chrono::milliseconds(500));
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
+		server.command("gamemode survival carol");
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
 	} // stop: saves
 	auto carol = save::readPlayer(world, "carol");
-	assert(carol && carol->hasToolbar && carol->gamemode == uint8_t(GameMode::CREATIVE));
-	const Toolbar clean = inventory::sanitize(carol->toolbar);
-	assert(clean.slots[0] == inventory::item(BEDROCK) && clean.slots[1] == Slot{} && clean.slots[2] == Slot{}
-		&& clean.slots[3] == Slot{} && clean.selected == 3);
+	assert(carol && carol->hasInventory && carol->gamemode == uint8_t(GameMode::SURVIVAL));
+	const Inventory clean = inventory::sanitize(carol->inventory);
+	assert(clean.slots[0] == inventory::item(BEDROCK, 64) && clean.slots[35] == inventory::item(STONE, 2)
+		&& clean.slots[1] == Slot{} && clean.selected == 3);
 	{
 		ServerConfig config;
 		config.seed = 42;
@@ -170,11 +178,12 @@ int main() {
 		config.saveDir = world;
 		ServerCore server(config);
 		const Welcome w = welcomeOf(*join(server, "carol"));
-		assert(w.toolbar.slots[0] == inventory::item(BEDROCK) && w.toolbar.slots[1] == Slot{} && w.toolbar.selected == 3);
+		assert(w.gamemode == uint8_t(GameMode::SURVIVAL) && w.inventory.slots[0] == inventory::item(BEDROCK, 64)
+			&& w.inventory.slots[35] == inventory::item(STONE, 2) && w.inventory.selected == 3);
 	}
 
 	fs::current_path(fs::temp_directory_path());
 	fs::remove_all(root);
-	std::cout << "World save: names, files, corrupt region, server save on stop and load on start, toolbar passed" << std::endl;
+	std::cout << "World save: names, files, corrupt region, server save on stop and load on start, gamemode and inventory passed" << std::endl;
 	return 0;
 }

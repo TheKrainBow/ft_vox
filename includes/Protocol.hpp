@@ -13,17 +13,18 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 5;
+constexpr uint16_t PROTOCOL_VERSION = 6;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 7;
 // A generation change is a protocol change (Version.hpp): bump both, then this line.
-static_assert(PROTOCOL_VERSION == 5 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 6 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
-	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, ToolbarSync,
+	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
+	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -35,17 +36,23 @@ inline bool validUsername(const std::string &name)
 	return true;
 }
 
-// Survival and spectator are not played yet (docs/TODO.md): every player is creative.
+// Spectator is not played yet (docs/TODO.md): it loads as creative.
 enum class GameMode : uint8_t { SURVIVAL, CREATIVE, SPECTATOR };
-// One inventory slot: a block code (AIR: empty) and how many (survival; 1 in creative).
+// One inventory slot: a block code (AIR: empty) and how many (1..64).
 struct Slot {
 	uint8_t block = 0, count = 0;
 	bool operator==(const Slot &o) const { return block == o.block && count == o.count; }
 };
 constexpr int TOOLBAR_SLOTS = 9;
-struct Toolbar {
-	Slot slots[TOOLBAR_SLOTS];
-	uint8_t selected = 0; // 0..8
+constexpr int INVENTORY_SLOTS = 36; // 0..8 the toolbar, 9..35 the storage
+constexpr int CRAFT_SLOTS = 4;      // the 2x2 grid, row by row
+// A player's items, kept by the server (rules in Inventory.hpp). The craft grid and
+// the item held on the mouse go back into the slots when the screen closes.
+struct Inventory {
+	Slot slots[INVENTORY_SLOTS];
+	Slot craft[CRAFT_SLOTS];
+	Slot cursor;
+	uint8_t selected = 0; // toolbar slot, 0..8
 };
 
 // Client -> server, first message.
@@ -63,8 +70,8 @@ struct Welcome {
 	bool saved = false; // the player was here before: start at its position and look
 	glm::vec3 position{0.0f}; // feet, world
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
-	uint8_t gamemode = uint8_t(GameMode::CREATIVE);
-	Toolbar toolbar; // saved, or a new player's
+	uint8_t gamemode = uint8_t(GameMode::SURVIVAL);
+	Inventory inventory; // saved, or a new player's
 };
 // Server -> client: refused, then closed.
 struct Refuse {
@@ -180,11 +187,47 @@ struct DebugInfo {
 	std::vector<std::string> lines;
 };
 
-// Client -> server: its toolbar after any change (content or selected slot), saved
-// with the player.
-struct ToolbarSync {
-	static constexpr Msg TYPE = Msg::ToolbarSync;
-	Toolbar toolbar;
+// Client -> server: the toolbar slot in hand (scroll, 1-9).
+struct SelectSlot {
+	static constexpr Msg TYPE = Msg::SelectSlot;
+	uint8_t slot = 0;
+};
+
+// Client -> server: a click in the inventory screen (slot and action: Inventory.hpp),
+// already applied by the client; the server replays it with the same rules.
+struct InventoryClick {
+	static constexpr Msg TYPE = Msg::InventoryClick;
+	uint8_t slot = 0, action = 0;
+	uint32_t sequence = 0; // the client's click count
+};
+// Server -> client: the player's whole inventory, after a click (the client's guess
+// is replaced only if `sequence` is its last click) or any change the server made.
+struct InventorySync {
+	static constexpr Msg TYPE = Msg::InventorySync;
+	Inventory inventory;
+	uint32_t sequence = 0; // the last click applied
+};
+// Server -> client: the player's gamemode changed (the gamemode command).
+struct GameModeSet {
+	static constexpr Msg TYPE = Msg::GameModeSet;
+	uint8_t mode = 0;
+};
+// Client -> server, survival: the player started hitting a block (held left button),
+// or stopped. The server breaks it once hit long enough (Inventory.hpp).
+struct BreakStart {
+	static constexpr Msg TYPE = Msg::BreakStart;
+	int32_t x = 0, y = 0, z = 0;
+};
+struct BreakStop {
+	static constexpr Msg TYPE = Msg::BreakStop;
+};
+// Server -> client: how far a block being broken is, to the column's subscribers
+// when its stage changes.
+struct BreakProgress {
+	static constexpr Msg TYPE = Msg::BreakProgress;
+	static constexpr uint8_t STAGES = 10, NONE = 255; // 0..9, or nobody hits it any more
+	int32_t x = 0, y = 0, z = 0;
+	uint8_t stage = NONE;
 };
 
 // The server list's query, sent instead of Hello: the server answers StatusReply
@@ -200,9 +243,14 @@ struct StatusReply {
 
 // Each message's fields, once, for both Writer and Reader.
 template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.patch); x(m.username); }
-template <class IO> void io(IO &x, Toolbar &m) { for (Slot &s : m.slots) { x(s.block); x(s.count); } x(m.selected); }
+template <class IO> void io(IO &x, Slot &m) { x(m.block); x(m.count); }
+template <class IO> void io(IO &x, Inventory &m) {
+	for (Slot &s : m.slots) io(x, s);
+	for (Slot &s : m.craft) io(x, s);
+	io(x, m.cursor); x(m.selected);
+}
 template <class IO> void io(IO &x, Welcome &m) {
-	x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); x(m.gamemode); io(x, m.toolbar);
+	x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); x(m.gamemode); io(x, m.inventory);
 }
 template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {
@@ -224,7 +272,13 @@ template <class IO> void io(IO &x, Fly &m) { x(m.on); }
 template <class IO> void io(IO &x, std::string &m) { x(m); }
 template <class IO> void io(IO &x, DebugLog &m) { x(m.lines); }
 template <class IO> void io(IO &x, DebugInfo &m) { x(m.lines); }
-template <class IO> void io(IO &x, ToolbarSync &m) { io(x, m.toolbar); }
+template <class IO> void io(IO &x, SelectSlot &m) { x(m.slot); }
+template <class IO> void io(IO &x, InventoryClick &m) { x(m.slot); x(m.action); x(m.sequence); }
+template <class IO> void io(IO &x, InventorySync &m) { io(x, m.inventory); x(m.sequence); }
+template <class IO> void io(IO &x, GameModeSet &m) { x(m.mode); }
+template <class IO> void io(IO &x, BreakStart &m) { x(m.x); x(m.y); x(m.z); }
+template <class IO> void io(IO &, BreakStop &) {}
+template <class IO> void io(IO &x, BreakProgress &m) { x(m.x); x(m.y); x(m.z); x(m.stage); }
 template <class IO> void io(IO &, Status &) {}
 template <class IO> void io(IO &x, StatusReply &m) { x(m.version); x(m.motd); x(m.players); x(m.maxPlayers); }
 

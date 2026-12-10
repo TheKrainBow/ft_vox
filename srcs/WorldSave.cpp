@@ -179,12 +179,12 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 		if (v >= 0 && v <= 255) value = uint8_t(v);
 	};
 	byte("gamemode", p.gamemode);
-	p.hasToolbar = keys.count("slot0");
-	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i) {
-		byte("slot" + std::to_string(i), p.toolbar.slots[i].block);
-		byte("count" + std::to_string(i), p.toolbar.slots[i].count);
+	p.hasInventory = keys.count("slot0");
+	for (int i = 0; i < net::INVENTORY_SLOTS; ++i) { // saves of the creative toolbar have 9
+		byte("slot" + std::to_string(i), p.inventory.slots[i].block);
+		byte("count" + std::to_string(i), p.inventory.slots[i].count);
 	}
-	byte("selected", p.toolbar.selected);
+	byte("selected", p.inventory.selected);
 	if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) return std::nullopt;
 	return p;
 }
@@ -195,9 +195,9 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 	out.precision(9);
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
 		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\n";
-	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
-		out << "slot" << i << "=" << int(p.toolbar.slots[i].block) << "\ncount" << i << "=" << int(p.toolbar.slots[i].count) << "\n";
-	out << "selected=" << int(p.toolbar.selected) << "\n";
+	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
+		out << "slot" << i << "=" << int(p.inventory.slots[i].block) << "\ncount" << i << "=" << int(p.inventory.slots[i].count) << "\n";
+	out << "selected=" << int(p.inventory.selected) << "\n";
 	return writeFile((fs::path(dir) / "players" / (username + ".cfg")).string(), out.str());
 }
 

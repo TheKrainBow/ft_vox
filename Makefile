@@ -663,6 +663,13 @@ test-protocol: | deps
 
 test: test-protocol
 
+.PHONY: test-inventory
+test-inventory: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/inventory.cpp -o /tmp/ft_vox-inventory-test
+	/tmp/ft_vox-inventory-test
+
+test: test-inventory
+
 .PHONY: test-server-list
 test-server-list: $(OBJ_PATH)Net.o
 	$(CC) $(CFLAGS) $(INCLUDES) tests/server_list.cpp $^ -o /tmp/ft_vox-server-list-test -pthread

@@ -3,7 +3,7 @@
 // A saved world on disk (docs/adr/0001-multiplayer.md), GL-free:
 //   <dir>/world.cfg                 seed, generator version, rules, time (key=value)
 //   <dir>/regions/r.<rx>.<rz>.bin   the edits of the columns of 32x32 columns
-//   <dir>/players/<username>.cfg    last position and look (key=value)
+//   <dir>/players/<username>.cfg    last position and look, gamemode, inventory (key=value)
 // Every file is written to a temporary name, then renamed over the old one.
 #include "Protocol.hpp"
 #include <map>
@@ -32,9 +32,9 @@ struct WorldInfo {
 struct PlayerSave {
 	glm::vec3 position{0.0f}; // feet, world
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
-	uint8_t gamemode = uint8_t(net::GameMode::CREATIVE);
-	net::Toolbar toolbar{}; // as read: sanitize it (Inventory.hpp) before use
-	bool hasToolbar = false; // saves older than the inventory have none
+	uint8_t gamemode = uint8_t(net::GameMode::CREATIVE); // saves older than the inventory: all creative
+	net::Inventory inventory{}; // slots and selected only; as read: sanitize it (Inventory.hpp) before use
+	bool hasInventory = false; // saves older than the inventory have none
 };
 
 // 1 to 32 letters, digits, spaces, '-' or '_', not only spaces: a folder name on Linux and Windows.

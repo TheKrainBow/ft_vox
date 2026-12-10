@@ -35,9 +35,21 @@ int main() {
 	Welcome w; w.seed = -1234567890123ll; w.playerId = 7; w.saved = true; w.position = {1, -2, 3}; w.yaw = 90; w.pitch = -45;
 	Welcome w2 = roundTrip(w);
 	assert(w2.saved && w2.position == w.position && w2.yaw == 90 && w2.pitch == -45);
-	ToolbarSync bar; bar.toolbar.slots[8] = {'S', 3}; bar.toolbar.selected = 8;
-	ToolbarSync bar2 = roundTrip(bar);
-	assert(bar2.toolbar.slots[8] == bar.toolbar.slots[8] && bar2.toolbar.slots[0] == Slot{} && bar2.toolbar.selected == 8);
+	assert(w2.gamemode == uint8_t(GameMode::SURVIVAL));
+	InventorySync inv; inv.inventory.slots[35] = {'S', 64}; inv.inventory.craft[3] = {'l', 2};
+	inv.inventory.cursor = {'D', 5}; inv.inventory.selected = 8; inv.sequence = 77;
+	InventorySync inv2 = roundTrip(inv);
+	assert(inv2.inventory.slots[35] == inv.inventory.slots[35] && inv2.inventory.slots[0] == Slot{}
+		&& inv2.inventory.craft[3] == inv.inventory.craft[3] && inv2.inventory.cursor == inv.inventory.cursor
+		&& inv2.inventory.selected == 8 && inv2.sequence == 77);
+	InventoryClick click = roundTrip(InventoryClick{40, 2, 9});
+	assert(click.slot == 40 && click.action == 2 && click.sequence == 9);
+	assert(roundTrip(SelectSlot{4}).slot == 4 && roundTrip(GameModeSet{1}).mode == 1);
+	BreakStart bs = roundTrip(BreakStart{-5, 70, 1 << 20});
+	assert(bs.x == -5 && bs.y == 70 && bs.z == 1 << 20);
+	assert(encode(BreakStop{}).size() == 5);
+	BreakProgress bp = roundTrip(BreakProgress{1, -2, 3, 9});
+	assert(bp.x == 1 && bp.y == -2 && bp.z == 3 && bp.stage == 9 && BreakProgress{}.stage == BreakProgress::NONE);
 	assert(roundTrip(Ping{42}).sequence == 42);
 	Op op2 = roundTrip(Op{true});
 	assert(op2.granted);

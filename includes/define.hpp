@@ -100,6 +100,7 @@ constexpr char LAVA_FLOW_FIRST = 1, LAVA_FLOW_LAST = 8;
 # define LOG 'l'
 # define LEAF 'L'
 # define CACTUS 'k'
+# define PLANKS 'P' // never generated: crafted from logs
 constexpr char COAL_ORE = 'o', IRON_ORE = 'I', GOLD_ORE = 'Y', DIAMOND_ORE = 'd';
 
 constexpr bool isOre(char block) {
@@ -115,7 +116,7 @@ constexpr bool isOre(char block) {
 
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 22
+#define NB_BLOCKS 23
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -139,7 +140,8 @@ constexpr bool isOre(char block) {
 		coal_ore,
 		iron_ore,
 		gold_ore,
-		diamond_ore
+		diamond_ore,
+		planks
 };
 struct block_correspondance
 {
@@ -169,6 +171,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{coal_ore, COAL_ORE},
 	{iron_ore, IRON_ORE},
 	{gold_ore, GOLD_ORE},
-	{diamond_ore, DIAMOND_ORE}
+	{diamond_ore, DIAMOND_ORE},
+	{planks, PLANKS}
 };
 // AND blockNames in srcs/StoneEngine.cpp

@@ -91,6 +91,7 @@ int main() {
 	Client a(pool, chrono), b(pool, chrono);
 	a.join(port, "a");
 	b.join(port, "b");
+	server.command("gamemode creative a"); // survival breaks by hitting (BreakStart)
 
 	// The surface block of (3, 4) in column (0, 0), once A has it.
 	glm::vec3 feet(3.5f, 200.0f, 4.5f);

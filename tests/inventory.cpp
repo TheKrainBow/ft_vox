@@ -1,0 +1,92 @@
+// Inventory.hpp: stacking, the clicks of the inventory screen (survival and creative),
+// the 2x2 craft, closing the screen, and the breaking table.
+#include "Inventory.hpp"
+#include <cassert>
+#include <iostream>
+
+using namespace net;
+using namespace inventory;
+
+int main() {
+	// add: onto stacks of the block first, then empty slots, toolbar first.
+	Inventory inv;
+	inv.slots[20] = item(DIRT, 60);
+	assert(add(inv, DIRT, 10) == 0);
+	assert(inv.slots[20] == item(DIRT, 64) && inv.slots[0] == item(DIRT, 6));
+	for (Slot &s : inv.slots) s = item(STONE, 64);
+	assert(add(inv, DIRT, 3) == 3); // full: nothing fits
+
+	// Left: pick up, put down, merge (rest stays held), swap.
+	inv = {};
+	inv.slots[0] = item(DIRT, 40);
+	inv.slots[1] = item(DIRT, 30);
+	inv.slots[2] = item(SAND, 5);
+	assert(click(inv, 0, LEFT, false) && inv.cursor == item(DIRT, 40) && inv.slots[0] == Slot{});
+	assert(click(inv, 1, LEFT, false) && inv.slots[1] == item(DIRT, 64) && inv.cursor == item(DIRT, 6));
+	assert(click(inv, 2, LEFT, false) && inv.slots[2] == item(DIRT, 6) && inv.cursor == item(SAND, 5));
+	// Right: put one, then pick up half (rounded up).
+	assert(click(inv, 9, RIGHT, false) && inv.slots[9] == item(SAND, 1) && inv.cursor == item(SAND, 4));
+	assert(click(inv, 9, LEFT, false) && inv.slots[9] == item(SAND, 5) && inv.cursor == Slot{});
+	assert(click(inv, 9, RIGHT, false) && inv.cursor == item(SAND, 3) && inv.slots[9] == item(SAND, 2));
+	assert(click(inv, 9, LEFT, false) && inv.cursor == Slot{});
+	// Shift: toolbar -> storage, storage -> toolbar.
+	assert(click(inv, 1, SHIFT, false) && inv.slots[1] == Slot{} && inv.slots[10] == item(DIRT, 64));
+	assert(click(inv, 10, SHIFT, false) && inv.slots[10] == Slot{} && inv.slots[2] == item(DIRT, 64) && inv.slots[0] == item(DIRT, 6));
+	// Keys: swap with a toolbar slot.
+	assert(click(inv, 9, KEY_1 + 8, false) && inv.slots[8] == item(SAND, 5) && inv.slots[9] == Slot{});
+
+	// Creative only: the grid and deleting; nothing changes in survival.
+	const Inventory before = inv;
+	assert(!click(inv, GRID_SLOT, LEFT, false) && !click(inv, 0, DELETE, false));
+	assert(inv.slots[0] == before.slots[0] && inv.cursor == Slot{});
+	assert(click(inv, GRID_SLOT, LEFT, true) && inv.cursor == item(creativeItems()[0]));
+	assert(click(inv, GRID_SLOT, LEFT, true) && inv.cursor == item(creativeItems()[0], 2));
+	assert(click(inv, GRID_SLOT + 1, LEFT, true) && inv.cursor == Slot{}); // another item: deleted
+	assert(click(inv, GRID_SLOT + 1, SHIFT, true) && inv.cursor == item(creativeItems()[1], STACK));
+	assert(click(inv, GRID_SLOT + 1, LEFT, true) && inv.cursor == item(creativeItems()[1], STACK));
+	assert(click(inv, 0, DELETE, true) && inv.slots[0] == Slot{});
+	assert(!click(inv, GRID_SLOT + 150, LEFT, true)); // past the grid
+
+	// Craft: a log anywhere makes 4 planks; taking them uses the log.
+	inv = {};
+	inv.slots[0] = item(LOG, 2);
+	assert(click(inv, 0, LEFT, false) && click(inv, CRAFT_SLOT + 3, LEFT, false));
+	assert(craftResult(inv) == item(PLANKS, 4));
+	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(PLANKS, 4) && inv.craft[3] == item(LOG, 1));
+	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(PLANKS, 8) && inv.craft[3] == Slot{});
+	assert(!click(inv, CRAFT_OUTPUT, LEFT, false)); // nothing to make
+	// Two different items: no recipe. Shift crafts all that fits.
+	inv.craft[0] = item(LOG, 3);
+	inv.craft[1] = item(DIRT, 1);
+	assert(craftResult(inv) == Slot{});
+	inv.craft[1] = {};
+	assert(click(inv, CRAFT_OUTPUT, SHIFT, false) && inv.craft[0] == Slot{} && inv.slots[0] == item(PLANKS, 12));
+	// Armor: nothing fits yet.
+	assert(!click(inv, ARMOR_SLOT, LEFT, false) && inv.cursor == item(PLANKS, 8));
+
+	// Close: the grid and the held item back into the slots.
+	inv.craft[2] = item(LOG, 1);
+	assert(click(inv, 0, CLOSE, false));
+	assert(inv.cursor == Slot{} && inv.craft[2] == Slot{} && inv.slots[0] == item(PLANKS, 20) && inv.slots[1] == item(LOG, 1));
+
+	// sanitize: unknown blocks and zero counts emptied, counts capped, selected wrapped.
+	inv = {};
+	inv.slots[0] = {200, 5};
+	inv.slots[1] = {uint8_t(DIRT), 0};
+	inv.slots[2] = {uint8_t(DIRT), 200};
+	inv.cursor = {uint8_t(AIR), 3};
+	inv.selected = 12;
+	inv = sanitize(inv);
+	assert(inv.slots[0] == Slot{} && inv.slots[1] == Slot{} && inv.slots[2] == item(DIRT, 64) && inv.cursor == Slot{} && inv.selected == 3);
+
+	// Breaking: Minecraft hand times, unbreakable blocks, drops.
+	assert(breakSeconds(DIRT) == 0.75f && breakSeconds(STONE) == 7.5f && breakSeconds(LOG) == 3.0f);
+	assert(breakSeconds(FLOWER_POPPY) == 0.0f && breakSeconds(BEDROCK) < 0.0f && breakSeconds(WATER) < 0.0f && breakSeconds(LAVA) < 0.0f);
+	assert(breakSeconds(AIR) < 0.0f);
+	assert(dropOf(STONE) == uint8_t(COBBLE) && dropOf(GRASS) == uint8_t(DIRT) && dropOf(LEAF) == uint8_t(AIR) && dropOf(DIAMOND_ORE) == uint8_t(DIAMOND_ORE));
+	for (BlockType b : creativeItems())
+		assert(b == BEDROCK || isLiquid(b) || breakSeconds(b) >= 0.0f);
+
+	std::cout << "Inventory stacking, clicks, craft, close, sanitize and breaking table passed" << std::endl;
+	return 0;
+}

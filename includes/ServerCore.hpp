@@ -53,7 +53,7 @@ public:
 	// Commands of the console and of ops in the chat (runCommand). stop and reload
 	// belong to the dedicated server: takeHostCommands hands them over.
 	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
-		"time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>, reload, stop";
+		"gamemode survival|creative [name], time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>, reload, stop";
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -96,8 +96,11 @@ private:
 		std::string name;
 		net::EntityState state;
 		Clock::time_point stateTime;
-		net::GameMode gamemode = net::GameMode::CREATIVE;
-		net::Toolbar toolbar; // from the save at join, then from ToolbarSync
+		net::GameMode gamemode = net::GameMode::SURVIVAL;
+		net::Inventory inventory;   // from the save at join, then InventoryClick, breaks and placements
+		uint32_t clickSequence = 0; // the last InventoryClick applied
+		std::optional<ivec3> breaking; // survival: the block it hits (BreakStart), until BreakStop
+		uint64_t breakingSince = 0;    // tick of that BreakStart: the first hitter gets the drop
 		std::unordered_set<ivec2, ivec2_hash> subscribed;
 		Clock::time_point connected = Clock::now();
 		std::string leaveReason; // logged when the connection goes; empty: it was lost
@@ -119,6 +122,9 @@ private:
 	// Edits of this tick by column, sent to its subscribers at the end of the tick.
 	std::unordered_map<ivec2, std::vector<net::Edits::Cell>, ivec2_hash> _outbox;
 	std::unordered_set<ivec2, ivec2_hash> _unsaved; // columns edited since the last save
+	struct Break { BlockType block = AIR; float progress = 0.0f; uint8_t stage = net::BreakProgress::NONE; };
+	std::unordered_map<ivec3, Break, ivec3_hash> _breaks; // blocks players are hitting
+	uint64_t _tick = 0;
 	std::mutex _pendingMutex;
 	std::vector<std::unique_ptr<Client>> _pending;
 	std::unique_ptr<net::TcpListener> _listener; // set under _pendingMutex, used on the server thread
@@ -157,6 +163,10 @@ private:
 	void loadOps();
 	void saveOps() const;
 	void onEdit(Client &client, const net::EditRequest &request);
+	void stepBreaks();
+	void syncInventory(Client &client);
+	void setGameMode(Client &who, net::GameMode mode);
+	void sendToColumn(ivec2 column, const std::vector<uint8_t> &bytes);
 	void retryDeferred(Client &client);
 	void edit(ivec3 pos, BlockType block); // applies it and queues it for subscribers
 	void dropUnsupported(ivec3 broken);

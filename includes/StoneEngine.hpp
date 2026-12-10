@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ServerList.hpp"
+#include <optional>
 #include "SubChunk.hpp"
 #include "TextureManager.hpp"
 #include "UI.hpp"
@@ -130,6 +131,11 @@ class StoneEngine {
 		bool _firstMouse = true;
 		bool _breakingBlocks = false;
 		double _nextBlockBreakTime = 0.0;
+		// Survival: the block hit (BreakStart sent), what it was and since when; the
+		// next one starts 0.25 s after a break (Minecraft's 5 ticks).
+		std::optional<glm::ivec3> _breakTarget;
+		BlockType _breakTargetBlock = AIR;
+		double _breakStart = 0.0;
 		static constexpr double BLOCK_BREAK_INTERVAL = 0.15;
 		MouseCapture _mouseCapture;
 		bool _resetTickClock = false;
@@ -183,18 +189,27 @@ class StoneEngine {
 		double _humidity;
 		double _temperature;
 		GLuint _wireVAO = 0, _wireVBO = 0;
+		GLuint _breakVAO = 0, _breakVBO = 0; // breaking overlay cube
 		GLuint _wireProgram = 0;
 
-		// Inventory (E): the creative grid and the toolbar; the item picked onto the
-		// mouse and the toolbar slot it came from (-1: the grid).
+		// Inventory (E): survival screen (armor, preview, 2x2 craft, slots), or in
+		// creative the creative grid with a tab to the survival one.
 		bool _inventoryOpen = false;
-		net::Slot _cursorItem;
-		int _cursorFrom = -1;
+		bool _survivalTab = false; // creative: the survival tab is shown
+		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
+		int _previewW = 0, _previewH = 0;
 		double _lastSpacePress = -1.0;   // double Space: creative flight
 		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
 		double _scrollAccum = 0.0;
 		std::unordered_map<uint8_t, GLuint> _itemIcons; // block code -> UI image
-		struct InventoryLayout { float size, x, y, w, h, slotsX, gridY, barY; };
+		GLuint _heartIcon = 0, _bubbleIcon = 0;
+		struct SlotBox { float x, y; int id; }; // id: an InventoryClick slot (Inventory.hpp)
+		struct InventoryLayout {
+			float size, x, y, w, h;
+			std::vector<SlotBox> boxes;
+			float previewX, previewY, previewW, previewH; // survival
+			float tabY, tabW;                             // creative: the two tabs
+		};
 
 		EntityRenderer _entityRenderer;
 		// Third person (F5, per world): the view sits behind the eye, pulled in by
@@ -432,8 +447,17 @@ class StoneEngine {
 		void drawInventory();
 		InventoryLayout inventoryLayout() const;
 		int inventoryHit() const;
-		void inventoryClick(bool shift);
+		int inventoryTabHit() const;
+		net::Slot inventorySlot(int id) const;
+		void inventoryClick(int button, bool shift);
+		void inventoryAction(uint8_t slot, uint8_t action);
 		void inventoryNumberKey(int index);
+		void consumeHeld();
+		void drawCount(const net::Slot &slot, float x, float y, float size);
+		void drawSurvivalHud();
+		void updateBreath(float dt);
+		void drawBreakOverlay();
+		void renderPlayerPreview();
 		void closeInventory();
 		void toolbarChanged();
 		void selectSlot(int index);

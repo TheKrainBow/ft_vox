@@ -289,7 +289,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
 	_inventoryOpen = false;
-	_cursorItem = {};
+	_breakTarget.reset();
 	_oreCount = 0; // the last world's
 	_thirdPerson = false;
 	_viewDistance = 0.0f;
@@ -611,6 +611,9 @@ void StoneEngine::pollServer()
 		net::Op op;
 		net::Chat chat;
 		net::Fly fly;
+		net::InventorySync sync;
+		net::GameModeSet mode;
+		net::BreakProgress progress;
 		if (type == net::Msg::Op && net::decode(payload, op))
 			_world->isOp = op.granted;
 		else if (type == net::Msg::Chat && net::decode(payload, chat))
@@ -644,6 +647,31 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::Welcome && net::decode(payload, welcome))
 			applyWelcome(welcome);
+		else if (type == net::Msg::InventorySync && net::decode(payload, sync))
+		{
+			// Older than our last click: a later sync carries this change too.
+			if (sync.sequence != _world->clickSequence)
+				continue;
+			const uint8_t selected = _world->inventory.selected; // ours is newer (SelectSlot)
+			_world->inventory = inventory::sanitize(sync.inventory);
+			_world->inventory.selected = selected;
+			toolbarChanged();
+		}
+		else if (type == net::Msg::GameModeSet && net::decode(payload, mode))
+		{
+			_world->gamemode = mode.mode == uint8_t(net::GameMode::SURVIVAL) ? net::GameMode::SURVIVAL : net::GameMode::CREATIVE;
+			_breakTarget.reset();
+			if (_world->gamemode == net::GameMode::SURVIVAL && !_world->player.hasGravity())
+				_world->player.toggleGravity(); // no flight in survival
+		}
+		else if (type == net::Msg::BreakProgress && net::decode(payload, progress))
+		{
+			const ivec3 p{progress.x, progress.y, progress.z};
+			if (progress.stage < net::BreakProgress::STAGES)
+				_world->breakStages[p] = progress.stage;
+			else
+				_world->breakStages.erase(p);
+		}
 		else if (type == net::Msg::Rules && net::decode(payload, r))
 			applyRules(r);
 		else if (type == net::Msg::Time && net::decode(payload, time) && !_timeAccelerating)
@@ -835,6 +863,11 @@ StoneEngine::~StoneEngine()
 		glDeleteBuffers(1, &_wireVBO);
 	if (_wireProgram)
 		glDeleteProgram(_wireProgram);
+	glDeleteVertexArrays(1, &_breakVAO);
+	glDeleteBuffers(1, &_breakVBO);
+	glDeleteFramebuffers(1, &_previewFbo);
+	glDeleteTextures(1, &_previewTex);
+	glDeleteRenderbuffers(1, &_previewDepth);
 
 	// Flowers resources
 	if (flowerVAO)
@@ -1049,6 +1082,7 @@ void StoneEngine::initTextures()
 		{T_IRON_ORE, "textures/iron_ore.ppm"},
 		{T_GOLD_ORE, "textures/gold_ore.ppm"},
 		{T_DIAMOND_ORE, "textures/diamond_ore.ppm"},
+		{T_PLANKS, "textures/planks.ppm"},
 	});
 
 	glGenTextures(1, &waterNormalMap);
@@ -1106,6 +1140,31 @@ void initSunQuad(GLuint &vao, GLuint &vbo)
 void StoneEngine::initWireframeResources()
 {
 	_wireProgram = createShaderProgram("shaders/postProcess/outline.vert", "shaders/postProcess/outline.frag");
+	// The breaking overlay: a unit cube, 12 triangles.
+	{
+		std::vector<GLfloat> cube;
+		for (int axis = 0; axis < 3; ++axis)
+			for (int side = 0; side < 2; ++side)
+			{
+				const int corners[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+				for (const auto &c : corners)
+				{
+					GLfloat v[3];
+					v[axis] = GLfloat(side);
+					v[(axis + 1) % 3] = GLfloat(c[0]);
+					v[(axis + 2) % 3] = GLfloat(c[1]);
+					cube.insert(cube.end(), v, v + 3);
+				}
+			}
+		glGenVertexArrays(1, &_breakVAO);
+		glGenBuffers(1, &_breakVBO);
+		glBindVertexArray(_breakVAO);
+		glBindBuffer(GL_ARRAY_BUFFER, _breakVBO);
+		glBufferData(GL_ARRAY_BUFFER, cube.size() * sizeof(GLfloat), cube.data(), GL_STATIC_DRAW);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(GLfloat), (void *)0);
+		glEnableVertexAttribArray(0);
+		glBindVertexArray(0);
+	}
 	// 12 edges * 2 endpoints = 24 vertices (unit cube corners)
 	const GLfloat lines[] = {
 		// bottom rectangle (y=0)
@@ -1455,7 +1514,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -1521,7 +1580,7 @@ std::vector<std::string> StoneEngine::debugLines()
 		std::string("Biome: ") + biomeNames[std::clamp(_biome, 0, NB_BIOMES - 1)],
 		"Temperature: " + fixed1(_temperature),
 		"Humidity: " + fixed1(_humidity),
-		std::string("Selected block: ") + itemName(_world->toolbar.slots[_world->toolbar.selected].block),
+		std::string("Selected block: ") + itemName(_world->inventory.slots[_world->inventory.selected].block),
 	};
 }
 
@@ -3135,7 +3194,10 @@ void StoneEngine::display()
 		glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO.fbo);
 		renderTransparentObjects();
 		if (!_menuWorld)
+		{
 			renderAimHighlight();
+			drawBreakOverlay();
+		}
 		renderChunkGrid();
 
 		resolveMsaaToFbo(writeFBO, /*copyDepth=*/true);
@@ -3200,6 +3262,81 @@ glm::vec2 StoneEngine::cursorPixels() const
 		cursorY *= double(windowHeight) / windowH;
 	}
 	return {float(cursorX), float(cursorY)};
+}
+
+// The survival screen's player: the local player's model drawn into a texture the
+// inventory shows, its head and body turned toward the mouse.
+void StoneEngine::renderPlayerPreview()
+{
+	if (!_inventoryOpen || _menuWorld || _world->entities.empty()
+		|| (_world->gamemode == net::GameMode::CREATIVE && !_survivalTab))
+		return;
+	const InventoryLayout l = inventoryLayout();
+	const int w = int(l.previewW), h = int(l.previewH);
+	if (w <= 0 || h <= 0)
+		return;
+	if (w != _previewW || h != _previewH)
+	{
+		if (!_previewFbo)
+		{
+			glGenFramebuffers(1, &_previewFbo);
+			glGenTextures(1, &_previewTex);
+			glGenRenderbuffers(1, &_previewDepth);
+		}
+		glBindTexture(GL_TEXTURE_2D, _previewTex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glBindRenderbuffer(GL_RENDERBUFFER, _previewDepth);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+		glBindFramebuffer(GL_FRAMEBUFFER, _previewFbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _previewTex, 0);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, _previewDepth);
+		_previewW = w;
+		_previewH = h;
+	}
+	GLint viewport[4];
+	GLfloat clearColor[4];
+	glGetIntegerv(GL_VIEWPORT, viewport);
+	glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+	glBindFramebuffer(GL_FRAMEBUFFER, _previewFbo);
+	glViewport(0, 0, w, h);
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	glEnable(GL_DEPTH_TEST);
+	glDepthMask(GL_TRUE);
+	glDepthFunc(GL_LESS);
+	glDisable(GL_BLEND);
+
+	Entity e = _world->entities[0];
+	e.position = glm::vec3(0.0f);
+	e.velocity = glm::vec3(0.0f);
+	e.visible = true;
+	e.hideHead = e.flying = e.swimming = e.crawling = false;
+	e.drawBack = e.walkAmount = e.strideAmount = e.flyAmount = e.tilt = e.crawlAmount = e.kickAmount = 0.0f;
+	// Facing the viewer (yaw 180 looks along +Z, toward the camera; more yaw turns to
+	// +X, the right of the picture); the head follows the mouse further than the body.
+	const glm::vec2 c = cursorPixels();
+	const float reach = 120.0f * _ui.scale();
+	const float dx = std::atan((c.x - (l.previewX + l.previewW * 0.5f)) / reach);
+	const float dy = std::atan((c.y - (l.previewY + l.previewH * 0.2f)) / reach);
+	e.bodyYaw = 180.0f + glm::degrees(dx) * 0.5f;
+	e.headYaw = 180.0f + glm::degrees(dx);
+	e.headPitch = -glm::degrees(dy) * 0.6f;
+
+	// Flipped vertically: the UI reads images top row first.
+	const glm::mat4 projection = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, -1.0f, 1.0f))
+		* glm::perspective(glm::radians(30.0f), float(w) / float(h), 0.1f, 50.0f);
+	const GLuint program = _entityRenderer.program();
+	glUseProgram(program);
+	glUniform1i(glGetUniformLocation(program, "fullBright"), 1);
+	glUniform3f(glGetUniformLocation(program, "lightColor"), 1.0f, 1.0f, 1.0f);
+	glFrontFace(GL_CW); // the flip turns the winding over
+	_entityRenderer.render({e}, glm::mat4(1.0f), projection, glm::vec3(0.0f, 0.95f, 4.6f));
+	glFrontFace(GL_CCW);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+	glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
 }
 
 void StoneEngine::beginUIFrame()
@@ -3312,6 +3449,7 @@ void StoneEngine::renderAimHighlight()
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "worldOffset"), 1, glm::value_ptr(bboxOffset));
 	glUniform3f(glGetUniformLocation(_wireProgram, "color"), 0.06f, 0.06f, 0.06f);
+	glUniform1f(glGetUniformLocation(_wireProgram, "alpha"), 1.0f);
 	glUniform4fv(glGetUniformLocation(_wireProgram, "topHeights"), 1, glm::value_ptr(topHeights));
 	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.001f);
 	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.00005f);
@@ -3325,6 +3463,54 @@ void StoneEngine::renderAimHighlight()
 	glBindVertexArray(_wireVAO);
 	glLineWidth(2.0f);
 	glDrawArrays(GL_LINES, 0, 24);
+	glDepthMask(GL_TRUE);
+}
+
+// Placeholder until crack textures (docs/TODO.md): blocks being broken darken in 10
+// stages. Stages come from the server (any player); our own block also from the
+// time we have hit it, so it does not wait for the server's.
+void StoneEngine::drawBreakOverlay()
+{
+	std::unordered_map<ivec3, uint8_t, ivec3_hash> stages = _world->breakStages;
+	if (_breakTarget)
+	{
+		const float seconds = inventory::breakSeconds(_breakTargetBlock);
+		const int own = seconds > 0.0f ? int((glfwGetTime() - _breakStart) / seconds * net::BreakProgress::STAGES) : 0;
+		uint8_t &stage = stages.try_emplace(*_breakTarget, uint8_t(0)).first->second;
+		stage = uint8_t(std::clamp(std::max<int>(stage, own), 0, net::BreakProgress::STAGES - 1));
+	}
+	if (stages.empty())
+		return;
+	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
+	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	glm::mat4 viewRot(1.0f);
+	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
+	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
+	glUseProgram(_wireProgram);
+	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
+	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
+	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(_viewPos));
+	glUniform3f(glGetUniformLocation(_wireProgram, "color"), 0.0f, 0.0f, 0.0f);
+	glUniform4f(glGetUniformLocation(_wireProgram, "topHeights"), 1.0f, 1.0f, 1.0f, 1.0f);
+	glUniform3f(glGetUniformLocation(_wireProgram, "scale"), 1.0f, 1.0f, 1.0f);
+	glUniform1f(glGetUniformLocation(_wireProgram, "expand"), 0.004f);
+	glUniform1f(glGetUniformLocation(_wireProgram, "depthBias"), 0.0001f);
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_LESS);
+	glDepthMask(GL_FALSE);
+	glDisable(GL_CULL_FACE);
+	const GLboolean blend = glIsEnabled(GL_BLEND);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glBindVertexArray(_breakVAO);
+	for (const auto &[p, stage] : stages)
+	{
+		glUniform3f(glGetUniformLocation(_wireProgram, "worldOffset"), float(p.x), float(p.y), float(p.z));
+		glUniform1f(glGetUniformLocation(_wireProgram, "alpha"), 0.08f + 0.07f * float(stage));
+		glDrawArrays(GL_TRIANGLES, 0, 36);
+	}
+	if (!blend)
+		glDisable(GL_BLEND);
 	glDepthMask(GL_TRUE);
 }
 
@@ -3844,6 +4030,7 @@ void StoneEngine::renderLiquidLayers()
 
 void StoneEngine::renderOverlayAndUI()
 {
+	renderPlayerPreview();
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glUseProgram(0);
 
@@ -3882,7 +4069,10 @@ void StoneEngine::renderOverlayAndUI()
 	if (!_menuWorld && !_world->chunkMgr.loader().oreView())
 		drawNameTags();
 	if (!_menuWorld && _screen == SCREEN_GAME && _world->shown && showUI && !_inventoryOpen)
+	{
+		drawSurvivalHud();
 		drawToolbar();
+	}
 	if (!_menuWorld && _screen == SCREEN_GAME)
 		drawChat();
 	if (!_menuWorld && _screen == SCREEN_GAME && _inventoryOpen)
@@ -4309,7 +4499,8 @@ void StoneEngine::update()
 	perf::mark("player-states");
 
 	// Update player data
-	_world->player.updatePlacing();
+	if (_world->player.updatePlacing())
+		consumeHeld();
 	if (_world->player.isPlacing())
 		startSwing(_world->entities[0], false); // keeps swinging while held
 	_world->player.updatePlayerDirection();
@@ -4319,6 +4510,7 @@ void StoneEngine::update()
 	_world->player.updateMovement();
 	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
+	updateBreath(float(delta.count()) / 1000.0f);
 	_world->entities.resize(1);
 	_world->remotes.update(glfwGetTime(), float(delta.count()) / 1000.0f, _world->entities);
 	sendPlayerState();
@@ -4360,13 +4552,50 @@ void StoneEngine::resetFrameBuffers()
 
 void StoneEngine::updateBlockBreaking()
 {
-	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-		|| glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS)
+	const bool held = wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
+		&& glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+	const double now = glfwGetTime();
+	if (_world->gamemode == net::GameMode::SURVIVAL && _world->link)
+	{
+		// The server breaks it (stepBreaks); the 0.25 s pause follows the block going.
+		auto stop = [&] {
+			if (_breakTarget)
+				_world->link->send(net::encode(net::BreakStop{}));
+			_breakTarget.reset();
+		};
+		if (_breakTarget)
+		{
+			const glm::ivec3 t = *_breakTarget;
+			const glm::ivec2 chunk = glm::floor(glm::dvec2(t.x, t.z) / double(CHUNK_SIZE));
+			if (_world->chunkMgr.getBlock(chunk, t) != _breakTargetBlock)
+			{
+				_breakTarget.reset();
+				_nextBlockBreakTime = now + 0.25;
+			}
+		}
+		glm::ivec3 hit;
+		const BlockType block = held ? _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(),
+			_world->camera.getDirection(), 5.0f, hit) : AIR;
+		if (!held || block == AIR || inventory::breakSeconds(block) < 0.0f || now < _nextBlockBreakTime)
+		{
+			_breakingBlocks = held;
+			return stop();
+		}
+		startSwing(_world->entities[0], false);
+		if (_breakTarget != hit)
+		{
+			_breakTarget = hit;
+			_breakTargetBlock = block;
+			_breakStart = now;
+			_world->link->send(net::encode(net::BreakStart{hit.x, hit.y, hit.z}));
+		}
+		return;
+	}
+	if (!held)
 	{
 		_breakingBlocks = false;
 		return;
 	}
-	const double now = glfwGetTime();
 	if (_breakingBlocks)
 		startSwing(_world->entities[0], false); // keeps swinging while held
 	if (_breakingBlocks && now >= _nextBlockBreakTime)
@@ -4422,7 +4651,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	if (_inventoryOpen)
 	{
 		if (action == GLFW_PRESS && (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT))
-			inventoryClick(mods & GLFW_MOD_SHIFT);
+			inventoryClick(button, mods & GLFW_MOD_SHIFT);
 		return;
 	}
 	// Only when mouse is captured (so clicks aren't for UI)
@@ -4430,11 +4659,13 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		return;
 	BlockType selectedBlock = _world->player.getSelectedBlock();
 
+	const bool survival = _world->gamemode == net::GameMode::SURVIVAL;
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
 	{
 		_breakingBlocks = true;
 		_nextBlockBreakTime = glfwGetTime() + BLOCK_BREAK_INTERVAL;
-		breakTargetedBlock();
+		if (!survival) // survival hits until the server breaks it (updateBlockBreaking)
+			breakTargetedBlock();
 		startSwing(_world->entities[0]);
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
@@ -4448,6 +4679,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		bool placed = _world->chunkMgr.raycastPlaceOne(origin, dir, 5.0f, selectedBlock, placedAt);
 		if (placed)
 		{
+			consumeHeld();
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
 			if (!(selectedBlock == FLOWER_POPPY || selectedBlock == FLOWER_DANDELION ||
 				  selectedBlock == FLOWER_CYAN  || selectedBlock == FLOWER_SHORT_GRASS))
@@ -4485,7 +4717,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE && selectedBlock != AIR)
 		_world->player.setPlacing(false);
-	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && gravity) // flying: held to fly forward (update)
+	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && gravity && !survival) // flying: held to fly forward (update)
 	{
 		// Ray origin and direction in WORLD space
 		glm::vec3 origin = _world->camera.getWorldPosition();
@@ -5040,7 +5272,6 @@ static void carveBackground(unsigned char *data, int w, int h)
 }
 
 namespace {
-constexpr int GRID_HIT = 100; // inventoryHit: GRID_HIT + cell for the creative grid
 constexpr int GRID_ROWS = 3;
 
 net::Slot gridSlot(int cell)
@@ -5061,7 +5292,10 @@ void StoneEngine::loadItemIcons()
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
 		{FLOWER_SHORT_GRASS, "textures/flowers/short_grass.png"}, {FLOWER_DEAD_BUSH, "textures/flowers/dead_bush.png"},
 		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
-		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"}};
+		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
+		{PLANKS, "textures/planks.ppm"}};
+	_heartIcon = _ui.loadImage("textures/ui/heart.png");
+	_bubbleIcon = _ui.loadImage("textures/ui/bubble.png");
 	_itemIcons.clear();
 	for (const auto &[block, path] : files)
 		_itemIcons[uint8_t(block)] = _ui.loadImage(path, isFlower(block) ? carveBackground : nullptr);
@@ -5091,79 +5325,196 @@ void StoneEngine::drawSlot(const net::Slot &slot, float x, float y, float size, 
 		_ui.rect(x, y, size, size, glm::vec4(1.0f, 1.0f, 1.0f, 0.25f));
 }
 
+// The stack size at the bottom right of a slot, from 2.
+void StoneEngine::drawCount(const net::Slot &slot, float x, float y, float size)
+{
+	if (inventory::empty(slot) || slot.count < 2)
+		return;
+	const float s = _ui.scale(), px = 22.0f * s;
+	const std::string n = std::to_string(slot.count);
+	const float tx = x + size - 6.0f * s - _ui.textWidth(n, UI::BOLD, px), ty = y + size - 14.0f * s;
+	_ui.text(n, tx + 2.0f * s, ty + 2.0f * s, UI::BOLD, px, glm::vec4(0.0f, 0.0f, 0.0f, 0.8f));
+	_ui.text(n, tx, ty, UI::BOLD, px, glm::vec4(1.0f));
+}
+
 // Bottom center: the 9 slots, the selected one framed, and its item's name for
 // about 2 s after a change.
 void StoneEngine::drawToolbar()
 {
 	const float s = _ui.scale(), size = 64.0f * s;
-	const net::Toolbar &bar = _world->toolbar;
+	const net::Inventory &inv = _world->inventory;
 	const float x0 = _ui.width() * 0.5f - size * 4.5f, y = _ui.height() - size - 10.0f * s;
 	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
-		drawSlot(bar.slots[i], x0 + i * size, y, size, false);
-	_ui.frame(x0 + bar.selected * size - 3.0f * s, y - 3.0f * s, size + 6.0f * s, size + 6.0f * s, 4.0f * s, glm::vec4(1.0f));
+	{
+		drawSlot(inv.slots[i], x0 + i * size, y, size, false);
+		drawCount(inv.slots[i], x0 + i * size, y, size);
+	}
+	_ui.frame(x0 + inv.selected * size - 3.0f * s, y - 3.0f * s, size + 6.0f * s, size + 6.0f * s, 4.0f * s, glm::vec4(1.0f));
 	const double age = glfwGetTime() - _toolbarNameTime;
-	const uint8_t block = bar.slots[bar.selected].block;
+	const uint8_t block = inv.slots[inv.selected].block;
 	if (age < 2.0 && block != uint8_t(AIR))
 	{
 		_ui.setAlpha(float(std::clamp((2.0 - age) / 0.5, 0.0, 1.0)));
-		const float cx = _ui.width() * 0.5f, cy = y - 28.0f * s, px = 28.0f * s;
+		// Survival: above the hearts and bubbles.
+		const float cx = _ui.width() * 0.5f, px = 28.0f * s;
+		const float cy = y - (_world->gamemode == net::GameMode::SURVIVAL ? 64.0f : 28.0f) * s;
 		_ui.text(itemName(block), cx + 2.0f * s, cy + 2.0f * s, UI::REGULAR, px, glm::vec4(0.0f, 0.0f, 0.0f, 0.8f), UI::CENTER);
 		_ui.text(itemName(block), cx, cy, UI::REGULAR, px, glm::vec4(1.0f), UI::CENTER);
 		_ui.setAlpha(1.0f);
 	}
 }
 
+// Survival, over the toolbar: 10 hearts on the left (health is always full: no damage
+// yet), and under water the breath on the right, a bubble per 1.5 s left.
+void StoneEngine::drawSurvivalHud()
+{
+	if (_world->gamemode != net::GameMode::SURVIVAL)
+		return;
+	const float s = _ui.scale(), size = 64.0f * s, icon = 27.0f * s, step = 28.8f * s;
+	const float x0 = _ui.width() * 0.5f - size * 4.5f, x1 = _ui.width() * 0.5f + size * 4.5f;
+	const float y = _ui.height() - size - 10.0f * s - icon - 8.0f * s;
+	for (int i = 0; i < 10; ++i)
+		_ui.image(x0 + i * step, y, icon, icon, _heartIcon);
+	const int bubbles = int(std::ceil(_world->air / 30.0f));
+	if (_world->air < 300.0f)
+		for (int i = 0; i < bubbles; ++i)
+			_ui.image(x1 - icon - i * step, y, icon, icon, _bubbleIcon);
+}
+
+// Minecraft's rate: 1 air a tick (20 a second) with the eyes in water, back 4 a tick.
+void StoneEngine::updateBreath(float dt)
+{
+	const bool under = _world->gamemode == net::GameMode::SURVIVAL && _world->player.isUnderWater();
+	_world->air = std::clamp(_world->air + (under ? -20.0f : 80.0f) * dt, 0.0f, 300.0f);
+}
+
+// Creative: two tabs over the panel. Survival screen: armor and the player on the left,
+// the 2x2 craft and its result on the right, then the storage and the toolbar.
 StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 {
-	InventoryLayout l;
+	InventoryLayout l{};
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
+	const bool survivalScreen = !creative || _survivalTab;
 	const float s = _ui.scale(), pad = 20.0f * s, title = 40.0f * s, gap = 24.0f * s;
 	l.size = 64.0f * s;
+	const float top = survivalScreen ? 4.0f * l.size + gap : title + GRID_ROWS * l.size + gap;
+	const float rows = survivalScreen ? 3.0f * l.size + 10.0f * s : 0.0f; // storage
 	l.w = net::TOOLBAR_SLOTS * l.size + 2.0f * pad;
-	l.h = pad + title + GRID_ROWS * l.size + gap + l.size + pad;
+	l.h = pad + top + rows + l.size + pad;
 	l.x = std::floor(_ui.width() * 0.5f - l.w * 0.5f);
 	l.y = std::floor(_ui.height() * 0.5f - l.h * 0.5f);
-	l.slotsX = l.x + pad;
-	l.gridY = l.y + pad + title;
-	l.barY = l.gridY + GRID_ROWS * l.size + gap;
+	l.tabW = 200.0f * s;
+	l.tabY = l.y - 44.0f * s;
+	const float x0 = l.x + pad, y0 = l.y + pad;
+	auto box = [&](float col, float row, int id) { l.boxes.push_back({x0 + col * l.size, y0 + row * l.size, id}); };
+	if (survivalScreen)
+	{
+		for (int i = 0; i < 4; ++i)
+			box(0.0f, float(i), inventory::ARMOR_SLOT + i);
+		l.previewX = x0 + 1.25f * l.size;
+		l.previewY = y0;
+		l.previewW = 3.0f * l.size;
+		l.previewH = 4.0f * l.size;
+		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
+			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + i);
+		box(8.0f, 1.5f, inventory::CRAFT_OUTPUT);
+		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
+			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
+	}
+	else
+		for (int cell = 0; cell < GRID_ROWS * net::TOOLBAR_SLOTS; ++cell)
+			box(float(cell % net::TOOLBAR_SLOTS), title / l.size + float(cell / net::TOOLBAR_SLOTS), inventory::GRID_SLOT + cell);
+	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
+		box(float(i), (top + rows) / l.size, i);
 	return l;
 }
 
-// The slot under the mouse: 0..8 the toolbar, GRID_HIT + cell the creative grid, -1 none.
+// The slot under the mouse (an InventoryClick slot), -1 none.
 int StoneEngine::inventoryHit() const
 {
 	const glm::vec2 c = cursorPixels();
 	const InventoryLayout l = inventoryLayout();
-	if (c.x < l.slotsX || c.x >= l.slotsX + net::TOOLBAR_SLOTS * l.size)
-		return -1;
-	const int col = int((c.x - l.slotsX) / l.size);
-	if (c.y >= l.gridY && c.y < l.gridY + GRID_ROWS * l.size)
-		return GRID_HIT + int((c.y - l.gridY) / l.size) * net::TOOLBAR_SLOTS + col;
-	if (c.y >= l.barY && c.y < l.barY + l.size)
-		return col;
+	for (const SlotBox &b : l.boxes)
+		if (c.x >= b.x && c.x < b.x + l.size && c.y >= b.y && c.y < b.y + l.size)
+			return b.id;
 	return -1;
+}
+
+// Creative: 0 the creative tab, 1 the survival tab, -1 neither.
+int StoneEngine::inventoryTabHit() const
+{
+	if (_world->gamemode != net::GameMode::CREATIVE)
+		return -1;
+	const glm::vec2 c = cursorPixels();
+	const InventoryLayout l = inventoryLayout();
+	if (c.y < l.tabY || c.y >= l.y || c.x < l.x || c.x >= l.x + 2.0f * l.tabW)
+		return -1;
+	return int((c.x - l.x) / l.tabW);
+}
+
+net::Slot StoneEngine::inventorySlot(int id) const
+{
+	const net::Inventory &inv = _world->inventory;
+	if (id >= inventory::GRID_SLOT)
+		return gridSlot(id - inventory::GRID_SLOT);
+	if (id == inventory::CRAFT_OUTPUT)
+		return inventory::craftResult(inv);
+	if (id >= inventory::CRAFT_SLOT && id < inventory::CRAFT_SLOT + net::CRAFT_SLOTS)
+		return inv.craft[id - inventory::CRAFT_SLOT];
+	if (id >= 0 && id < net::INVENTORY_SLOTS)
+		return inv.slots[id];
+	return {}; // armor
 }
 
 void StoneEngine::drawInventory()
 {
 	const InventoryLayout l = inventoryLayout();
-	const float s = _ui.scale();
-	const net::Toolbar &bar = _world->toolbar;
+	const float s = _ui.scale(), pad = 20.0f * s;
 	const int hit = inventoryHit();
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
+	const bool survivalScreen = !creative || _survivalTab;
 	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
+	if (creative)
+	{
+		const char *names[2] = {"Creative", "Survival"};
+		for (int i = 0; i < 2; ++i)
+		{
+			const bool active = (i == 1) == _survivalTab;
+			const float x = l.x + i * l.tabW, h = l.y - l.tabY;
+			_ui.rect(x, l.tabY, l.tabW - 4.0f * s, h, active ? glm::vec4(0.16f, 0.16f, 0.18f, 0.95f) : glm::vec4(0.1f, 0.1f, 0.12f, 0.85f));
+			_ui.text(names[i], x + (l.tabW - 4.0f * s) * 0.5f, l.tabY + h * 0.5f, UI::BOLD, 24.0f * s,
+				active ? glm::vec4(1.0f) : glm::vec4(0.6f, 0.6f, 0.6f, 1.0f), UI::CENTER);
+		}
+	}
 	_ui.rect(l.x, l.y, l.w, l.h, glm::vec4(0.16f, 0.16f, 0.18f, 0.95f));
 	_ui.frame(l.x, l.y, l.w, l.h, 3.0f * s, glm::vec4(0.45f, 0.45f, 0.5f, 1.0f));
-	_ui.text("Creative inventory", l.slotsX, l.gridY - 22.0f * s, UI::BOLD, 26.0f * s, glm::vec4(1.0f));
-	for (int cell = 0; cell < GRID_ROWS * net::TOOLBAR_SLOTS; ++cell)
-		drawSlot(gridSlot(cell), l.slotsX + (cell % net::TOOLBAR_SLOTS) * l.size,
-			l.gridY + float(cell / net::TOOLBAR_SLOTS) * l.size, l.size, hit == GRID_HIT + cell);
-	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
-		drawSlot(bar.slots[i], l.slotsX + i * l.size, l.barY, l.size, hit == i);
+	if (survivalScreen)
+	{
+		_ui.rect(l.previewX, l.previewY, l.previewW, l.previewH, glm::vec4(0.0f, 0.0f, 0.0f, 0.6f));
+		if (_previewTex)
+			_ui.image(l.previewX, l.previewY, l.previewW, l.previewH, _previewTex);
+		_ui.text("Crafting", l.x + pad + 5.0f * l.size, l.y + pad + 0.6f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("->", l.x + pad + 7.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
+	}
+	else
+		_ui.text("Creative inventory", l.x + pad, l.y + pad + 18.0f * s, UI::BOLD, 26.0f * s, glm::vec4(1.0f));
+	for (const SlotBox &b : l.boxes)
+	{
+		const net::Slot slot = inventorySlot(b.id);
+		drawSlot(slot, b.x, b.y, l.size, hit == b.id);
+		if (b.id < inventory::GRID_SLOT)
+			drawCount(slot, b.x, b.y, l.size);
+	}
 	const glm::vec2 c = cursorPixels();
-	if (_cursorItem.block != uint8_t(AIR))
-		drawItem(_cursorItem.block, c.x - l.size * 0.5f, c.y - l.size * 0.5f, l.size);
+	const net::Slot &held = _world->inventory.cursor;
+	if (!inventory::empty(held))
+	{
+		drawItem(held.block, c.x - l.size * 0.5f, c.y - l.size * 0.5f, l.size);
+		drawCount(held, c.x - l.size * 0.5f, c.y - l.size * 0.5f, l.size);
+	}
 	else if (hit >= 0)
 	{
-		const uint8_t block = hit >= GRID_HIT ? gridSlot(hit - GRID_HIT).block : bar.slots[hit].block;
+		const uint8_t block = inventorySlot(hit).block;
 		if (block != uint8_t(AIR))
 		{
 			const std::string name = itemName(block);
@@ -5176,110 +5527,100 @@ void StoneEngine::drawInventory()
 	}
 }
 
-// Click to pick an item onto the mouse, click a toolbar slot to put it there (swapping
-// what it held); held over the grid, a click deletes it. Shift-click moves an item
-// across: grid -> first empty toolbar slot, toolbar -> removed.
-void StoneEngine::inventoryClick(bool shift)
+// Applied at once, and sent: the server replays it (Inventory.hpp) and answers with
+// the inventory it gets.
+void StoneEngine::inventoryAction(uint8_t slot, uint8_t action)
 {
-	const int hit = inventoryHit();
-	net::Toolbar &bar = _world->toolbar;
-	if (hit >= GRID_HIT)
-	{
-		const net::Slot item = gridSlot(hit - GRID_HIT);
-		if (_cursorItem.block != uint8_t(AIR))
-			_cursorItem = {};
-		else if (item.block == uint8_t(AIR))
-			return;
-		else if (shift)
-		{
-			for (net::Slot &slot : bar.slots)
-				if (slot.block == uint8_t(AIR))
-				{
-					slot = item;
-					return toolbarChanged();
-				}
-		}
-		else
-		{
-			_cursorItem = item;
-			_cursorFrom = -1;
-		}
+	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE))
 		return;
-	}
-	if (hit < 0)
-		return;
-	net::Slot &slot = bar.slots[hit];
-	if (shift && _cursorItem.block == uint8_t(AIR))
-		slot = {};
-	else
-	{
-		std::swap(_cursorItem, slot);
-		_cursorFrom = hit;
-	}
+	_world->link->send(net::encode(net::InventoryClick{slot, action, ++_world->clickSequence}));
 	toolbarChanged();
 }
 
-// 1-9 over a grid item puts it in that toolbar slot; over a toolbar slot, swaps the two.
+// Left: pick up, put down, merge, swap; right: half, or one; shift: move the stack
+// (in the creative tab, shift on a toolbar slot empties it).
+void StoneEngine::inventoryClick(int button, bool shift)
+{
+	const int tab = inventoryTabHit();
+	if (tab >= 0)
+	{
+		_survivalTab = tab == 1;
+		return;
+	}
+	const int hit = inventoryHit();
+	if (hit < 0)
+		return;
+	uint8_t action = button == GLFW_MOUSE_BUTTON_RIGHT ? inventory::RIGHT : inventory::LEFT;
+	if (shift)
+		action = _world->gamemode == net::GameMode::CREATIVE && !_survivalTab && hit < net::TOOLBAR_SLOTS
+			&& inventory::empty(_world->inventory.cursor) ? inventory::DELETE : inventory::SHIFT;
+	inventoryAction(uint8_t(hit), action);
+}
+
+// 1-9 over a slot swaps it with that toolbar slot (a grid item: a stack of it there).
 void StoneEngine::inventoryNumberKey(int index)
 {
 	const int hit = inventoryHit();
-	net::Toolbar &bar = _world->toolbar;
-	if (hit >= GRID_HIT && gridSlot(hit - GRID_HIT).block != uint8_t(AIR))
-		bar.slots[index] = gridSlot(hit - GRID_HIT);
-	else if (hit >= 0 && hit < GRID_HIT)
-		std::swap(bar.slots[hit], bar.slots[index]);
-	else
-		return;
-	toolbarChanged();
+	if (hit >= 0)
+		inventoryAction(uint8_t(hit), uint8_t(inventory::KEY_1 + index));
 }
 
-// The item on the mouse goes back to its toolbar slot if that is still empty, else it is gone.
+// The craft grid and the held item go back into the slots (the server does the same).
 void StoneEngine::closeInventory()
 {
-	net::Toolbar &bar = _world->toolbar;
-	if (_cursorItem.block != uint8_t(AIR) && _cursorFrom >= 0 && bar.slots[_cursorFrom].block == uint8_t(AIR))
-	{
-		bar.slots[_cursorFrom] = _cursorItem;
-		toolbarChanged();
-	}
-	_cursorItem = {};
-	_cursorFrom = -1;
+	inventoryAction(0, inventory::CLOSE);
 	_inventoryOpen = false;
 	applyMouseCapture();
 }
 
+// Survival: a block placed uses one of the selected slot (the server does the same).
+void StoneEngine::consumeHeld()
+{
+	if (_world->gamemode != net::GameMode::SURVIVAL)
+		return;
+	net::Slot &held = _world->inventory.slots[_world->inventory.selected];
+	if (!inventory::empty(held) && --held.count == 0)
+		held = {};
+	toolbarChanged();
+}
+
 void StoneEngine::toolbarChanged()
 {
-	const net::Toolbar &bar = _world->toolbar;
-	_world->player.setSelectedBlock(BlockType(bar.slots[bar.selected].block));
-	if (_world->link)
-		_world->link->send(net::encode(net::ToolbarSync{bar}));
+	const net::Inventory &inv = _world->inventory;
+	_world->player.setSelectedBlock(BlockType(inv.slots[inv.selected].block));
 }
 
 void StoneEngine::selectSlot(int index)
 {
-	_world->toolbar.selected = uint8_t(index);
+	_world->inventory.selected = uint8_t(index);
 	_toolbarNameTime = glfwGetTime();
 	toolbarChanged();
+	if (_world->link)
+		_world->link->send(net::encode(net::SelectSlot{uint8_t(index)}));
 }
 
-// Middle click: select the slot holding that block, or put it in the selected slot.
+// Middle click (creative): select the slot holding that block, or put a stack of it
+// in the selected slot (as the grid's 1-9 keys do).
 void StoneEngine::pickItem(BlockType block)
 {
-	net::Toolbar &bar = _world->toolbar;
+	const net::Inventory &inv = _world->inventory;
 	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
-		if (bar.slots[i].block == uint8_t(block))
+		if (inv.slots[i].block == uint8_t(block))
 			return selectSlot(i);
-	bar.slots[bar.selected] = inventory::item(block);
-	selectSlot(bar.selected);
+	const auto &items = inventory::creativeItems();
+	const auto it = std::find(items.begin(), items.end(), block);
+	if (it != items.end())
+		inventoryAction(uint8_t(inventory::GRID_SLOT + (it - items.begin())), uint8_t(inventory::KEY_1 + inv.selected));
+	selectSlot(inv.selected);
 }
 
 void StoneEngine::applyWelcome(const net::Welcome &welcome)
 {
 	_world->playerId = welcome.playerId;
-	_world->gamemode = net::GameMode(welcome.gamemode);
-	_world->toolbar = inventory::sanitize(welcome.toolbar);
-	_world->player.setSelectedBlock(BlockType(_world->toolbar.slots[_world->toolbar.selected].block));
+	_world->gamemode = net::GameMode(welcome.gamemode) == net::GameMode::SURVIVAL ? net::GameMode::SURVIVAL : net::GameMode::CREATIVE;
+	_world->inventory = inventory::sanitize(welcome.inventory);
+	_world->clickSequence = 0;
+	toolbarChanged();
 }
 
 void StoneEngine::scrollAction(double yoffset)
@@ -5290,7 +5631,7 @@ void StoneEngine::scrollAction(double yoffset)
 	const int steps = int(_scrollAccum);
 	_scrollAccum -= steps;
 	if (steps) // wheel down (negative): next slot to the right
-		selectSlot(((_world->toolbar.selected - steps) % net::TOOLBAR_SLOTS + net::TOOLBAR_SLOTS) % net::TOOLBAR_SLOTS);
+		selectSlot(((_world->inventory.selected - steps) % net::TOOLBAR_SLOTS + net::TOOLBAR_SLOTS) % net::TOOLBAR_SLOTS);
 }
 
 void StoneEngine::scrollCallback(GLFWwindow *window, double xoffset, double yoffset)

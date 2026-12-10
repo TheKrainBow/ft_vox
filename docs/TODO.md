@@ -2,17 +2,31 @@
 
 ## Gamemodes
 
-Only creative is played: every player joins in creative (`net::GameMode`), and a saved
-survival or spectator player loads as creative. No `/gamemode` command yet.
+Survival and creative are played (`/gamemode survival|creative [name]`, ops). Spectator
+is not: a saved spectator loads as creative.
 
-- Survival:
-  - item counts and stacks (`net::Slot::count` is already saved and sent; creative forces 1);
-  - breaking drops the block into the inventory, placing uses one;
-  - the 27-slot storage inventory (E) next to the toolbar;
-  - the server checks the player owns the block it places (`ServerCore::onEdit`, `shortcut:` comment);
-  - no flight (double Space is creative only).
 - Spectator: fly through blocks, no edits, no toolbar.
-- `/gamemode <mode> [player]` (ops), sent to the client; `ServerCore::join` loads the saved mode.
+- Damage and death: health is a fixed 20 (the hearts never change), the breath reaching 0
+  does nothing; then health and breath go to the server and the player file.
+
+## Survival
+
+- Tools: blocks that need one (stone, cobble, ores, snow) still drop without it, at the
+  bare-hand time (x5); `inventory::dropOf` and `breakSeconds`.
+- Crack textures instead of the dark overlay (`StoneEngine::drawBreakOverlay`).
+- Pickup animation: the drop goes straight into the inventory; make it fly to the player
+  ("suction"). Full inventory: the drop is lost (no items on the ground).
+- Plants and cacti falling with a broken block (`ServerCore::dropUnsupported`) drop nothing.
+- Armor: the 4 slots accept nothing yet.
+- Crafting: only one-item recipes (log -> 4 planks); shaped recipes and the 3x3 crafting
+  table, which needs the texture re-encoding below first.
+- The server does not check line of sight for breaking (reach only).
+
+## Textures
+
+- The texture array is full at 21 layers (`TextureType.hpp`: 7 bits hold layer * 6 +
+  direction), 19 used. Before new blocks (crafting table, tools' blocks): 64-bit faces, or
+  the direction out of those bits.
 
 ## Inventory
 

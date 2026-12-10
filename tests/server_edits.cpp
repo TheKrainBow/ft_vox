@@ -1,8 +1,11 @@
 // Step 4 of docs/plans/multiplayer.md: block edits and liquids on the server.
 // ServerCore over memory pipes: Subscribe answers with a column's edits, a valid
 // EditRequest is pushed to subscribers only (with its side effects), an invalid one
-// sends the sender the real block back. ServerChunks: liquids flow on stepLiquids.
+// sends the sender the real block back. Survival: placing uses the held item, breaking
+// is hitting the block until the server breaks it (faster with two players), the drop
+// going to the first. ServerChunks: liquids flow on stepLiquids.
 #include "ServerCore.hpp"
+#include "Inventory.hpp"
 #include <cassert>
 #include <chrono>
 #include <functional>
@@ -24,6 +27,25 @@ struct TestClient {
 		while (framer.next(type, payload) == Framer::MESSAGE) got.push_back({type, payload});
 	}
 	template <class T> void send(const T &m) { conn->send(encode(m)); }
+	// The last message of type T received within `ms` that `ok` accepts.
+	template <class T, class F> bool last(F ok, int ms = 5000) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+		do {
+			pump();
+			for (auto it = got.rbegin(); it != got.rend(); ++it) {
+				T m;
+				if (it->first == T::TYPE && decode(it->second, m)) {
+					if (ok(m)) return true;
+					break;
+				}
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		} while (std::chrono::steady_clock::now() < deadline);
+		return false;
+	}
+	bool holds(int slot, Slot s, int ms = 5000) {
+		return last<InventorySync>([&](const InventorySync &m) { return m.inventory.slots[slot] == s; }, ms);
+	}
 	// An Edits message holding `cell` (world position) with `block`, waiting up to 5 s.
 	bool gets(ivec3 p, BlockType block, int ms = 5000) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
@@ -102,6 +124,9 @@ int main() {
 		config.simulationDistance = 1;
 		ServerCore server(config);
 		TestClient alice = connect(server, "alice"), bob = connect(server, "bob"), carol = connect(server, "carol");
+		assert(alice.last<Welcome>([](const Welcome &w) { return w.gamemode == uint8_t(GameMode::SURVIVAL); }));
+		server.command("gamemode creative alice");
+		assert(alice.last<GameModeSet>([](const GameModeSet &m) { return m.mode == uint8_t(GameMode::CREATIVE); }));
 		EntityState s; s.position = glm::vec3(ground) + glm::vec3(0.5f, 1.0f, 0.5f);
 		alice.send(s);
 		alice.send(Subscribe{column.x, column.y});
@@ -145,6 +170,66 @@ int main() {
 		assert(carol.gets(target, AIR) && carol.gets(placed, COBBLE));
 	}
 
+	// --- ServerCore: survival ---
+	{
+		ServerConfig config;
+		config.seed = 42;
+		config.simulationDistance = 1;
+		ServerCore server(config);
+		TestClient dave = connect(server, "dave"), erin = connect(server, "erin");
+		EntityState s; s.position = glm::vec3(ground) + glm::vec3(0.5f, 1.0f, 0.5f);
+		for (TestClient *c : {&dave, &erin}) {
+			c->send(s);
+			c->send(Subscribe{column.x, column.y});
+		}
+		// Nothing held: placing is refused (the real block and the inventory come back),
+		// and an EditRequest cannot break.
+		const ivec3 above = ground + ivec3(0, 1, 0);
+		for (int tries = 0;; ++tries) {
+			assert(tries < 600);
+			dave.send(request(above, COBBLE));
+			if (dave.gets(above, AIR, 200)) break;
+		}
+		assert(dave.holds(0, Slot{}));
+		dave.send(request(ground, AIR));
+		assert(dave.gets(ground, probe.getBlock(ground)));
+
+		// Hitting the ground block breaks it after its time; the drop comes to dave.
+		const BlockType top = probe.getBlock(ground);
+		const uint8_t drop = inventory::dropOf(top);
+		assert(inventory::breakSeconds(top) > 0.0f && drop != uint8_t(AIR));
+		auto start = std::chrono::steady_clock::now();
+		dave.send(BreakStart{ground.x, ground.y, ground.z});
+		assert(erin.last<BreakProgress>([](const BreakProgress &m) { return m.stage < BreakProgress::STAGES; }));
+		assert(dave.gets(ground, AIR) && erin.gets(ground, AIR));
+		const float alone = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+		assert(alone >= inventory::breakSeconds(top) * 0.9f);
+		assert(dave.holds(0, Slot{drop, 1}));
+		assert(erin.last<BreakProgress>([](const BreakProgress &m) { return m.stage == BreakProgress::NONE; }));
+
+		// Placing it uses it.
+		dave.send(request(ground, BlockType(drop)));
+		assert(erin.gets(ground, BlockType(drop)));
+		assert(dave.holds(0, Slot{}));
+
+		// Two players: twice as fast, the first to hit gets the drop.
+		const ivec3 under = ground - ivec3(0, 1, 0);
+		const BlockType below = probe.getBlock(under);
+		const float seconds = inventory::breakSeconds(below);
+		assert(seconds > 0.5f && inventory::dropOf(below) != uint8_t(AIR) && "dirt or stone under the top block");
+		{
+			// (no line of sight check: the block under the ground block will do)
+			start = std::chrono::steady_clock::now();
+			erin.send(BreakStart{under.x, under.y, under.z});
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			dave.send(BreakStart{under.x, under.y, under.z});
+			assert(dave.gets(under, AIR, int(seconds * 2000)));
+			const float together = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+			assert(together < seconds * 0.75f && together > seconds * 0.4f);
+			assert(erin.holds(0, Slot{inventory::dropOf(below), 1}));
+		}
+	}
+
 	// --- ServerChunks: a placed water source flows ---
 	{
 		ServerChunks world(42, pool, 1);
@@ -161,6 +246,6 @@ int main() {
 		assert(world.version(column) > before + 1); // the flow is stored as edits
 	}
 
-	std::cout << "Server edits: subscribe, push, refusals, placement, late subscribe and liquid flow passed" << std::endl;
+	std::cout << "Server edits: subscribe, push, refusals, placement, late subscribe, survival placing and breaking, and liquid flow passed" << std::endl;
 	return 0;
 }

@@ -36,7 +36,7 @@ bool placeable(BlockType b)
 {
 	switch (b) {
 	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case WATER: case LAVA:
-	case SNOW: case LOG: case LEAF: case CACTUS: return true;
+	case SNOW: case LOG: case LEAF: case CACTUS: case PLANKS: return true;
 	default: return isFlower(b) || isOre(b);
 	}
 }
@@ -103,7 +103,8 @@ void ServerCore::savePlayer(const Client &client)
 	p.yaw = client.state.headYaw;
 	p.pitch = client.state.headPitch;
 	p.gamemode = uint8_t(client.gamemode);
-	p.toolbar = client.toolbar;
+	p.inventory = client.inventory;
+	inventory::close(p.inventory); // what the open screen holds is saved in the slots
 	save::writePlayer(_config.saveDir, client.name, p);
 }
 
@@ -251,6 +252,7 @@ void ServerCore::run()
 			_outbox[c].push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
 			_unsaved.insert(c);
 		}
+		stepBreaks();
 		flushEdits();
 		if (Clock::now() >= nextSave) {
 			save();
@@ -371,10 +373,34 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		onChat(client, m.text);
 		return true;
 	}
-	case Msg::ToolbarSync: {
-		ToolbarSync m;
+	case Msg::SelectSlot: {
+		SelectSlot m;
 		if (!decode(payload, m)) return false;
-		client.toolbar = inventory::sanitize(m.toolbar);
+		client.inventory.selected = m.slot % TOOLBAR_SLOTS;
+		return true;
+	}
+	case Msg::InventoryClick: {
+		InventoryClick m;
+		if (!decode(payload, m)) return false;
+		inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE);
+		client.clickSequence = m.sequence;
+		syncInventory(client); // also when refused: the client's guess is replaced
+		return true;
+	}
+	case Msg::BreakStart: {
+		BreakStart m;
+		if (!decode(payload, m)) return false;
+		const ivec3 p{m.x, m.y, m.z};
+		if (client.breaking != p) {
+			client.breaking = p;
+			client.breakingSince = _tick;
+		}
+		return true;
+	}
+	case Msg::BreakStop: {
+		BreakStop m;
+		if (!decode(payload, m)) return false;
+		client.breaking.reset();
 		return true;
 	}
 	case Msg::DebugLog:
@@ -421,18 +447,19 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	Welcome welcome;
 	welcome.seed = _config.seed;
 	welcome.playerId = client.id;
-	client.toolbar = inventory::defaultToolbar();
+	client.inventory = inventory::defaultInventory();
 	if (!_config.saveDir.empty())
 		if (auto saved = save::readPlayer(_config.saveDir, client.name)) {
 			welcome.saved = true;
 			welcome.position = saved->position;
 			welcome.yaw = saved->yaw;
 			welcome.pitch = saved->pitch;
-			if (saved->hasToolbar) client.toolbar = inventory::sanitize(saved->toolbar);
-			// shortcut: saved survival/spectator load as creative until those modes are played (docs/TODO.md)
+			if (saved->hasInventory) client.inventory = inventory::sanitize(saved->inventory);
+			// shortcut: spectator loads as creative until it is played (docs/TODO.md)
+			client.gamemode = saved->gamemode == uint8_t(GameMode::SURVIVAL) ? GameMode::SURVIVAL : GameMode::CREATIVE;
 		}
 	welcome.gamemode = uint8_t(client.gamemode);
-	welcome.toolbar = client.toolbar;
+	welcome.inventory = client.inventory;
 	client.conn->send(encode(welcome));
 	if (client.op) client.conn->send(encode(Op{true}));
 	client.conn->send(encode(_config.rules));
@@ -495,9 +522,19 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	const ivec3 p{m.x, m.y, m.z};
 	const BlockType block = BlockType(m.block);
 	const ivec2 c = columnOf(p);
+	const bool creative = client.gamemode == GameMode::CREATIVE;
+	Slot &held = client.inventory.slots[client.inventory.selected];
+	// Survival places what the selected slot holds and breaks only by hitting (BreakStart).
+	const bool owned = creative || (block != AIR && held.block == m.block && !inventory::empty(held));
+	auto use = [&] {
+		if (creative || block == AIR) return;
+		if (--held.count == 0) held = {};
+		syncInventory(client);
+	};
 	if (client.host) {
 		edit(p, block);
 		if (block == AIR) dropUnsupported(p);
+		if (owned) use();
 		return;
 	}
 	// Not generated here yet (a player edits right after joining): checked once it is.
@@ -506,10 +543,8 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		return;
 	}
 	const BlockType current = _world->getBlock(p);
-	const bool creative = client.gamemode == GameMode::CREATIVE;
 	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
-	// shortcut: only creative edits; survival must also check the toolbar holds the block (docs/TODO.md)
-	bool ok = creative && client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
+	bool ok = owned && client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
 	if (block == AIR)
 		ok = ok && current != AIR && !isLiquid(current);
 	else {
@@ -520,10 +555,84 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	}
 	if (!ok) {
 		sendEdits(client, c, {{uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(current)}});
+		if (!creative) syncInventory(client); // undoes the client's guess
 		return;
 	}
 	edit(p, block);
 	if (block == AIR) dropUnsupported(p);
+	use();
+}
+
+// Survival breaking: each block hit gains 1 / (breakSeconds x tick rate) per player
+// hitting it each tick; at 1 it breaks and the first of them gets the drop. Nobody
+// hits it any more: its progress is gone. Stages go to the column's subscribers.
+// shortcut: plants and cacti that fall with it (dropUnsupported) drop nothing.
+void ServerCore::stepBreaks()
+{
+	++_tick;
+	std::unordered_map<ivec3, std::vector<Client *>, ivec3_hash> hitters;
+	for (auto &client : _clients) {
+		if (!client->breaking) continue;
+		const ivec3 p = *client->breaking;
+		const glm::vec3 eye = client->state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+		if (!client->joined || client->gamemode != GameMode::SURVIVAL || !client->hasState
+			|| !_world->isReady(columnOf(p)) || glm::length(glm::vec3(p) + 0.5f - eye) > REACH
+			|| inventory::breakSeconds(_world->getBlock(p)) < 0.0f)
+			continue; // kept: it may come in reach or load
+		hitters[p].push_back(client.get());
+	}
+	auto progress = [this](ivec3 p, uint8_t stage) {
+		sendToColumn(columnOf(p), encode(BreakProgress{p.x, p.y, p.z, stage}));
+	};
+	for (auto it = _breaks.begin(); it != _breaks.end();)
+		if (!hitters.count(it->first)) {
+			progress(it->first, BreakProgress::NONE);
+			it = _breaks.erase(it);
+		} else
+			++it;
+	for (auto &[p, who] : hitters) {
+		const BlockType block = _world->getBlock(p);
+		Break &b = _breaks[p];
+		if (b.block != block) b = {block, 0.0f, BreakProgress::NONE};
+		const float seconds = inventory::breakSeconds(block);
+		b.progress += seconds <= 0.0f ? 1.0f : float(who.size()) / (seconds * std::max<int>(1, _config.rules.tickRate));
+		if (b.progress < 1.0f) {
+			const uint8_t stage = uint8_t(std::min<int>(BreakProgress::STAGES - 1, int(b.progress * BreakProgress::STAGES)));
+			if (stage != b.stage) progress(p, b.stage = stage);
+			continue;
+		}
+		edit(p, AIR);
+		dropUnsupported(p);
+		progress(p, BreakProgress::NONE);
+		_breaks.erase(p);
+		Client *first = *std::min_element(who.begin(), who.end(),
+			[](const Client *a, const Client *b) { return a->breakingSince < b->breakingSince; });
+		for (Client *c : who) c->breaking.reset(); // each starts the next block itself
+		if (const uint8_t drop = inventory::dropOf(block); drop != uint8_t(AIR)) {
+			inventory::add(first->inventory, drop, 1); // full: lost
+			syncInventory(*first);
+		}
+	}
+}
+
+void ServerCore::syncInventory(Client &client)
+{
+	client.conn->send(encode(InventorySync{client.inventory, client.clickSequence}));
+}
+
+void ServerCore::setGameMode(Client &who, GameMode mode)
+{
+	who.gamemode = mode;
+	who.breaking.reset();
+	who.conn->send(encode(GameModeSet{uint8_t(mode)}));
+	syncInventory(who);
+}
+
+// The host shares the server's blocks, so it subscribes to nothing: it gets them all.
+void ServerCore::sendToColumn(ivec2 c, const std::vector<uint8_t> &bytes)
+{
+	for (auto &client : _clients)
+		if (client->joined && (client->host || client->subscribed.count(c))) client->conn->send(bytes);
 }
 
 // Side effects of a break: a cactus column or a plant above it loses its support
@@ -694,6 +803,14 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		who->conn->send(encode(Fly{on}));
 		log(by + (on ? " made " : " stopped ") + who->name + (on ? " fly" : " flying"));
 		if (from && from != who) reply(from, who->name + (on ? " can fly" : " no longer flies"));
+	} else if (cmd == "gamemode" && (words.size() == 3 || (words.size() == 2 && from))) {
+		if (words[1] != "survival" && words[1] != "creative") return reply(from, "Usage: gamemode survival|creative [name]");
+		Client *who = words.size() == 3 ? findPlayer(words[2]) : from;
+		if (!who) return reply(from, "No player named " + words[2]);
+		setGameMode(*who, words[1] == "survival" ? GameMode::SURVIVAL : GameMode::CREATIVE);
+		log(by + " set " + who->name + " to " + words[1]);
+		who->conn->send(encode(Chat{0, "", "Your gamemode is now " + words[1]}));
+		if (from && from != who) reply(from, who->name + " is now in " + words[1]);
 	} else if (cmd == "time" && (words.size() == 1 || (words.size() == 2 && words[1] == "get"))) {
 		const int32_t t = _config.time;
 		reply(from, "Time " + std::to_string(t) + " (" + (t >= 42000 ? "day" : "night") + "; 0 sunset, 21000 midnight, 42000 sunrise, 64200 noon)");

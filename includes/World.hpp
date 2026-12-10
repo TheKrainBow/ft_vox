@@ -83,8 +83,15 @@ public:
 	net::Framer linkFramer;
 	uint32_t playerId = 0; // from Welcome
 	bool isOp = false;     // rules, server commands (the host always; others when opped)
-	net::GameMode gamemode = net::GameMode::CREATIVE; // from Welcome
-	net::Toolbar toolbar;  // from Welcome; sent back (ToolbarSync) on each change
+	net::GameMode gamemode = net::GameMode::CREATIVE; // from Welcome, then GameModeSet
+	// From Welcome; clicks are applied here at once and sent (InventoryClick), the
+	// server's InventorySync replaces it once it has seen the last one.
+	net::Inventory inventory;
+	uint32_t clickSequence = 0;
+	// Survival: blocks being broken (BreakProgress stages, any player), and the breath
+	// in ticks (300: full, 15 s under water).
+	std::unordered_map<ivec3, uint8_t, ivec3_hash> breakStages;
+	float air = 300.0f;
 	// Chat (Enter): the latest lines, and each player's last line as a bubble over its head.
 	struct ChatLine { std::string name, text; double time; bool op; }; // empty name: the server
 	std::deque<ChatLine> chat;
