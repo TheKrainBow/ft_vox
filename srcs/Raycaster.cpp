@@ -79,16 +79,7 @@ bool Raycaster::raycastHit(const glm::vec3& originWorld,
 	const int MAX_STEPS = 512;
 
 	for (int i = 0; i < MAX_STEPS; ++i) {
-		// step to next voxel
-		if (tMaxV.x < tMaxV.y) {
-			if (tMaxV.x < tMaxV.z)	{ voxel.x += step.x; t = tMaxV.x; tMaxV.x += tDelta.x; }
-			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
-		} else {
-			if (tMaxV.y < tMaxV.z)	{ voxel.y += step.y; t = tMaxV.y; tMaxV.y += tDelta.y; }
-			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
-		}
-		if (t > maxDistance) return false;
-
+		// Each cell, the start one included: the camera inside a block hits that block.
 		ivec2 chunkPos(
 			(int)std::floor((float)voxel.x / (float)CHUNK_SIZE),
 			(int)std::floor((float)voxel.z / (float)CHUNK_SIZE)
@@ -98,6 +89,15 @@ bool Raycaster::raycastHit(const glm::vec3& originWorld,
 			outBlock = voxel;
 			return true;
 		}
+		// step to next voxel
+		if (tMaxV.x < tMaxV.y) {
+			if (tMaxV.x < tMaxV.z)	{ voxel.x += step.x; t = tMaxV.x; tMaxV.x += tDelta.x; }
+			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
+		} else {
+			if (tMaxV.y < tMaxV.z)	{ voxel.y += step.y; t = tMaxV.y; tMaxV.y += tDelta.y; }
+			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
+		}
+		if (t > maxDistance) return false;
 	}
 	return false;
 }
@@ -150,16 +150,7 @@ BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
 	const int MAX_STEPS = 512;
 
 	for (int i = 0; i < MAX_STEPS; ++i) {
-		// step to next voxel
-		if (tMaxV.x < tMaxV.y) {
-			if (tMaxV.x < tMaxV.z)	{ voxel.x += step.x; t = tMaxV.x; tMaxV.x += tDelta.x; }
-			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
-		} else {
-			if (tMaxV.y < tMaxV.z)	{ voxel.y += step.y; t = tMaxV.y; tMaxV.y += tDelta.y; }
-			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
-		}
-		if (t > maxDistance) return AIR;
-
+		// Each cell, the start one included: the camera inside a block hits that block.
 		ivec2 chunkPos(
 			(int)std::floor((float)voxel.x / (float)CHUNK_SIZE),
 			(int)std::floor((float)voxel.z / (float)CHUNK_SIZE)
@@ -169,6 +160,15 @@ BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
 			outBlock = voxel;
 			return b;
 		}
+		// step to next voxel
+		if (tMaxV.x < tMaxV.y) {
+			if (tMaxV.x < tMaxV.z)	{ voxel.x += step.x; t = tMaxV.x; tMaxV.x += tDelta.x; }
+			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
+		} else {
+			if (tMaxV.y < tMaxV.z)	{ voxel.y += step.y; t = tMaxV.y; tMaxV.y += tDelta.y; }
+			else					{ voxel.z += step.z; t = tMaxV.z; tMaxV.z += tDelta.z; }
+		}
+		if (t > maxDistance) return AIR;
 	}
 	return AIR;
 }
