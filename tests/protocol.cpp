@@ -35,6 +35,9 @@ int main() {
 	Welcome w; w.seed = -1234567890123ll; w.playerId = 7; w.saved = true; w.position = {1, -2, 3}; w.yaw = 90; w.pitch = -45;
 	Welcome w2 = roundTrip(w);
 	assert(w2.saved && w2.position == w.position && w2.yaw == 90 && w2.pitch == -45);
+	ToolbarSync bar; bar.toolbar.slots[8] = {'S', 3}; bar.toolbar.selected = 8;
+	ToolbarSync bar2 = roundTrip(bar);
+	assert(bar2.toolbar.slots[8] == bar.toolbar.slots[8] && bar2.toolbar.slots[0] == Slot{} && bar2.toolbar.selected == 8);
 	assert(roundTrip(Ping{42}).sequence == 42);
 	Op op2 = roundTrip(Op{true});
 	assert(op2.granted);

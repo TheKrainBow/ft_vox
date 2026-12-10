@@ -3,7 +3,7 @@
 in vec2 uv;
 in vec4 color;
 
-// Glyph coverage atlas (red channel); rectangles are drawn with textured == 0.
+// textured == 1: glyph coverage atlas (red channel); 2: an RGBA image; 0: rectangles.
 uniform sampler2D atlas;
 uniform int textured;
 
@@ -11,6 +11,8 @@ out vec4 FragColor;
 
 void main()
 {
-	float coverage = textured != 0 ? texture(atlas, uv).r : 1.0;
-	FragColor = vec4(color.rgb, color.a * coverage);
+	if (textured == 2)
+		FragColor = color * texture(atlas, uv);
+	else
+		FragColor = vec4(color.rgb, color.a * (textured != 0 ? texture(atlas, uv).r : 1.0));
 }

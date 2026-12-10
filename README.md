@@ -67,7 +67,9 @@ Toggles & Tools
 - F8: Ores-only view (including buried veins)
 - F: Toggle player light (10-block radius; off by default)
 - L: Switch between natural sun/moon lighting (default) and full lighting everywhere
-- G: Toggle gravity 
+- Space twice (creative): Toggle flying (passes through blocks)
+- E: Creative inventory (click to pick an item, click a toolbar slot to put it; Shift-click moves across; 1-9 over an item puts it in that slot)
+- 1-9 or mouse wheel: Select a toolbar slot; mouse middle: pick the aimed block
 - C: Toggle world generation/streaming 
 - P: Pause day/night time update 
 - Numpad + / −: Accelerate or rewind time 

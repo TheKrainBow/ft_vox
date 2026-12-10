@@ -13,17 +13,17 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 4;
+constexpr uint16_t PROTOCOL_VERSION = 5;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 7;
 // A generation change is a protocol change (Version.hpp): bump both, then this line.
-static_assert(PROTOCOL_VERSION == 4 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 5 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
-	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo,
+	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, ToolbarSync,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -34,6 +34,19 @@ inline bool validUsername(const std::string &name)
 		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
 	return true;
 }
+
+// Survival and spectator are not played yet (docs/TODO.md): every player is creative.
+enum class GameMode : uint8_t { SURVIVAL, CREATIVE, SPECTATOR };
+// One inventory slot: a block code (AIR: empty) and how many (survival; 1 in creative).
+struct Slot {
+	uint8_t block = 0, count = 0;
+	bool operator==(const Slot &o) const { return block == o.block && count == o.count; }
+};
+constexpr int TOOLBAR_SLOTS = 9;
+struct Toolbar {
+	Slot slots[TOOLBAR_SLOTS];
+	uint8_t selected = 0; // 0..8
+};
 
 // Client -> server, first message.
 struct Hello {
@@ -50,6 +63,8 @@ struct Welcome {
 	bool saved = false; // the player was here before: start at its position and look
 	glm::vec3 position{0.0f}; // feet, world
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
+	uint8_t gamemode = uint8_t(GameMode::CREATIVE);
+	Toolbar toolbar; // saved, or a new player's
 };
 // Server -> client: refused, then closed.
 struct Refuse {
@@ -129,7 +144,7 @@ struct Ping {
 };
 
 // Server -> client: whether this player is op (at join and on op/deop). Ops change
-// the rules, fly with G and run server commands from the chat.
+// the rules and run server commands from the chat.
 struct Op {
 	static constexpr Msg TYPE = Msg::Op;
 	bool granted = false;
@@ -165,6 +180,13 @@ struct DebugInfo {
 	std::vector<std::string> lines;
 };
 
+// Client -> server: its toolbar after any change (content or selected slot), saved
+// with the player.
+struct ToolbarSync {
+	static constexpr Msg TYPE = Msg::ToolbarSync;
+	Toolbar toolbar;
+};
+
 // The server list's query, sent instead of Hello: the server answers StatusReply
 // and closes. Never change these two: any version must read any server's status.
 struct Status {
@@ -178,7 +200,10 @@ struct StatusReply {
 
 // Each message's fields, once, for both Writer and Reader.
 template <class IO> void io(IO &x, Hello &m) { x(m.protocol); x(m.patch); x(m.username); }
-template <class IO> void io(IO &x, Welcome &m) { x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); }
+template <class IO> void io(IO &x, Toolbar &m) { for (Slot &s : m.slots) { x(s.block); x(s.count); } x(m.selected); }
+template <class IO> void io(IO &x, Welcome &m) {
+	x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); x(m.gamemode); io(x, m.toolbar);
+}
 template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {
 	x(m.id); x(m.type); x(m.position); x(m.velocity); x(m.bodyYaw); x(m.headYaw); x(m.headPitch); x(m.flags); x(m.swing);
@@ -199,6 +224,7 @@ template <class IO> void io(IO &x, Fly &m) { x(m.on); }
 template <class IO> void io(IO &x, std::string &m) { x(m); }
 template <class IO> void io(IO &x, DebugLog &m) { x(m.lines); }
 template <class IO> void io(IO &x, DebugInfo &m) { x(m.lines); }
+template <class IO> void io(IO &x, ToolbarSync &m) { io(x, m.toolbar); }
 template <class IO> void io(IO &, Status &) {}
 template <class IO> void io(IO &x, StatusReply &m) { x(m.version); x(m.motd); x(m.players); x(m.maxPlayers); }
 

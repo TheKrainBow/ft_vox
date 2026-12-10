@@ -1,4 +1,5 @@
 #include "ServerCore.hpp"
+#include "Inventory.hpp"
 #include "Utf8.hpp"
 #include "Version.hpp"
 #include "WorldSave.hpp"
@@ -97,7 +98,13 @@ void ServerCore::save()
 void ServerCore::savePlayer(const Client &client)
 {
 	if (_config.saveDir.empty() || !client.joined || !client.hasState) return;
-	save::writePlayer(_config.saveDir, client.name, {client.state.position, client.state.headYaw, client.state.headPitch});
+	save::PlayerSave p;
+	p.position = client.state.position;
+	p.yaw = client.state.headYaw;
+	p.pitch = client.state.headPitch;
+	p.gamemode = uint8_t(client.gamemode);
+	p.toolbar = client.toolbar;
+	save::writePlayer(_config.saveDir, client.name, p);
 }
 
 void ServerCore::addConnection(std::unique_ptr<Connection> connection, bool host)
@@ -364,6 +371,12 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		onChat(client, m.text);
 		return true;
 	}
+	case Msg::ToolbarSync: {
+		ToolbarSync m;
+		if (!decode(payload, m)) return false;
+		client.toolbar = inventory::sanitize(m.toolbar);
+		return true;
+	}
 	case Msg::DebugLog:
 	case Msg::DebugInfo: {
 		DebugLog m; // DebugInfo has the same fields
@@ -405,14 +418,21 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.name = hello.username;
 	client.op = client.host || _ops.count(client.name);
 	++_playerCount;
-	Welcome welcome{_config.seed, client.id};
+	Welcome welcome;
+	welcome.seed = _config.seed;
+	welcome.playerId = client.id;
+	client.toolbar = inventory::defaultToolbar();
 	if (!_config.saveDir.empty())
 		if (auto saved = save::readPlayer(_config.saveDir, client.name)) {
 			welcome.saved = true;
 			welcome.position = saved->position;
 			welcome.yaw = saved->yaw;
 			welcome.pitch = saved->pitch;
+			if (saved->hasToolbar) client.toolbar = inventory::sanitize(saved->toolbar);
+			// shortcut: saved survival/spectator load as creative until those modes are played (docs/TODO.md)
 		}
+	welcome.gamemode = uint8_t(client.gamemode);
+	welcome.toolbar = client.toolbar;
 	client.conn->send(encode(welcome));
 	if (client.op) client.conn->send(encode(Op{true}));
 	client.conn->send(encode(_config.rules));
@@ -486,15 +506,17 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		return;
 	}
 	const BlockType current = _world->getBlock(p);
+	const bool creative = client.gamemode == GameMode::CREATIVE;
 	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
-	bool ok = client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
+	// shortcut: only creative edits; survival must also check the toolbar holds the block (docs/TODO.md)
+	bool ok = creative && client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
 	if (block == AIR)
-		ok = ok && current != AIR && current != BEDROCK && !isLiquid(current);
+		ok = ok && current != AIR && !isLiquid(current);
 	else {
 		bool touches = false;
 		for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
 			touches = touches || _world->getBlock(p + d) != AIR;
-		ok = ok && placeable(block) && touches && (current == AIR || isLiquid(current) || isFlower(current));
+		ok = ok && (placeable(block) || block == BEDROCK) && touches && (current == AIR || isLiquid(current) || isFlower(current));
 	}
 	if (!ok) {
 		sendEdits(client, c, {{uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(current)}});

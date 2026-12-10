@@ -8,6 +8,7 @@
 #include "Reveal.hpp"
 #include "Seed.hpp"
 #include "stb_image.h"
+#include "Inventory.hpp"
 
 #include <iomanip>
 
@@ -266,6 +267,7 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 	initRenderShaders();
 	initShadowMapping();
 	_ui.init();
+	loadItemIcons();
 	// Nice soft sky blue
 	glClearColor(0.53f, 0.81f, 0.92f, 1.0f);
 	initFboShaders();
@@ -286,7 +288,8 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_menuWorld = menuBackground;
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
-	selectedBlockDebug = air;
+	_inventoryOpen = false;
+	_cursorItem = {};
 	_thirdPerson = false;
 	_viewDistance = 0.0f;
 	if (menuBackground)
@@ -313,7 +316,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		_world->link = std::move(_joinLink);
 		_world->linkFramer = std::move(_joinFramer);
 		_joinFramer = net::Framer();
-		_world->playerId = _joinWelcome.playerId;
+		applyWelcome(_joinWelcome);
 		if (_joinWelcome.saved)
 		{
 			_world->camera.setPos(-(_joinWelcome.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f)));
@@ -639,7 +642,7 @@ void StoneEngine::pollServer()
 						{edits.x * CHUNK_SIZE + cell.x, cell.y, edits.z * CHUNK_SIZE + cell.z}, BlockType(cell.block));
 		}
 		else if (type == net::Msg::Welcome && net::decode(payload, welcome))
-			_world->playerId = welcome.playerId;
+			applyWelcome(welcome);
 		else if (type == net::Msg::Rules && net::decode(payload, r))
 			applyRules(r);
 		else if (type == net::Msg::Time && net::decode(payload, time) && !_timeAccelerating)
@@ -725,7 +728,7 @@ int StoneEngine::randomSeed()
 
 bool StoneEngine::wantCapture() const
 {
-	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle && !_chatOpen;
+	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle && !_chatOpen && !_inventoryOpen;
 }
 
 void StoneEngine::applyMouseCapture()
@@ -743,6 +746,8 @@ void StoneEngine::setScreen(Screen screen)
 	_screenTime = glfwGetTime();
 	if (screen != SCREEN_GAME)
 		_chatOpen = false;
+	if (screen != SCREEN_GAME && _inventoryOpen)
+		closeInventory();
 	if (_world)
 		_world->player.releaseKeys();
 	accelPlus = accelMinus = false;
@@ -981,7 +986,6 @@ void StoneEngine::initData()
 	showHelp            = false;
 	showUI				= SHOW_UI;
 	playerLightEnabled			= PLAYER_LIGHT_ENABLED;
-	selectedBlockDebug	= air;
 	gravity 			= GRAVITY;
 
 
@@ -1439,6 +1443,16 @@ static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
 	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore"};
+static void carveBackground(unsigned char *data, int w, int h);
+
+// A block code's name (the toolbar, the inventory, the debug overlay).
+static const char *itemName(uint8_t block)
+{
+	for (int i = 0; i < NB_BLOCKS; ++i)
+		if (uint8_t(blockDebugTab[i].correspondance) == block)
+			return blockNames[blockDebugTab[i].block];
+	return "None";
+}
 static const char *const biomeNames[NB_BIOMES] = {
 	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach"};
 static const char *const directionNames[8] = {
@@ -1494,7 +1508,7 @@ std::vector<std::string> StoneEngine::debugLines()
 		std::string("Biome: ") + biomeNames[std::clamp(_biome, 0, NB_BIOMES - 1)],
 		"Temperature: " + fixed1(_temperature),
 		"Humidity: " + fixed1(_humidity),
-		std::string("Selected block: ") + blockNames[std::clamp(int(selectedBlockDebug), 0, NB_BLOCKS - 1)],
+		std::string("Selected block: ") + itemName(_world->toolbar.slots[_world->toolbar.selected].block),
 	};
 }
 
@@ -1517,7 +1531,9 @@ std::vector<std::string> StoneEngine::helpLines()
 		"F5:     Third person view",
 		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
-		std::string("G:      Fly (ops) ") + onoff(!_world->player.hasGravity()),
+		std::string("Space x2: Fly (creative) ") + onoff(!_world->player.hasGravity()),
+		"E:      Inventory",
+		"1-9 / Wheel: Toolbar slot",
 		"Enter:  Chat (/ for server commands, ops)",
 		std::string("F:      Player Light (10 blocks) ") + onoff(playerLightEnabled),
 		std::string("L:      Lighting ") + (fullBright ? "Full light" : "Natural sun/moon/shadows"),
@@ -2654,34 +2670,7 @@ void StoneEngine::initFlowerResources()
 	unsigned char *data = (nfiles > 0) ? stbi_load(files[0].c_str(), &w, &h, &ch, 4) : nullptr;
 	if (data)
 	{
-		// Fallback: if no alpha present, carve background by edge flood-fill
-		bool anyTransparent0 = false;
-		for (int i = 0; i < w * h; ++i) if (data[4 * i + 3] < 255) { anyTransparent0 = true; break; }
-		if (!anyTransparent0 && w > 1 && h > 1)
-		{
-			auto getPx = [&](int x, int y) -> glm::ivec3 { unsigned char* p = data + 4*(y*w + x); return {p[0],p[1],p[2]}; };
-			glm::ivec3 corners[4] = {getPx(0,0), getPx(w-1,0), getPx(0,h-1), getPx(w-1,h-1)};
-			glm::ivec3 key = corners[0];
-			int best = 1;
-			for (int i = 0; i < 4; ++i) {
-				int cnt = 0; for (int j = 0; j < 4; ++j) if (glm::all(glm::equal(corners[i], corners[j]))) cnt++;
-				if (cnt > best) { best = cnt; key = corners[i]; }
-			}
-			auto nearKey = [&](unsigned char r, unsigned char g, unsigned char b){
-				int dr = int(r) - key.r; int dg = int(g) - key.g; int db = int(b) - key.b;
-				return (abs(dr) + abs(dg) + abs(db)) <= 96; // generous threshold
-			};
-			std::vector<uint8_t> mark(w*h, 0);
-			std::deque<std::pair<int,int>> q;
-			auto push = [&](int x,int y){ if(x<0||y<0||x>=w||y>=h) return; int i=y*w+x; if(mark[i]) return; unsigned char* p=data+4*i; if(nearKey(p[0],p[1],p[2])){ mark[i]=1; q.emplace_back(x,y);} };
-			for(int x=0;x<w;x++){ push(x,0); push(x,h-1);} for(int y=0;y<h;y++){ push(0,y); push(w-1,y);} 
-			const int dx[8]={-1,0,1,-1,1,-1,0,1}; const int dy[8]={-1,-1,-1,0,0,1,1,1};
-			while(!q.empty()){
-				auto [x,y]=q.front(); q.pop_front();
-				for(int k=0;k<8;k++){ int nx=x+dx[k], ny=y+dy[k]; if(nx<0||ny<0||nx>=w||ny>=h) continue; int idx=ny*w+nx; if(mark[idx]) continue; unsigned char* p=data+4*idx; if(nearKey(p[0],p[1],p[2])){ mark[idx]=1; q.emplace_back(nx,ny);} }
-			}
-			for(int i=0;i<w*h;i++) if(mark[i]){ unsigned char* p=data+4*i; p[0]=p[1]=p[2]=0; p[3]=0; }
-		}
+		carveBackground(data, w, h);
 		// Zero RGB where fully transparent to avoid fringes
 		for (int i = 0; i < w * h; ++i)
 		{
@@ -2699,27 +2688,7 @@ void StoneEngine::initFlowerResources()
 			unsigned char *d = stbi_load(files[layer].c_str(), &ww, &hh, &cc, 4);
 			if (!d)
 				continue;
-			// Fallback: add alpha via border flood-fill if needed
-			bool anyTransparent = false;
-			for (int i = 0; i < ww * hh; ++i) if (d[4 * i + 3] < 255) { anyTransparent = true; break; }
-			if (!anyTransparent && ww > 1 && hh > 1)
-			{
-				auto getPx = [&](int x, int y) -> glm::ivec3 { unsigned char* p = d + 4*(y*ww + x); return {p[0],p[1],p[2]}; };
-				glm::ivec3 corners[4] = {getPx(0,0), getPx(ww-1,0), getPx(0,hh-1), getPx(ww-1,hh-1)};
-				glm::ivec3 key = corners[0];
-				int best = 1; for(int i2=0;i2<4;i2++){ int cnt=0; for(int j=0;j<4;j++) if(glm::all(glm::equal(corners[i2], corners[j]))) cnt++; if(cnt>best){best=cnt; key=corners[i2];}}
-				auto nearKey = [&](unsigned char r, unsigned char g, unsigned char b){ int dr=int(r)-key.r; int dg=int(g)-key.g; int db=int(b)-key.b; return (abs(dr)+abs(dg)+abs(db))<=96; };
-				std::vector<uint8_t> mark(ww*hh,0);
-				std::deque<std::pair<int,int>> q;
-				auto push=[&](int x,int y){ if(x<0||y<0||x>=ww||y>=hh) return; int i=y*ww+x; if(mark[i]) return; unsigned char* p=d+4*i; if(nearKey(p[0],p[1],p[2])){ mark[i]=1; q.emplace_back(x,y);} };
-				for(int x=0;x<ww;x++){ push(x,0); push(x,hh-1);} for(int y=0;y<hh;y++){ push(0,y); push(ww-1,y);} 
-				const int dx[8]={-1,0,1,-1,1,-1,0,1}; const int dy[8]={-1,-1,-1,0,0,1,1,1};
-				while(!q.empty()){
-					auto [x,y]=q.front(); q.pop_front();
-					for(int k=0;k<8;k++){ int nx=x+dx[k], ny=y+dy[k]; if(nx<0||ny<0||nx>=ww||ny>=hh) continue; int idx=ny*ww+nx; if(mark[idx]) continue; unsigned char* p=d+4*idx; if(nearKey(p[0],p[1],p[2])){ mark[idx]=1; q.emplace_back(nx,ny);} }
-				}
-				for(int i2=0;i2<ww*hh;i2++) if(mark[i2]){ unsigned char* p=d+4*i2; p[0]=p[1]=p[2]=0; p[3]=0; }
-			}
+			carveBackground(d, ww, hh);
 			if (ww != w || hh != h)
 			{
 				std::vector<unsigned char> resized(w * h * 4);
@@ -3177,7 +3146,8 @@ void StoneEngine::display()
 }
 
 // The UI draws in framebuffer pixels; GLFW gives the cursor in window coordinates.
-void StoneEngine::beginUIFrame()
+// The mouse in framebuffer pixels (the UI's coordinates).
+glm::vec2 StoneEngine::cursorPixels() const
 {
 	int windowW = 0, windowH = 0;
 	double cursorX = 0.0, cursorY = 0.0;
@@ -3188,7 +3158,13 @@ void StoneEngine::beginUIFrame()
 		cursorX *= double(windowWidth) / windowW;
 		cursorY *= double(windowHeight) / windowH;
 	}
-	_ui.beginFrame(windowWidth, windowHeight, cursorX, cursorY);
+	return {float(cursorX), float(cursorY)};
+}
+
+void StoneEngine::beginUIFrame()
+{
+	const glm::vec2 cursor = cursorPixels();
+	_ui.beginFrame(windowWidth, windowHeight, cursor.x, cursor.y);
 }
 
 void StoneEngine::renderLoadingScreen()
@@ -3864,8 +3840,12 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(debugLines(), 20.0f);
 	if (!_menuWorld && !_world->chunkMgr.loader().oreView())
 		drawNameTags();
+	if (!_menuWorld && _screen == SCREEN_GAME && _world->shown && showUI && !_inventoryOpen)
+		drawToolbar();
 	if (!_menuWorld && _screen == SCREEN_GAME)
 		drawChat();
+	if (!_menuWorld && _screen == SCREEN_GAME && _inventoryOpen)
+		drawInventory();
 	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
 		drawPlayerList();
 	drawLoadingCover();
@@ -4395,10 +4375,15 @@ void StoneEngine::breakTargetedBlock()
 
 void StoneEngine::mouseButtonAction(int button, int action, int mods)
 {
-	(void)mods;
 	_ui.onMouseButton(button, action);
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
 		_breakingBlocks = false;
+	if (_inventoryOpen)
+	{
+		if (action == GLFW_PRESS && (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT))
+			inventoryClick(mods & GLFW_MOD_SHIFT);
+		return;
+	}
 	// Only when mouse is captured (so clicks aren't for UI)
 	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
 		return;
@@ -4469,22 +4454,8 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 
 		blockFound = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, hit, true);
 
-		// Guard from selecting any type of blocks
-		if (blockFound != BEDROCK && blockFound != AIR)
-		{
-			selectedBlock = blockFound;
-
-			// For debug textbox
-			for (size_t i = 0; i < NB_BLOCKS; i++)
-			{
-				if (blockDebugTab[i].correspondance == blockFound)
-				{
-					selectedBlockDebug = blockDebugTab[i].block;
-					_world->player.setSelectedBlock(blockFound);
-					return;
-				}
-			}
-		}
+		if (inventory::isItem(uint8_t(blockFound)))
+			pickItem(blockFound);
 	}
 }
 
@@ -4542,6 +4513,8 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 			return;
 		if (_chatOpen)
 			return openChat(false);
+		if (_inventoryOpen)
+			return closeInventory();
 		if (_screen == SCREEN_SETTINGS)
 			setScreen(_settingsReturn); // Cancel
 		else if (_screen == SCREEN_GAME && _world->shown)
@@ -4572,6 +4545,21 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		return completeName();
 	if (_screen != SCREEN_GAME || _chatOpen)
 		return;
+	if (_inventoryOpen)
+	{
+		if (action == GLFW_PRESS && key == GLFW_KEY_E)
+			closeInventory();
+		else if (action == GLFW_PRESS && key >= GLFW_KEY_1 && key <= GLFW_KEY_9)
+			inventoryNumberKey(key - GLFW_KEY_1);
+		return;
+	}
+	if (action == GLFW_PRESS && key == GLFW_KEY_E && _world->shown)
+	{
+		_inventoryOpen = true;
+		_world->player.releaseKeys();
+		_breakingBlocks = false;
+		return applyMouseCapture();
+	}
 	if (action == GLFW_PRESS && (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && _world->shown && _world->link)
 		return openChat(true);
 	if (action == GLFW_PRESS && key == GLFW_KEY_F)
@@ -4584,14 +4572,22 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	}
 	if (key == GLFW_KEY_Z && action != GLFW_REPEAT)
 		_zoomHeld = action == GLFW_PRESS;
-	if (action == GLFW_PRESS && key == GLFW_KEY_G)
+	if (action == GLFW_PRESS && key == GLFW_KEY_SPACE && _world->gamemode == net::GameMode::CREATIVE)
 	{
-		// Only this player; the Gravity rule (Settings > Server) is everyone's.
-		if (_world->isOp || !_world->link)
+		// Double Space: only this player; the Gravity rule (Settings > Server) is everyone's.
+		const double now = glfwGetTime();
+		if (now - _lastSpacePress < 0.3)
+		{
 			_world->player.toggleGravity();
+			const bool flying = !_world->player.hasGravity();
+			_ui.toast(flying ? "You are now flying" : "You stopped flying");
+			_lastSpacePress = -1.0;
+		}
 		else
-			_ui.toast("Only ops can fly");
+			_lastSpacePress = now;
 	}
+	if (action == GLFW_PRESS && key >= GLFW_KEY_1 && key <= GLFW_KEY_9)
+		selectSlot(key - GLFW_KEY_1);
 	if (action == GLFW_PRESS && key == GLFW_KEY_F4)
 		showTriangleMesh = !showTriangleMesh;
 	if (action == GLFW_PRESS && key == GLFW_KEY_F1)
@@ -4855,6 +4851,7 @@ bool StoneEngine::initGLFW()
 	glfwSetFramebufferSizeCallback(_window, reshape);
 	glfwSetKeyCallback(_window, keyPress);
 	glfwSetMouseButtonCallback(_window, mouseButtonCallback);
+	glfwSetScrollCallback(_window, scrollCallback);
 	glfwSetCharCallback(_window, charCallback);
 	glfwSetWindowFocusCallback(_window, focusCallback);
 	glfwSetWindowIconifyCallback(_window, iconifyCallback);
@@ -4965,3 +4962,300 @@ void StoneEngine::setFullscreen(bool enable)
 	applyMouseCapture();
 }
 
+
+// ---- Inventory (creative): the toolbar, its HUD and the E screen ----
+
+// A flower image without alpha: the background (the most common corner color,
+// reached from the border) becomes transparent.
+static void carveBackground(unsigned char *data, int w, int h)
+{
+	bool anyTransparent0 = false;
+	for (int i = 0; i < w * h; ++i) if (data[4 * i + 3] < 255) { anyTransparent0 = true; break; }
+	if (!anyTransparent0 && w > 1 && h > 1)
+	{
+		auto getPx = [&](int x, int y) -> glm::ivec3 { unsigned char* p = data + 4*(y*w + x); return {p[0],p[1],p[2]}; };
+		glm::ivec3 corners[4] = {getPx(0,0), getPx(w-1,0), getPx(0,h-1), getPx(w-1,h-1)};
+		glm::ivec3 key = corners[0];
+		int best = 1;
+		for (int i = 0; i < 4; ++i) {
+			int cnt = 0; for (int j = 0; j < 4; ++j) if (glm::all(glm::equal(corners[i], corners[j]))) cnt++;
+			if (cnt > best) { best = cnt; key = corners[i]; }
+		}
+		auto nearKey = [&](unsigned char r, unsigned char g, unsigned char b){
+			int dr = int(r) - key.r; int dg = int(g) - key.g; int db = int(b) - key.b;
+			return (abs(dr) + abs(dg) + abs(db)) <= 96; // generous threshold
+		};
+		std::vector<uint8_t> mark(w*h, 0);
+		std::deque<std::pair<int,int>> q;
+		auto push = [&](int x,int y){ if(x<0||y<0||x>=w||y>=h) return; int i=y*w+x; if(mark[i]) return; unsigned char* p=data+4*i; if(nearKey(p[0],p[1],p[2])){ mark[i]=1; q.emplace_back(x,y);} };
+		for(int x=0;x<w;x++){ push(x,0); push(x,h-1);} for(int y=0;y<h;y++){ push(0,y); push(w-1,y);} 
+		const int dx[8]={-1,0,1,-1,1,-1,0,1}; const int dy[8]={-1,-1,-1,0,0,1,1,1};
+		while(!q.empty()){
+			auto [x,y]=q.front(); q.pop_front();
+			for(int k=0;k<8;k++){ int nx=x+dx[k], ny=y+dy[k]; if(nx<0||ny<0||nx>=w||ny>=h) continue; int idx=ny*w+nx; if(mark[idx]) continue; unsigned char* p=data+4*idx; if(nearKey(p[0],p[1],p[2])){ mark[idx]=1; q.emplace_back(nx,ny);} }
+		}
+		for(int i=0;i<w*h;i++) if(mark[i]){ unsigned char* p=data+4*i; p[0]=p[1]=p[2]=0; p[3]=0; }
+	}
+}
+
+namespace {
+constexpr int GRID_HIT = 100; // inventoryHit: GRID_HIT + cell for the creative grid
+constexpr int GRID_ROWS = 3;
+
+net::Slot gridSlot(int cell)
+{
+	const auto &items = inventory::creativeItems();
+	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[cell]) : net::Slot{};
+}
+}
+
+void StoneEngine::loadItemIcons()
+{
+	// Lava has no texture file (its shader draws it): drawItem paints it.
+	const std::pair<BlockType, const char *> files[] = {
+		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
+		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"},
+		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {LOG, "textures/log_side.ppm"},
+		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},
+		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
+		{FLOWER_SHORT_GRASS, "textures/flowers/short_grass.png"}, {FLOWER_DEAD_BUSH, "textures/flowers/dead_bush.png"},
+		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
+		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"}};
+	_itemIcons.clear();
+	for (const auto &[block, path] : files)
+		_itemIcons[uint8_t(block)] = _ui.loadImage(path, isFlower(block) ? carveBackground : nullptr);
+}
+
+void StoneEngine::drawItem(uint8_t block, float x, float y, float size)
+{
+	if (block == uint8_t(AIR))
+		return;
+	const float pad = size * 0.14f;
+	const auto it = _itemIcons.find(block);
+	// Short grass is greyscale, tinted like flower.frag does.
+	const glm::vec4 tint = block == uint8_t(FLOWER_SHORT_GRASS) ? glm::vec4(0.38f, 0.76f, 0.36f, 1.0f) : glm::vec4(1.0f);
+	if (it != _itemIcons.end() && it->second)
+		_ui.image(x + pad, y + pad, size - 2.0f * pad, size - 2.0f * pad, it->second, tint);
+	else
+		_ui.rect(x + pad, y + pad, size - 2.0f * pad, size - 2.0f * pad, glm::vec4(0.95f, 0.42f, 0.08f, 1.0f));
+}
+
+void StoneEngine::drawSlot(const net::Slot &slot, float x, float y, float size, bool hovered)
+{
+	const float s = _ui.scale();
+	_ui.rect(x, y, size, size, glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
+	_ui.frame(x, y, size, size, std::max(1.0f, 2.0f * s), glm::vec4(0.55f, 0.55f, 0.55f, 0.9f));
+	drawItem(slot.block, x, y, size);
+	if (hovered)
+		_ui.rect(x, y, size, size, glm::vec4(1.0f, 1.0f, 1.0f, 0.25f));
+}
+
+// Bottom center: the 9 slots, the selected one framed, and its item's name for
+// about 2 s after a change.
+void StoneEngine::drawToolbar()
+{
+	const float s = _ui.scale(), size = 64.0f * s;
+	const net::Toolbar &bar = _world->toolbar;
+	const float x0 = _ui.width() * 0.5f - size * 4.5f, y = _ui.height() - size - 10.0f * s;
+	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
+		drawSlot(bar.slots[i], x0 + i * size, y, size, false);
+	_ui.frame(x0 + bar.selected * size - 3.0f * s, y - 3.0f * s, size + 6.0f * s, size + 6.0f * s, 4.0f * s, glm::vec4(1.0f));
+	const double age = glfwGetTime() - _toolbarNameTime;
+	const uint8_t block = bar.slots[bar.selected].block;
+	if (age < 2.0 && block != uint8_t(AIR))
+	{
+		_ui.setAlpha(float(std::clamp((2.0 - age) / 0.5, 0.0, 1.0)));
+		const float cx = _ui.width() * 0.5f, cy = y - 28.0f * s, px = 28.0f * s;
+		_ui.text(itemName(block), cx + 2.0f * s, cy + 2.0f * s, UI::REGULAR, px, glm::vec4(0.0f, 0.0f, 0.0f, 0.8f), UI::CENTER);
+		_ui.text(itemName(block), cx, cy, UI::REGULAR, px, glm::vec4(1.0f), UI::CENTER);
+		_ui.setAlpha(1.0f);
+	}
+}
+
+StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
+{
+	InventoryLayout l;
+	const float s = _ui.scale(), pad = 20.0f * s, title = 40.0f * s, gap = 24.0f * s;
+	l.size = 64.0f * s;
+	l.w = net::TOOLBAR_SLOTS * l.size + 2.0f * pad;
+	l.h = pad + title + GRID_ROWS * l.size + gap + l.size + pad;
+	l.x = std::floor(_ui.width() * 0.5f - l.w * 0.5f);
+	l.y = std::floor(_ui.height() * 0.5f - l.h * 0.5f);
+	l.slotsX = l.x + pad;
+	l.gridY = l.y + pad + title;
+	l.barY = l.gridY + GRID_ROWS * l.size + gap;
+	return l;
+}
+
+// The slot under the mouse: 0..8 the toolbar, GRID_HIT + cell the creative grid, -1 none.
+int StoneEngine::inventoryHit() const
+{
+	const glm::vec2 c = cursorPixels();
+	const InventoryLayout l = inventoryLayout();
+	if (c.x < l.slotsX || c.x >= l.slotsX + net::TOOLBAR_SLOTS * l.size)
+		return -1;
+	const int col = int((c.x - l.slotsX) / l.size);
+	if (c.y >= l.gridY && c.y < l.gridY + GRID_ROWS * l.size)
+		return GRID_HIT + int((c.y - l.gridY) / l.size) * net::TOOLBAR_SLOTS + col;
+	if (c.y >= l.barY && c.y < l.barY + l.size)
+		return col;
+	return -1;
+}
+
+void StoneEngine::drawInventory()
+{
+	const InventoryLayout l = inventoryLayout();
+	const float s = _ui.scale();
+	const net::Toolbar &bar = _world->toolbar;
+	const int hit = inventoryHit();
+	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
+	_ui.rect(l.x, l.y, l.w, l.h, glm::vec4(0.16f, 0.16f, 0.18f, 0.95f));
+	_ui.frame(l.x, l.y, l.w, l.h, 3.0f * s, glm::vec4(0.45f, 0.45f, 0.5f, 1.0f));
+	_ui.text("Creative inventory", l.slotsX, l.gridY - 22.0f * s, UI::BOLD, 26.0f * s, glm::vec4(1.0f));
+	for (int cell = 0; cell < GRID_ROWS * net::TOOLBAR_SLOTS; ++cell)
+		drawSlot(gridSlot(cell), l.slotsX + (cell % net::TOOLBAR_SLOTS) * l.size,
+			l.gridY + float(cell / net::TOOLBAR_SLOTS) * l.size, l.size, hit == GRID_HIT + cell);
+	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
+		drawSlot(bar.slots[i], l.slotsX + i * l.size, l.barY, l.size, hit == i);
+	const glm::vec2 c = cursorPixels();
+	if (_cursorItem.block != uint8_t(AIR))
+		drawItem(_cursorItem.block, c.x - l.size * 0.5f, c.y - l.size * 0.5f, l.size);
+	else if (hit >= 0)
+	{
+		const uint8_t block = hit >= GRID_HIT ? gridSlot(hit - GRID_HIT).block : bar.slots[hit].block;
+		if (block != uint8_t(AIR))
+		{
+			const std::string name = itemName(block);
+			const float px = 24.0f * s, w = _ui.textWidth(name, UI::REGULAR, px) + 16.0f * s, h = 36.0f * s;
+			const float x = c.x + 16.0f * s, y = c.y - h - 4.0f * s;
+			_ui.rect(x, y, w, h, glm::vec4(0.08f, 0.02f, 0.12f, 0.92f));
+			_ui.frame(x, y, w, h, 2.0f * s, glm::vec4(0.3f, 0.1f, 0.6f, 1.0f));
+			_ui.text(name, x + 8.0f * s, y + h * 0.5f, UI::REGULAR, px, glm::vec4(1.0f));
+		}
+	}
+}
+
+// Click to pick an item onto the mouse, click a toolbar slot to put it there (swapping
+// what it held); held over the grid, a click deletes it. Shift-click moves an item
+// across: grid -> first empty toolbar slot, toolbar -> removed.
+void StoneEngine::inventoryClick(bool shift)
+{
+	const int hit = inventoryHit();
+	net::Toolbar &bar = _world->toolbar;
+	if (hit >= GRID_HIT)
+	{
+		const net::Slot item = gridSlot(hit - GRID_HIT);
+		if (_cursorItem.block != uint8_t(AIR))
+			_cursorItem = {};
+		else if (item.block == uint8_t(AIR))
+			return;
+		else if (shift)
+		{
+			for (net::Slot &slot : bar.slots)
+				if (slot.block == uint8_t(AIR))
+				{
+					slot = item;
+					return toolbarChanged();
+				}
+		}
+		else
+		{
+			_cursorItem = item;
+			_cursorFrom = -1;
+		}
+		return;
+	}
+	if (hit < 0)
+		return;
+	net::Slot &slot = bar.slots[hit];
+	if (shift && _cursorItem.block == uint8_t(AIR))
+		slot = {};
+	else
+	{
+		std::swap(_cursorItem, slot);
+		_cursorFrom = hit;
+	}
+	toolbarChanged();
+}
+
+// 1-9 over a grid item puts it in that toolbar slot; over a toolbar slot, swaps the two.
+void StoneEngine::inventoryNumberKey(int index)
+{
+	const int hit = inventoryHit();
+	net::Toolbar &bar = _world->toolbar;
+	if (hit >= GRID_HIT && gridSlot(hit - GRID_HIT).block != uint8_t(AIR))
+		bar.slots[index] = gridSlot(hit - GRID_HIT);
+	else if (hit >= 0 && hit < GRID_HIT)
+		std::swap(bar.slots[hit], bar.slots[index]);
+	else
+		return;
+	toolbarChanged();
+}
+
+// The item on the mouse goes back to its toolbar slot if that is still empty, else it is gone.
+void StoneEngine::closeInventory()
+{
+	net::Toolbar &bar = _world->toolbar;
+	if (_cursorItem.block != uint8_t(AIR) && _cursorFrom >= 0 && bar.slots[_cursorFrom].block == uint8_t(AIR))
+	{
+		bar.slots[_cursorFrom] = _cursorItem;
+		toolbarChanged();
+	}
+	_cursorItem = {};
+	_cursorFrom = -1;
+	_inventoryOpen = false;
+	applyMouseCapture();
+}
+
+void StoneEngine::toolbarChanged()
+{
+	const net::Toolbar &bar = _world->toolbar;
+	_world->player.setSelectedBlock(BlockType(bar.slots[bar.selected].block));
+	if (_world->link)
+		_world->link->send(net::encode(net::ToolbarSync{bar}));
+}
+
+void StoneEngine::selectSlot(int index)
+{
+	_world->toolbar.selected = uint8_t(index);
+	_toolbarNameTime = glfwGetTime();
+	toolbarChanged();
+}
+
+// Middle click: select the slot holding that block, or put it in the selected slot.
+void StoneEngine::pickItem(BlockType block)
+{
+	net::Toolbar &bar = _world->toolbar;
+	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
+		if (bar.slots[i].block == uint8_t(block))
+			return selectSlot(i);
+	bar.slots[bar.selected] = inventory::item(block);
+	selectSlot(bar.selected);
+}
+
+void StoneEngine::applyWelcome(const net::Welcome &welcome)
+{
+	_world->playerId = welcome.playerId;
+	_world->gamemode = net::GameMode(welcome.gamemode);
+	_world->toolbar = inventory::sanitize(welcome.toolbar);
+	_world->player.setSelectedBlock(BlockType(_world->toolbar.slots[_world->toolbar.selected].block));
+}
+
+void StoneEngine::scrollAction(double yoffset)
+{
+	if (_screen != SCREEN_GAME || !_world || !_world->shown || _menuWorld || _chatOpen || _inventoryOpen)
+		return;
+	_scrollAccum += yoffset; // touchpads send fractions of a notch
+	const int steps = int(_scrollAccum);
+	_scrollAccum -= steps;
+	if (steps) // wheel down (negative): next slot to the right
+		selectSlot(((_world->toolbar.selected - steps) % net::TOOLBAR_SLOTS + net::TOOLBAR_SLOTS) % net::TOOLBAR_SLOTS);
+}
+
+void StoneEngine::scrollCallback(GLFWwindow *window, double xoffset, double yoffset)
+{
+	(void)xoffset;
+	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
+	if (engine)
+		engine->scrollAction(yoffset);
+}

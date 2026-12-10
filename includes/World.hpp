@@ -82,7 +82,9 @@ public:
 	std::unique_ptr<Connection> link;
 	net::Framer linkFramer;
 	uint32_t playerId = 0; // from Welcome
-	bool isOp = false;     // rules, G to fly, server commands (the host always; others when opped)
+	bool isOp = false;     // rules, server commands (the host always; others when opped)
+	net::GameMode gamemode = net::GameMode::CREATIVE; // from Welcome
+	net::Toolbar toolbar;  // from Welcome; sent back (ToolbarSync) on each change
 	// Chat (Enter): the latest lines, and each player's last line as a bubble over its head.
 	struct ChatLine { std::string name, text; double time; bool op; }; // empty name: the server
 	std::deque<ChatLine> chat;

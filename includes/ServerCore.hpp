@@ -96,6 +96,8 @@ private:
 		std::string name;
 		net::EntityState state;
 		Clock::time_point stateTime;
+		net::GameMode gamemode = net::GameMode::CREATIVE;
+		net::Toolbar toolbar; // from the save at join, then from ToolbarSync
 		std::unordered_set<ivec2, ivec2_hash> subscribed;
 		Clock::time_point connected = Clock::now();
 		std::string leaveReason; // logged when the connection goes; empty: it was lost

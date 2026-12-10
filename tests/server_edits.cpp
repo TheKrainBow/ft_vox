@@ -124,13 +124,20 @@ int main() {
 		const ivec3 floating = ground + ivec3(0, 3, 0);        // touches only air
 		alice.send(request(floating, STONE));
 		assert(alice.gets(floating, AIR));
-		alice.send(request(ground + ivec3(1, 0, 0), BEDROCK)); // not placeable
+		alice.send(request(ground + ivec3(1, 0, 0), BEDROCK)); // the cell is not empty
 		assert(!bob.gets(floating, AIR, 300));
 
 		// Placed against a solid neighbour: accepted.
 		const ivec3 placed = ground + ivec3(1, 1, 0);
 		alice.send(request(placed, COBBLE));
 		assert(alice.gets(placed, COBBLE) && bob.gets(placed, COBBLE));
+
+		// Creative: bedrock can be placed and broken (above y 0).
+		const ivec3 bedrock = placed + ivec3(0, 1, 0);
+		alice.send(request(bedrock, BEDROCK));
+		assert(alice.gets(bedrock, BEDROCK) && bob.gets(bedrock, BEDROCK));
+		alice.send(request(bedrock, AIR));
+		assert(bob.gets(bedrock, AIR));
 
 		// A late subscriber gets the column's edits at once.
 		carol.send(Unsubscribe{column.x + 5, column.y});

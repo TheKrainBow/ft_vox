@@ -9,6 +9,7 @@
 #include <iterator>
 
 #include "Utf8.hpp"
+#include "stb_image.h"
 
 static const char *FONT_PATHS[UI::FONT_COUNT] = {
 	"textures/TAHOMA.TTF",
@@ -65,6 +66,8 @@ void UI::shutdownGL()
 	for (auto &[key, font] : _baked)
 		glDeleteTextures(1, &font.texture);
 	_baked.clear();
+	if (!_images.empty()) glDeleteTextures(GLsizei(_images.size()), _images.data());
+	_images.clear();
 	if (_vbo) glDeleteBuffers(1, &_vbo);
 	if (_vao) glDeleteVertexArrays(1, &_vao);
 	if (_program) glDeleteProgram(_program);
@@ -210,7 +213,8 @@ void UI::flush()
 		return;
 	glUseProgram(_program);
 	glUniform2f(glGetUniformLocation(_program, "screenSize"), float(_width), float(_height));
-	glUniform1i(glGetUniformLocation(_program, "textured"), _batchTexture != 0);
+	const bool image = std::find(_images.begin(), _images.end(), _batchTexture) != _images.end();
+	glUniform1i(glGetUniformLocation(_program, "textured"), image ? 2 : _batchTexture != 0);
 	glUniform1i(glGetUniformLocation(_program, "atlas"), 0);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, _batchTexture);
@@ -232,6 +236,37 @@ void UI::flush()
 void UI::rect(float x, float y, float w, float h, glm::vec4 color)
 {
 	quad(x, y, x + w, y + h, 0, 0, 0, 0, color, 0);
+}
+
+GLuint UI::loadImage(const std::string &path, void (*prepare)(unsigned char *rgba, int w, int h))
+{
+	int w = 0, h = 0, channels = 0;
+	unsigned char *pixels = stbi_load(path.c_str(), &w, &h, &channels, 4);
+	if (!pixels)
+	{
+		std::cerr << "UI: cannot read " << path << std::endl;
+		return 0;
+	}
+	if (prepare)
+		prepare(pixels, w, h);
+	GLuint texture = 0;
+	glGenTextures(1, &texture);
+	glBindTexture(GL_TEXTURE_2D, texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	stbi_image_free(pixels);
+	_images.push_back(texture);
+	return texture;
+}
+
+void UI::image(float x, float y, float w, float h, GLuint texture, glm::vec4 tint)
+{
+	if (texture)
+		quad(x, y, x + w, y + h, 0, 0, 1, 1, tint, texture);
 }
 
 void UI::frame(float x, float y, float w, float h, float t, glm::vec4 color)
@@ -502,7 +537,7 @@ void UI::drawToast()
 	_alpha = alpha;
 	const float s = scale(), px = 28.0f * s;
 	const float w = textWidth(_toast, REGULAR, px) + 48.0f * s, h = 52.0f * s;
-	const float cx = _width * 0.5f, cy = _height - 110.0f * s;
+	const float cx = _width * 0.5f, cy = _height - 170.0f * s; // above the toolbar and its item name
 	rect(cx - w * 0.5f, cy - h * 0.5f, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 0.65f));
 	text(_toast, cx, cy, REGULAR, px, glm::vec4(1.0f), CENTER);
 	_alpha = previous;

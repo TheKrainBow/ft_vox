@@ -181,8 +181,16 @@ class StoneEngine {
 		GLuint _wireVAO = 0, _wireVBO = 0;
 		GLuint _wireProgram = 0;
 
-		// Selected block for placement
-		block_types	selectedBlockDebug;
+		// Inventory (E): the creative grid and the toolbar; the item picked onto the
+		// mouse and the toolbar slot it came from (-1: the grid).
+		bool _inventoryOpen = false;
+		net::Slot _cursorItem;
+		int _cursorFrom = -1;
+		double _lastSpacePress = -1.0;   // double Space: creative flight
+		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
+		double _scrollAccum = 0.0;
+		std::unordered_map<uint8_t, GLuint> _itemIcons; // block code -> UI image
+		struct InventoryLayout { float size, x, y, w, h, slotsX, gridY, barY; };
 
 		EntityRenderer _entityRenderer;
 		// Third person (F5, per world): the view sits behind the eye, pulled in by
@@ -294,6 +302,7 @@ class StoneEngine {
 		static void focusCallback(GLFWwindow* window, int focused);
 		static void iconifyCallback(GLFWwindow* window, int iconified);
 		static void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+		static void scrollCallback(GLFWwindow* window, double xoffset, double yoffset);
 		static void charCallback(GLFWwindow* window, unsigned int codepoint);
 
 		// Init methods
@@ -411,6 +420,22 @@ class StoneEngine {
 		void drawPlayerList();
 		void drawNameTags();
 		void drawChat();
+		void loadItemIcons();
+		void drawItem(uint8_t block, float x, float y, float size);
+		void drawSlot(const net::Slot &slot, float x, float y, float size, bool hovered);
+		void drawToolbar();
+		void drawInventory();
+		InventoryLayout inventoryLayout() const;
+		int inventoryHit() const;
+		void inventoryClick(bool shift);
+		void inventoryNumberKey(int index);
+		void closeInventory();
+		void toolbarChanged();
+		void selectSlot(int index);
+		void pickItem(BlockType block);
+		void applyWelcome(const net::Welcome &welcome);
+		glm::vec2 cursorPixels() const;
+		void scrollAction(double yoffset);
 		void openChat(bool open);
 		void completeName();
 		void sendPlayerState();

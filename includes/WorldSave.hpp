@@ -32,6 +32,9 @@ struct WorldInfo {
 struct PlayerSave {
 	glm::vec3 position{0.0f}; // feet, world
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
+	uint8_t gamemode = uint8_t(net::GameMode::CREATIVE);
+	net::Toolbar toolbar{}; // as read: sanitize it (Inventory.hpp) before use
+	bool hasToolbar = false; // saves older than the inventory have none
 };
 
 // 1 to 32 letters, digits, spaces, '-' or '_', not only spaces: a folder name on Linux and Windows.

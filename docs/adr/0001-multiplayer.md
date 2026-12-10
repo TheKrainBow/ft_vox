@@ -45,7 +45,7 @@ Targets: up to 32 trusted players, render distance up to 63 chunks with LOD, Lin
 
 ### Servers and discovery
 - Dedicated `server.cfg` (key=value, written with defaults on first run): port, max players, world name, seed, rules, distances, LAN broadcast on/off. `--port` and `--seed` override it. Console commands on stdin (`ServerCore::COMMANDS`).
-- Ops are named by the server (`op <name>` / `deop <name>`, from the console or by another op), kept in `ops.txt`; the host of a hosted world is always op. Ops see and change the Server tab rules, fly with G (only themselves), and run every console command from the chat with a `/`. Changed 2026-12-08: this replaces the op password, which non-ops could guess and which travelled in clear over TCP.
+- Ops are named by the server (`op <name>` / `deop <name>`, from the console or by another op), kept in `ops.txt`; the host of a hosted world is always op. Ops see and change the Server tab rules, and run every console command from the chat with a `/`. Changed 2026-12-08: this replaces the op password, which non-ops could guess and which travelled in clear over TCP.
 - LAN: each server broadcasts (UDP, fixed discovery port) its world name, players/max and TCP port about every 1.5 s. Clients listen with `SO_REUSEADDR`; servers are keyed by sender IP + TCP port, so several servers share a network. Saved servers live in `servers.cfg`; the join screen also takes IP:port.
 
 ## Consequences

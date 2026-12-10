@@ -172,6 +172,19 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 	readNumber(keys, "z", p.position.z);
 	readNumber(keys, "yaw", p.yaw);
 	readNumber(keys, "pitch", p.pitch);
+	// Through int: a uint8_t would be read as a character.
+	auto byte = [&keys](const std::string &key, uint8_t &value) {
+		int v = value;
+		readNumber(keys, key.c_str(), v);
+		if (v >= 0 && v <= 255) value = uint8_t(v);
+	};
+	byte("gamemode", p.gamemode);
+	p.hasToolbar = keys.count("slot0");
+	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i) {
+		byte("slot" + std::to_string(i), p.toolbar.slots[i].block);
+		byte("count" + std::to_string(i), p.toolbar.slots[i].count);
+	}
+	byte("selected", p.toolbar.selected);
 	if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) return std::nullopt;
 	return p;
 }
@@ -181,7 +194,10 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 	std::ostringstream out;
 	out.precision(9);
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
-		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\n";
+		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\n";
+	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
+		out << "slot" << i << "=" << int(p.toolbar.slots[i].block) << "\ncount" << i << "=" << int(p.toolbar.slots[i].count) << "\n";
+	out << "selected=" << int(p.toolbar.selected) << "\n";
 	return writeFile((fs::path(dir) / "players" / (username + ".cfg")).string(), out.str());
 }
 
