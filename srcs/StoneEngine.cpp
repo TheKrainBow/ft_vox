@@ -4878,8 +4878,8 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		// Start cooldown immediately to avoid a second place on the same frame
 		_world->player.setPlaceCd();
 	}
-	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE && selectedBlock != AIR)
-		_world->player.setPlacing(false);
+	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE)
+		_world->player.setPlacing(false); // even with an empty hand: the last block may have just gone
 	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && gravity && !survival) // flying: held to fly forward (update)
 	{
 		// Ray origin and direction in WORLD space
@@ -5753,6 +5753,8 @@ void StoneEngine::toolbarChanged()
 {
 	const net::Inventory &inv = _world->inventory;
 	_world->player.setSelectedBlock(BlockType(inv.slots[inv.selected].block));
+	if (_world->player.getSelectedBlock() == AIR)
+		_world->player.setPlacing(false); // the held stack ran out (or an empty slot): nothing left to place
 }
 
 void StoneEngine::selectSlot(int index)
