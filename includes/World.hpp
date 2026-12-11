@@ -36,6 +36,13 @@ public:
 		int freezeFrames = 0;
 		uint64_t shadowedReveal = 0;
 		uint32_t lastRevealShadowMs = 0;
+		// A new light (sun step, grid move) is drawn into the second map a strip per
+		// frame, then the maps swap: -1 when none is being built.
+		int buildStep = -1;
+		glm::vec3 pendingCenter{0.0f};
+		glm::vec3 pendingSunDir{0.0f};
+		glm::mat4 pendingLightSpace{1.0f};
+		float pendingTexelWorld = 0.0f;
 	};
 
 	World(int seed, ThreadPool &pool, Chrono &chrono);

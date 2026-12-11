@@ -72,6 +72,9 @@ class StoneEngine {
 		GLuint shadowShaderProgram = 0;	// depth-only terrain pass
 		GLuint shadowFBO = 0;
 		GLuint shadowMap = 0;
+		// Second map, built over a few frames while shadowMap is shown (renderShadowMap).
+		GLuint shadowBuildFBO = 0;
+		GLuint shadowBuildMap = 0;
 		// Covers SHADOW_DISTANCE_CHUNKS around the player at 0.5 block per texel. Each
 		// sun step (0.25°, ~2/s) redraws it whole: 8192² cost a ~7 ms frame each time.
 		int shadowMapSize = 4096;

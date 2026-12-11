@@ -874,14 +874,10 @@ StoneEngine::~StoneEngine()
 	_hiz.destroy();
 
 	// Delete shadow map resources
-	if (shadowFBO) {
-		glDeleteFramebuffers(1, &shadowFBO);
-		shadowFBO = 0;
-	}
-	if (shadowMap) {
-		glDeleteTextures(1, &shadowMap);
-		shadowMap = 0;
-	}
+	for (GLuint *fbo : {&shadowFBO, &shadowBuildFBO})
+		if (*fbo) { glDeleteFramebuffers(1, fbo); *fbo = 0; }
+	for (GLuint *map : {&shadowMap, &shadowBuildMap})
+		if (*map) { glDeleteTextures(1, map); *map = 0; }
 
 	if (msaaFBO.fbo)
 		glDeleteFramebuffers(1, &msaaFBO.fbo);
@@ -1276,39 +1272,43 @@ void StoneEngine::rebuildShadowResources(int effectiveRender)
 		shadowMapSize = maxTex;
 	}
 
-	if (shadowFBO) {
-		glDeleteFramebuffers(1, &shadowFBO);
-		shadowFBO = 0;
-	}
-	if (shadowMap) {
-		glDeleteTextures(1, &shadowMap);
-		shadowMap = 0;
-	}
+	auto create = [&](GLuint &fbo, GLuint &map) {
+		if (fbo) {
+			glDeleteFramebuffers(1, &fbo);
+			fbo = 0;
+		}
+		if (map) {
+			glDeleteTextures(1, &map);
+			map = 0;
+		}
 
-	glGenFramebuffers(1, &shadowFBO);
-	glGenTextures(1, &shadowMap);
-	glBindTexture(GL_TEXTURE_2D, shadowMap);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
-			   shadowMapSize, shadowMapSize, 0,
-			   GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-	float borderColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+		glGenFramebuffers(1, &fbo);
+		glGenTextures(1, &map);
+		glBindTexture(GL_TEXTURE_2D, map);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
+				   shadowMapSize, shadowMapSize, 0,
+				   GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+		float borderColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+		glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
 
-	glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowMap, 0);
-	glDrawBuffer(GL_NONE);
-	glReadBuffer(GL_NONE);
-	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	if (status != GL_FRAMEBUFFER_COMPLETE) {
-		std::cerr << "[Shadow] FBO incomplete: 0x" << std::hex << status << std::dec << std::endl;
-	}
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, map, 0);
+		glDrawBuffer(GL_NONE);
+		glReadBuffer(GL_NONE);
+		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		if (status != GL_FRAMEBUFFER_COMPLETE) {
+			std::cerr << "[Shadow] FBO incomplete: 0x" << std::hex << status << std::dec << std::endl;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	};
+	create(shadowFBO, shadowMap);
+	create(shadowBuildFBO, shadowBuildMap);
 }
 
 void StoneEngine::setShadowResolution(int newSize)
@@ -2469,13 +2469,19 @@ void StoneEngine::renderShadowMap()
 	bool newMeshes = staged && (urgentMesh
 		|| revealClockDiff(nowMs, lastRevealShadowMs) >= int32_t(REVEAL_SHADOW_INTERVAL_MS));
 
-	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !newMeshes) {
+	int &buildStep = cache.buildStep;
+	const bool lightChanged = centerMoved || degDelta >= SUN_ANGLE_EPS;
+	if (inited && !lightChanged && !newMeshes && buildStep < 0) {
 		// Reuse previous shadow map contents without rebuilding this frame.
 		return;
 	}
-	if (staged) _world->chunkMgr.updateDrawData();
 	std::vector<glm::ivec2> dirtyColumns;
-	bool dirtyAll = true;
+	bool dirtyAll = false;
+	if (staged) {
+		_world->chunkMgr.updateDrawData();
+		shadowedReveal = _world->chunkMgr.drawnRevealRevision();
+		lastRevealShadowMs = nowMs;
+	}
 	_world->chunkMgr.takeShadowDirty(dirtyColumns, dirtyAll);
 
 	// Draws everything the given light-space frustum holds into the bound map.
@@ -2492,9 +2498,9 @@ void StoneEngine::renderShadowMap()
 		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
 		_world->chunkMgr.renderTransparentBlocksForShadow();
 	};
-	auto beginPass = [&]() {
+	auto beginPass = [&](GLuint fbo, const glm::mat4 &lightSpace) {
 		glUseProgram(shadowShaderProgram);
-		glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+		glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpace));
 		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 		glEnable(GL_DEPTH_TEST);
 		glPolygonOffset(3.0f, 6.0f);
@@ -2503,30 +2509,48 @@ void StoneEngine::renderShadowMap()
 		glUniform1i(glGetUniformLocation(shadowShaderProgram, "textureArray"), 0);
 		_world->chunkMgr.setRendererSyncMode(true);
 		glViewport(0, 0, shadowMapSize, shadowMapSize);
-		glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 	};
 	auto endPass = [&]() {
 		_world->chunkMgr.setRendererSyncMode(false);
 		glDisable(GL_POLYGON_OFFSET_FILL);
+		glDisable(GL_SCISSOR_TEST);
 		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		glViewport(0, 0, windowWidth, windowHeight);
 		glUseProgram(0);
 	};
-
-	// Only meshes changed (same light): redraw the texels their columns cover, in
-	// light space, at most a few merged rectangles; otherwise the whole map.
-	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !dirtyAll) {
-		shadowedReveal = _world->chunkMgr.drawnRevealRevision();
-		lastRevealShadowMs = nowMs;
-		struct Rect { int x0, y0, x1, y1; };
-		std::vector<Rect> rects;
+	struct Rect { int x0, y0, x1, y1; };
+	// Clears and redraws texel rectangles of a map, each culled to its own area.
+	auto drawRects = [&](GLuint fbo, const glm::mat4 &lightSpace, const std::vector<Rect> &rects) {
+		beginPass(fbo, lightSpace);
+		glEnable(GL_SCISSOR_TEST);
+		const float size = float(shadowMapSize);
+		for (const Rect &r : rects) {
+			glScissor(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+			glClear(GL_DEPTH_BUFFER_BIT);
+			// Cull to the rectangle: map its NDC range onto [-1, 1].
+			const glm::vec2 n0(r.x0 / size * 2.0f - 1.0f, r.y0 / size * 2.0f - 1.0f);
+			const glm::vec2 n1(r.x1 / size * 2.0f - 1.0f, r.y1 / size * 2.0f - 1.0f);
+			glm::mat4 crop(1.0f);
+			crop[0][0] = 2.0f / (n1.x - n0.x);
+			crop[1][1] = 2.0f / (n1.y - n0.y);
+			crop[3][0] = -(n1.x + n0.x) / (n1.x - n0.x);
+			crop[3][1] = -(n1.y + n0.y) / (n1.y - n0.y);
+			drawCasters(glm::mat4(1.0f), crop * lightSpace);
+		}
+		endPass();
+	};
+	// The texels changed columns cover in a map, merged into at most a few
+	// rectangles; false when a whole redraw is cheaper.
+	auto dirtyRects = [&](const glm::mat4 &lightSpace, std::vector<Rect> &rects) {
+		rects.clear();
 		for (const glm::ivec2 &column : dirtyColumns) {
 			// shortcut: columns are taken 0..1024 blocks tall (no world height limit
 			// is defined); a build above that would keep its old shadow.
 			glm::vec2 low(1e9f), high(-1e9f);
 			for (int corner = 0; corner < 8; ++corner) {
-				glm::vec4 p = lightSpaceMatrix * glm::vec4(float(column.x + (corner & 1)) * CHUNK_SIZE,
+				glm::vec4 p = lightSpace * glm::vec4(float(column.x + (corner & 1)) * CHUNK_SIZE,
 					(corner & 2) ? 1024.0f : 0.0f, float(column.y + ((corner >> 2) & 1)) * CHUNK_SIZE, 1.0f);
 				glm::vec2 texel = (glm::vec2(p) * 0.5f + 0.5f) * float(shadowMapSize);
 				low = glm::min(low, texel);
@@ -2551,45 +2575,57 @@ void StoneEngine::renderShadowMap()
 		}
 		long long area = 0;
 		for (const Rect &r : rects) area += (long long)(r.x1 - r.x0) * (r.y1 - r.y0);
-		if (rects.size() <= 8 && area * 2 <= (long long)shadowMapSize * shadowMapSize) {
-			if (rects.empty()) return; // nothing changed inside the map
-			beginPass();
-			glEnable(GL_SCISSOR_TEST);
-			for (const Rect &r : rects) {
-				glScissor(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-				glClear(GL_DEPTH_BUFFER_BIT);
-				// Cull to the rectangle: map its NDC range onto [-1, 1].
-				const float size = float(shadowMapSize);
-				const glm::vec2 n0(r.x0 / size * 2.0f - 1.0f, r.y0 / size * 2.0f - 1.0f);
-				const glm::vec2 n1(r.x1 / size * 2.0f - 1.0f, r.y1 / size * 2.0f - 1.0f);
-				glm::mat4 crop(1.0f);
-				crop[0][0] = 2.0f / (n1.x - n0.x);
-				crop[1][1] = 2.0f / (n1.y - n0.y);
-				crop[3][0] = -(n1.x + n0.x) / (n1.x - n0.x);
-				crop[3][1] = -(n1.y + n0.y) / (n1.y - n0.y);
-				drawCasters(glm::mat4(1.0f), crop * lightSpaceMatrix);
-			}
-			glDisable(GL_SCISSOR_TEST);
-			endPass();
-			return;
+		return rects.size() <= 8 && area * 2 <= (long long)shadowMapSize * shadowMapSize;
+	};
+	auto commit = [&](const glm::vec3 &c, const glm::vec3 &sun, const glm::mat4 &lightSpace, float texelWorld) {
+		inited = true;
+		cachedCenter = c;
+		prevSunDir = sun;
+		_shadowCenter = c;
+		lightSpaceMatrix = lightSpace;
+		_shadowTexelWorld = texelWorld;
+	};
+	// The whole shown map at once: first frame, or more changed than rectangles cover.
+	auto drawWhole = [&]() {
+		commit(center, sunDir, newLightSpace, newTexelWorld);
+		buildStep = -1;
+		beginPass(shadowFBO, lightSpaceMatrix);
+		glClear(GL_DEPTH_BUFFER_BIT);
+		drawCasters(lightView, lightProj);
+		endPass();
+	};
+
+	std::vector<Rect> rects;
+	if (!inited || dirtyAll) { drawWhole(); return; }
+	if (!dirtyColumns.empty()) {
+		// Changed meshes go into the shown map now, and into the one being built.
+		if (!dirtyRects(lightSpaceMatrix, rects)) { drawWhole(); return; }
+		if (!rects.empty()) drawRects(shadowFBO, lightSpaceMatrix, rects);
+		if (buildStep >= 0) {
+			if (!dirtyRects(cache.pendingLightSpace, rects)) buildStep = 0; // start the build over
+			else if (!rects.empty()) drawRects(shadowBuildFBO, cache.pendingLightSpace, rects);
 		}
 	}
-
-	// Commit stabilized parameters
-	shadowedReveal     = _world->chunkMgr.drawnRevealRevision();
-	lastRevealShadowMs = nowMs;
-	inited             = true;
-	cachedCenter       = center;
-	prevSunDir         = sunDir;
-	_shadowCenter      = center;
-	lightSpaceMatrix   = newLightSpace;
-	_shadowTexelWorld  = newTexelWorld;
-
-	// ---------- Render the single shadow map ----------
-	beginPass();
-	glClear(GL_DEPTH_BUFFER_BIT);
-	drawCasters(lightView, lightProj);
-	endPass();
+	// A new light: build its map a strip per frame (4096² in 4 strips: ~0.5 ms each
+	// on an RTX 3060 instead of a ~2 ms frame), then show it.
+	constexpr int BUILD_STRIPS = 4;
+	if (buildStep < 0 && lightChanged) {
+		buildStep = 0;
+		cache.pendingCenter = center;
+		cache.pendingSunDir = sunDir;
+		cache.pendingLightSpace = newLightSpace;
+		cache.pendingTexelWorld = newTexelWorld;
+	}
+	if (buildStep >= 0) {
+		const int y0 = shadowMapSize * buildStep / BUILD_STRIPS, y1 = shadowMapSize * (buildStep + 1) / BUILD_STRIPS;
+		drawRects(shadowBuildFBO, cache.pendingLightSpace, {Rect{0, y0, shadowMapSize, y1}});
+		if (++buildStep == BUILD_STRIPS) {
+			std::swap(shadowFBO, shadowBuildFBO);
+			std::swap(shadowMap, shadowBuildMap);
+			commit(cache.pendingCenter, cache.pendingSunDir, cache.pendingLightSpace, cache.pendingTexelWorld);
+			buildStep = -1;
+		}
+	}
 }
 
 void StoneEngine::renderChunkGrid()
