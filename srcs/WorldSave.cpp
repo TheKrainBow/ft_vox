@@ -112,6 +112,7 @@ bool readWorld(const std::string &dir, WorldInfo &out)
 	readNumber(keys, "weather", weather);
 	out.weather = weather < 8 ? uint8_t(weather) : 0; // weather::Force::COUNT
 	readNumber(keys, "weatherUntil", out.weatherUntil);
+	readNumber(keys, "skippedTime", out.skippedTime);
 	int flag;
 	flag = out.rules.pauseTime; readNumber(keys, "pauseTime", flag); out.rules.pauseTime = flag != 0;
 	flag = out.rules.gravity; readNumber(keys, "gravity", flag); out.rules.gravity = flag != 0;
@@ -130,6 +131,7 @@ bool writeWorld(const std::string &dir, const WorldInfo &info)
 		<< "weatherTicks=" << info.weatherTicks << "\n"
 		<< "weather=" << unsigned(info.weather) << "\n"
 		<< "weatherUntil=" << info.weatherUntil << "\n"
+		<< "skippedTime=" << info.skippedTime << "\n"
 		<< "pauseTime=" << info.rules.pauseTime << "\n"
 		<< "gravity=" << info.rules.gravity << "\n"
 		<< "generation=" << info.rules.generation << "\n"

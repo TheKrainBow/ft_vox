@@ -360,6 +360,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 				config.weatherTicks = _world->weatherClock.ticks = info.weatherTicks;
 				config.weather = info.weather;
 				config.weatherUntil = info.weatherUntil;
+				config.skippedTime = _moonSkippedTime = info.skippedTime;
 				applyRules(info.rules);
 			}
 			if (auto player = save::readPlayer(config.saveDir, _settings.username))
@@ -699,10 +700,8 @@ void StoneEngine::pollServer()
 		{
 			if (!_timeAccelerating)
 			{
-				// A jump of the day (/time set, someone's numpad) moves the moon phase with it.
-				const int jump = ((time.value - _world->timeValue.load()) % 86400 + 86400 + 43200) % 86400 - 43200;
-				_moonSkipDays += jump / 86400.0;
 				_world->timeValue = time.value;
+				_moonSkippedTime = time.skippedTime;
 			}
 			_world->weatherClock.ticks = time.weatherTicks;
 			_world->weatherClock.force = time.weather < uint8_t(weather::Force::COUNT) ? weather::Force(time.weather) : weather::Force::AUTO;
@@ -1366,12 +1365,11 @@ void StoneEngine::setShadowResolution(int newSize)
 }
 
 // 0 new, 0.5 full: 8 days of the weather clock (a game day is 14400 ticks), plus the
-// days skipped by time jumps; a new world starts at full moon.
-// shortcut: the skipped days are counted per client since it joined, so players can see
-// different phases after a skip; a shared day counter in net::Time would fix it.
+// server's skipped time (numpad, /time set), so everyone sees the same phase; a new
+// world starts at full moon.
 float StoneEngine::moonPhase() const
 {
-	const double days = double(_world->weatherClock.ticks) / 14400.0 + _moonSkipDays;
+	const double days = double(_world->weatherClock.ticks) / 14400.0 + double(_moonSkippedTime) / 86400.0;
 	const double phase = std::fmod(days / 8.0 + 0.5, 1.0);
 	return float(phase < 0.0 ? phase + 1.0 : phase); // numpad - can go back past day 0
 }
@@ -5480,8 +5478,9 @@ void StoneEngine::update()
 	perf::mark("mouse");
 	// Time acceleration (numeric keypad + / -)
 	_timeAccelerating = (accelPlus || accelMinus);
-	if (accelPlus)  { _world->timeValue += 50; _moonSkipDays += 50 / 86400.0; }
-	if (accelMinus) { _world->timeValue -= 50; _moonSkipDays -= 50 / 86400.0; }
+	// The server counts the same steps in skippedTime; meanwhile the moon follows at once.
+	if (accelPlus)  { _world->timeValue += 50; _moonSkippedTime += 50; }
+	if (accelMinus) { _world->timeValue -= 50; _moonSkippedTime -= 50; }
 	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
 	pollServer();
 

@@ -30,6 +30,7 @@ struct WorldInfo {
 	uint64_t weatherTicks = 0; // the weather clock and /weather (Weather.hpp)
 	uint8_t weather = 0;
 	uint64_t weatherUntil = 0;
+	int64_t skippedTime = 0;   // time jumps, for the moon phase (ServerConfig)
 };
 
 struct PlayerSave {

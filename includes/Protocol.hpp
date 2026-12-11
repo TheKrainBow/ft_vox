@@ -98,6 +98,7 @@ struct Time {
 	uint64_t weatherTicks = 0;
 	uint8_t weather = 0;       // weather::Force, 0: auto
 	uint64_t weatherUntil = 0; // weather ticks; 0: forced until /weather auto
+	int64_t skippedTime = 0;   // time-of-day units added by time jumps (moon phase); server -> client only
 };
 // Server -> client at join and on change; client (op) -> server to change them.
 struct Rules {
@@ -270,7 +271,7 @@ template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {
 	x(m.id); x(m.type); x(m.position); x(m.velocity); x(m.bodyYaw); x(m.headYaw); x(m.headPitch); x(m.flags); x(m.swing);
 }
-template <class IO> void io(IO &x, Time &m) { x(m.value); x(m.weatherTicks); x(m.weather); x(m.weatherUntil); }
+template <class IO> void io(IO &x, Time &m) { x(m.value); x(m.weatherTicks); x(m.weather); x(m.weatherUntil); x(m.skippedTime); }
 template <class IO> void io(IO &x, Rules &m) { x(m.pauseTime); x(m.gravity); x(m.generation); x(m.tickRate); }
 template <class IO> void io(IO &x, PlayerList::Entry &m) { x(m.id); x(m.name); x(m.pingMs); x(m.position); }
 template <class IO> void io(IO &x, PlayerList &m) { x(m.players); }

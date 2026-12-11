@@ -28,6 +28,7 @@ struct ServerConfig {
 	uint64_t weatherTicks = 0;  // the weather clock (Weather.hpp): forward only, stops with pauseTime
 	uint8_t weather = 0;        // /weather: weather::Force, 0 auto
 	uint64_t weatherUntil = 0;  // weather ticks; 0: until /weather auto
+	int64_t skippedTime = 0;    // time-of-day units added by time jumps: the moon phase follows them
 	int maxPlayers = 32;
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
@@ -172,6 +173,7 @@ private:
 	void setOp(const std::string &name, bool op, Client *from);
 	Client *findPlayer(const std::string &name);
 	net::Time timeMessage() const; // time of day and the weather clock
+	void jumpTime(int32_t to, bool forward); // sets the time of day, counting the jump in skippedTime
 	std::unique_ptr<weather::RegionMap> _weatherMap; // for the weather command, made on first use
 	void loadOps();
 	void saveOps() const;

@@ -82,7 +82,7 @@ void ServerCore::save()
 {
 	if (_config.saveDir.empty()) return;
 	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time,
-		_config.weatherTicks, _config.weather, _config.weatherUntil});
+		_config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime});
 	std::unordered_set<ivec2, ivec2_hash> regions;
 	for (ivec2 c : _unsaved) regions.insert({regionOf(c.x), regionOf(c.y)});
 	_unsaved.clear();
@@ -230,7 +230,7 @@ void ServerCore::run()
 			for (const Teleport &t : _teleports) doTeleport(t, nullptr);
 			_teleports.clear();
 			if (_setTime) {
-				_config.time = (*_setTime % 86400 + 86400) % 86400;
+				jumpTime(*_setTime, true);
 				_setTime.reset();
 				broadcast(encode(timeMessage()));
 				log("Time set to " + std::to_string(_config.time));
@@ -351,7 +351,7 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		Time time;
 		if (!decode(payload, time)) return false;
 		if (client.op) {
-			_config.time = (time.value % 86400 + 86400) % 86400;
+			jumpTime(time.value, false); // the numpad: small steps either way
 			broadcast(encode(timeMessage()));
 		}
 		return true;
@@ -848,7 +848,7 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		else if (arg == "night") t = 21000;
 		else if (arg.size() <= 5 && arg.find_first_not_of("0123456789") == std::string::npos) t = std::stoi(arg);
 		if (t < 0 || t >= 86400) return reply(from, "Usage: time set day|night|<0-86399>");
-		_config.time = t;
+		jumpTime(t, true);
 		_time = t;
 		broadcast(encode(timeMessage()));
 		log("Time set to " + std::to_string(t) + " by " + by);
@@ -901,7 +901,18 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 
 net::Time ServerCore::timeMessage() const
 {
-	return Time{_config.time, _config.weatherTicks, _config.weather, _config.weatherUntil};
+	return Time{_config.time, _config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime};
+}
+
+// forward: to the next such time (/time set day skips to the coming morning);
+// otherwise the shortest way, back or forth.
+void ServerCore::jumpTime(int32_t to, bool forward)
+{
+	to = (to % 86400 + 86400) % 86400;
+	int32_t jump = ((to - _config.time) % 86400 + 86400) % 86400;
+	if (!forward && jump >= 43200) jump -= 86400;
+	_config.skippedTime += jump;
+	_config.time = to;
 }
 
 void ServerCore::doTeleport(const Teleport &t, Client *from)
