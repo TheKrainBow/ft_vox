@@ -1,0 +1,78 @@
+# Weather and sky: handover
+
+Written overnight on 2026-12-11. All 10 steps of `weather-sky.md` are committed on
+`feat/weather-sky`, one commit per step. Nothing is pushed. **Only compilation was checked**:
+`make`, `make server` and `make windows` build, and every new or changed shader passes
+glslangValidator (includes expanded). Nothing has been run in game, and no test was run.
+
+Each step's choices and known limits are in the "Notes N" paragraphs of `weather-sky.md`.
+
+## Before playing
+
+1. `make && make test`. The tests were not run. `tests/water_lighting.cpp` compiles `fog.frag`,
+   `skyGradient.frag` and `sun.frag` raw, and `test-player-light` expands `alpha.frag`/`flower.frag`.
+   These are the likeliest to break.
+2. Start a solo world and open F3. It shows two weather lines (region, type, cover, precipitation,
+   wind, fog). Use `/weather clear|cloudy|rain|storm [seconds]` and `/weather auto` to step through states.
+3. If something is black or missing, F3+S reloads the shaders without restarting. Compile errors
+   print to the console.
+
+## What to test, per step
+
+| Step | Check | Most likely problem |
+|---|---|---|
+| 1 Sprint flight | Fly, hold Ctrl: x20 toward the crosshair. Middle click picks a block in survival too. | none expected |
+| 2 Physical sky | Sunrise, noon, sunset, night. F3+T opens the sliders; Save writes `sky.cfg`. Fog colour matches the sky at the horizon. | exposure or colours off: tune with F3+T |
+| 3 Shared weather | Two clients (or client + `make server`) see the same F3 weather. `/weather` survives a restart (`world.cfg`). Protocol 8: an old client is refused. | First climate build time: watch for a hitch on world join |
+| 4 Clouds | Fast/Fancy/Ultra shapes, sun and moon light, clouds behind mountains (depth-aware composite). FPS per quality. | Performance (unmeasured); banding because jitter is fixed at 0 |
+| 5 Ground fog | Valleys at dawn in humid biomes. `volumetricFog` off removes it. | Height map built async: fog may appear late |
+| 6 Shadows/dimming/god rays | Cloud shadows moving on the terrain, darker light under overcast, heavy fog in rain, god rays only through gaps. | Shadow offset or scale wrong; water has no cloud shadow (known) |
+| 7 Rain and snow | Drops in rain regions, snow in cold ones, none under a roof or a tree, angled by the wind. | Drops through roofs near chunk edges not loaded yet; 256 `findTopBlockY` per frame |
+| 8 Cloud simulation | Sprint-fly through a cloud and look back: a tunnel that drifts and heals in about 30 s. Fog wisps slide downhill. | Hole volume's y follows the region: old holes can jump |
+| 9 Settings > Sky | All toggles and the Clouds dropdown apply. Low-end PC. Simulation > Clouds distance. 7 tabs fit at 1080p and on small windows. | Dropdown list overlapping toggles |
+| 10 Stars and moon | Stars on clear nights that turn with the sky and fade under clouds. Moon phase (8-day cycle, a new world starts at full). | Star density or size; moon disc size (`discScale` 1.6) |
+
+## Tuning
+
+- F3+T: live sliders for the atmosphere, clouds and fog (`AtmosphereParams`, 20 fields). Save
+  writes `sky.cfg` next to the binary (gitignored). Once you are happy with the values, copy them
+  into the defaults in `includes/Atmosphere.hpp`.
+- Weather climate: `BIOME_WEATHER` in `NoiseGenerator.hpp`; region and type logic in `includes/Weather.hpp`.
+- Rain: drop counts `DROPS[]` and the 48x40x48 box in `renderPrecipitation`; speeds in `precipitation.vert`.
+- Stars: `CELLS` and the `< 6u` threshold in `skyGradient.frag`.
+
+## Open questions for you
+
+1. Cloud distance default: 0 means half the render distance, with a 512-block floor that I chose
+   (otherwise clouds barely show at the default distance). OK?
+2. Low-end PC keeps Rain & snow on (the ADR says the same weather for everyone). OK?
+3. "Clouds falling into valleys" is done by advecting the ground-fog noise downhill, not by a
+   fluid simulation. Enough?
+4. Fast flyer threshold is 50 b/s, so plain flight does not punch holes and sprint flight does. OK?
+5. Moon phase follows the weather clock, so `/time set` does not change it. OK?
+6. The moon's light on the terrain ignores the phase. Should a new moon give darker nights?
+
+## Known shortcuts and follow-ups
+
+They are also listed in `docs/TODO.md` under "Sky and weather".
+- Cloud jitter is fixed at 0 (`frame` uniform) until there is temporal reprojection: expect banding.
+- No rain sound, splashes, wet surfaces or lightning.
+- `water.frag` gets no cloud shadows or dimming.
+- Cloud types switch abruptly at region borders.
+- Precipitation is drawn after fog, so it is not fogged (it is within 24 blocks).
+- Never profiled: clouds per quality, the roof scan, the climate cache, the hole compute pass.
+
+## Commits
+
+```
+d26b07e Sprint flight
+538e19e Physical atmosphere, F3+T, F3+S
+76bc682 Shared weather, protocol 8, /weather
+82de63f Volumetric clouds
+b64fd67 Ground fog
+98d4c15 Cloud shadows, dimming, rain fog, god rays
+eec6a3c Rain and snow
+4bfb71b Local cloud simulation
+307811a Settings > Sky
+4f597f8 Stars and moon
+```
