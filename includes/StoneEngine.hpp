@@ -58,6 +58,7 @@ class StoneEngine {
 			CLOUDS = 8,
 			CLOUD_COMPOSITE = 9,
 			CLOUD_SHADOW = 10,
+			GLARE = 11,
 		} ShaderType;
 	private:
 		// Display
@@ -482,6 +483,7 @@ class StoneEngine {
 		void updateRoofMap();
 		void updateCloudSimulation();
 		void renderPrecipitation();
+		void postProcessGlare();
 		void setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog);
 		glm::vec3 cloudLightDir(float &intensity) const;
 		const weather::Region *weatherAt(glm::vec3 position) const;

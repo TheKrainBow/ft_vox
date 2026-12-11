@@ -13,6 +13,7 @@ Weather
 Sky
 • Sunrises and sunsets glow orange and pink, from an orange horizon to a deep blue sky, and the clouds catch the colours
 • Moonlight softly lights the night, bright at full moon and faint at new moon; the moon is smaller
+• A brighter sun with a white-hot disc; looking toward it dazzles you, unless clouds or mountains hide it
 • Sun rays fan out through the gaps in the clouds, golden at sunrise and sunset
 • Stars on clear nights, turning with the sky, and a moon with phases (a full cycle every 8 days)
 • A physically based sky: the blue of the day, sunsets and twilight come from light scattering in the air, and the distant fog takes the colour of the sky behind it

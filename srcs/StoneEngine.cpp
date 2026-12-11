@@ -1400,7 +1400,7 @@ void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat
 			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"view"),1,GL_FALSE,glm::value_ptr(view));
 			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"projection"),1,GL_FALSE,glm::value_ptr(projection));
 			glUniform3fv(glGetUniformLocation(_moonProgram,"sunPosition"),1,glm::value_ptr(position));
-			glUniform1f(glGetUniformLocation(_moonProgram,"discScale"),0.7f); // a little smaller than the sun's glow
+			glUniform1f(glGetUniformLocation(_moonProgram,"discScale"),0.45f); // about the size of the sun and its glow
 			glUniform1f(glGetUniformLocation(_moonProgram,"phase"),moonPhase());
 			glUniform1f(glGetUniformLocation(_moonProgram,"intensity"),visible);
 			glActiveTexture(GL_TEXTURE0);
@@ -1415,8 +1415,9 @@ void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat
 		}
 		const auto& dir = moon ? cycle.moonDirection : cycle.sunDirection;
 		glm::vec3 position = cameraPos + glm::vec3(dir[0],dir[1],dir[2])*6000.0f;
+		// The sun: orange near the horizon, warm white high up (its core clips to white).
 		glm::vec3 color = moon ? glm::vec3(0.32f,0.52f,1.0f) :
-			glm::mix(glm::vec3(1.0f,0.45f,0.08f),glm::vec3(1.0f,0.78f,0.25f),std::max(0.0f,dir[1]));
+			glm::mix(glm::vec3(1.0f,0.45f,0.08f),glm::vec3(1.0f,0.9f,0.7f),glm::smoothstep(0.0f,0.5f,dir[1]));
 		glUniform3fv(glGetUniformLocation(sunShaderProgram,"sunPosition"),1,glm::value_ptr(position));
 		glUniform3fv(glGetUniformLocation(sunShaderProgram,"sunColor"),1,glm::value_ptr(color));
 		glUniform1f(glGetUniformLocation(sunShaderProgram,"intensity"),(moon ? 0.32f : 1.0f)*visible);
@@ -1582,6 +1583,7 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[CLOUDS], "shaders/postProcess/postProcess.vert", "shaders/postProcess/clouds.frag");
 	createPostProcessShader(postProcessShaders[CLOUD_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudComposite.frag");
 	createPostProcessShader(postProcessShaders[CLOUD_SHADOW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudShadow.frag");
+	createPostProcessShader(postProcessShaders[GLARE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/glare.frag");
 	initCloudNoise();
 	initCloudTarget();
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
@@ -3473,6 +3475,8 @@ void StoneEngine::display()
 		renderPrecipitation();
 		blitColor(writeFBO, readFBO);
 	}
+	if (!showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava())
+		postProcessGlare();
 	perf::mark("clouds");
 
 	// Apply the immersion filter after sun/moon compositing, before the UI.
@@ -4593,6 +4597,50 @@ void StoneEngine::updateCloudSimulation()
 	glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
 	_holeCurrent = 1 - _holeCurrent;
 	glUseProgram(0);
+}
+
+// Dazzled when looking toward the sun: glare.frag over the finished frame (clouds
+// included), as much as the sun's disc is visible.
+void StoneEngine::postProcessGlare()
+{
+	const glm::vec3 sunDir = computeSunDirection(_world->timeValue);
+	glm::mat4 view(1.0f);
+	view = glm::rotate(view, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
+	view = glm::rotate(view, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	const glm::vec3 forward = -glm::vec3(view[0][2], view[1][2], view[2][2]);
+	const glm::vec4 clip = projectionMatrix * view * glm::vec4(sunDir * 6000.0f, 1.0f);
+	const float facing = glm::dot(forward, sunDir);
+	const float strength = glm::smoothstep(0.8f, 1.0f, facing) * glm::smoothstep(-0.02f, 0.1f, sunDir.y) * (1.0f - 0.6f * _weatherDimming);
+	if (clip.w <= 0.0f || strength <= 0.001f)
+		return;
+	const glm::vec2 sunScreen = glm::vec2(clip) / clip.w * 0.5f + 0.5f;
+	const glm::vec3 tint = glm::mix(glm::vec3(1.0f, 0.55f, 0.2f), glm::vec3(1.0f, 0.95f, 0.85f), glm::smoothstep(0.0f, 0.4f, sunDir.y));
+
+	const PostProcessShader &shader = postProcessShaders[GLARE];
+	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glUseProgram(shader.program);
+	glDisable(GL_DEPTH_TEST);
+	glDepthMask(GL_FALSE);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
+	glUniform1i(glGetUniformLocation(shader.program, "screenTexture"), 0);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
+	glUniform1i(glGetUniformLocation(shader.program, "depthTexture"), 1);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, _cloudTex);
+	glUniform1i(glGetUniformLocation(shader.program, "cloudTexture"), 2);
+	glUniform1i(glGetUniformLocation(shader.program, "hasClouds"), _cloudsDrawn);
+	glUniform2fv(glGetUniformLocation(shader.program, "sunScreen"), 1, glm::value_ptr(sunScreen));
+	glUniform1f(glGetUniformLocation(shader.program, "strength"), strength);
+	glUniform3fv(glGetUniformLocation(shader.program, "tint"), 1, glm::value_ptr(tint));
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glDepthMask(GL_TRUE);
+	glEnable(GL_DEPTH_TEST);
+	glCleanupTextureState();
+	blitColor(writeFBO, readFBO);
 }
 
 // A few rows of the roof map a frame: each texel is the world column around the
