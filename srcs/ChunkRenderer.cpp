@@ -105,6 +105,12 @@ void ChunkRenderer::updateDrawData()
 		if (_needUpdate && _solidDrawData) mergeDisplayData(*stagedData, *_solidDrawData); // never uploaded
 		std::swap(stagedData, _solidDrawData);
 		_drawnRevealRevision = _solidDrawData->revealRevision;
+		_shadowDirtyAll = _shadowDirtyAll || _solidDrawData->allColumnsChanged;
+		if (!_shadowDirtyAll)
+			_shadowDirtyColumns.insert(_shadowDirtyColumns.end(),
+				_solidDrawData->changedColumns.begin(), _solidDrawData->changedColumns.end());
+		// Shadows off take nothing: past a few thousand, a full redraw is cheaper anyway.
+		if (_shadowDirtyColumns.size() > 4096) { _shadowDirtyAll = true; _shadowDirtyColumns.clear(); }
 		delete stagedData;
 		stagedData = nullptr;
 		_solidStagedDataQueue.pop();
@@ -312,25 +318,28 @@ int ChunkRenderer::renderTransparentBlocks()
 	// Keeping function structure minimal for now while stabilizing visuals.
 }
 
-int ChunkRenderer::renderTransparentBlocksNoCullForShadow()
+// Leaves and water in the shadow map: culled to the light's frustum (the shadow
+// area, or the part being redrawn), like the solid pass. Uploads happen in the main pass.
+int ChunkRenderer::renderTransparentBlocksForShadow()
 {
-	if (!_transparentDrawData) return 0;
-	// Do not update/upload; assume previous frame uploaded buffers exist
-	if (_transpDrawCount == 0) return 0;
+	if (!_transparentDrawData || _transpDrawCount == 0) return 0;
+	runGpuCulling(true, 0);
 
-	// Bind per-pass SSBOs: use SOURCE positions (binding=3) so no compute is required
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _transpPosSrcSSBO);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _transpPosSSBO);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _transpInstSSBO);
-	// Use SOURCE meta here to match the template commands (no compaction)
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, _transpMetaSrcSSBO);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, _transpMetaSSBO);
 
 	glDisable(GL_CULL_FACE);
 	glBindVertexArray(_transparentVao);
-	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transpTemplIndirectBuffer);
-	glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _transpDrawCount,
-							 sizeof(DrawElementsIndirectCommand));
+	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transparentIndirectBuffer);
+	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _transpParamsBuf);
+	glMultiDrawElementsIndirectCount(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, 0, _transpDrawCount,
+		sizeof(DrawElementsIndirectCommand));
+	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
+	// The next culling pass rewrites these buffers: keep it after this draw on the GPU.
+	glMemoryBarrier(GL_ALL_BARRIER_BITS);
 	return (int)_transpDrawCount;
 }
 

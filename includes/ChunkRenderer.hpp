@@ -135,6 +135,9 @@ private:
 	// Optional GPU sync after each solid draw (used for shadow cascades)
 	bool    _syncAfterDraw = false;
 	uint64_t _drawnRevealRevision = 0; // render thread only
+	// Columns changed by the builds swapped in since the last full shadow redraw (render thread only).
+	std::vector<glm::ivec2> _shadowDirtyColumns;
+	bool _shadowDirtyAll = true;
 	// Fence to ensure previous frame finished before CPU uploads to shared buffers
 	GLsync  _uploadGuard = 0;
 	bool _stageMeshUploads = false;
@@ -155,7 +158,14 @@ public:
 	int renderTransparentBlocks();
 	// Shadow pass helper: draw transparent terrain (leaves) without GPU culling
 	// Uses template indirect commands and source SSBO (no compute compaction)
-	int renderTransparentBlocksNoCullForShadow();
+	int renderTransparentBlocksForShadow();
+	// The changed columns since the last call; all: redraw everything.
+	void takeShadowDirty(std::vector<glm::ivec2> &columns, bool &all) {
+		columns.swap(_shadowDirtyColumns);
+		_shadowDirtyColumns.clear();
+		all = _shadowDirtyAll;
+		_shadowDirtyAll = false;
+	}
 
 	// OpenGL setup for rendering
 	void initGLBuffer();

@@ -69,6 +69,9 @@ struct InstanceArena {
 // A build the renderer never uploaded is replaced by a newer one: keep its
 // changes, or the GPU buffer would miss them.
 inline void mergeDisplayData(DisplayData& newer, DisplayData& older) {
+	newer.allColumnsChanged = newer.allColumnsChanged || older.allColumnsChanged;
+	if (newer.allColumnsChanged) newer.changedColumns.clear();
+	else newer.changedColumns.insert(newer.changedColumns.end(), older.changedColumns.begin(), older.changedColumns.end());
 	if (newer.fullInstances) return;
 	if (older.fullInstances) {
 		for (const auto& patch : newer.patches)

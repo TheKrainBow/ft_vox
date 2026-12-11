@@ -34,5 +34,16 @@ int main()
 	full.capacity = s;
 	InstanceArena::Slot e, f;
 	assert(full.place(e, 100) && !full.place(f, 100));
-	std::cout << "instance arena: freed slots are reused and merged" << std::endl;
+	// A skipped build's changed columns carry over to the next one, for the shadow map.
+	DisplayData older, newer;
+	older.allColumnsChanged = newer.allColumnsChanged = false;
+	older.fullInstances = newer.fullInstances = false;
+	older.changedColumns = {{1, 2}};
+	newer.changedColumns = {{3, 4}};
+	mergeDisplayData(newer, older);
+	assert(!newer.allColumnsChanged && newer.changedColumns.size() == 2);
+	DisplayData whole;
+	mergeDisplayData(newer, whole); // a build without a list makes the next one redraw all
+	assert(newer.allColumnsChanged && newer.changedColumns.empty());
+	std::cout << "instance arena: freed slots are reused and merged, changed columns carried over" << std::endl;
 }

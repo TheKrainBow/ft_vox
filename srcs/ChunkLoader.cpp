@@ -954,6 +954,7 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 	const ivec2 camChunk = _camera.getChunkPosition(CHUNK_SIZE);
 	const uint64_t build = ++_displayBuilds;
 	bool full = !reuse || _solidArena.capacity == 0 || _transparentArena.capacity == 0;
+	fillData->allColumnsChanged = !reuse;
 	if (!reuse) _columnMeshes.clear();
 	std::vector<std::pair<Chunk*, ColumnMesh*>> shown;
 	shown.reserve(snapshot.size());
@@ -977,6 +978,12 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 		if (reveal && revealClockDiff(now, reveal) >= int32_t(REVEAL_RISE_MS))
 			c->revealMs = reveal = 0; // risen: later remeshes never replay it
 		nextRevealMs[c->getPosition()] = reveal;
+		if (reuse) {
+			auto known = _columnMeshes.find(c->getPosition());
+			if (known == _columnMeshes.end() || known->second.revision != c->meshRevision()
+				|| known->second.revision == 0 || reveal != 0)
+				fillData->changedColumns.push_back(c->getPosition());
+		}
 		const ivec2 offset = c->getPosition() - camChunk;
 		if (std::max(std::abs(offset.x), std::abs(offset.y)) <= LOADING_RADIUS)
 			++coverage.nearShown;
@@ -991,6 +998,7 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 	// Columns no longer shown free their slots.
 	for (auto it = _columnMeshes.begin(); it != _columnMeshes.end();) {
 		if (it->second.build == build) { ++it; continue; }
+		fillData->changedColumns.push_back(it->first);
 		_solidArena.release(it->second.solid);
 		_transparentArena.release(it->second.transparent);
 		it = _columnMeshes.erase(it);

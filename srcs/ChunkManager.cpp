@@ -153,9 +153,9 @@ int ChunkManager::renderTransparentBlocks()
 	return _chunkRenderer.renderTransparentBlocks();
 }
 
-int ChunkManager::renderTransparentBlocksNoCullForShadow()
+int ChunkManager::renderTransparentBlocksForShadow()
 {
-	return _chunkRenderer.renderTransparentBlocksNoCullForShadow();
+	return _chunkRenderer.renderTransparentBlocksForShadow();
 }
 
 // Collisions helper

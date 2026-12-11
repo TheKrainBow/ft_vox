@@ -85,6 +85,10 @@ struct DisplayData {
 	uint64_t                                revealRevision = 0;
 	// Holds a player edit: swapped in at once, not at the next throttled shadow redraw.
 	bool                                    urgent = false;
+	// Columns whose geometry this build changed (remeshed, new, removed or still
+	// rising): the shadow map redraws only their area. All: no such list.
+	std::vector<glm::ivec2>                 changedColumns;
+	bool                                    allColumnsChanged = true;
 };
 
 typedef char BlockType;

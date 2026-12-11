@@ -2474,6 +2474,106 @@ void StoneEngine::renderShadowMap()
 		return;
 	}
 	if (staged) _world->chunkMgr.updateDrawData();
+	std::vector<glm::ivec2> dirtyColumns;
+	bool dirtyAll = true;
+	_world->chunkMgr.takeShadowDirty(dirtyColumns, dirtyAll);
+
+	// Draws everything the given light-space frustum holds into the bound map.
+	auto drawCasters = [&](const glm::mat4 &cullView, const glm::mat4 &cullProj) {
+		_world->chunkMgr.setViewProj(cullView, cullProj, false);
+		// Solid geometry: cull FRONT faces in shadow pass as well
+		glEnable(GL_CULL_FACE);
+		glCullFace(GL_FRONT);
+		glFrontFace(GL_CCW);
+		glEnable(GL_POLYGON_OFFSET_FILL);
+		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 1);
+		_world->chunkMgr.renderSolidBlocks();
+		glDisable(GL_POLYGON_OFFSET_FILL);
+		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
+		_world->chunkMgr.renderTransparentBlocksForShadow();
+	};
+	auto beginPass = [&]() {
+		glUseProgram(shadowShaderProgram);
+		glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+		glEnable(GL_DEPTH_TEST);
+		glPolygonOffset(3.0f, 6.0f);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
+		glUniform1i(glGetUniformLocation(shadowShaderProgram, "textureArray"), 0);
+		_world->chunkMgr.setRendererSyncMode(true);
+		glViewport(0, 0, shadowMapSize, shadowMapSize);
+		glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+	};
+	auto endPass = [&]() {
+		_world->chunkMgr.setRendererSyncMode(false);
+		glDisable(GL_POLYGON_OFFSET_FILL);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glViewport(0, 0, windowWidth, windowHeight);
+		glUseProgram(0);
+	};
+
+	// Only meshes changed (same light): redraw the texels their columns cover, in
+	// light space, at most a few merged rectangles; otherwise the whole map.
+	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !dirtyAll) {
+		shadowedReveal = _world->chunkMgr.drawnRevealRevision();
+		lastRevealShadowMs = nowMs;
+		struct Rect { int x0, y0, x1, y1; };
+		std::vector<Rect> rects;
+		for (const glm::ivec2 &column : dirtyColumns) {
+			// shortcut: columns are taken 0..1024 blocks tall (no world height limit
+			// is defined); a build above that would keep its old shadow.
+			glm::vec2 low(1e9f), high(-1e9f);
+			for (int corner = 0; corner < 8; ++corner) {
+				glm::vec4 p = lightSpaceMatrix * glm::vec4(float(column.x + (corner & 1)) * CHUNK_SIZE,
+					(corner & 2) ? 1024.0f : 0.0f, float(column.y + ((corner >> 2) & 1)) * CHUNK_SIZE, 1.0f);
+				glm::vec2 texel = (glm::vec2(p) * 0.5f + 0.5f) * float(shadowMapSize);
+				low = glm::min(low, texel);
+				high = glm::max(high, texel);
+			}
+			Rect r{std::max(0, int(std::floor(low.x)) - 2), std::max(0, int(std::floor(low.y)) - 2),
+				std::min(shadowMapSize, int(std::ceil(high.x)) + 2), std::min(shadowMapSize, int(std::ceil(high.y)) + 2)};
+			if (r.x0 < r.x1 && r.y0 < r.y1) rects.push_back(r);
+		}
+		// Merge rectangles that touch (within 64 texels) until none do.
+		for (bool merged = true; merged;) {
+			merged = false;
+			for (size_t i = 0; i < rects.size() && !merged; ++i)
+				for (size_t j = i + 1; j < rects.size(); ++j) {
+					const Rect &a = rects[i], &b = rects[j];
+					if (a.x0 > b.x1 + 64 || b.x0 > a.x1 + 64 || a.y0 > b.y1 + 64 || b.y0 > a.y1 + 64) continue;
+					rects[i] = {std::min(a.x0, b.x0), std::min(a.y0, b.y0), std::max(a.x1, b.x1), std::max(a.y1, b.y1)};
+					rects.erase(rects.begin() + long(j));
+					merged = true;
+					break;
+				}
+		}
+		long long area = 0;
+		for (const Rect &r : rects) area += (long long)(r.x1 - r.x0) * (r.y1 - r.y0);
+		if (rects.size() <= 8 && area * 2 <= (long long)shadowMapSize * shadowMapSize) {
+			if (rects.empty()) return; // nothing changed inside the map
+			beginPass();
+			glEnable(GL_SCISSOR_TEST);
+			for (const Rect &r : rects) {
+				glScissor(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+				glClear(GL_DEPTH_BUFFER_BIT);
+				// Cull to the rectangle: map its NDC range onto [-1, 1].
+				const float size = float(shadowMapSize);
+				const glm::vec2 n0(r.x0 / size * 2.0f - 1.0f, r.y0 / size * 2.0f - 1.0f);
+				const glm::vec2 n1(r.x1 / size * 2.0f - 1.0f, r.y1 / size * 2.0f - 1.0f);
+				glm::mat4 crop(1.0f);
+				crop[0][0] = 2.0f / (n1.x - n0.x);
+				crop[1][1] = 2.0f / (n1.y - n0.y);
+				crop[3][0] = -(n1.x + n0.x) / (n1.x - n0.x);
+				crop[3][1] = -(n1.y + n0.y) / (n1.y - n0.y);
+				drawCasters(glm::mat4(1.0f), crop * lightSpaceMatrix);
+			}
+			glDisable(GL_SCISSOR_TEST);
+			endPass();
+			return;
+		}
+	}
 
 	// Commit stabilized parameters
 	shadowedReveal     = _world->chunkMgr.drawnRevealRevision();
@@ -2486,43 +2586,10 @@ void StoneEngine::renderShadowMap()
 	_shadowTexelWorld  = newTexelWorld;
 
 	// ---------- Render the single shadow map ----------
-	glUseProgram(shadowShaderProgram);
-	glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
-	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-	glEnable(GL_DEPTH_TEST);
-	glEnable(GL_POLYGON_OFFSET_FILL);
-	glPolygonOffset(3.0f, 6.0f);
-
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
-	glUniform1i(glGetUniformLocation(shadowShaderProgram, "textureArray"), 0);
-
-	_world->chunkMgr.setRendererSyncMode(true);
-
-	glViewport(0, 0, shadowMapSize, shadowMapSize);
-	glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+	beginPass();
 	glClear(GL_DEPTH_BUFFER_BIT);
-
-	_world->chunkMgr.setViewProj(lightView, lightProj, false);
-
-	// Solid geometry: cull FRONT faces in shadow pass as well
-	glEnable(GL_CULL_FACE);
-	glCullFace(GL_FRONT);
-	glFrontFace(GL_CCW);
-	glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 1);
-	_world->chunkMgr.renderSolidBlocks();
-	glDisable(GL_POLYGON_OFFSET_FILL);
-	glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
-	_world->chunkMgr.renderTransparentBlocksNoCullForShadow();
-
-	_world->chunkMgr.setRendererSyncMode(false);
-
-	// ---------- Restore state ----------
-	glDisable(GL_POLYGON_OFFSET_FILL);
-	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(0, 0, windowWidth, windowHeight);
-	glUseProgram(0);
+	drawCasters(lightView, lightProj);
+	endPass();
 }
 
 void StoneEngine::renderChunkGrid()

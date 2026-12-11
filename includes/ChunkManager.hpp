@@ -133,7 +133,8 @@ public:
 	int renderSolidBlocks(bool occlusionPhase1 = false);
 	void renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int width, int height, const glm::mat4& viewProj);
 	int renderTransparentBlocks();
-	int renderTransparentBlocksNoCullForShadow();
+	int renderTransparentBlocksForShadow();
+	void takeShadowDirty(std::vector<glm::ivec2> &columns, bool &all) { _chunkRenderer.takeShadowDirty(columns, all); }
 
 	// Collisions helper
 	TopBlock findBlockUnderPlayer(ivec2 chunkPos, ivec3 worldPos);

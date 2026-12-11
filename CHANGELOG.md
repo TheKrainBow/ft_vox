@@ -5,6 +5,7 @@ World
 
 Graphics
 • Higher FPS near water: reflections cost about half as much
+• Fewer hitches while water flows: shadows only redraw around the blocks that changed
 
 Fixes
 • Overlapping trees no longer look different from one player to another on the same server
