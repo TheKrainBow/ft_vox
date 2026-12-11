@@ -152,6 +152,11 @@ class SubChunk
 		uint32_t waterCorners(ivec3 position, bool lava = false);
 		// On: this thread's getBlock on this subchunk reads a copy taken now (see SubChunk.cpp).
 		void setMeshSnapshot(bool on);
+		// While this layer meshes at full detail: its snapshot, read without calls or locks.
+		const uint8_t* _meshSnapshot = nullptr;
+		char meshRead(ivec3 p) {
+			return _meshSnapshot ? char(_meshSnapshot[p.x + p.z*CHUNK_SIZE + p.y*CHUNK_SIZE*CHUNK_SIZE]) : getBlock(p);
+		}
 		void processFaces(bool isTransparent);
 		void processUpVertex(std::vector<Face> *faces, std::vector<int> *vertexData);
 		void processDownVertex(std::vector<Face> *faces, std::vector<int> *vertexData);

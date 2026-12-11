@@ -966,7 +966,7 @@ namespace {
 
 void SubChunk::setMeshSnapshot(bool on)
 {
-	if (!on) { t_meshing = nullptr; return; }
+	if (!on) { t_meshing = nullptr; _meshSnapshot = nullptr; return; }
 	{
 		std::lock_guard<std::mutex> lock(_dataMutex);
 		t_meshSize = std::max(0, _chunkSize);
@@ -975,6 +975,7 @@ void SubChunk::setMeshSnapshot(bool on)
 		else t_meshBlocks.assign(count, _uniformBlock);
 	}
 	t_meshing = this;
+	if (_resolution == 1 && t_meshSize == CHUNK_SIZE) _meshSnapshot = t_meshBlocks.data();
 }
 
 char SubChunk::getBlock(ivec3 position)

@@ -90,7 +90,45 @@ struct DisplayData {
 typedef char BlockType;
 
 bool isWSL();
-bool faceDisplayCondition(char blockToDisplay, char neighborBlock, Direction dir);
+inline bool isTransparent(char block)
+{
+	// Treat CACTUS like LOG for face-visibility decisions so ground caps render
+	// under the inset mesh (prevents a visible ring gap around the base).
+	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || block == FLOWER_POPPY || block == FLOWER_DANDELION || block == FLOWER_CYAN || block == FLOWER_SHORT_GRASS || block == FLOWER_DEAD_BUSH;
+}
+
+// Display logs only if sides. Inline: the mesher calls it for every face of every block.
+inline bool faceDisplayCondition(char blockToDisplay, char neighborBlock, Direction dir)
+{
+	// Common case first (stone against stone): an opaque neighbour hides an ordinary
+	// block. Same answer as the last line; liquids, leaves, logs and cacti have rules below.
+	if (!isTransparent(neighborBlock) && !isLiquid(blockToDisplay) && blockToDisplay != LEAF
+		&& blockToDisplay != LOG && blockToDisplay != CACTUS)
+		return false;
+	if (isLava(blockToDisplay) && dir == UP) return !isLava(neighborBlock);
+	if (isLava(blockToDisplay) && isLava(neighborBlock)) return false;
+	if (isWater(blockToDisplay) && dir == UP) return !isWater(neighborBlock);
+	if (isWater(blockToDisplay) && isWater(neighborBlock)) return false;
+	// For leaves: always show faces, but if neighbor is also a leaf, only
+	// emit the face for positive-axis directions to avoid z-fighting between
+	// coincident quads (keep one of the two faces).
+	if (blockToDisplay == LEAF)
+	{
+		if (neighborBlock == LEAF)
+		{
+			return (dir == EAST || dir == UP || dir == SOUTH);
+		}
+		return true; // non-leaf neighbor: show the face regardless
+	}
+
+	// Apply the same neighboring-face rule used for logs to cactuses:
+	// always render side faces even when adjacent to the same block type.
+	const bool isLogOrCactus = (blockToDisplay == LOG || blockToDisplay == CACTUS);
+	if (isLogOrCactus && dir <= EAST)
+		return true;
+
+	return (isTransparent(neighborBlock) && blockToDisplay != neighborBlock);
+}
 // static glm::mat4 makeObliqueProjection(const glm::mat4& proj,
 // 	const glm::mat4& view,
 // 	const glm::vec4& planeWorld);

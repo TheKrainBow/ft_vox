@@ -407,7 +407,7 @@ void SubChunk::addDownFace(BlockType current, ivec3 position, TextureType textur
 {
 	char block = 0;
 	if (position.y > 0)
-		block = getBlock({position.x, position.y - _resolution, position.z});
+		block = meshRead({position.x, position.y - _resolution, position.z});
 	else
 	{
 		SubChunk *underChunk = nullptr;
@@ -425,7 +425,7 @@ void SubChunk::addUpFace(BlockType current, ivec3 position, TextureType texture,
 {
 	char block = 0;
 	if (position.y != CHUNK_SIZE - _resolution)
-		block = getBlock({position.x, position.y + _resolution, position.z});
+		block = meshRead({position.x, position.y + _resolution, position.z});
 	else
 	{
 		SubChunk *overChunk = _chunk.getSubChunk(_position.y + 1);
@@ -443,7 +443,8 @@ void SubChunk::addUpFace(BlockType current, ivec3 position, TextureType texture,
 void SubChunk::addNorthFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.z != 0) {
-		if (isNeighborTransparent(ivec3(position.x, position.y, position.z - _resolution), NORTH, current, _resolution))
+		// Same layer, same detail: isNeighborTransparent reduces to this one read.
+		if (faceDisplayCondition(current, meshRead(ivec3(position.x, position.y, position.z - _resolution)), NORTH))
 			return addFace(position, NORTH, texture, isTransparent);
 		return;
 	}
@@ -462,7 +463,8 @@ void SubChunk::addNorthFace(BlockType current, ivec3 position, TextureType textu
 void SubChunk::addSouthFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.z != CHUNK_SIZE - _resolution) {
-		if (isNeighborTransparent(ivec3(position.x, position.y, position.z + _resolution), SOUTH, current, _resolution))
+		// Same layer, same detail: isNeighborTransparent reduces to this one read.
+		if (faceDisplayCondition(current, meshRead(ivec3(position.x, position.y, position.z + _resolution)), SOUTH))
 			return addFace(position, SOUTH, texture, isTransparent);
 		return;
 	}
@@ -480,7 +482,8 @@ void SubChunk::addSouthFace(BlockType current, ivec3 position, TextureType textu
 void SubChunk::addWestFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.x != 0) {
-		if (isNeighborTransparent(ivec3(position.x - _resolution, position.y, position.z), WEST, current, _resolution))
+		// Same layer, same detail: isNeighborTransparent reduces to this one read.
+		if (faceDisplayCondition(current, meshRead(ivec3(position.x - _resolution, position.y, position.z)), WEST))
 			return addFace(position, WEST, texture, isTransparent);
 		return;
 	}
@@ -498,7 +501,8 @@ void SubChunk::addWestFace(BlockType current, ivec3 position, TextureType textur
 void SubChunk::addEastFace(BlockType current, ivec3 position, TextureType texture, bool isTransparent)
 {
 	if (position.x != CHUNK_SIZE - _resolution) {
-		if (isNeighborTransparent(ivec3(position.x + _resolution, position.y, position.z), EAST, current, _resolution))
+		// Same layer, same detail: isNeighborTransparent reduces to this one read.
+		if (faceDisplayCondition(current, meshRead(ivec3(position.x + _resolution, position.y, position.z)), EAST))
 			return addFace(position, EAST, texture, isTransparent);
 		return;
 	}
@@ -564,7 +568,7 @@ void SubChunk::sendFacesToDisplay()
 		{
 			for (int z = 0; z < CHUNK_SIZE; z += _resolution)
 			{
-				const char block = getBlock({x, y, z});
+				const char block = meshRead({x, y, z});
 				if (isOre(block)) // the F8 view draws these as cubes, without remeshing
 					_ores.push_back({_position * CHUNK_SIZE + ivec3(x, y, z), _resolution, block});
 				switch (block)

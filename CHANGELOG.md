@@ -1,6 +1,6 @@
 [next]
 World
-• Faster world generation (about a quarter less time to load the world)
+• Faster world generation (about a third less time to load the world)
 • Caves have slightly new shapes: in existing worlds your builds stay, the caves around them may move a little
 
 Fixes

@@ -184,40 +184,6 @@ float mapExpo(float x, float in_min, float in_max, float out_min, float out_max)
 	return out_min * std::pow(out_max / out_min, t); // exponential interpolation
 }
 
-bool isTransparent(char block)
-{
-	// Treat CACTUS like LOG for face-visibility decisions so ground caps render
-	// under the inset mesh (prevents a visible ring gap around the base).
-	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || block == FLOWER_POPPY || block == FLOWER_DANDELION || block == FLOWER_CYAN || block == FLOWER_SHORT_GRASS || block == FLOWER_DEAD_BUSH;
-}
-
-// Display logs only if sides
-bool faceDisplayCondition(char blockToDisplay, char neighborBlock, Direction dir)
-{
-	if (isLava(blockToDisplay) && dir == UP) return !isLava(neighborBlock);
-	if (isLava(blockToDisplay) && isLava(neighborBlock)) return false;
-	if (isWater(blockToDisplay) && dir == UP) return !isWater(neighborBlock);
-	if (isWater(blockToDisplay) && isWater(neighborBlock)) return false;
-	// For leaves: always show faces, but if neighbor is also a leaf, only
-	// emit the face for positive-axis directions to avoid z-fighting between
-	// coincident quads (keep one of the two faces).
-	if (blockToDisplay == LEAF)
-	{
-		if (neighborBlock == LEAF)
-		{
-			return (dir == EAST || dir == UP || dir == SOUTH);
-		}
-		return true; // non-leaf neighbor: show the face regardless
-	}
-
-	// Apply the same neighboring-face rule used for logs to cactuses:
-	// always render side faces even when adjacent to the same block type.
-	const bool isLogOrCactus = (blockToDisplay == LOG || blockToDisplay == CACTUS);
-	if (isLogOrCactus && dir <= EAST)
-		return true;
-
-	return (isTransparent(neighborBlock) && blockToDisplay != neighborBlock);
-}
 
 static inline void glResetActiveTextureTo0()
 {
