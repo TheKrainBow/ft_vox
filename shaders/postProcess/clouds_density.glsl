@@ -22,6 +22,11 @@ uniform float detailScale;
 uniform float densityScale;
 uniform float absorption;  // extinction per unit density per block
 uniform float ambientStrength;
+uniform sampler3D holes;       // cloud_holes.glsl: 1 = punched clear (wraps: GL_REPEAT)
+uniform bool holesEnabled;
+uniform vec3 holeOrigin;       // the simulated window
+uniform vec3 holeExtent;
+uniform float simTime;         // seconds, wrapped: fog flowing down the slopes
 
 float remap(float v, float a, float b, float c, float d) { return c + (v - a) / max(b - a, 1e-5) * (d - c); }
 
@@ -61,7 +66,13 @@ float groundFog(vec3 p, vec2 uv)
 	if (above < -4.0) return 0.0; // under the surface: caves stay clear
 	float pool = clamp((c.z - ground) / 40.0, 0.0, 1.0);
 	float depth = c.y * (0.5 + pool);
-	float n = texture(shapeNoise, (p + shapeOffset * 0.5) / (shapeScale * 0.5)).g; // slow wisps
+	// Cold fog slides down the slopes: its wisps stream along the downhill direction.
+	vec2 texel = 1.0 / vec2(textureSize(terrainHeight, 0));
+	vec2 slope = vec2(texture(terrainHeight, tuv + vec2(texel.x, 0.0)).r - texture(terrainHeight, tuv - vec2(texel.x, 0.0)).r,
+		texture(terrainHeight, tuv + vec2(0.0, texel.y)).r - texture(terrainHeight, tuv - vec2(0.0, texel.y)).r);
+	vec2 flow = -slope / max(length(slope), 1.0) * 2.0; // up to 2 blocks a second
+	vec3 q = p + shapeOffset * 0.5 - vec3(flow.x, 0.0, flow.y) * simTime;
+	float n = texture(shapeNoise, q / (shapeScale * 0.5)).g; // slow wisps
 	return c.x * (1.0 - smoothstep(0.0, depth, above)) * mix(0.5, 1.0, n) * fogDensity;
 }
 
@@ -98,6 +109,11 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 		float erosion = e.r * 0.625 + e.g * 0.25 + e.b * 0.125;
 		erosion = mix(erosion, 1.0 - erosion, clamp(h * 4.0, 0.0, 1.0)); // wispy bottoms, billowy tops
 		d = clamp(remap(d, erosion * 0.35, 1.0, 0.0, 1.0), 0.0, 1.0);
+	}
+	if (holesEnabled) {
+		vec3 hp = (p - holeOrigin) / holeExtent;
+		if (all(greaterThanEqual(hp, vec3(0.0))) && all(lessThanEqual(hp, vec3(1.0))))
+			d *= 1.0 - texture(holes, p / holeExtent).r; // world-anchored, wraps like the volume
 	}
 	return d * a.y / max(cover, 0.01) * densityScale;
 }

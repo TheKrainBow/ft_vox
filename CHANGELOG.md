@@ -1,5 +1,6 @@
 [next]
 Weather
+• Flying fast through a cloud leaves a hole behind you that the wind carries away and that closes in about 30 seconds; fog slides down the slopes into the valleys
 • Rain and snow fall where the weather brings them, blown by the wind; roofs and trees keep you dry
 • Clouds cast moving shadows on the ground, as dark as they are thick; light shafts shine through the gaps
 • Grey skies dim the day, and rain or snow thickens the distant fog

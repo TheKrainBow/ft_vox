@@ -253,6 +253,18 @@ class StoneEngine {
 		GLuint _precipProgram = 0, _precipVao = 0, _roofTex = 0;
 		std::vector<float> _roofHeights;
 		int _roofRow = 0;
+		// Local cloud simulation (cloud_holes.glsl): holes from fast flyers, ping-ponged.
+		static constexpr int HOLE_W = 128, HOLE_H = 32; // texels (x and z, y)
+		static constexpr float HOLE_CELL = 4.0f;        // blocks per texel
+		static constexpr float FAST_FLYER = 50.0f;      // blocks/s: half of sprint flight (x20 of 5)
+		static constexpr GLenum HOLE_UNIT = 10;
+		GLuint _holeTex[2] = {0, 0}, _holeProgram = 0;
+		int _holeCurrent = 0;
+		bool _holesValid = false;
+		glm::vec3 _holeOrigin{0.0f};
+		glm::vec2 _holeWind{0.0f}; // wind in texels not yet applied
+		double _holeTime = -1.0;
+		std::unordered_map<uint32_t, glm::vec3> _flyerLast; // entity id -> last position
 		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
 		AtmosphereParams _atmosphere;
 		bool _skyTuning = false; // F3+T: the atmosphere sliders
@@ -466,6 +478,7 @@ class StoneEngine {
 		bool renderClouds(); // false: nothing drawn
 		void renderCloudShadow();
 		void updateRoofMap();
+		void updateCloudSimulation();
 		void renderPrecipitation();
 		void setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog);
 		glm::vec3 cloudLightDir(float &intensity) const;

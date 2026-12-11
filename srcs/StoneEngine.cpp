@@ -1549,6 +1549,20 @@ void StoneEngine::initFboShaders()
 	initCloudNoise();
 	initCloudTarget();
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
+	_holeProgram = compileComputeShader("shaders/compute/cloud_holes.glsl");
+	for (GLuint &tex : _holeTex)
+	{
+		glGenTextures(1, &tex);
+		glBindTexture(GL_TEXTURE_3D, tex);
+		glTexStorage3D(GL_TEXTURE_3D, 1, GL_R16F, HOLE_W, HOLE_H, HOLE_W);
+		const std::vector<float> zero(size_t(HOLE_W * HOLE_H * HOLE_W), 0.0f);
+		glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, HOLE_W, HOLE_H, HOLE_W, GL_RED, GL_FLOAT, zero.data());
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		for (GLenum wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+			glTexParameteri(GL_TEXTURE_3D, wrap, GL_REPEAT);
+	}
+	glBindTexture(GL_TEXTURE_3D, 0);
 	glGenVertexArrays(1, &_precipVao); // empty: the vertex shader makes everything
 	glGenTextures(1, &_roofTex);
 	glBindTexture(GL_TEXTURE_2D, _roofTex);
@@ -3291,6 +3305,7 @@ void StoneEngine::display()
 	updateLavaLighting();
 	perf::mark("lava");
 
+	updateCloudSimulation();
 	renderCloudShadow();
 	// Pass 0: shadow map
 	renderShadowMap();
@@ -4273,6 +4288,15 @@ void StoneEngine::setCloudDensityUniforms(GLuint program, float layerMin, float 
 	glUniform1f(glGetUniformLocation(program, "densityScale"), a.cloudDensity);
 	glUniform1f(glGetUniformLocation(program, "absorption"), a.cloudAbsorption);
 	glUniform1f(glGetUniformLocation(program, "ambientStrength"), a.cloudAmbient);
+	glActiveTexture(GL_TEXTURE0 + HOLE_UNIT);
+	glBindTexture(GL_TEXTURE_3D, _holeTex[_holeCurrent]);
+	glActiveTexture(GL_TEXTURE0);
+	glUniform1i(glGetUniformLocation(program, "holes"), HOLE_UNIT);
+	glUniform1i(glGetUniformLocation(program, "holesEnabled"), _holesValid);
+	glUniform3fv(glGetUniformLocation(program, "holeOrigin"), 1, glm::value_ptr(_holeOrigin));
+	glUniform3f(glGetUniformLocation(program, "holeExtent"), HOLE_W * HOLE_CELL, HOLE_H * HOLE_CELL, HOLE_W * HOLE_CELL);
+	glUniform1f(glGetUniformLocation(program, "simTime"),
+		_settings.cloudSimulation ? float(std::fmod(_cloudTime, 3600.0)) : 0.0f);
 }
 
 // The light the clouds are lit by and cast shadows from: the sun until it is 3
@@ -4414,6 +4438,69 @@ void StoneEngine::renderCloudShadow()
 	glCleanupTextureState();
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(0, 0, windowWidth, windowHeight);
+}
+
+// One step of the local cloud simulation (cloud_holes.glsl): flyers faster than
+// FAST_FLYER punch holes along their path since the last frame; the wind carries
+// them; they heal in 30 s. The window follows the camera in x/z and sits on the
+// cloud layer of the camera's region in y.
+void StoneEngine::updateCloudSimulation()
+{
+	const double now = glfwGetTime();
+	const float dt = _holeTime < 0.0 ? 0.0f : float(std::min(0.25, now - _holeTime));
+	_holeTime = now;
+	const weather::Region *here = weatherAt(_viewPos);
+	_holesValid = _settings.cloudSimulation && _settings.clouds >= 2 && here;
+	if (!_holesValid)
+	{
+		_flyerLast.clear();
+		return;
+	}
+	const glm::vec3 extent(HOLE_W * HOLE_CELL, HOLE_H * HOLE_CELL, HOLE_W * HOLE_CELL);
+	const glm::vec3 centre(_viewPos.x, 0.5f * (here->base + here->top), _viewPos.z);
+	_holeOrigin = glm::floor((centre - extent * 0.5f) / HOLE_CELL) * HOLE_CELL;
+
+	std::vector<glm::vec4> from;
+	std::vector<glm::vec3> to;
+	std::unordered_map<uint32_t, glm::vec3> seen;
+	for (const Entity &e : _world->entities)
+	{
+		const glm::vec3 body = e.position + glm::vec3(0.0f, 1.0f, 0.0f);
+		const float speed = glm::length(e.velocity);
+		auto last = _flyerLast.find(e.id);
+		if (e.flying && speed > FAST_FLYER && from.size() < 16)
+		{
+			const glm::vec3 start = last != _flyerLast.end() && glm::distance(last->second, body) < 200.0f ? last->second : body;
+			from.push_back(glm::vec4(start, 6.0f + speed * 0.04f));
+			to.push_back(body);
+		}
+		seen[e.id] = body;
+	}
+	_flyerLast.swap(seen);
+
+	// The wind moves holes in whole texels; the rest waits for the next frames.
+	_holeWind += glm::vec2(here->windX, here->windZ) * dt / HOLE_CELL;
+	const glm::ivec2 shift = glm::ivec2(glm::trunc(_holeWind));
+	_holeWind -= glm::vec2(shift);
+
+	glUseProgram(_holeProgram);
+	glBindImageTexture(0, _holeTex[_holeCurrent], 0, GL_TRUE, 0, GL_READ_ONLY, GL_R16F);
+	glBindImageTexture(1, _holeTex[1 - _holeCurrent], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_R16F);
+	glUniform3i(glGetUniformLocation(_holeProgram, "size"), HOLE_W, HOLE_H, HOLE_W);
+	glUniform1f(glGetUniformLocation(_holeProgram, "cell"), HOLE_CELL);
+	glUniform3fv(glGetUniformLocation(_holeProgram, "origin"), 1, glm::value_ptr(_holeOrigin));
+	glUniform1f(glGetUniformLocation(_holeProgram, "dt"), _world->pauseTime ? 0.0f : dt);
+	glUniform2i(glGetUniformLocation(_holeProgram, "windShift"), shift.x, shift.y);
+	glUniform1i(glGetUniformLocation(_holeProgram, "flyerCount"), int(from.size()));
+	if (!from.empty())
+	{
+		glUniform4fv(glGetUniformLocation(_holeProgram, "flyerFrom"), GLsizei(from.size()), glm::value_ptr(from[0]));
+		glUniform3fv(glGetUniformLocation(_holeProgram, "flyerTo"), GLsizei(to.size()), glm::value_ptr(to[0]));
+	}
+	glDispatchCompute(HOLE_W / 8, HOLE_H / 4, HOLE_W / 8);
+	glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+	_holeCurrent = 1 - _holeCurrent;
+	glUseProgram(0);
 }
 
 // A few rows of the roof map a frame: each texel is the world column around the

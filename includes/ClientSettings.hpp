@@ -56,6 +56,7 @@ struct ClientSettings {
 	bool volumetricFog = true; // ground and valley fog in the cloud raymarch
 	bool cloudShadows = true;
 	bool precipitation = true; // rain and snow particles
+	bool cloudSimulation = true; // holes from fast flyers, fog flowing downhill
 	// Debug (log mode only)
 	bool sendDebugLogs = false; // console output and a machine/settings snapshot to the server
 	// Multiplayer (not on the Settings screen)
@@ -70,7 +71,7 @@ struct ClientSettings {
 			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
-			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && precipitation == o.precipitation;
+			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && precipitation == o.precipitation && cloudSimulation == o.cloudSimulation;
 	}
 	bool operator!=(const ClientSettings &o) const { return !(*this == o); }
 
@@ -116,6 +117,7 @@ struct ClientSettings {
 			else if (key == "volumetricFog") readBool(value, volumetricFog);
 			else if (key == "cloudShadows") readBool(value, cloudShadows);
 			else if (key == "precipitation") readBool(value, precipitation);
+			else if (key == "cloudSimulation") readBool(value, cloudSimulation);
 			else if (key == "username") { if (net::validUsername(value)) username = value; }
 			else if (key == "lastServer") { if (value.size() <= 255) lastServer = value; }
 			else if (key == "msaa") {
@@ -159,6 +161,7 @@ struct ClientSettings {
 			<< "volumetricFog=" << volumetricFog << "\n"
 			<< "cloudShadows=" << cloudShadows << "\n"
 			<< "precipitation=" << precipitation << "\n"
+			<< "cloudSimulation=" << cloudSimulation << "\n"
 			<< "username=" << username << "\n"
 			<< "lastServer=" << lastServer << "\n";
 	}

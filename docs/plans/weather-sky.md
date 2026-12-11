@@ -52,7 +52,9 @@ Notes 6: the shadow map's plane is the slab bottom (`_cloudLayerMin`); a surface
 Notes 7: drawn into writeFBO with the scene's depth (writeFBO.depth is the greedy-fixed scene depth since the last `blitColorDepth`), after the clouds, so drops are not fogged (they are within 24 blocks). Drops: 3000 (Off/Low), 6000 Fast, 12000 Fancy, 20000 Ultra, scaled by the precipitation where each falls; rain 12 b/s streaks (1/25 s long, 0.05 wide), snow 1.5 b/s swaying 0.12 flakes. Wind: the camera region's. Roof map rows rescan on the main thread (256 `findTopBlockY` a frame: cost unmeasured); a column not loaded yet gets no drops. No rain sound yet, no splashes, no wet look.
 
 ## Step 8: local simulation
-- [ ] Small 3D texture around the camera: holes punched by flying players faster than sprint flight (from `World::entities`), healing in about 30 s; cloud falling into valleys. Not synced.
+- [x] Small 3D texture around the camera: holes punched by flying players faster than sprint flight (from `World::entities`), healing in about 30 s; cloud falling into valleys. Not synced.
+
+Notes 8: `StoneEngine::updateCloudSimulation` (before the cloud shadows each frame; Fast and up). Fast flyer: flying and faster than 50 b/s, i.e. sprint flight (x20 of 5 b/s = 100) but not plain flight; radius 6 + 0.04 x speed blocks; positions come from `World::entities` (the local player and remote ones), a jump over 200 blocks (teleport) starts a new path. The volume's y follows the camera region's cloud middle: a region change moves it and old holes reappear at other heights until they heal (rare). "Clouds falling into valleys" is done without state: the ground fog's noise is advected down the terrain's slope (up to 2 b/s), not a fluid simulation; say if a real one is wanted.
 
 ## Step 9: Sky tab
 - [ ] Settings > Sky: Clouds Off / Low (flat 2D layer) / Fast (default) / Fancy / Ultra, Cloud shadows, Volumetric fog, Rain & snow, Sky Physical/Simple, Cloud simulation, "Low-end PC" button. Cloud distance in Simulation (default: the render distance).
