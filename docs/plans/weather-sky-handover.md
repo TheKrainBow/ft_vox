@@ -54,6 +54,33 @@ sets its strength, 0 = pure physics. Clouds take their light at a real altitude 
 so high clouds stay pink after sunset) and a low sun lights them up to 4x (eye adaptation).
 If an old `sky.cfg` exists, its cloud values override the new defaults: press Defaults in F3+T.
 
+## Second session (2026-12-11 afternoon) and pause
+
+Played on the RTX 3060. Fixed and added, one commit each, built on Linux, not run in game by Claude:
+- Moon phase = weather days + `skippedTime` (server-counted time jumps: op numpad the shortest way,
+  `/time set` forward; in `net::Time` and `world.cfg`, protocol 8 unchanged since unreleased).
+  New moon keeps 70 % of full-moon light. (Answers questions 5 and 6 below.)
+- Sprint flight was gated on the world's gravity rule instead of the player flying: fixed.
+- Northern lights (`aurora()` in `skyGradient.frag`, gate `StoneEngine::auroraVisibility`): clear
+  night, full from MOUNT_HEIGHT + 10 in air below 0 C (`eyeAirTemperature`, lapse rate), every
+  clear night (user's choice, no activity cycle). Lights the ground (`auroraLight` in
+  `lighting.glsl`, `flower.frag`, `alpha.frag`; not water) and the clouds (`clouds.frag` ambient).
+  F3 weather line shows air temperature and aurora %. Tuned against a photo with a headless EGL
+  render of the sky shader (scratch harness, writes raw display values like the game).
+- Above the clouds: drops start at the cloud base (`precipitation.vert` reads weatherA); overcast
+  dimming and rain fog count only clouds above the camera, every frame (`updateWeather`).
+- Bright outline around silhouettes (old bug): the distance fog fogged the sky at up to 78 %, MSAA
+  edge pixels escaped it. The physical sky is no longer fogged (`fog.frag`). Side effect: night sky,
+  stars, moon and aurora are much brighter than in the earlier screenshots; retune if too bright.
+
+**Paused because it is too laggy.** The user is doing optimisation work first (another branch).
+Not measured on this branch yet; the costs to look at first: clouds per quality, cloud shadows,
+the aurora (32 steps per sky pixel at night, high up), precipitation roof scan. A 1.7.6 session on
+the 3060 at render distance 127 (before this branch) ran ~73 fps with ~13.7 ms GPU, half of it
+terrain, ~3 ms transparent, ~3 ms reflection. Not reviewed (`review-change`), `make test` not run
+in full (`test-server-core`, `test-world-save`, `test-water-lighting` pass; `test-tcp` fails at
+tcp.cpp:151, also on the branch before these changes). Windows build not redone since step 10.
+
 ## Tuning
 
 - F3+T: live sliders for the atmosphere, clouds and fog (`AtmosphereParams`, 20 fields). Save
