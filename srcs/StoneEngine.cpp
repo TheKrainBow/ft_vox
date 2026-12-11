@@ -1368,11 +1368,11 @@ float StoneEngine::moonPhase() const
 }
 
 // Soft moonlight on surfaces, by the lit fraction of the disc: a new moon still
-// leaves a tenth (starlight, earthshine).
+// leaves a third (starlight, earthshine), enough to see around you.
 float StoneEngine::moonLight() const
 {
 	const float lit = 0.5f - 0.5f * std::cos(moonPhase() * 6.2831853f);
-	return MOON_LIGHT_STRENGTH * (0.1f + 0.9f * lit);
+	return MOON_LIGHT_STRENGTH * (0.35f + 0.65f * lit);
 }
 
 void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth)

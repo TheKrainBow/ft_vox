@@ -3,7 +3,7 @@
 #include <array>
 #include <cmath>
 
-constexpr float MOON_LIGHT_STRENGTH = 0.3f; // full moon; scaled by the lit fraction (StoneEngine::moonLight)
+constexpr float MOON_LIGHT_STRENGTH = 0.6f; // full moon; scaled by the lit fraction (StoneEngine::moonLight)
 struct DayNightState {
 	std::array<float,3> sunDirection, moonDirection, skyColor, skyTopColor, skyHorizonColor;
 	float sunVisibility, moonVisibility;
