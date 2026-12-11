@@ -236,6 +236,7 @@ Audio::~Audio()
 {
 	Impl &a = *_impl;
 	if (!a.ready) return;
+	quitStep("audio: stopping sounds and the microphone");
 	a.stopAll();
 	stopCapture();
 	clearVoices();

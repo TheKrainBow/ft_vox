@@ -772,16 +772,21 @@ void StoneEngine::destroyWorld()
 {
 	if (!_world)
 		return;
+	quitStep("world: stopping the chunk thread");
 	// Stop world reads before destroying the chunk manager.
 	_world->stop();
+	quitStep("world: stopping the lava light worker");
 	_world->lavaLightWorker.reset();
 	if (_glReady)
 	{
+		quitStep("world: waiting for the GPU");
 		// Drain in-flight GPU work before deleting the world's GL buffers.
 		glFinish();
 		_world->chunkMgr.shutDownGL();
 	}
+	quitStep("world: destroying (link, server, chunks)");
 	_world.reset();
+	quitStep("world: destroyed");
 }
 
 StoneEngine::~StoneEngine()
@@ -801,6 +806,7 @@ StoneEngine::~StoneEngine()
 		return;
 	}
 
+	quitStep("engine: destroying");
 	_mouseCapture.release(_window);
 	// Ensure the GL context is current during teardown
 	glfwMakeContextCurrent(_window);
@@ -900,8 +906,10 @@ StoneEngine::~StoneEngine()
 	glFlush();
 	glFinish();
 	// Terminate GLFW
+	quitStep("engine: closing the window");
 	glfwDestroyWindow(_window);
 	glfwTerminate();
+	quitStep("engine: window closed, audio and voice next");
 }
 
 bool StoneEngine::isInitialized() const
@@ -990,6 +998,7 @@ void StoneEngine::run()
 		hasPresentedFrame = true;
 	}
 	// Before the pool stops: world threads wait on pool tasks.
+	quitStep("main loop left");
 	destroyWorld();
 }
 

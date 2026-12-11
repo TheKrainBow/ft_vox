@@ -70,7 +70,9 @@ ChunkLoader::~ChunkLoader()
 		_displayStop = true;
 	}
 	_displayWake.notify_one();
+	quitStep("chunks: waiting for the display worker");
 	_displayWorker.join();
+	quitStep("chunks: freeing columns");
 	std::lock_guard<std::mutex> lock(_chunksMutex);
 	for (auto it = _chunks.begin(); it != _chunks.end(); it++)
 	{

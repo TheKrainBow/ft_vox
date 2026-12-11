@@ -7,6 +7,7 @@
 #include "glm/gtc/matrix_transform.hpp"
 #include "glm/gtc/type_ptr.hpp" 
 #include <iostream>
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -65,6 +66,14 @@ typedef  struct {
 } DrawElementsIndirectCommand;
 
 // Instances copied into one column's slot of the GPU buffer (InstanceArena.hpp).
+// Teardown trace: where quitting spends its time; after a freeze, the last line is the step that hangs.
+inline void quitStep(const char *step)
+{
+	static const auto start = std::chrono::steady_clock::now();
+	std::cout << "[quit] " << std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now() - start).count() << " ms: " << step << std::endl;
+}
+
 struct InstancePatch { uint32_t offset, count, data; }; // data: index into DisplayData::patchData
 
 struct DisplayData {

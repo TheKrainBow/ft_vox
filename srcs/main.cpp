@@ -250,6 +250,8 @@ int main(int argc, char **argv)
 	}
 	stone->run();
 	// Ensure all worker threads are stopped before tearing down world/GL
+	quitStep("stopping the generation threads");
 	pool.joinThreads();
+	quitStep("engine next");
 	return 0;
 }
