@@ -1,7 +1,7 @@
 #version 430 core
 // The moon (drawn on sun.vert's billboard): a lit sphere showing its phase, with
 // procedural maria and craters, earthshine on the dark side and a faint halo.
-// Premultiplied alpha: the disc hides the stars and sky behind it.
+// Premultiplied alpha: the lit part hides the stars and sky behind it.
 in vec2 UV;
 out vec4 FragColor;
 
@@ -44,5 +44,7 @@ void main()
 	float earthshine = 0.035;
 	float edge = 1.0 - smoothstep(0.96, 1.0, r);
 	vec3 color = vec3(0.92, 0.93, 0.97) * albedo * (sunlit + earthshine) * intensity;
-	FragColor = vec4(color * edge, edge * intensity);
+	// The dark side is about as bright as the sky around it: let the sky show through
+	// it, with only a faint earthshine-lit trace of the disc.
+	FragColor = vec4(color * edge, edge * intensity * max(sunlit, 0.1));
 }
