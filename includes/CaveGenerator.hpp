@@ -56,6 +56,10 @@ private:
 	CaveGenerationSettings m_settings;
 	uint64_t m_cacheId;
 	std::vector<Noise3DGenerator> m_noise;
+	// classifyWith's protection curves, tabulated for classifyBlock's fast path.
+	struct DepthCurves { float surface, deep; };
+	std::vector<DepthCurves> m_depthCurves;
+	std::vector<float> m_boundary;
 	float rawSample(Field field, float x, float y, float z, float xzScale, float yScale) const {
 		// Fractional phases avoid shared Perlin lattice zeros at the world origin.
 		float phase = static_cast<int>(field) * 13.371f;

@@ -21,6 +21,15 @@ CaveGenerator::CaveGenerator(uint64_t seed, CaveGenerationSettings settings)
 	m_cacheId = nextId.fetch_add(1, std::memory_order_relaxed);
 	m_settings.noiseSampleStep = settings.noiseSampleStep >= 4 ? 4
 		: settings.noiseSampleStep >= 2 ? 2 : 1;
+	const auto& s = m_settings;
+	m_boundary.resize(size_t(std::max(s.maxY, 0)) + 1);
+	for (int y = 0; y < int(m_boundary.size()); ++y)
+		m_boundary[y] = smooth(s.minY, s.minY + s.bottomProtectionHeight, y) *
+			(1 - smooth(s.maxY - s.topProtectionHeight, s.maxY, y));
+	// Both curves are flat past their high end, so the last entry serves every deeper voxel.
+	m_depthCurves.resize(size_t(std::ceil(std::max({s.surfaceProtectionDepth, s.deepCaveDepth, 2.0f}))) + 1);
+	for (int d = 0; d < int(m_depthCurves.size()); ++d)
+		m_depthCurves[d] = {smooth(2, s.surfaceProtectionDepth, d), smooth(s.surfaceProtectionDepth, s.deepCaveDepth, d)};
 	m_noise.reserve(FieldCount);
 	for (unsigned int i = 0; i < FieldCount; ++i)
 		m_noise.emplace_back(static_cast<unsigned int>(mix(seed + i)));
@@ -206,8 +215,11 @@ CaveKind CaveGenerator::classifyWith(const Column& column, int y, Sample&& sampl
 	if (isCheese(sample, column, x, wy, z, protection, deep)) return CaveKind::Cheese;
 	float mask = smooth(s.noodleRegionThreshold, s.noodleRegionThreshold + s.noodleRegionFade,
 		sample(NoodleRegion, x, wy, z, s.noodleRegionScale, s.noodleRegionScale));
-	if (mask > 0 && tunnelDistance(sample, NoodleA, NoodleB, x, wy, z, s.noodleScaleXZ, s.noodleScaleY)
-		< s.noodleThickness * mask * protection) return CaveKind::Noodle;
+	if (mask <= 0) return CaveKind::Solid;
+	// Same as tunnelDistance < width, but B is skipped when |A| alone fails.
+	const float noodleWidth = s.noodleThickness * mask * protection;
+	if (std::abs(sample(NoodleA, x, wy, z, s.noodleScaleXZ, s.noodleScaleY)) < noodleWidth
+		&& std::abs(sample(NoodleB, x, wy, z, s.noodleScaleXZ, s.noodleScaleY)) < noodleWidth) return CaveKind::Noodle;
 	return CaveKind::Solid;
 }
 
@@ -228,16 +240,23 @@ void CaveGenerator::classifyBlock(int ox, int oy, int oz, const Column* columns,
 	const int nodes = size/step + 1;
 	const int rows = lastY < oy ? 0 : (lastY - oy)/step + 2;
 	auto lerp = [](float a, float b, float t) { return a + t*(b-a); };
-	static thread_local std::vector<float> nodeValues, columnRows[LATTICE_FIELDS];
-	bool ready[LATTICE_FIELDS] = {};
+	static thread_local std::vector<float> nodeValues[LATTICE_FIELDS], columnRows[LATTICE_FIELDS];
+	bool nodesReady[LATTICE_FIELDS] = {}, rowsReady[LATTICE_FIELDS] = {};
+	auto nodesOf = [&](int slot, Field field, float xzScale, float yScale) -> const float* {
+		std::vector<float>& values = nodeValues[slot];
+		if (nodesReady[slot]) return values.data();
+		nodesReady[slot] = true;
+		values.resize(size_t(nodes)*nodes*rows);
+		for (int j = 0; j < rows; ++j) for (int k = 0; k < nodes; ++k) for (int i = 0; i < nodes; ++i)
+			values[(size_t(j)*nodes + k)*nodes + i] = rawSample(field, float(ox + i*step),
+				float(oy + j*step), float(oz + k*step), xzScale, yScale);
+		return values.data();
+	};
 	auto rowsOf = [&](int slot, Field field, float xzScale, float yScale) -> const float* {
 		std::vector<float>& rowValues = columnRows[slot];
-		if (ready[slot]) return rowValues.data();
-		ready[slot] = true;
-		nodeValues.resize(size_t(nodes)*nodes*rows);
-		for (int j = 0; j < rows; ++j) for (int k = 0; k < nodes; ++k) for (int i = 0; i < nodes; ++i)
-			nodeValues[(size_t(j)*nodes + k)*nodes + i] = rawSample(field, float(ox + i*step),
-				float(oy + j*step), float(oz + k*step), xzScale, yScale);
+		if (rowsReady[slot]) return rowValues.data();
+		rowsReady[slot] = true;
+		const float* nodeData = nodesOf(slot, field, xzScale, yScale);
 		rowValues.resize(size_t(size)*size*rows);
 		for (int lz = 0; lz < size; ++lz) for (int lx = 0; lx < size; ++lx) {
 			float x = float(ox + lx), z = float(oz + lz);
@@ -245,7 +264,7 @@ void CaveGenerator::classifyBlock(int ox, int oy, int oz, const Column* columns,
 			float tx = (x-float(cx)*step)*inverseStep, tz = (z-float(cz)*step)*inverseStep;
 			int i = cx - ox/step, k = cz - oz/step;
 			for (int j = 0; j < rows; ++j) {
-				const float* n = &nodeValues[(size_t(j)*nodes + k)*nodes + i];
+				const float* n = &nodeData[(size_t(j)*nodes + k)*nodes + i];
 				float near = lerp(n[0], n[1], tx);
 				float far = lerp(n[nodes], n[nodes + 1], tx);
 				rowValues[(size_t(lz)*size + lx)*rows + j] = lerp(near, far, tz);
@@ -253,16 +272,96 @@ void CaveGenerator::classifyBlock(int ox, int oy, int oz, const Column* columns,
 		}
 		return rowValues.data();
 	};
+	// Interpolation stays within a cell's 8 corner values, so a cell's corners can rule
+	// out cave kinds for any depth and protection: those samples are then skipped.
+	enum : uint8_t { NoTunnel = 1, NoCheese = 2, NoNoodle = 4, AllSolid = 7 };
+	const int cellsXZ = size/step, cellsY = std::max(rows - 1, 0);
+	static thread_local std::vector<uint8_t> cellFlags;
+	cellFlags.assign(size_t(cellsXZ)*cellsXZ*cellsY, 0);
+	if (cellsY > 0) {
+		constexpr float margin = 1e-4f; // Float rounding can step an interpolated value past a corner.
+		const float* tunnelA = nodesOf(latticeSlot(SpaghettiA), SpaghettiA, s.spaghettiScaleXZ, s.spaghettiScaleY);
+		const float* tunnelB = nodesOf(latticeSlot(SpaghettiB), SpaghettiB, s.spaghettiScaleXZ, s.spaghettiScaleY);
+		const float* cheese = nodesOf(latticeSlot(Cheese), Cheese, s.cheeseScaleXZ, s.cheeseScaleY);
+		const float* region = nodesOf(latticeSlot(Region), Region, s.cheeseRegionScale, s.cheeseRegionScale);
+		const float* noodleRegion = nodesOf(latticeSlot(NoodleRegion), NoodleRegion, s.noodleRegionScale, s.noodleRegionScale);
+		const float tunnelLimit = s.spaghettiThickness + std::max(0.0f, s.spaghettiDepthBonus)
+			+ 2*std::abs(s.spaghettiThicknessVariation) + s.spaghettiRoughnessStrength;
+		struct Range { float low = 1e9f, high = -1e9f; void add(float v) { low = std::min(low, v); high = std::max(high, v); } };
+		auto distance = [](Range r) { return r.low > 0 ? r.low : r.high < 0 ? -r.high : 0.0f; };
+		for (int ck = 0; ck < cellsXZ; ++ck) for (int ci = 0; ci < cellsXZ; ++ci) {
+			bool entrance = false; // Mouths sample exact noise, not the lattice.
+			for (int dz = 0; dz < step && !entrance; ++dz) for (int dx = 0; dx < step; ++dx)
+				entrance |= columns[size_t(ck*step + dz)*size + ci*step + dx].entrance > 0;
+			if (entrance) continue;
+			for (int cj = 0; cj < cellsY; ++cj) {
+				Range a, b, c, r, nr;
+				for (int corner = 0; corner < 8; ++corner) {
+					size_t n = (size_t(cj + (corner >> 2))*nodes + ck + ((corner >> 1) & 1))*nodes + ci + (corner & 1);
+					a.add(tunnelA[n]); b.add(tunnelB[n]); c.add(cheese[n]); r.add(region[n]); nr.add(noodleRegion[n]);
+				}
+				// isCheese's first two tests with every Detail, depth and protection at their most cave-friendly.
+				float cheeseLimit = s.cheeseThreshold + std::min(s.cheeseThresholdVariation*r.low,
+					s.cheeseThresholdVariation*r.high) - std::max(0.0f, s.cheeseDepthBonus) - s.cheeseDetailStrength;
+				cellFlags[(size_t(cj)*cellsXZ + ck)*cellsXZ + ci] =
+					(std::max(distance(a), distance(b)) >= tunnelLimit + margin ? NoTunnel : 0)
+					| (c.high + margin <= cheeseLimit ? NoCheese : 0)
+					| (nr.high + margin <= s.noodleRegionThreshold ? NoNoodle : 0);
+			}
+		}
+	}
+	// Per-layer and per-column constants, then a cheap pass that settles most voxels as
+	// solid with classifyWith's own first tests; any voxel that might be a cave takes the full path.
+	std::vector<int> cellJ(size); std::vector<float> cellT(size);
+	for (int ly = 0; ly < size; ++ly) {
+		const int cy = int(std::floor(float(oy + ly)*inverseStep));
+		cellJ[ly] = cy - oy/step;
+		cellT[ly] = (float(oy + ly)-float(cy)*step)*inverseStep;
+	}
+	const float* tunnelRows = rowsOf(latticeSlot(SpaghettiA), SpaghettiA, s.spaghettiScaleXZ, s.spaghettiScaleY);
+	const float* cheeseRows = rowsOf(latticeSlot(Cheese), Cheese, s.cheeseScaleXZ, s.cheeseScaleY);
+	const float* regionRows = rowsOf(latticeSlot(Region), Region, s.cheeseRegionScale, s.cheeseRegionScale);
+	const float* noodleRows = rowsOf(latticeSlot(NoodleRegion), NoodleRegion, s.noodleRegionScale, s.noodleRegionScale);
+	const int lastTable = int(m_depthCurves.size()) - 1;
 	for (int i = 0; i < size*size; ++i) {
 		const Column& column = columns[i];
+		const uint8_t* columnFlags = &cellFlags[(size_t(i/size)/step)*cellsXZ + (i%size)/step];
+		const size_t layerStride = size_t(cellsXZ)*cellsXZ;
+		CaveKind* columnOut = out + size_t(i)*size;
 		for (int ly = 0; ly < size; ++ly) {
-			const int y = oy + ly;
-			if (y > lastY) { out[size_t(i)*size + ly] = CaveKind::Solid; continue; }
-			const int cy = int(std::floor(float(y)*inverseStep));
-			const int j = cy - oy/step;
-			const float ty = (float(y)-float(cy)*step)*inverseStep;
-			out[size_t(i)*size + ly] = classifyWith(column, y,
+			const int y = oy + ly, depth = column.surfaceY - y;
+			if (y > lastY || y <= s.minY || y >= s.maxY || depth < 0) { columnOut[ly] = CaveKind::Solid; continue; }
+			const int j = cellJ[ly];
+			const float ty = cellT[ly];
+			const uint8_t flags = columnFlags[j*layerStride];
+			if (flags == AllSolid) { columnOut[ly] = CaveKind::Solid; continue; }
+			if (y >= 0 && !(column.entrance > 0 && depth < s.entranceMaxDepth)) {
+				const DepthCurves& curve = m_depthCurves[std::min(depth, lastTable)];
+				if (curve.surface == 0) { columnOut[ly] = CaveKind::Solid; continue; }
+				const float protection = curve.surface * m_boundary[y];
+				float maximumWidth = s.spaghettiThickness + s.spaghettiDepthBonus * curve.deep + 2*std::abs(s.spaghettiThicknessVariation);
+				float limit = std::max(0.0f, (maximumWidth + s.spaghettiRoughnessStrength) * protection);
+				const size_t row = size_t(i)*rows + j;
+				bool maybeCave = !(flags & NoTunnel) && limit > 0
+					&& std::abs(lerp(tunnelRows[row], tunnelRows[row + 1], ty)) < limit;
+				if (!maybeCave && protection == 0) { columnOut[ly] = CaveKind::Solid; continue; }
+				float minimumThreshold = s.cheeseThreshold - 2*std::abs(s.cheeseThresholdVariation)
+					- s.cheeseDepthBonus * curve.deep + (1 - protection);
+				if (!maybeCave && !(flags & NoCheese)) {
+					float cheese = lerp(cheeseRows[row], cheeseRows[row + 1], ty) + s.cheeseDetailStrength;
+					maybeCave = cheese > minimumThreshold && cheese > s.cheeseThreshold + s.cheeseThresholdVariation *
+						lerp(regionRows[row], regionRows[row + 1], ty) - s.cheeseDepthBonus * curve.deep + (1 - protection);
+				}
+				maybeCave = maybeCave || (!(flags & NoNoodle)
+					&& lerp(noodleRows[row], noodleRows[row + 1], ty) > s.noodleRegionThreshold);
+				if (!maybeCave) { columnOut[ly] = CaveKind::Solid; continue; }
+			}
+			columnOut[ly] = classifyWith(column, y,
 				[&](Field f, float x, float fy, float z, float xzScale, float yScale) {
+					// A ruled-out kind gets a value that fails its first test, as the real one would.
+					if ((flags & NoTunnel) && f == SpaghettiA) return 1e9f;
+					if ((flags & NoCheese) && f == Cheese) return -1e9f;
+					if ((flags & NoNoodle) && f == NoodleRegion) return -1e9f;
 					const int slot = latticeSlot(f);
 					if (slot < 0) return rawSample(f, x, fy, z, xzScale, yScale);
 					const float* row = rowsOf(slot, f, xzScale, yScale) + size_t(i)*rows + j;
