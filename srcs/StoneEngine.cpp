@@ -1382,6 +1382,17 @@ float StoneEngine::moonLight() const
 	return MOON_LIGHT_STRENGTH * (0.7f + 0.3f * lit);
 }
 
+// Northern lights: on clear nights, from the high mountains, in cold air (the region's
+// temperature carried up to the camera at 6.5 C per km).
+float StoneEngine::auroraVisibility() const
+{
+	const float night = cycleSmooth(0.0f, 0.2f, -dayNightCycle(_world->timeValue).sunDirection[1]);
+	const float eyeY = _world->camera.getWorldPosition().y;
+	const float air = _hereTemperature - 6.5f * (eyeY - _hereGround) / float(weather::HEIGHT_RATIO) / 1000.0f;
+	return night * (1.0f - _weatherDimming) * cycleSmooth(MOUNT_HEIGHT - 20.0f, MOUNT_HEIGHT + 60.0f, eyeY)
+		* cycleSmooth(3.0f, -5.0f, air);
+}
+
 void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth)
 {
 	const auto dir = [](const std::array<float, 3> &d) { return glm::vec3(d[0], d[1], d[2]); };
@@ -2463,6 +2474,9 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glm::vec3 sunDir = computeSunDirection(_world->timeValue);
 	glUniform3fv(glGetUniformLocation(program, "sunDir"), 1, glm::value_ptr(sunDir));
 	glUniform1f(glGetUniformLocation(program,"moonLightStrength"),moonLight());
+	// The aurora's soft green from the whole sky: about half the full moon's sky fill.
+	const glm::vec3 aurora = glm::vec3(0.2f, 1.0f, 0.6f) * 0.06f * auroraVisibility();
+	glUniform3fv(glGetUniformLocation(program, "auroraLight"), 1, glm::value_ptr(aurora));
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
 	glUniform3f(glGetUniformLocation(program,"skyColor"),sky[0],sky[1],sky[2]);
 	glUniform1i(glGetUniformLocation(program,"timeValue"),_world->timeValue);
@@ -4075,13 +4089,7 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	const float night = cycleSmooth(0.0f, 0.2f, -cycle.sunDirection[1]);
 	glUniform1f(glGetUniformLocation(shader.program, "starVisibility"), night * (1.0f - _weatherDimming));
 	glUniform1f(glGetUniformLocation(shader.program, "skyAngle"), std::atan2(cycle.sunDirection[1], cycle.sunDirection[0]));
-	// Northern lights: on clear nights, from the high mountains, in cold air (the region's
-	// temperature carried up to the camera at 6.5 C per km).
-	const float eyeY = _world->camera.getWorldPosition().y;
-	const float air = _hereTemperature - 6.5f * (eyeY - _hereGround) / float(weather::HEIGHT_RATIO) / 1000.0f;
-	const float aurora = night * (1.0f - _weatherDimming) * cycleSmooth(MOUNT_HEIGHT - 20.0f, MOUNT_HEIGHT + 60.0f, eyeY)
-		* cycleSmooth(3.0f, -5.0f, air);
-	glUniform1f(glGetUniformLocation(shader.program, "auroraVisibility"), aurora);
+	glUniform1f(glGetUniformLocation(shader.program, "auroraVisibility"), auroraVisibility());
 	glUniform1f(glGetUniformLocation(shader.program, "auroraTime"), float(std::fmod(std::max(_cloudTime, 0.0), 100000.0)));
 	GLboolean wasCulling = glIsEnabled(GL_CULL_FACE);
 	glDisable(GL_CULL_FACE);

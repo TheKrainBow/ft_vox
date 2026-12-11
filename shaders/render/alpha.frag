@@ -1,6 +1,7 @@
 #version 430 core
 
 uniform vec3 lightColor;
+uniform vec3 auroraLight; // lighting.glsl
 uniform int timeValue;
 uniform mat4 view;
 uniform vec3 cameraPos; // explicit camera world position
@@ -199,6 +200,6 @@ void main() {
 	float totalLight = clamp(0.015 + surfaceFill + visibility * (skyFill +
 		diffuse * diffuseWeight * diffuseFactor + specular * specularWeight * (sun+moonAmt)),0.0,1.0) + calculatePlayerLight(FragPos);
 
-	vec3 result = (totalLight * lightColor + lavaRadiance(FragPos)) * texColor.rgb;
+	vec3 result = (totalLight * lightColor + visibility * auroraLight + lavaRadiance(FragPos)) * texColor.rgb;
 	FragColor = vec4(result, 1.0);
 }

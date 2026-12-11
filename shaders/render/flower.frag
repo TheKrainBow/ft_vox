@@ -35,6 +35,7 @@ uniform int shortGrassLayer; // layer index for short_grass (greyscale), -1 if n
 uniform vec3  cameraPos;
 uniform int   timeValue;
 uniform vec3  lightColor;
+uniform vec3  auroraLight; // lighting.glsl
 
 vec3 computeSunPosition(float time) {
 	vec3 viewPos = cameraPos;
@@ -170,6 +171,6 @@ void main() {
 	float total = fullBright ? 1.0 : clamp(0.015 + surfaceFill + visibility * (skyFill + diffuse * 0.9),0.0,1.0) + calculatePlayerLight(vWorldPos);
 
 	float ao = mix(0.9, 1.0, vHeightMask);
-	vec3 rgb = col.rgb * ao * (lightColor * total + lavaRadiance(vWorldPos));
+	vec3 rgb = col.rgb * ao * (lightColor * total + (fullBright ? 0.0 : visibility) * auroraLight + lavaRadiance(vWorldPos));
 	FragColor = vec4(rgb, 1.0);
 }

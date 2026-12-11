@@ -1,6 +1,7 @@
 // Scene lighting shared by terrain.frag and entity.frag (pulled in with #include,
 // Shader.cpp). StoneEngine::setLightingUniforms sets these uniforms.
 uniform vec3 lightColor;
+uniform vec3 auroraLight; // the northern lights' green fill from the sky, 0 without them
 uniform int  timeValue;
 uniform vec3 cameraPos;
 uniform sampler2DShadow shadowMap;
@@ -160,5 +161,5 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength) {
 	float totalLight = clamp(0.015 + surfaceFill + visibility * (skyFill +
 		diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
 
-	return totalLight * lightColor + lavaRadiance(fragPos);
+	return totalLight * lightColor + visibility * auroraLight + lavaRadiance(fragPos);
 }
