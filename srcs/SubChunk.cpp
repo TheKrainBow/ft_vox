@@ -704,10 +704,9 @@ void SubChunk::loadBiome(int prevResolution)
 			std::unique_ptr<NoiseGenerator> terrain;
 			struct GeometryColumn { CaveGenerator::Column cave; int openBottom; };
 			std::unordered_map<CaveWaterPos,GeometryColumn,CaveWaterPosHash> columns;
-			std::unordered_map<CaveWaterPos,CaveWaterVoxel,CaveWaterPosHash> voxels;
+			CaveWaterGrid voxels; // CaveWaterVoxel + 1, 0 = not sampled yet
 			auto sample = [&](CaveWaterPos p) {
-				auto cached = voxels.find(p);
-				if (cached != voxels.end()) return cached->second;
+				if (uint8_t cached = voxels.get(p)) return CaveWaterVoxel(cached - 1);
 				CaveWaterPos coord{p.x,0,p.z};
 				auto it = columns.find(coord);
 				if (it == columns.end()) {
@@ -725,7 +724,7 @@ void SubChunk::loadBiome(int prevResolution)
 				auto voxel = p.y >= c.cave.surfaceY-settings.minimumUndergroundDepth || p.y >= c.openBottom
 					? CaveWaterVoxel::Protected
 					: _caveGen.classify(c.cave,p.y) == CaveKind::Solid ? CaveWaterVoxel::Solid : CaveWaterVoxel::Air;
-				voxels.emplace(p,voxel);
+				voxels.set(p, uint8_t(voxel) + 1);
 				return voxel;
 			};
 			for (auto p : water.generate(origin,{origin.x+CHUNK_SIZE,origin.y+CHUNK_SIZE,origin.z+CHUNK_SIZE},sample,cacheFeatures)) {

@@ -27,9 +27,18 @@ std::vector<CaveWaterPos> pool(CaveWaterPos floor, int radius, int depth, int bu
 	int level = floor.y + depth - 1;
 	std::vector<CaveWaterPos> queue;
 	queue.reserve(std::min(budget, 256));
-	std::unordered_set<CaveWaterPos,Hash> visited;
+	// Visited cells stay within radius of the floor in x/z, between floor and level in y.
+	const int side = 2*radius+1;
+	std::vector<uint64_t> visited((size_t(side)*side*std::max(depth,1) + 63)/64, 0);
+	auto visit = [&](CaveWaterPos p) { // true the first time
+		const size_t i = (size_t(p.y-floor.y)*side + p.z-floor.z+radius)*side + p.x-floor.x+radius;
+		const uint64_t bit = uint64_t(1) << (i % 64);
+		if (visited[i/64] & bit) return false;
+		visited[i/64] |= bit;
+		return true;
+	};
 	queue.push_back(floor);
-	visited.insert(floor);
+	visit(floor);
 	for (size_t i = 0; i < queue.size(); ++i) {
 		for (auto d : sides) {
 			auto p = add(queue[i], d);
@@ -39,7 +48,7 @@ std::vector<CaveWaterPos> pool(CaveWaterPos floor, int radius, int depth, int bu
 			if (voxel == CaveWaterVoxel::Solid) continue;
 			if (std::abs(p.x-floor.x) > radius || std::abs(p.z-floor.z) > radius ||
 				p.y < floor.y) return {};
-			if (visited.insert(p).second) {
+			if (visit(p)) {
 				if (int(queue.size()) >= budget) return {};
 				queue.push_back(p);
 			}
@@ -213,9 +222,9 @@ std::vector<CaveWaterPos> CaveWaterGenerator::generate(CaveWaterPos min, CaveWat
 		uint64_t regionHash = mix(m_seed ^ mix(uint32_t(rx)) ^ mix(uint64_t(uint32_t(ry))+71) ^ mix(uint64_t(uint32_t(rz))+139));
 		auto analyse = [&]() {
 			std::vector<CaveWaterPos> plan;
-			std::unordered_set<CaveWaterPos,Hash> reserved;
+			CaveWaterGrid reserved;
 			auto featureSample = [&](CaveWaterPos p) {
-				return !reserved.empty() && reserved.count(p) ? CaveWaterVoxel::Protected : sample(p);
+				return !reserved.empty() && reserved.get(p) ? CaveWaterVoxel::Protected : sample(p);
 			};
 			for (int attempt = 0; attempt < 4 && attempt < frequency; ++attempt) {
 				uint64_t h = attempt == 0 ? regionHash : mix(regionHash+uint64_t(attempt)*0x9e3779b97f4a7c15ULL);
@@ -275,8 +284,8 @@ std::vector<CaveWaterPos> CaveWaterGenerator::generate(CaveWaterPos min, CaveWat
 				// Later attempts must preserve the wet volume and every supporting
 				// face of earlier features, including recessed spring walls.
 				for (auto p:water) {
-					reserved.insert(p);
-					for (auto d:sides) reserved.insert(add(p,d));
+					reserved.set(p, 1);
+					for (auto d:sides) reserved.set(add(p,d), 1);
 				}
 			}
 			return plan;

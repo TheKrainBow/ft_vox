@@ -7,6 +7,8 @@
 #include <mutex>
 #include <future>
 #include <cstddef>
+#include <memory>
+#include <unordered_map>
 
 struct CaveWaterSettings {
 	float caveWaterFrequency = 1.4f; // Expected candidate attempts per 48^3 region (0..4).
@@ -36,6 +38,45 @@ struct CaveWaterPosHash {
 		return size_t(h ^ (h >> 27));
 	}
 };
+// Positions near each other (one analysis, one sampler): a byte per position in
+// 16^3 pages, so most reads are an array index instead of a hash-node lookup.
+// 0 means unset.
+class CaveWaterGrid {
+public:
+	uint8_t get(CaveWaterPos p) const {
+		const Page* page = find(p);
+		return page ? page->values[index(p)] : 0;
+	}
+	void set(CaveWaterPos p, uint8_t value) {
+		const Page* page = find(p);
+		if (!page) {
+			auto& slot = m_pages[key(p)];
+			slot = std::make_unique<Page>();
+			page = m_last = slot.get();
+		}
+		const_cast<Page*>(page)->values[index(p)] = value;
+		m_any = true;
+	}
+	bool empty() const { return !m_any; }
+private:
+	struct Page { std::array<uint8_t, 4096> values{}; };
+	static CaveWaterPos key(CaveWaterPos p) { return {p.x >> 4, p.y >> 4, p.z >> 4}; }
+	static size_t index(CaveWaterPos p) { return size_t(p.x & 15) | size_t(p.y & 15) << 4 | size_t(p.z & 15) << 8; }
+	const Page* find(CaveWaterPos p) const {
+		const CaveWaterPos k = key(p);
+		if (m_hasLast && k == m_lastKey) return m_last;
+		auto it = m_pages.find(k);
+		m_last = it == m_pages.end() ? nullptr : it->second.get();
+		m_lastKey = k; m_hasLast = true;
+		return m_last;
+	}
+	std::unordered_map<CaveWaterPos, std::unique_ptr<Page>, CaveWaterPosHash> m_pages;
+	mutable const Page* m_last = nullptr;
+	mutable CaveWaterPos m_lastKey{0, 0, 0};
+	mutable bool m_hasLast = false;
+	bool m_any = false;
+};
+
 // Protected includes surface terrain, unavailable geometry and bedrock.
 enum class CaveWaterVoxel { Solid, Air, Protected };
 
