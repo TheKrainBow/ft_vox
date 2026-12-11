@@ -45,7 +45,7 @@ float lightTransmittance(vec3 p)
 	// Light scattered many times inside the cloud goes deeper than the direct beam
 	// (Wrenninge's octaves): it brightens the shadowed sides and bases.
 	float x = sum * absorption;
-	return max(exp(-x), 0.5 * exp(-x * 0.25));
+	return max(max(exp(-x), 0.5 * exp(-x * 0.25)), 0.3 * exp(-x * 0.06));
 }
 
 // Stable per-pixel jitter that changes each frame: hides the steps' banding.
@@ -84,13 +84,17 @@ void main()
 	vec3 lightHigh = transmittanceTo(vec3(0.0, PLANET_RADIUS + max(0.3, (layerMax - 64.0) / 100.0), 0.0), lightDir) * lightIntensity;
 	// The eye adapts as the light fades: a low sun lights the clouds up to 4x (the
 	// orange and pink of sunsets), as a photo exposed for the dusk sky shows.
-	float adapt = 1.0 + 3.0 * (1.0 - smoothstep(0.02, 0.35, lightDir.y));
+	float adapt = 1.0 + 2.0 * (1.0 - smoothstep(0.02, 0.35, lightDir.y));
 	lightLow *= adapt, lightHigh *= adapt;
 	vec3 light = 0.5 * (lightLow + lightHigh);
-	vec3 ambient = sampleSkyView(skyView, vec3(0.0, 1.0, 0.0));
-	ambient = pow(ambient, vec3(2.2)); // display -> roughly linear
-	// Under a cloud the light comes from the whole sky and the ground, not the zenith only: less blue.
-	ambient = mix(ambient, vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), 0.5) * ambientStrength;
+	// The whole sky lights the clouds, not the zenith only: at dusk its pinks and oranges.
+	vec3 ambient = vec3(0.0);
+	for (int k = 0; k < 4; ++k) {
+		float a = float(k) * 1.5707963;
+		ambient += pow(sampleSkyView(skyView, normalize(vec3(cos(a), 0.35, sin(a)))), vec3(2.2)); // display -> roughly linear
+	}
+	ambient = 0.5 * ambient / 4.0 + 0.5 * pow(sampleSkyView(skyView, vec3(0.0, 1.0, 0.0)), vec3(2.2));
+	ambient = mix(ambient, vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), 0.2) * ambientStrength * 1.5;
 	float cosTheta = dot(dir, lightDir);
 	float phase = mix(henyeyGreenstein(cosTheta, 0.75), henyeyGreenstein(cosTheta, -0.25), 0.35) * 4.0 * PI;
 
@@ -139,7 +143,11 @@ void main()
 	}
 	float alpha = 1.0 - transmittance;
 	if (alpha < 0.002) { FragColor = vec4(0.0); return; }
-	vec3 color = pow(1.0 - exp(-radiance / alpha * exposure), vec3(1.0 / 2.2));
+	// Tone map the brightness, keep the hue: a bright orange rim stays orange instead
+	// of clipping to white channel by channel.
+	vec3 hdr = radiance / alpha * exposure;
+	float lum = max(dot(hdr, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
+	vec3 color = pow(clamp(hdr * ((1.0 - exp(-lum)) / lum), 0.0, 1.0), vec3(1.0 / 2.2));
 	// Far clouds fade into the sky behind them (aerial perspective).
 	float distance = weightedT / max(weightSum, 1e-5);
 	float haze = 1.0 - exp(-distance / 5000.0); // air between, not the draw distance

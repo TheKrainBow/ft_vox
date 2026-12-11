@@ -109,6 +109,9 @@ void main()
 	float nearSun = 1.0 - smoothstep(0.00, 0.18, r);
 	float glareAtten = 1.0 - ((isUnderwater == 1) ? 0.30 : 0.45) * nearSun;
 	vec3 rays = tint * occlusion * (exposureEff * rayIntensity * edgeFade * glareAtten);
+	// Above water the shafts show in the air against the sky; over blocks, only a trace.
+	if (isUnderwater == 0)
+		rays *= mix(0.3, 1.0, smoothstep(0.997, 1.0, texture(depthTexture, texCoords).r));
 	vec3 color = base + rays;
 
 	FragColor = vec4(color, 1.0);
