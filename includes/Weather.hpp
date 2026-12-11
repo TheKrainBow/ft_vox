@@ -24,9 +24,10 @@ constexpr double LCL_METRES_PER_DEGREE = 125.0; // condensation level above grou
 constexpr uint64_t RECOMPUTE_TICKS = 10 * TICKS_PER_SECOND; // the map follows the clock in 10 s steps
 
 // /weather: forced everywhere until the clock reaches `until` (0: until /weather auto).
-enum class Force : uint8_t { AUTO, CLEAR, CLOUDY, RAIN, STORM, COUNT };
+// Saved in world.cfg and sent in Time by number: only append.
+enum class Force : uint8_t { AUTO, CLEAR, CLOUDY, RAIN, STORM, CUMULUS, STRATUS, ALTOCUMULUS, COUNT };
 inline const char *forceName(Force f) {
-	static const char *const names[] = {"auto", "clear", "cloudy", "rain", "storm"};
+	static const char *const names[] = {"auto", "clear", "cloudy", "rain", "storm", "cumulus", "stratus", "altocumulus"};
 	return f < Force::COUNT ? names[int(f)] : "auto";
 }
 
@@ -194,6 +195,8 @@ public:
 			fog = 0.0;
 		else if (clock.force == Force::RAIN)
 			fog *= 0.5;
+		else if (clock.force == Force::STRATUS)
+			fog = std::max(fog, 0.8);
 		r.fog = float(fog);
 		r.fogDepth = float(8.0 + 30.0 * fog);
 		double wx, wz;
@@ -283,6 +286,18 @@ private:
 		case Force::RAIN:
 			type = CloudType::NIMBOSTRATUS, cover = 1.0, precipitation = 0.8;
 			base = std::min(base, low), thickness = 250.0, density = 1.2;
+			break;
+		case Force::CUMULUS: // fair-weather puffs
+			type = CloudType::CUMULUS, cover = 0.4, precipitation = 0.0;
+			base = low + 40.0, thickness = 160.0, density = 1.0;
+			break;
+		case Force::STRATUS: // a grey layer on the ground: fog
+			type = CloudType::STRATUS, cover = std::max(cover, 0.9), precipitation = 0.0;
+			base = ground - 8.0, thickness = 30.0, density = 0.5;
+			break;
+		case Force::ALTOCUMULUS: // mid-level patches
+			type = CloudType::ALTOCUMULUS, cover = 0.5, precipitation = 0.0;
+			base = OCEAN_HEIGHT + 3000.0 * HEIGHT_RATIO, thickness = 60.0, density = 0.5;
 			break;
 		case Force::STORM:
 			type = CloudType::CUMULONIMBUS, cover = 0.9, precipitation = 1.0;

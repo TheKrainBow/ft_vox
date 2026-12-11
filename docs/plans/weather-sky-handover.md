@@ -13,7 +13,7 @@ Each step's choices and known limits are in the "Notes N" paragraphs of `weather
    `skyGradient.frag` and `sun.frag` raw, and `test-player-light` expands `alpha.frag`/`flower.frag`.
    These are the likeliest to break.
 2. Start a solo world and open F3. It shows two weather lines (region, type, cover, precipitation,
-   wind, fog). Use `/weather clear|cloudy|rain|storm [minutes]` and `/weather auto` to step through states.
+   wind, fog). Use `/weather clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]` and `/weather auto` to step through states.
 3. If something is black or missing, F3+S reloads the shaders without restarting. Compile errors
    print to the console.
 

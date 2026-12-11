@@ -1360,6 +1360,21 @@ void StoneEngine::setShadowResolution(int newSize)
 	rebuildShadowResources(RENDER_DISTANCE);
 }
 
+// 0 new, 0.5 full: 8 days of the weather clock (a game day is 14400 ticks), the same
+// for everyone and untouched by /time set; a new world starts at full moon.
+float StoneEngine::moonPhase() const
+{
+	return float(std::fmod(double(_world->weatherClock.ticks) / 14400.0 / 8.0 + 0.5, 1.0));
+}
+
+// Soft moonlight on surfaces, by the lit fraction of the disc: a new moon still
+// leaves a tenth (starlight, earthshine).
+float StoneEngine::moonLight() const
+{
+	const float lit = 0.5f - 0.5f * std::cos(moonPhase() * 6.2831853f);
+	return MOON_LIGHT_STRENGTH * (0.1f + 0.9f * lit);
+}
+
 void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth)
 {
 	const auto dir = [](const std::array<float, 3> &d) { return glm::vec3(d[0], d[1], d[2]); };
@@ -1380,16 +1395,13 @@ void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat
 		if (visible <= 0.0f) continue;
 		if (moon)
 		{
-			// Phases over 8 days of the weather clock (a game day is 14400 ticks), the same
-			// for everyone and untouched by /time set.
-			const double days = double(_world->weatherClock.ticks) / 14400.0;
 			const glm::vec3 position = cameraPos + glm::vec3(dir(cycle.moonDirection)) * 6000.0f;
 			glUseProgram(_moonProgram);
 			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"view"),1,GL_FALSE,glm::value_ptr(view));
 			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"projection"),1,GL_FALSE,glm::value_ptr(projection));
 			glUniform3fv(glGetUniformLocation(_moonProgram,"sunPosition"),1,glm::value_ptr(position));
-			glUniform1f(glGetUniformLocation(_moonProgram,"discScale"),1.6f);
-			glUniform1f(glGetUniformLocation(_moonProgram,"phase"),float(std::fmod(days / 8.0 + 0.5, 1.0))); // a new world starts at full moon
+			glUniform1f(glGetUniformLocation(_moonProgram,"discScale"),0.7f); // a little smaller than the sun's glow
+			glUniform1f(glGetUniformLocation(_moonProgram,"phase"),moonPhase());
 			glUniform1f(glGetUniformLocation(_moonProgram,"intensity"),visible);
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D,sceneDepth);
@@ -2441,7 +2453,7 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform1f(glGetUniformLocation(program, "shadowBiasConstant"), _shadowBiasConstant);
 	glm::vec3 sunDir = computeSunDirection(_world->timeValue);
 	glUniform3fv(glGetUniformLocation(program, "sunDir"), 1, glm::value_ptr(sunDir));
-	glUniform1f(glGetUniformLocation(program,"moonLightStrength"),MOON_LIGHT_STRENGTH);
+	glUniform1f(glGetUniformLocation(program,"moonLightStrength"),moonLight());
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
 	glUniform3f(glGetUniformLocation(program,"skyColor"),sky[0],sky[1],sky[2]);
 	glUniform1i(glGetUniformLocation(program,"timeValue"),_world->timeValue);

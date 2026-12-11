@@ -110,7 +110,7 @@ bool readWorld(const std::string &dir, WorldInfo &out)
 	readNumber(keys, "weatherTicks", out.weatherTicks);
 	unsigned weather = out.weather;
 	readNumber(keys, "weather", weather);
-	out.weather = weather < 5 ? uint8_t(weather) : 0; // weather::Force::COUNT
+	out.weather = weather < 8 ? uint8_t(weather) : 0; // weather::Force::COUNT
 	readNumber(keys, "weatherUntil", out.weatherUntil);
 	int flag;
 	flag = out.rules.pauseTime; readNumber(keys, "pauseTime", flag); out.rules.pauseTime = flag != 0;

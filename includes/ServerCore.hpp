@@ -60,7 +60,7 @@ public:
 	// Commands of the console and of ops in the chat (runCommand). stop and reload
 	// belong to the dedicated server: takeHostCommands hands them over.
 	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
-		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm [minutes]|auto], tp <player> <player>|<x y z>, reload, stop";
+		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto], tp <player> <player>|<x y z>, reload, stop";
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).

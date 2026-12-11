@@ -8,9 +8,10 @@ Weather
 • Fog that lies in the valleys on humid, calm nights and mornings, and clouds that come down to the ground
 • Volumetric clouds that follow the weather: cumulus, layers, storm towers, high veils; lit by the sun (red at sunset) and the moon, carried by the wind
 • The weather: every player sees the same weather, coming from the climate of each biome, fronts carried by the wind and the time of day (F3 shows it)
-• /weather clear, cloudy, rain or storm [minutes], and /weather auto (ops)
+• /weather clear, cloudy, rain, storm, cumulus, stratus or altocumulus [minutes], and /weather auto (ops)
 Sky
 • Sunrises and sunsets glow orange and pink, from an orange horizon to a deep blue sky, and the clouds catch the colours
+• Moonlight softly lights the night, bright at full moon and faint at new moon; the moon is smaller
 • Sun rays fan out through the gaps in the clouds, golden at sunrise and sunset
 • Stars on clear nights, turning with the sky, and a moon with phases (a full cycle every 8 days)
 • A physically based sky: the blue of the day, sunsets and twilight come from light scattering in the air, and the distant fog takes the colour of the sky behind it

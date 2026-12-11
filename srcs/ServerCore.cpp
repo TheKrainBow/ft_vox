@@ -871,7 +871,7 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 			if (words[1] == weather::forceName(weather::Force(f))) force = f;
 		float minutes = 0.0f;
 		if (force < 0 || (words.size() == 3 && (force == 0 || !number(words[2], minutes) || minutes <= 0.0f || minutes > 100000.0f)))
-			return reply(from, "Usage: weather [clear|cloudy|rain|storm [minutes]|auto]");
+			return reply(from, "Usage: weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto]");
 		_config.weather = uint8_t(force);
 		_config.weatherUntil = words.size() == 3 ? _config.weatherTicks + uint64_t(minutes * 60.0f * weather::TICKS_PER_SECOND) : 0;
 		broadcast(encode(timeMessage()));
