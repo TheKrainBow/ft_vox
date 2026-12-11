@@ -8,6 +8,7 @@
 #include "glm/gtc/type_ptr.hpp" 
 #include <iostream>
 #include <chrono>
+#include "PerfLog.hpp"
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -74,6 +75,7 @@ typedef  struct {
 // Teardown trace: where quitting spends its time; after a freeze, the last line is the step that hangs.
 inline void quitStep(const char *step)
 {
+	if (!perf::enabled()) return; // ft_voxDebug.exe or FT_VOX_PERF=1
 	static const auto start = std::chrono::steady_clock::now();
 	std::cout << "[quit] " << std::chrono::duration_cast<std::chrono::milliseconds>(
 		std::chrono::steady_clock::now() - start).count() << " ms: " << step << std::endl;
