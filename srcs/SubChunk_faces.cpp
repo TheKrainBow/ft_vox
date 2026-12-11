@@ -660,7 +660,9 @@ void SubChunk::sendFacesToDisplay()
 						addBlock(LOG, ivec3(x, y, z), T_LOG_TOP, T_LOG_TOP, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE);
 						break;
 					case LEAF:
-						addBlock(LEAF, ivec3(x, y, z), T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, true);
+						// Far (coarse) leaves are an opaque shell in the solid pass: drawn once,
+						// merged into big quads, and they hide what is behind them.
+						addBlock(LEAF, ivec3(x, y, z), T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, _resolution == 1);
 						break;
 					case CACTUS:
 						addBlock(CACTUS, ivec3(x, y, z), T_CACTUS_TOP, T_CACTUS_TOP, T_CACTUS_SIDE, T_CACTUS_SIDE, T_CACTUS_SIDE, T_CACTUS_SIDE);

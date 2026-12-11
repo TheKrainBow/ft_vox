@@ -33,7 +33,6 @@ vec2 revealRise(uint meta) {
 
 out vec2 TexCoord;
 flat out int TextureID;
-flat out float Res;
 out vec3 Normal;
 out vec3 FragPos;
 
@@ -41,7 +40,6 @@ void main()
 {
 	vec4 ssboValue = ssbo[gl_DrawID];
 	float res = ssboValue.w;
-	Res = res;
 
 	int instanceData = inst[gl_VertexID >> 2];
 

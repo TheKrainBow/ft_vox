@@ -19,9 +19,9 @@ class GenerationHost;
 class SubChunk
 {
 	public:
-		// Coarse (far) columns draw a leaf canopy as one shell: the faces between two
-		// leaves are subpixel there and cost the leaf, liquid, reflection and shadow
-		// passes alike (forests at render distance 127 took 15 ms of GPU).
+		// Coarse (far) columns draw a leaf canopy as one opaque shell: the faces
+		// between two leaves are subpixel there (forests at render distance 127
+		// took 15 ms of GPU).
 		bool showFace(char current, char neighbor, Direction dir) const {
 			if (current == LEAF && neighbor == LEAF && _resolution > 1) return false;
 			return faceDisplayCondition(current, neighbor, dir);

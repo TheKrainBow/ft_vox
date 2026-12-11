@@ -9,7 +9,6 @@ uniform bool showtrianglemesh; // wireframe mode toggle
 
 in vec2 TexCoord;
 flat in int TextureID;
-flat in float Res; // block size: above 1, a coarse far column
 in vec3 Normal;
 in vec3 FragPos;
 
@@ -158,11 +157,6 @@ void main() {
 	if (TextureID != 11) discard;
 
 	vec4 texColor = texture(textureArray, vec3(TexCoord, TextureID));
-	// Far leaves are a solid shell (SubChunk::showFace): their average colour, no holes.
-	if (Res > 1.0) {
-		vec4 mean = textureLod(textureArray, vec3(TexCoord, TextureID), 16.0);
-		texColor = vec4(mean.rgb / max(mean.a, 0.01), 1.0);
-	}
 	// In wireframe mode, don't discard by alpha so edges remain visible
 	if (!showtrianglemesh) {
 		// Masked alpha: discard mostly transparent texels so depth behaves like opaque
