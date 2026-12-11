@@ -147,6 +147,12 @@ void main() {
 
 		if (physicalSky)
 			fogLin = pow(sampleSkyView(skyView, invViewRot * (viewPosition.xyz / viewPosition.w)), vec3(2.2));
+		// The sky (depth still cleared) is not fogged: the physical sky already is the fog's
+		// colour, and fogging it dimmed the stars, moon and aurora behind it while the
+		// half-sky pixels on block edges (which take the block's depth) kept them: a bright
+		// outline around every silhouette. The gradient sky keeps a light cap for its horizon.
+		if (currentDepth >= 1.0)
+			fog = physicalSky ? 0.0 : min(fog, SKY_FOG_CAP);
 
 		// Blend
 		vec3 mixedLin  = mix(sceneLin, fogLin, fog);
