@@ -47,6 +47,11 @@ headless render of `clouds.frag` (EGL, scratch harness, not in the repo):
 - `weather_light.glsl`'s `cloudShadowMap` was left on unit 0 when unset (GL error in `test-player-light`):
   fixed binding 8. `test-player-light` still fails with "Fixture must contain a visible sun shadow",
   as it does on main.
+Sunrise and sunset (second round): `skyView.frag` adds a twilight grade (orange toward the sun,
+salmon-pink above, deep blue zenith) because single scattering in RGB gives a grey zenith whatever the
+coefficients (tried ozone, Mie, finer integration, a dome-lit multiple scattering); `twilight` in F3+T
+sets its strength, 0 = pure physics. Clouds take their light at a real altitude (km = (y - 64) / 100,
+so high clouds stay pink after sunset) and a low sun lights them up to 4x (eye adaptation).
 If an old `sky.cfg` exists, its cloud values override the new defaults: press Defaults in F3+T.
 
 ## Tuning

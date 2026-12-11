@@ -10,6 +10,7 @@ Weather
 • The weather: every player sees the same weather, coming from the climate of each biome, fronts carried by the wind and the time of day (F3 shows it)
 • /weather clear, cloudy, rain or storm [minutes], and /weather auto (ops)
 Sky
+• Sunrises and sunsets glow orange and pink, from an orange horizon to a deep blue sky, and the clouds catch the colours
 • Stars on clear nights, turning with the sky, and a moon with phases (a full cycle every 8 days)
 • A physically based sky: the blue of the day, sunsets and twilight come from light scattering in the air, and the distant fog takes the colour of the sky behind it
 Controls

@@ -4094,6 +4094,7 @@ void StoneEngine::renderSkyView()
 	glUniform3fv(glGetUniformLocation(shader.program, "nightTop"), 1, glm::value_ptr(nightTop));
 	glUniform3fv(glGetUniformLocation(shader.program, "nightHorizon"), 1, glm::value_ptr(nightHorizon));
 	glUniform1f(glGetUniformLocation(shader.program, "overcast"), _weatherDimming);
+	glUniform1f(glGetUniformLocation(shader.program, "twilight"), _atmosphere.twilight);
 	setAtmosphereUniforms(shader.program);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_BLEND);

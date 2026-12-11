@@ -22,6 +22,7 @@ struct AtmosphereParams {
 	float altitude = 0.2f;       // the eye at sea level, km
 	float altitudeScale = 1.0f;  // km climbed per 1000 blocks above sea level
 	float nightFloor = 1.0f;     // x the old night sky colour, so nights are not black
+	float twilight = 0.85f;      // sunrise/sunset grade: orange, pink, deep blue (skyView.frag)
 	// Clouds (shaders/postProcess/clouds.frag)
 	float cloudScale = 800.0f;   // blocks per shape noise tile (4 cells: a cumulus ~ 200 blocks)
 	float cloudDetail = 120.0f;  // blocks per detail noise tile
@@ -32,8 +33,8 @@ struct AtmosphereParams {
 	float fogDensity = 1.0f;     // ground fog, x the weather's fog amount
 
 	struct Field { const char *key; float AtmosphereParams::*value; float min, max, step; };
-	static const std::array<Field, 20> &fields() {
-		static const std::array<Field, 20> list{{
+	static const std::array<Field, 21> &fields() {
+		static const std::array<Field, 21> list{{
 			{"rayleighScale", &AtmosphereParams::rayleighScale, 0.0f, 4.0f, 0.05f},
 			{"rayleighHeight", &AtmosphereParams::rayleighHeight, 1.0f, 20.0f, 0.1f},
 			{"mieScale", &AtmosphereParams::mieScale, 0.0f, 10.0f, 0.05f},
@@ -47,6 +48,7 @@ struct AtmosphereParams {
 			{"altitude", &AtmosphereParams::altitude, 0.0f, 10.0f, 0.05f},
 			{"altitudeScale", &AtmosphereParams::altitudeScale, 0.0f, 20.0f, 0.1f},
 			{"nightFloor", &AtmosphereParams::nightFloor, 0.0f, 3.0f, 0.05f},
+			{"twilight", &AtmosphereParams::twilight, 0.0f, 1.0f, 0.05f},
 			{"cloudScale", &AtmosphereParams::cloudScale, 100.0f, 4000.0f, 10.0f},
 			{"cloudDetail", &AtmosphereParams::cloudDetail, 20.0f, 600.0f, 5.0f},
 			{"cloudDensity", &AtmosphereParams::cloudDensity, 0.0f, 20.0f, 0.1f},

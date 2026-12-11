@@ -78,8 +78,15 @@ void main()
 	if (t1 <= t0) { FragColor = vec4(0.0); return; }
 
 	// Light colour: the source's light after the atmosphere above the layer (red at sunset).
-	vec3 layerPoint = vec3(0.0, PLANET_RADIUS + viewerAltitude + 0.3, 0.0);
-	vec3 light = transmittanceTo(layerPoint, lightDir) * lightIntensity;
+	// at the clouds' real altitude (km, not blocks: cumulus ~1.5, cirrus ~8), so high
+	// clouds stay lit and pink a while after the sun has set for the ground.
+	vec3 lightLow = transmittanceTo(vec3(0.0, PLANET_RADIUS + max(0.3, (layerMin - 64.0) / 100.0), 0.0), lightDir) * lightIntensity;
+	vec3 lightHigh = transmittanceTo(vec3(0.0, PLANET_RADIUS + max(0.3, (layerMax - 64.0) / 100.0), 0.0), lightDir) * lightIntensity;
+	// The eye adapts as the light fades: a low sun lights the clouds up to 4x (the
+	// orange and pink of sunsets), as a photo exposed for the dusk sky shows.
+	float adapt = 1.0 + 3.0 * (1.0 - smoothstep(0.02, 0.35, lightDir.y));
+	lightLow *= adapt, lightHigh *= adapt;
+	vec3 light = 0.5 * (lightLow + lightHigh);
 	vec3 ambient = sampleSkyView(skyView, vec3(0.0, 1.0, 0.0));
 	ambient = pow(ambient, vec3(2.2)); // display -> roughly linear
 	// Under a cloud the light comes from the whole sky and the ground, not the zenith only: less blue.
@@ -122,6 +129,7 @@ void main()
 			float powder = 1.0 - exp(-2.0 * d * absorption * 20.0);
 			// Less sky light reaches low in the layer: darker bases, bright tops.
 			float height = clamp((p.y - layerMin) / max(layerMax - layerMin, 1.0), 0.0, 1.0);
+			light = mix(lightLow, lightHigh, height);
 			vec3 scattered = (light * lightT * phase * mix(1.0, powder, 0.5) + ambient * mix(0.4, 1.0, height)) * extinction;
 			radiance += transmittance * (scattered - scattered * stepT) / max(extinction, 1e-6);
 			weightedT += t * transmittance * (1.0 - stepT);
