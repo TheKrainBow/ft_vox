@@ -1,4 +1,9 @@
 [next]
+World
+• Faster world generation
+
+Fixes
+• Overlapping trees no longer look different from one player to another on the same server
 
 [v1.7.6]
 Launcher

@@ -172,22 +172,28 @@ CaveKind CaveGenerator::classify(const Column& column, int y) const {
 	float protection = surface * boundary;
 	// Entrances reuse the backbone's curves so their lower ends overlap real
 	// tunnels. The regional gate fades away as ordinary surface protection lifts.
-	float distance = tunnelDistance(SpaghettiA, SpaghettiB, x, wy, z,
-		s.spaghettiScaleXZ, s.spaghettiScaleY);
-	if (entrance && distance < s.entranceThickness * column.entrance * boundary *
-		(1 - smooth(s.surfaceProtectionDepth, s.entranceMaxDepth, depth)))
-		return CaveKind::Entrance;
-	if (protection == 0) return CaveKind::Solid;
+	float entranceLimit = entrance ? s.entranceThickness * column.entrance * boundary *
+		(1 - smooth(s.surfaceProtectionDepth, s.entranceMaxDepth, depth)) : 0;
 	float maximumWidth = s.spaghettiThickness + s.spaghettiDepthBonus * deep + 2*std::abs(s.spaghettiThicknessVariation);
-	if (distance < (maximumWidth + s.spaghettiRoughnessStrength) * protection) {
-		float width = s.spaghettiThickness + s.spaghettiDepthBonus * deep +
-			s.spaghettiThicknessVariation * sample(Thickness, x, wy, z, s.thicknessScale, s.thicknessScale);
-		if (distance < (width + s.spaghettiRoughnessStrength) * protection) {
-			float roughness = sample(Roughness, x, wy, z, s.spaghettiRoughnessScale, s.spaghettiRoughnessScale);
-			if (distance < (width - roughness * s.spaghettiRoughnessStrength) * protection)
-				return CaveKind::Spaghetti;
+	float spaghettiLimit = (maximumWidth + s.spaghettiRoughnessStrength) * protection;
+	// distance = max(|A|, |B|) only passes tests below these limits: when |A| alone
+	// fails them all, B cannot change the result, so it is not sampled.
+	float limit = std::max(entranceLimit, spaghettiLimit);
+	float a = limit > 0 ? std::abs(sample(SpaghettiA, x, wy, z, s.spaghettiScaleXZ, s.spaghettiScaleY)) : limit;
+	if (a < limit) {
+		float distance = std::max(a, std::abs(sample(SpaghettiB, x, wy, z, s.spaghettiScaleXZ, s.spaghettiScaleY)));
+		if (distance < entranceLimit) return CaveKind::Entrance;
+		if (distance < spaghettiLimit) {
+			float width = s.spaghettiThickness + s.spaghettiDepthBonus * deep +
+				s.spaghettiThicknessVariation * sample(Thickness, x, wy, z, s.thicknessScale, s.thicknessScale);
+			if (distance < (width + s.spaghettiRoughnessStrength) * protection) {
+				float roughness = sample(Roughness, x, wy, z, s.spaghettiRoughnessScale, s.spaghettiRoughnessScale);
+				if (distance < (width - roughness * s.spaghettiRoughnessStrength) * protection)
+					return CaveKind::Spaghetti;
+			}
 		}
 	}
+	if (protection == 0) return CaveKind::Solid;
 	if (isCheese(column, x, wy, z, protection, deep)) return CaveKind::Cheese;
 	float mask = smooth(s.noodleRegionThreshold, s.noodleRegionThreshold + s.noodleRegionFade,
 		sample(NoodleRegion, x, wy, z, s.noodleRegionScale, s.noodleRegionScale));
