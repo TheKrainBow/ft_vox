@@ -67,34 +67,40 @@ float auroraNoise(vec2 p)
 }
 
 // Northern lights: curtains hanging in a layer high above the ground (real ones,
-// 100 to 300 km up), sampled where the view ray crosses stacked heights. The lower
-// edge is the bright oxygen green (557.7 nm); higher up, where the air is thinner,
-// the red oxygen line (630 nm) and a little blue-violet nitrogen take over. Fixed to
-// the ground, not the stars; strongest towards the north (-z).
+// 100 to 300 km up), sampled where the view ray crosses stacked heights. The bright
+// oxygen green (557.7 nm) fills the curtain, a hint of red oxygen (630 nm) and violet
+// nitrogen at the top. Fixed to the ground, not the stars; strongest towards the north
+// (-z) and up overhead. Values are display colours (the sky is not tone mapped).
 vec3 aurora(vec3 direction)
 {
-	if (auroraVisibility <= 0.0 || direction.y < 0.01) return vec3(0.0);
+	if (auroraVisibility <= 0.0) return vec3(0.0);
+	// The whole night sky turns a deep blue around it (airglow, and the eye adapting).
+	vec3 glow = vec3(0.01, 0.035, 0.10) * smoothstep(-0.1, 0.4, direction.y);
+	if (direction.y < 0.01) return glow * auroraVisibility;
 	const int LAYERS = 32;
 	vec3 sum = vec3(0.0);
 	float jitter = auroraHash(gl_FragCoord.xy); // per pixel: no bands between the layers
 	for (int i = 0; i < LAYERS; ++i) {
 		float h = (float(i) + jitter) / float(LAYERS); // 0 the lower edge .. 1 the top
-		vec2 p = direction.xz / direction.y * (1.0 + 1.2 * h); // where the ray reaches this height
+		vec2 p = direction.xz / direction.y * (1.0 + 1.5 * h); // where the ray reaches this height
 		// The curtain folds: a wavy line running east-west, slowly writhing.
-		float fold = p.y + 2.2 * auroraNoise(vec2(p.x * 0.22, auroraTime * 0.02))
-			+ 0.5 * auroraNoise(vec2(p.x * 1.1 - auroraTime * 0.06, p.y * 0.4));
-		float across = abs(fract(fold * 0.3) - 0.5) * 2.0;     // 0 on a curtain
-		float sheet = 1.0 - smoothstep(0.0, 0.05 + 0.12 * h, across); // the top spreads and blurs
-		// Rays: vertical streaks along the curtain, flickering slowly.
-		float rays = pow(auroraNoise(vec2(p.x * 9.0 + fold * 3.0, auroraTime * 0.25)), 2.0) * 1.6 + 0.2;
-		// Northward, and not right overhead nor far off at the horizon.
-		float north = smoothstep(2.0, -1.5, p.y) * smoothstep(-9.0, -3.0, p.y);
-		vec3 tint = mix(vec3(0.15, 1.0, 0.45), vec3(0.85, 0.15, 0.45), smoothstep(0.3, 0.9, h))
-			+ vec3(0.2, 0.1, 0.6) * smoothstep(0.85, 1.0, h);
-		sum += tint * sheet * rays * north * exp(-3.5 * h);
+		float fold = p.y + 2.2 * auroraNoise(vec2(p.x * 0.18, auroraTime * 0.02))
+			+ 0.5 * auroraNoise(vec2(p.x * 0.9 - auroraTime * 0.05, p.y * 0.4));
+		float across = abs(fract(fold * 0.22) - 0.5) * 2.0; // 0 on a curtain
+		// A bright core and a wide soft glow around it; the top spreads.
+		float width = 0.05 + 0.15 * h;
+		float sheet = exp(-across * across / (width * width)) + 0.25 * exp(-across * across / 0.1);
+		// Soft vertical streaks along the curtain, flickering slowly.
+		float rays = 0.65 + 0.35 * auroraNoise(vec2(p.x * 5.0 + fold * 2.0, auroraTime * 0.2));
+		float place = smoothstep(6.0, 0.0, p.y) * smoothstep(-14.0, -5.0, p.y);
+		vec3 tint = mix(vec3(0.25, 1.0, 0.6), vec3(0.15, 0.9, 0.7), h)
+			+ vec3(0.35, 0.0, 0.3) * smoothstep(0.75, 1.0, h);
+		sum += tint * sheet * rays * place * exp(-1.8 * h);
 	}
 	// Air near the horizon swallows it, like the stars.
-	return sum * (0.16 / float(LAYERS) * 24.0) * auroraVisibility * smoothstep(0.01, 0.2, direction.y);
+	vec3 light = sum * (4.5 / float(LAYERS)) * smoothstep(0.01, 0.15, direction.y);
+	light += vec3(0.6, 0.25, 0.45) * max(light.g - 0.75, 0.0); // the brightest folds wash out to white-mint
+	return (glow + light) * auroraVisibility;
 }
 
 void main() {
