@@ -3920,9 +3920,20 @@ void StoneEngine::postProcessGodRays()
 	// Intensity scales with sun altitude and underwater state
 	float sunHeight = glm::clamp((sunPos.y - camPos.y) / 6000.0f, 0.0f, 1.0f);
 	// Boost underwater so rays are more visible while submerged, avoid overexposure
-	float baseIntensity = _world->player.isUnderWater() ? 1.25f : 0.60f;
-	float rayIntensity = baseIntensity * sunHeight;
+	float rayIntensity = 1.25f * sunHeight;
+	if (!_world->player.isUnderWater())
+	{
+		// Above water the shafts are crepuscular rays: strongest with a low sun, as the light
+		// crosses more air (they only show through gaps in clouds and trees).
+		const float y = computeSunDirection(_world->timeValue).y;
+		rayIntensity = 0.4f * glm::smoothstep(-0.03f, 0.03f, y) * (0.5f + 0.5f * (1.0f - glm::smoothstep(0.05f, 0.45f, y)));
+	}
 	glUniform1f(glGetUniformLocation(shader.program, "rayIntensity"), rayIntensity);
+	{
+		const float y = std::max(0.0f, computeSunDirection(_world->timeValue).y);
+		const glm::vec3 tint = glm::mix(glm::vec3(1.0f, 0.5f, 0.15f), glm::vec3(1.0f, 0.95f, 0.85f), glm::smoothstep(0.0f, 0.4f, y));
+		glUniform3fv(glGetUniformLocation(shader.program, "rayTint"), 1, glm::value_ptr(tint));
+	}
 	// Shafts come through gaps in the clouds: last frame's cloud coverage masks the sky.
 	glActiveTexture(GL_TEXTURE2);
 	glBindTexture(GL_TEXTURE_2D, _cloudTex);
