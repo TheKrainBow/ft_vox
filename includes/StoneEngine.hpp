@@ -72,8 +72,9 @@ class StoneEngine {
 		GLuint shadowShaderProgram = 0;	// depth-only terrain pass
 		GLuint shadowFBO = 0;
 		GLuint shadowMap = 0;
-		// Covers SHADOW_DISTANCE_CHUNKS around the player at ~0.125 block per texel.
-		int shadowMapSize = 8192;
+		// Covers SHADOW_DISTANCE_CHUNKS around the player at 0.5 block per texel. Each
+		// sun step (0.25°, ~2/s) redraws it whole: 8192² cost a ~7 ms frame each time.
+		int shadowMapSize = 4096;
 		glm::mat4 lightSpaceMatrix{1.0f};
 		glm::vec3 _shadowCenter{0.0f, 0.0f, 0.0f};
 		float _shadowTexelWorld = 0.0f;
