@@ -1005,19 +1005,30 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 		_transparentArena.release(it->second.transparent);
 		it = _columnMeshes.erase(it);
 	}
-	// Remeshed columns keep their slot if they still fit; a full buffer (or one
-	// mostly dead space) is rebuilt whole, which needs every column's instances.
+	// Remeshed columns keep their slot if they still fit. A full buffer grows and
+	// one mostly dead space is packed: both are GPU copies, so only remeshed
+	// columns leave the CPU (a full rebuild re-sent ~100 MB in one frame).
 	if (!full) {
-		for (auto& [chunk, mesh] : shown)
-			if (mesh->fresh && (!_solidArena.place(mesh->solid, uint32_t(mesh->solidVerts.size()))
-				|| !_transparentArena.place(mesh->transparent, uint32_t(mesh->transparentVerts.size())))) {
-				full = true;
-				break;
+		auto place = [](InstanceArena& arena, InstanceArena::Slot& slot, uint32_t count) {
+			if (!arena.place(slot, count)) {
+				arena.grow(InstanceArena::slotSize(count));
+				arena.place(slot, count);
 			}
-		full = full || _solidArena.fragmented() || _transparentArena.fragmented();
-		if (full)
+		};
+		for (auto& [chunk, mesh] : shown)
+			if (mesh->fresh) {
+				place(_solidArena, mesh->solid, uint32_t(mesh->solidVerts.size()));
+				place(_transparentArena, mesh->transparent, uint32_t(mesh->transparentVerts.size()));
+			}
+		auto compact = [&](InstanceArena& arena, InstanceArena::Slot ColumnMesh::*member, DisplayData* out) {
+			if (!arena.fragmented()) return;
+			std::vector<InstanceArena::Slot*> slots;
 			for (auto& [chunk, mesh] : shown)
-				if (!mesh->fresh) { snapshotColumn(chunk, *mesh); mesh->fresh = true; }
+				if ((mesh->*member).capacity) slots.push_back(&(mesh->*member));
+			out->moves = arena.compact(std::move(slots));
+		};
+		compact(_solidArena, &ColumnMesh::solid, fillData);
+		compact(_transparentArena, &ColumnMesh::transparent, transparentFillData);
 	}
 	if (full) {
 		uint32_t solidEnd = 0, transparentEnd = 0;
@@ -1033,6 +1044,8 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 		transparentFillData->vertexData.assign(_transparentArena.capacity, 0);
 	}
 	fillData->fullInstances = transparentFillData->fullInstances = full;
+	fillData->instanceCapacity = _solidArena.capacity;
+	transparentFillData->instanceCapacity = _transparentArena.capacity;
 	auto place = [full](DisplayData* out, const InstanceArena::Slot& slot, std::vector<int>& verts) {
 		if (full) std::copy(verts.begin(), verts.end(), out->vertexData.begin() + slot.offset);
 		else if (!verts.empty()) {

@@ -76,6 +76,7 @@ void ChunkRenderer::shutdownGL()
 void ChunkRenderer::setViewProj(glm::vec4 planes[6]) {
 	// Orphan UBO storage to avoid writing into memory potentially in use
 	glNamedBufferData(_frustumUBO, 6 * sizeof(glm::vec4), planes, GL_DYNAMIC_DRAW);
+	++_frustumRevision;
 }
 
 // Swap old rendering data with new staged data from ChunkLoader
@@ -287,15 +288,23 @@ int ChunkRenderer::renderTransparentBlocks()
 	if (_needTransparentUpdate) { auto start = perf::Clock::now(); pushVerticesToOpenGL(true); perf::upload(uploadBytes(_transparentDrawData), start); }
 	if (_transpDrawCount == 0) return 0;
 
-	// Bypass compute compaction for transparent: use template commands and SOURCE buffers
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _transpPosSrcSSBO);
+	// Frustum-culled once per view: the leaf, liquid and reflection passes share it.
+	// Draw order does not matter (liquids are depth-peeled, leaves not blended).
+	if (_transpCulledRevision != _frustumRevision) {
+		glMemoryBarrier(GL_ALL_BARRIER_BITS); // the last draw read the buffers culling rewrites
+		runGpuCulling(true, 0);
+		_transpCulledRevision = _frustumRevision;
+	}
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _transpPosSSBO);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _transpInstSSBO);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, _transpMetaSrcSSBO);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, _transpMetaSSBO);
 
 	glBindVertexArray(_transparentVao);
-	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transpTemplIndirectBuffer);
-	glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _transpDrawCount,
-							  sizeof(DrawElementsIndirectCommand));
+	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transparentIndirectBuffer);
+	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _transpParamsBuf);
+	glMultiDrawElementsIndirectCount(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, 0, _transpDrawCount,
+		sizeof(DrawElementsIndirectCommand));
+	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
 	// Set an upload guard after finishing transparent draw, too
@@ -323,7 +332,11 @@ int ChunkRenderer::renderTransparentBlocks()
 int ChunkRenderer::renderTransparentBlocksForShadow()
 {
 	if (!_transparentDrawData || _transpDrawCount == 0) return 0;
-	runGpuCulling(true, 0);
+	if (_transpCulledRevision != _frustumRevision) {
+		glMemoryBarrier(GL_ALL_BARRIER_BITS);
+		runGpuCulling(true, 0);
+		_transpCulledRevision = _frustumRevision;
+	}
 
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _transpPosSSBO);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _transpInstSSBO);
@@ -598,6 +611,23 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 
 	auto uploadInstances = [&](GLuint& buf, GLsizeiptr& cap, GLsizeiptr bytes, const DisplayData& d) {
 		if (d.fullInstances) { ensureCapacityAndUpload(buf, cap, bytes, d.vertexData.data(), GL_DYNAMIC_DRAW); return; }
+		// A grown or packed layout: a new buffer filled from the old one on the GPU.
+		const GLsizeiptr wanted = GLsizeiptr(d.instanceCapacity) * GLsizeiptr(sizeof(int));
+		if (!d.moves.empty() || wanted > cap) {
+			GLuint grown = 0;
+			glCreateBuffers(1, &grown);
+			glNamedBufferData(grown, std::max<GLsizeiptr>(1, wanted), nullptr, GL_DYNAMIC_DRAW);
+			auto copy = [&](uint32_t from, uint32_t to, uint32_t count) {
+				const GLsizeiptr src = GLsizeiptr(from) * GLsizeiptr(sizeof(int)), dst = GLsizeiptr(to) * GLsizeiptr(sizeof(int));
+				const GLsizeiptr size = std::min({GLsizeiptr(count) * GLsizeiptr(sizeof(int)), cap - src, wanted - dst});
+				if (size > 0) glCopyNamedBufferSubData(buf, grown, src, dst, size);
+			};
+			if (d.moves.empty()) copy(0, 0, uint32_t(cap / GLsizeiptr(sizeof(int))));
+			for (const auto& move : d.moves) copy(move.from, move.to, move.count);
+			glDeleteBuffers(1, &buf);
+			buf = grown;
+			cap = wanted;
+		}
 		if (d.patches.empty()) return;
 
 		// Queue each GPU copy after the draws that read the instance slots.
@@ -658,6 +688,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		ensureCapacityOnly(_transpPosSSBO, _capTranspSSBO, bytesSSBO, GL_DYNAMIC_DRAW);
 
 		_transpDrawCount = (GLsizei)nCmd;
+		_transpCulledRevision = ~uint64_t(0); // new commands: cull again
 		perf::counters().transparentDraws = nCmd;
 		_needTransparentUpdate = false;
 	}

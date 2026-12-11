@@ -82,6 +82,7 @@ inline void quitStep(const char *step)
 }
 
 struct InstancePatch { uint32_t offset, count, data; }; // data: index into DisplayData::patchData
+struct InstanceMove { uint32_t from, to, count; }; // a GPU copy from the old instance buffer
 
 struct DisplayData {
 	std::vector<vec4>                       ssboData;
@@ -89,6 +90,10 @@ struct DisplayData {
 	// buffer keeps its content and only `patches` are copied into it.
 	std::vector<int>                        vertexData;
 	bool                                    fullInstances = true;
+	// Not full: the buffer first becomes instanceCapacity instances long; with
+	// `moves`, a new buffer holding only those runs of the old one (sorted by from).
+	uint32_t                                instanceCapacity = 0;
+	std::vector<InstanceMove>               moves;
 	std::vector<InstancePatch>              patches;
 	std::vector<int>                        patchData;
 	std::vector<DrawArraysIndirectCommand>  indirectBufferData;

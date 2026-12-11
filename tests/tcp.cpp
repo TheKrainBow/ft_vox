@@ -142,13 +142,14 @@ int main() {
 	assert(server.playerCount() == 2);
 
 	// Chat: a line goes to everyone with its sender; commands are for ops only.
+	alice.pump(); // the join/leave lines already sent, so the clear drops them
 	alice.got.clear();
 	alice.conn->send(encode(Chat{0, "", "  hello\x01 bob  "}));
 	Chat said;
 	assert(bob.waitFor(said, [](const Chat &c) { return c.name == "alice"; }) && said.text == "hello bob" && said.id != 0 && !said.op);
 	// UTF-8 accents go through; a malformed byte and a control character do not.
 	alice.conn->send(encode(Chat{0, "", "\xC3\xA7" "a va, \xC3\xA9t\xC3\xA9 \xFF\x07!"}));
-	assert(bob.waitFor(said, [](const Chat &c) { return c.text[0] != 'h'; }) && said.text == "\xC3\xA7" "a va, \xC3\xA9t\xC3\xA9 !");
+	assert(bob.waitFor(said, [](const Chat &c) { return c.name == "alice" && c.text[0] != 'h'; }) && said.text == "\xC3\xA7" "a va, \xC3\xA9t\xC3\xA9 !");
 	alice.conn->send(encode(Chat{0, "", "/time set 0"}));
 	Chat answer;
 	assert(alice.waitFor(answer, [](const Chat &c) { return c.id == 0; }) && answer.text == "Only ops can use commands");

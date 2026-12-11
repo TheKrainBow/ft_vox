@@ -43,6 +43,8 @@ private:
 	GLuint									_transpPosSrcSSBO = 0;  // binding 0 for transparent pass
 	GLuint									_solidInstSSBO = 0;     // binding=4 for SOLID
 	GLuint									_transpInstSSBO = 0;    // binding=4 for TRANSPARENT
+	// Bumped by setViewProj; the transparent commands are culled for _transpCulledRevision.
+	uint64_t								_frustumRevision = 0, _transpCulledRevision = ~uint64_t(0);
 	// Per-draw meta (direction etc.)
 	// For compute: SRC is read-only; DST is compacted alongside commands
 	GLuint									_solidMetaSrcSSBO = 0;
