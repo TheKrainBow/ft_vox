@@ -1548,6 +1548,15 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[CLOUD_SHADOW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudShadow.frag");
 	initCloudNoise();
 	initCloudTarget();
+	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
+	glGenVertexArrays(1, &_precipVao); // empty: the vertex shader makes everything
+	glGenTextures(1, &_roofTex);
+	glBindTexture(GL_TEXTURE_2D, _roofTex);
+	_roofHeights.assign(size_t(ROOF_SIZE * ROOF_SIZE), 1e9f); // unknown: no drops until scanned
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, ROOF_SIZE, ROOF_SIZE, 0, GL_RED, GL_FLOAT, _roofHeights.data());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glBindTexture(GL_TEXTURE_2D, 0);
 	createPostProcessShader(
 		postProcessShaders[CROSSHAIR],
 		"shaders/postProcess/postProcess.vert",
@@ -3375,6 +3384,11 @@ void StoneEngine::display()
 		&& renderClouds();
 	if (_cloudsDrawn)
 		blitColor(writeFBO, readFBO);
+	if (_settings.precipitation && !showTriangleMesh && !_menuWorld)
+	{
+		renderPrecipitation();
+		blitColor(writeFBO, readFBO);
+	}
 	perf::mark("clouds");
 
 	// Apply the immersion filter after sun/moon compositing, before the UI.
@@ -4400,6 +4414,81 @@ void StoneEngine::renderCloudShadow()
 	glCleanupTextureState();
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(0, 0, windowWidth, windowHeight);
+}
+
+// A few rows of the roof map a frame: each texel is the world column around the
+// camera whose x and z match it modulo ROOF_SIZE.
+void StoneEngine::updateRoofMap()
+{
+	const glm::ivec3 eye = glm::ivec3(glm::floor(_viewPos));
+	const auto wrap = [](int v) { return ((v % ROOF_SIZE) + ROOF_SIZE) % ROOF_SIZE; };
+	const int x0 = eye.x - ROOF_SIZE / 2, z0 = eye.z - ROOF_SIZE / 2;
+	for (int r = 0; r < ROOF_ROWS_PER_FRAME; ++r, _roofRow = (_roofRow + 1) % ROOF_SIZE)
+	{
+		const int z = z0 + wrap(_roofRow - z0);
+		for (int i = 0; i < ROOF_SIZE; ++i)
+		{
+			const int x = x0 + i;
+			const glm::ivec2 chunk(int(std::floor(float(x) / CHUNK_SIZE)), int(std::floor(float(z) / CHUNK_SIZE)));
+			const TopBlock top = _world->chunkMgr.loader().findTopBlockY(chunk, {x, z}, true);
+			_roofHeights[size_t(_roofRow * ROOF_SIZE + wrap(x))] = top.type ? float(top.height + 1) : 1e9f;
+		}
+		glBindTexture(GL_TEXTURE_2D, _roofTex);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, _roofRow, ROOF_SIZE, 1, GL_RED, GL_FLOAT, &_roofHeights[size_t(_roofRow * ROOF_SIZE)]);
+	}
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// Rain and snow over the frame (writeFBO, depth-tested against the scene).
+void StoneEngine::renderPrecipitation()
+{
+	updateRoofMap();
+	const weather::Region *here = weatherAt(_viewPos);
+	bool any = false;
+	for (const weather::Region &r : _world->weatherRegions)
+		any = any || r.precipitation > 0.0f;
+	if (!here || !any)
+		return;
+	static const int DROPS[5] = {3000, 3000, 6000, 12000, 20000};
+	const int drops = DROPS[std::clamp(_settings.clouds, 0, 4)];
+	glm::mat4 viewRot(1.0f);
+	viewRot = glm::rotate(viewRot, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
+	viewRot = glm::rotate(viewRot, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	const auto cycle = dayNightCycle(_world->timeValue);
+	const float light = (0.15f + 0.85f * cycle.sunVisibility) * (1.0f - 0.5f * _weatherDimming);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glViewport(0, 0, windowWidth, windowHeight);
+	glUseProgram(_precipProgram);
+	glUniformMatrix4fv(glGetUniformLocation(_precipProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
+	glUniformMatrix4fv(glGetUniformLocation(_precipProgram, "viewRot"), 1, GL_FALSE, glm::value_ptr(viewRot));
+	glUniform3fv(glGetUniformLocation(_precipProgram, "cameraPos"), 1, glm::value_ptr(_viewPos));
+	glUniform1f(glGetUniformLocation(_precipProgram, "time"), float(std::fmod(glfwGetTime(), 3600.0)));
+	glUniform3f(glGetUniformLocation(_precipProgram, "boxSize"), 48.0f, 40.0f, 48.0f);
+	glUniform2f(glGetUniformLocation(_precipProgram, "wind"), here->windX, here->windZ);
+	glUniform2f(glGetUniformLocation(_precipProgram, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE),
+		float(_world->weatherOriginZ * weather::REGION_SIZE));
+	glUniform1f(glGetUniformLocation(_precipProgram, "weatherExtent"), float(weather::REGION_SIZE * weather::MAP_SIZE));
+	glUniform1i(glGetUniformLocation(_precipProgram, "roofSize"), ROOF_SIZE);
+	glUniform1f(glGetUniformLocation(_precipProgram, "lightLevel"), light);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, _weatherTex[1]);
+	glUniform1i(glGetUniformLocation(_precipProgram, "weatherB"), 0);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, _roofTex);
+	glUniform1i(glGetUniformLocation(_precipProgram, "roofMap"), 1);
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_LESS);
+	glDepthMask(GL_FALSE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDisable(GL_CULL_FACE);
+	glBindVertexArray(_precipVao);
+	glDrawArraysInstanced(GL_TRIANGLES, 0, 6, drops);
+	glBindVertexArray(0);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_TRUE);
+	glCleanupTextureState();
 }
 
 void StoneEngine::bindSkyView(GLuint program)

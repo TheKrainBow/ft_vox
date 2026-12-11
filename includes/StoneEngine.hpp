@@ -246,6 +246,13 @@ class StoneEngine {
 		// Weather on the light, eased over a few seconds: overcast dims, rain thickens the fog.
 		float _weatherDimming = 0.0f, _weatherFog = 0.0f, _dimTarget = 0.0f, _rainTarget = 0.0f;
 		double _weatherEaseTime = 0.0;
+		// Rain and snow (precipitation.vert): drops from instance hashes, hidden under
+		// the roof map: the top solid or liquid block + 1 of each column, wrapped every
+		// ROOF_SIZE blocks, rescanned ROOF_ROWS_PER_FRAME rows a frame.
+		static constexpr int ROOF_SIZE = 64, ROOF_ROWS_PER_FRAME = 4;
+		GLuint _precipProgram = 0, _precipVao = 0, _roofTex = 0;
+		std::vector<float> _roofHeights;
+		int _roofRow = 0;
 		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
 		AtmosphereParams _atmosphere;
 		bool _skyTuning = false; // F3+T: the atmosphere sliders
@@ -458,6 +465,8 @@ class StoneEngine {
 		void initCloudTarget();
 		bool renderClouds(); // false: nothing drawn
 		void renderCloudShadow();
+		void updateRoofMap();
+		void renderPrecipitation();
 		void setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog);
 		glm::vec3 cloudLightDir(float &intensity) const;
 		const weather::Region *weatherAt(glm::vec3 position) const;
