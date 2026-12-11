@@ -1,4 +1,6 @@
 [next]
+Launcher
+• Ctrl+R looks for new versions without restarting the launcher
 
 [v1.7.5]
 Launcher

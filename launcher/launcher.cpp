@@ -484,9 +484,22 @@ void loadVersions()
 	busy = false;
 	pickDefault();
 	if (!reached) status = rows.empty() ? L"Cannot reach the update server, and nothing is installed yet."
-		: L"Offline: only installed versions can start.";
-	else status = rows.empty() ? L"No version published yet." : L"Pick a version, then Play.";
+		: L"Offline: only installed versions can start. Ctrl+R retries.";
+	else status = rows.empty() ? L"No version published yet." : L"Pick a version, then Play. Ctrl+R looks for new ones.";
 	refresh();
+}
+
+// Ctrl+R: fetch the published versions again, as at start. UI thread.
+void reloadVersions()
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (busy) return; // a download or a load already runs
+		busy = true;
+		status = L"Looking for versions...";
+	}
+	refresh();
+	std::thread(loadVersions).detach();
 }
 
 // Worker: the notes of version `name`; dropped if another version's were asked meanwhile.
@@ -976,6 +989,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 		if (wParam == VK_UP) select(selected - 1);
 		else if (wParam == VK_DOWN) select(selected + 1);
 		else if (wParam == VK_RETURN) startPlay(false);
+		else if (wParam == 'R' && (GetKeyState(VK_CONTROL) & 0x8000)) reloadVersions();
 		return 0;
 	case WM_REFRESH:
 		InvalidateRect(hwnd, nullptr, FALSE);
