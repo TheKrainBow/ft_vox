@@ -101,6 +101,9 @@ class StoneEngine {
 		int _layerDandelion = -1;
 		int _layerCyan = -1;
 		int _layerDeadBush = -1;
+		int _layerRedMushroom = -1, _layerBrownMushroom = -1;
+		int _layerSnowBush = -1;
+		int plantLayer(BlockType block) const;
 		using FlowerInstance = World::FlowerInstance;
 		// Rebuilt each frame for visible chunks
 

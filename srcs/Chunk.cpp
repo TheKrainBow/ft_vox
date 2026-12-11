@@ -183,8 +183,7 @@ TopBlock Chunk::getTopBlock(int localX, int localZ, bool includeLiquids) {
 		uint8_t block = sub->getBlock({localX, y, localZ});
 		// Treat decorative plants as non-solid for ground queries
 		if (block != AIR && (includeLiquids || !isLiquid(block)) &&
-			block != FLOWER_POPPY && block != FLOWER_DANDELION &&
-			block != FLOWER_CYAN && block != FLOWER_SHORT_GRASS && block != FLOWER_DEAD_BUSH)
+			!isFlower(block))
 			return {subY * CHUNK_SIZE + y, (char)block, {0.0, 0.0}};
 	}
 	}
@@ -224,8 +223,7 @@ TopBlock Chunk::getFirstSolidBelow(int localX, int startLocalY, int localZ, int 
 			const uint8_t block = sub->getBlock({localX, y, localZ});
 			// Ignore decorative plants for collision/ground detection
 			if (block != AIR && !isLiquid(block) &&
-				block != FLOWER_POPPY && block != FLOWER_DANDELION &&
-				block != FLOWER_CYAN && block != FLOWER_SHORT_GRASS && block != FLOWER_DEAD_BUSH) {
+				!isFlower(block)) {
 				return { subY * CHUNK_SIZE + y, static_cast<char>(block), {0.0, 0.0} };
 			}
 		}

@@ -93,7 +93,9 @@ struct IncrementalDisplayTest {
 			assert(loader.setBlock({0, 0}, {5, y + 1, 5}, STONE, true));
 			DisplayData s, t; build(s, t);
 			assert(!s.fullInstances && !s.patches.empty());
-			assert(s.patchData.size() * 4 < s.ssboData.size() * 16 * 32); // a column, not the world
+			const auto slot = loader._columnMeshes.at({0, 0}).solid;
+			for (const auto& patch : s.patches)
+				assert(patch.offset >= slot.offset && patch.offset + patch.count <= slot.offset + slot.capacity);
 			apply(s, t);
 		}
 		{ // water appears (transparent) and a column grows past its slot: moved to the end

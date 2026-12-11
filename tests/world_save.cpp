@@ -87,6 +87,27 @@ int main() {
 	assert(player && player->position == glm::vec3(1.5f, 70.25f, -3.0f) && player->yaw == 90.0f && player->pitch == -10.0f);
 	assert(!save::readPlayer(dir, "bob"));
 	assert(save::listWorlds() == std::vector<std::string>{"Test"});
+	// Same-version flows resume. Older and unversioned regions rebuild flow
+	// from the current terrain and source edits, even with a current world.cfg.
+	const std::vector<uint8_t> states{WATER, LAVA, COBBLE, AIR, WATER_FLOW_1, WATER_FALLING, LAVA_FLOW_1, LAVA_FALLING};
+	std::vector<Edits> wet{{-3, 5, 9, {}}};
+	for (uint8_t x = 0; x < states.size(); ++x)
+		wet[0].cells.push_back({x, 0, 180, states[x]});
+	assert(save::writeRegion(dir, -1, 0, wet));
+	auto resumed = save::readRegions(dir);
+	assert(resumed.size() == 1 && resumed[0].cells.size() == states.size());
+	for (size_t i = 0; i < states.size(); ++i) assert(resumed[0].cells[i].block == states[i]);
+	for (bool legacy : {false, true}) {
+		Writer w;
+		if (!legacy) w(uint16_t(GENERATOR_VERSION - 1));
+		w(wet);
+		std::string bytes = legacy ? "FVR1" : "FVR2";
+		bytes.append(w.bytes.begin(), w.bytes.end());
+		assert(save::writeFile(dir + "/regions/r.-1.0.bin", bytes));
+		auto migrated = save::readRegions(dir);
+		assert(migrated.size() == 1 && migrated[0].cells.size() == 4 && migrated[0].version == 9);
+		for (size_t i = 0; i < 4; ++i) assert(migrated[0].cells[i].block == states[i]);
+	}
 	// A corrupt region is skipped, not fatal.
 	{ std::ofstream(fs::path(dir) / "regions" / "r.9.9.bin") << "FVR1garbage"; }
 	assert(save::readRegions(dir).size() == 1);

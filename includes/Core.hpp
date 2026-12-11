@@ -94,7 +94,7 @@ inline bool isTransparent(char block)
 {
 	// Treat CACTUS like LOG for face-visibility decisions so ground caps render
 	// under the inset mesh (prevents a visible ring gap around the base).
-	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || block == FLOWER_POPPY || block == FLOWER_DANDELION || block == FLOWER_CYAN || block == FLOWER_SHORT_GRASS || block == FLOWER_DEAD_BUSH;
+	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || isFlower(block);
 }
 
 // Display logs only if sides. Inline: the mesher calls it for every face of every block.

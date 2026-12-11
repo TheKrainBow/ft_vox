@@ -83,7 +83,7 @@ class SubChunk
 		void addFace(ivec3 position, Direction dir, TextureType texture, bool isTransparent);
 		void loadHeight(int prevResolution);
 		void loadBiome(int prevResolution);
-		void loadOcean(int x, int z, size_t ground, size_t adjustedOceanHeight);
+		void loadOcean(int x, int z, int ground, int seaLevel);
 		void loadPlaine(int x, int z, size_t ground);
 		void loadPlainsRare(int x, int z, size_t ground);
 		void loadPlainsPatches(int x, int z, size_t ground);
@@ -91,8 +91,8 @@ class SubChunk
 		void loadDesert(int x, int z, size_t ground);
 		void loadBeach(int x, int z, size_t ground);
 		void loadSnowy(int x, int z, size_t ground);
-		void loadForest(int x, int z, size_t ground);
-		void plantTree(int x, int y, int z, double proba);
+		void loadForest(int x, int z, size_t ground, bool snowy);
+		void plantTree(int x, int y, int z);
 		void loadTree(int x, int z);
 		float treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise);
 		ivec3 getPosition(void);
