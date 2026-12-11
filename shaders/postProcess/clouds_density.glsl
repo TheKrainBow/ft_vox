@@ -53,8 +53,9 @@ vec2 weatherUV(vec3 p) { return (p.xz - weatherOrigin) / (regionSize * mapSize);
 
 float cloudDensity(vec3 p, vec2 uv, bool cheap);
 
-// Ground fog: the same matter as the clouds, pooled over the ground, deeper where
-// the ground lies below the region's mean (valleys). Mountains poke out of it.
+// Ground fog: the same matter as the clouds, held under a flat inversion at the
+// region's mean ground + fog depth. It fills the valleys up to that level and
+// mountains poke out of it, instead of draping over them.
 float groundFog(vec3 p, vec2 uv)
 {
 	vec4 c = texture(weatherC, uv);
@@ -62,10 +63,9 @@ float groundFog(vec3 p, vec2 uv)
 	vec2 tuv = (p.xz - terrainCorner) / terrainExtent;
 	float ground = all(greaterThanEqual(tuv, vec2(0.0))) && all(lessThanEqual(tuv, vec2(1.0)))
 		? texture(terrainHeight, tuv).r : c.z;
-	float above = p.y - ground;
-	if (above < -4.0) return 0.0; // under the surface: caves stay clear
-	float pool = clamp((c.z - ground) / 40.0, 0.0, 1.0);
-	float depth = c.y * (0.5 + pool);
+	if (p.y < ground - 4.0) return 0.0; // under the surface: caves stay clear
+	float top = c.z + c.y;
+	if (p.y > top) return 0.0;
 	// Cold fog slides down the slopes: its wisps stream along the downhill direction.
 	vec2 texel = 1.0 / vec2(textureSize(terrainHeight, 0));
 	vec2 slope = vec2(texture(terrainHeight, tuv + vec2(texel.x, 0.0)).r - texture(terrainHeight, tuv - vec2(texel.x, 0.0)).r,
@@ -73,7 +73,8 @@ float groundFog(vec3 p, vec2 uv)
 	vec2 flow = -slope / max(length(slope), 1.0) * 2.0; // up to 2 blocks a second
 	vec3 q = p + shapeOffset * 0.5 - vec3(flow.x, 0.0, flow.y) * simTime;
 	float n = texture(shapeNoise, q / (shapeScale * 0.5)).g; // slow wisps
-	return c.x * (1.0 - smoothstep(0.0, depth, above)) * mix(0.5, 1.0, n) * fogDensity;
+	// Thins over the top third of the layer, with a wavy surface from the noise.
+	return c.x * (1.0 - smoothstep(top - c.y * 0.6, top, p.y + (n - 0.5) * c.y * 0.4)) * mix(0.5, 1.0, n) * fogDensity;
 }
 
 // Cloud density at p (0 = clear). cheap: skip the detail erosion (light rays).

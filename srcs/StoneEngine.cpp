@@ -4180,8 +4180,8 @@ void StoneEngine::updateWeather()
 	{
 		if (r.cover > 0.01f)
 			_cloudLayerMin = std::min(_cloudLayerMin, r.base), _cloudLayerMax = std::max(_cloudLayerMax, r.top);
-		if (r.fog > 0.01f) // valleys go below the mean ground; fog rises up to 1.5 x its depth there
-			_fogLayerMin = std::min(_fogLayerMin, r.ground - 80.0f), _fogLayerMax = std::max(_fogLayerMax, r.ground + 1.5f * r.fogDepth);
+		if (r.fog > 0.01f) // valleys go below the mean ground; the fog's flat top is mean ground + depth
+			_fogLayerMin = std::min(_fogLayerMin, r.ground - 80.0f), _fogLayerMax = std::max(_fogLayerMax, r.ground + r.fogDepth);
 	}
 
 	std::vector<glm::vec4> a, b, c;
