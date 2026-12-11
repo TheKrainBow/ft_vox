@@ -1,7 +1,7 @@
 // Display builds hand the renderer only the columns remeshed since the last
 // build (InstanceArena.hpp). Replayed onto a CPU copy of the GPU instance
 // buffer, every build must draw exactly the columns' current meshes: through
-// slot copies, slot moves, merged (skipped) builds and full rebuilds.
+// slot copies, slot moves, buffer growth, merged (skipped) builds and full rebuilds.
 #include "ChunkLoader.hpp"
 #include <algorithm>
 #include <cassert>
@@ -17,6 +17,16 @@ struct IncrementalDisplayTest {
 		std::vector<int> solid, transparent;
 		void apply(std::vector<int>& buffer, const DisplayData& d) {
 			if (d.fullInstances) { buffer = d.vertexData; return; }
+			// Grown or packed layout: a new buffer filled from the old one (the renderer's GPU copy).
+			if (!d.moves.empty() || d.instanceCapacity > buffer.size()) {
+				std::vector<int> grown(d.instanceCapacity, 0);
+				if (d.moves.empty()) std::copy(buffer.begin(), buffer.end(), grown.begin());
+				for (const auto& m : d.moves) {
+					assert(m.from + m.count <= buffer.size() && m.to + m.count <= grown.size());
+					std::copy(buffer.begin() + m.from, buffer.begin() + m.from + m.count, grown.begin() + m.to);
+				}
+				buffer = std::move(grown);
+			}
 			for (const auto& p : d.patches) {
 				assert(p.offset + p.count <= buffer.size());
 				std::copy(d.patchData.begin() + p.data, d.patchData.begin() + p.data + p.count, buffer.begin() + p.offset);
@@ -122,19 +132,20 @@ struct IncrementalDisplayTest {
 			mergeDisplayData(t2, t1);
 			apply(s2, t2);
 		}
-		{ // a full buffer is rebuilt whole
+		{ // a full buffer grows: the GPU copies it, only the remeshed column is sent
 			loader._solidArena.capacity = loader._solidArena.end;
+			const uint32_t before = loader._solidArena.capacity;
 			loader._columnMeshes[{0, 0}].solid.capacity = 0; // its next mesh needs new room
 			const int y = top(20, 20);
 			for (int x = 16; x <= 30; x += 2) for (int z = 16; z <= 30; z += 2)
 				assert(loader.setBlock({0, 0}, {x, y + 4, z}, STONE, true));
 			DisplayData s, t; build(s, t);
-			assert(s.fullInstances && t.fullInstances);
+			assert(!s.fullInstances && !t.fullInstances && s.moves.empty());
+			assert(s.instanceCapacity > before && !s.patches.empty());
 			apply(s, t);
 		}
 		{ // merging a later patch into a skipped full build gives a full build
-			loader._solidArena.capacity = loader._solidArena.end;
-			loader._columnMeshes[{0, 0}].solid.capacity = 0;
+			loader.forgetDisplayLayout(); // a full build (F3+A, render distance change)
 			assert(loader.setBlock({0, 0}, {16, top(16, 16) + 1, 16}, STONE, true));
 			DisplayData s1, t1; build(s1, t1);
 			assert(s1.fullInstances);

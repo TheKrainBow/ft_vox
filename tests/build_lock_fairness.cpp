@@ -45,12 +45,14 @@ struct BuildLockFairnessTest {
 				std::this_thread::sleep_for(std::chrono::milliseconds(2));
 			}
 		});
-		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		// Publishes are at most one per PUBLISH_INTERVAL (50 ms): the window must
+		// be long enough for more than 10 of them.
+		std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
 		auto windowStart = Clock::now();
 		long long passesBefore = passes.load();
 		double worstMs = 0;
-		for (int i = 0; i < 30; ++i) {
+		for (int i = 0; i < 60; ++i) {
 			auto start = Clock::now();
 			{ auto lock = loader.lockDisplayBuild(); }
 			worstMs = std::max(worstMs, std::chrono::duration<double, std::milli>(Clock::now() - start).count());

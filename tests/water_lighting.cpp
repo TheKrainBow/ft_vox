@@ -273,13 +273,13 @@ void main() {
 	glUniform1i(glGetUniformLocation(water,"fullBright"),false);
 	glUniform3f(glGetUniformLocation(water,"viewPos"),0,0.1f,0.2f);
 	const float lavaNear=render(water,true,false,false);
-	require(lastPixel[0]>0.95f && lavaNear>0.25f && lastPixel[2]<0.05f && std::abs(lastPixel[3]-0.98f)<0.001f,
-		"Near lava must be orange, self-lit and retain only ten percent of water transparency");
+	require(lastPixel[0]>0.95f && lavaNear>0.25f && lastPixel[2]<0.05f && std::abs(lastPixel[3]-1.0f)<0.001f,
+		"Near lava must be orange, self-lit and opaque");
 	glUseProgram(water);
 	glUniform3f(glGetUniformLocation(water,"viewPos"),0,0,60);
 	const float lavaFar=render(water,true,false,false);
-	require(lavaFar<lavaNear-0.20f && lastPixel[0]>0.4f && lastPixel[0]<0.6f && std::abs(lastPixel[3]-0.99f)<0.001f,
-		"Lava must fade toward red with distance while staying almost opaque");
+	require(lavaFar<lavaNear-0.20f && lastPixel[0]>0.4f && lastPixel[0]<0.6f && std::abs(lastPixel[3]-1.0f)<0.001f,
+		"Lava must fade toward red with distance while staying opaque");
 	glUseProgram(fog);
 	glUniform1i(glGetUniformLocation(fog,"isInLava"),true);
 	render(fog,true,false,false);
