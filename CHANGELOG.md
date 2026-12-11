@@ -9,6 +9,9 @@ Graphics
 • No more small hitch twice a second as the sun moves: shadows are a bit softer
 • Fewer stutters while flying or exploring: the game no longer re-sends the whole world to the graphics card at once
 • Higher FPS around water and forests: water and leaves you cannot see are no longer drawn
+• Higher FPS near water at long render distances: reflections show the world up to 32 chunks away
+• Fewer hitches near lava: its light only updates when nearby lava changes
+• Lava is opaque: you no longer see through it
 • Much higher FPS in forests: leaves more than 2 chunks away are drawn solid (Settings > Simulation > See-through leaves)
 
 Fixes

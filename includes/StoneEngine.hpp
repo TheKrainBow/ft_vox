@@ -77,6 +77,7 @@ class StoneEngine {
 		GLuint shadowBuildMap = 0;
 		// Covers SHADOW_DISTANCE_CHUNKS around the player at 0.5 block per texel. Each
 		// sun step (0.25°, ~2/s) redraws it whole: 8192² cost a ~7 ms frame each time.
+		static constexpr float REFLECTION_DISTANCE = 32.0f * CHUNK_SIZE; // blocks
 		int shadowMapSize = 4096;
 		glm::mat4 lightSpaceMatrix{1.0f};
 		glm::vec3 _shadowCenter{0.0f, 0.0f, 0.0f};
@@ -87,6 +88,7 @@ class StoneEngine {
 		GLuint waterShaderProgram = 0;
 		GLuint waterNormalMap = 0;
 		GLuint _lavaLightCellsBuffer=0, _lavaEmittersBuffer=0;
+		GLsizeiptr _lavaCellsCapacity=0, _lavaEmittersCapacity=0; // bytes
 		int _lavaLightMask=0;
 
 		// Masked alpha pass (leaves)

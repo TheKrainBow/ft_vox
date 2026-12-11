@@ -326,8 +326,7 @@ void main() {
 		NormalInfo ripple=computeWaterNormal(FragPos);
 		float faceShade=0.80+0.20*max(normalize(Normal).y,0.0);
 		color=clamp((color+ripple.offset*0.35)*faceShade,0.0,1.0);
-		float alpha=1.0-(1.0-distanceAlpha(viewPos,FragPos))*0.1;
-		FragColor=vec4(color,alpha);
+		FragColor=vec4(color,1.0); // opaque: nothing shows through lava
 		return;
 	}
 	vec3 waveFragPos = FragPos;

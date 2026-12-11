@@ -2265,15 +2265,25 @@ void StoneEngine::updateLavaLighting()
 	// Bind valid empty storage while the first background snapshot is pending.
 	if (!nextGrid) nextGrid=std::make_shared<LavaLightGrid>(buildLavaLightGrid({}));
 	if (nextGrid==_world->uploadedLavaGrid) return;
+	// Any lava change in the loaded world (a chunk with cave lava loading, a far
+	// flow) rebuilds the grid: the same emitters need no new upload (5-15 ms frames).
+	if (_world->uploadedLavaGrid && _lavaLightCellsBuffer && nextGrid->emitters==_world->uploadedLavaGrid->emitters) {
+		_world->uploadedLavaGrid=std::move(nextGrid);
+		return;
+	}
 	const auto& grid=*nextGrid;
 	if (!_lavaLightCellsBuffer) {
 		glGenBuffers(1,&_lavaLightCellsBuffer);
 		glGenBuffers(1,&_lavaEmittersBuffer);
 	}
-	glBindBuffer(GL_SHADER_STORAGE_BUFFER,_lavaLightCellsBuffer);
-	glBufferData(GL_SHADER_STORAGE_BUFFER,grid.cells.size()*sizeof(LavaLightCell),grid.cells.data(),GL_DYNAMIC_DRAW);
-	glBindBuffer(GL_SHADER_STORAGE_BUFFER,_lavaEmittersBuffer);
-	glBufferData(GL_SHADER_STORAGE_BUFFER,grid.emitters.size()*sizeof(LavaEmitter),grid.emitters.data(),GL_DYNAMIC_DRAW);
+	// Reuse the storage while it is big enough: no reallocation per change.
+	auto upload=[](GLuint buffer, GLsizeiptr& capacity, GLsizeiptr bytes, const void* data) {
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffer);
+		if (bytes>capacity) { glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,data,GL_DYNAMIC_DRAW); capacity=bytes; }
+		else glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bytes,data);
+	};
+	upload(_lavaLightCellsBuffer,_lavaCellsCapacity,GLsizeiptr(grid.cells.size()*sizeof(LavaLightCell)),grid.cells.data());
+	upload(_lavaEmittersBuffer,_lavaEmittersCapacity,GLsizeiptr(grid.emitters.size()*sizeof(LavaEmitter)),grid.emitters.data());
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER,0);
 	_lavaLightMask=grid.mask;
 	_world->uploadedLavaGrid=std::move(nextGrid);
@@ -3935,7 +3945,8 @@ void StoneEngine::renderPlanarReflection()
 	glFrontFace(GL_CCW);
 
 	glm::mat4 prevView = this->viewMatrix;
-	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, false); // <- use oblique for culling too
+	// Far terrain in a reflection is fog and sky colour: draw it only out to REFLECTION_DISTANCE.
+	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, false, REFLECTION_DISTANCE);
 	_world->chunkMgr.renderSolidBlocks();
 
 	// Also render masked alpha (leaves) into planar reflection

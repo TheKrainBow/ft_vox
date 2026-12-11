@@ -104,7 +104,8 @@ public:
 	BlockType	getBlock(ivec2 chunkPos, ivec3 worldPos);
 
 	// View projection setter for renderer
-	void	setViewProj(const glm::mat4& view, const glm::mat4& proj, bool generationView = true);
+	// maxDistance > 0: nothing farther than that along the view direction is drawn.
+	void	setViewProj(const glm::mat4& view, const glm::mat4& proj, bool generationView = true, float maxDistance = 0.0f);
 
 	// Renderer sync control (used around shadow cascades)
 	void    setRendererSyncMode(bool enabled);

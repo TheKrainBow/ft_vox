@@ -97,9 +97,15 @@ bool ChunkManager::hasRenderableChunks()
 }
 
 // Shared data setters
-void ChunkManager::setViewProj(const glm::mat4& view, const glm::mat4& proj, bool generationView)
+void ChunkManager::setViewProj(const glm::mat4& view, const glm::mat4& proj, bool generationView, float maxDistance)
 {
 	Frustum f = Frustum::fromVP(proj * view);
+	if (maxDistance > 0.0f) {
+		const glm::vec3 forward = -glm::vec3(view[0][2], view[1][2], view[2][2]);
+		const glm::vec3 eye = glm::vec3(glm::inverse(view)[3]);
+		f.p[5].n = -forward; // far plane: inside while dot(forward, x - eye) <= maxDistance
+		f.p[5].d = glm::dot(forward, eye) + maxDistance;
+	}
 	glm::vec4 planes[6];
 	for (int i = 0; i < 6; ++i)
 		planes[i] = glm::vec4(f.p[i].n, f.p[i].d);
