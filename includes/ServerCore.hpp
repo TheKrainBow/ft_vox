@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include "Weather.hpp"
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -24,6 +25,10 @@ struct ServerConfig {
 	int64_t seed = 0;
 	net::Rules rules;
 	int32_t time = 52000;
+	uint64_t weatherTicks = 0;  // the weather clock (Weather.hpp): forward only, stops with pauseTime
+	uint8_t weather = 0;        // /weather: weather::Force, 0 auto
+	uint64_t weatherUntil = 0;  // weather ticks; 0: until /weather auto
+	int64_t skippedTime = 0;    // time-of-day units added by time jumps: the moon phase follows them
 	int maxPlayers = 32;
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in
@@ -56,7 +61,7 @@ public:
 	// Commands of the console and of ops in the chat (runCommand). stop and reload
 	// belong to the dedicated server: takeHostCommands hands them over.
 	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
-		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, tp <player> <player>|<x y z>, reload, stop";
+		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto], tp <player> <player>|<x y z>, reload, stop";
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -167,6 +172,9 @@ private:
 	void doTeleport(const Teleport &t, Client *from);
 	void setOp(const std::string &name, bool op, Client *from);
 	Client *findPlayer(const std::string &name);
+	net::Time timeMessage() const; // time of day and the weather clock
+	void jumpTime(int32_t to, bool forward); // sets the time of day, counting the jump in skippedTime
+	std::unique_ptr<weather::RegionMap> _weatherMap; // for the weather command, made on first use
 	void loadOps();
 	void saveOps() const;
 	void onEdit(Client &client, const net::EditRequest &request);

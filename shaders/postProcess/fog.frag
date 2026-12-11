@@ -51,6 +51,22 @@ const float SKY_DEPTH_START = 0.999;   // classify as sky when depth >= this
 const float SKY_FOG_CAP     = 0.12;    // max fog amount allowed on sky (0 to disable)
 uniform float skyDepthThreshold;
 uniform vec3 fogColor;
+uniform float weatherFog; // 0..1: rain or snow at the camera thickens the distance fog
+uniform bool physicalSky; // fog takes the sky's colour in its own direction
+uniform sampler2D skyView;
+uniform mat3 invViewRot;
+
+// Copy of skyview.glsl: tests/water_lighting.cpp compiles this file without #include.
+vec2 skyViewUV(vec3 dir)
+{
+	float elevation = asin(clamp(dir.y, 0.0, 1.0));
+	return vec2(atan(dir.z, dir.x) / (2.0 * 3.14159265) + 0.5, sqrt(elevation / (0.5 * 3.14159265)));
+}
+
+vec3 sampleSkyView(sampler2D skyView, vec3 dir)
+{
+	return texture(skyView, skyViewUV(normalize(dir))).rgb;
+}
 
 
 // Fog helpers
@@ -113,7 +129,7 @@ void main() {
 		// distances, including height and off-center screen positions.
 		vec4 viewPosition = inverseProjection * vec4(texCoords * 2.0 - 1.0, currentDepth * 2.0 - 1.0, 1.0);
 		float distance = length(viewPosition.xyz / viewPosition.w);
-		float fogFar = max(loadedDistance, 1.0);
+		float fogFar = max(loadedDistance * mix(1.0, 0.3, weatherFog), 1.0);
 		float fogNear = fogFar * 0.25;
 		float fogRange = max(fogFar - fogNear, 1e-3);
 
@@ -130,8 +146,16 @@ void main() {
 		fog *= t;
 
 		// Never let it get fully opaque
-		const float OUT_MAX = 0.78;
-		fog = min(fog, OUT_MAX);
+		fog = min(fog, mix(0.78, 0.95, weatherFog));
+
+		if (physicalSky)
+			fogLin = pow(sampleSkyView(skyView, invViewRot * (viewPosition.xyz / viewPosition.w)), vec3(2.2));
+		// The sky (depth still cleared) is not fogged: the physical sky already is the fog's
+		// colour, and fogging it dimmed the stars, moon and aurora behind it while the
+		// half-sky pixels on block edges (which take the block's depth) kept them: a bright
+		// outline around every silhouette. The gradient sky keeps a light cap for its horizon.
+		if (currentDepth >= 1.0)
+			fog = physicalSky ? 0.0 : min(fog, SKY_FOG_CAP);
 
 		// Blend
 		vec3 mixedLin  = mix(sceneLin, fogLin, fog);

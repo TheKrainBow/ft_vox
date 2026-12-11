@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Weather.hpp"
+
 #include "Camera.hpp"
 #include "Entity.hpp"
 #include "Chrono.hpp"
@@ -76,6 +78,14 @@ public:
 	std::vector<Entity> entities{Entity{}};
 
 	std::atomic_int timeValue{52000};
+	// The shared weather (Weather.hpp): the clock from the server's Time, stepped
+	// each game tick between them; the region map around the camera (updateWeather).
+	weather::Clock weatherClock;
+	std::unique_ptr<weather::RegionMap> weatherMap;
+	std::vector<weather::Region> weatherRegions;
+	int64_t weatherOriginX = 0, weatherOriginZ = 0; // first region of weatherRegions
+	uint64_t weatherBuiltStep = ~0ull;              // clock / RECOMPUTE_TICKS it was built for
+	weather::Force weatherBuiltForce = weather::Force::AUTO;
 	// Server rules of this world (Settings > Server for the host; never saved).
 	static constexpr int MIN_TICK_RATE = 1, MAX_TICK_RATE = 100;
 	bool pauseTime = false;

@@ -23,6 +23,7 @@ dist_win/
 ft_vox-windows.zip
 # Per-machine client settings (Settings screen)
 settings.cfg
+sky.cfg
 *.blend1
 worlds/
 server.cfg

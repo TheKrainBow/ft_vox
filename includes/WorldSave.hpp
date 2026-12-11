@@ -1,7 +1,7 @@
 #pragma once
 
 // A saved world on disk (docs/adr/0001-multiplayer.md), GL-free:
-//   <dir>/world.cfg                 seed, generator version, rules, time (key=value)
+//   <dir>/world.cfg                 seed, generator version, rules, time, weather clock (key=value)
 //   <dir>/regions/r.<rx>.<rz>.bin   the edits of the columns of 32x32 columns
 //   <dir>/players/<username>.cfg    last position and look, gamemode, inventory (key=value)
 // Every file is written to a temporary name, then renamed over the old one.
@@ -27,6 +27,10 @@ struct WorldInfo {
 	uint16_t generator = net::GENERATOR_VERSION;
 	net::Rules rules;
 	int32_t time = 52000;
+	uint64_t weatherTicks = 0; // the weather clock and /weather (Weather.hpp)
+	uint8_t weather = 0;
+	uint64_t weatherUntil = 0;
+	int64_t skippedTime = 0;   // time jumps, for the moon phase (ServerConfig)
 };
 
 struct PlayerSave {
