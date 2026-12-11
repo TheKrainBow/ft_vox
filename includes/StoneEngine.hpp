@@ -251,6 +251,7 @@ class StoneEngine {
 		// ROOF_SIZE blocks, rescanned ROOF_ROWS_PER_FRAME rows a frame.
 		static constexpr int ROOF_SIZE = 64, ROOF_ROWS_PER_FRAME = 4;
 		GLuint _precipProgram = 0, _precipVao = 0, _roofTex = 0;
+		GLuint _moonProgram = 0; // moon.frag on sun.vert's billboard: phases, maria
 		std::vector<float> _roofHeights;
 		int _roofRow = 0;
 		// Local cloud simulation (cloud_holes.glsl): holes from fast flyers, ping-ponged.

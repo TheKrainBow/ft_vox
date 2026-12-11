@@ -40,8 +40,10 @@ is not: a saved spectator loads as creative.
   capture (seen on 1.7.4 and later; windowed is fine). `MouseCapture::release` sets
   `GLFW_CURSOR_NORMAL`; look at GLFW's fullscreen cursor handling and the focus events.
 
-## Sky
+## Sky and weather
 
-- Stars at night: a procedural star field that fades in with `moonVisibility`, turning with
-  the sky.
-- Better moon: a textured moon with phases instead of the plain disc (`shaders/render/sun.frag`).
+Follow-ups of `docs/plans/weather-sky.md` (its Notes per step and `weather-sky-handover.md`):
+- Temporal reprojection for the clouds, then a per-frame jitter (`frame` in `clouds.frag` is 0).
+- Rain sound, splashes, wet surfaces; lightning under cumulonimbus.
+- Water surfaces take no cloud shadows (`water.frag` has its own lighting).
+- Region borders: cloud type profiles switch abruptly; neighbouring low/high layers blend their base/top.

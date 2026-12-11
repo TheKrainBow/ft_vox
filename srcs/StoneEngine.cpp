@@ -1362,6 +1362,7 @@ void StoneEngine::setShadowResolution(int newSize)
 
 void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection)
 {
+	const auto dir = [](const std::array<float, 3> &d) { return glm::vec3(d[0], d[1], d[2]); };
 	const auto cycle = dayNightCycle(_world->timeValue);
 	glUseProgram(sunShaderProgram);
 	glUniformMatrix4fv(glGetUniformLocation(sunShaderProgram,"view"),1,GL_FALSE,glm::value_ptr(view));
@@ -1377,6 +1378,25 @@ void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat
 		bool moon = body == 1;
 		float visible = moon ? cycle.moonVisibility : cycle.sunVisibility;
 		if (visible <= 0.0f) continue;
+		if (moon)
+		{
+			// Phases over 8 days of the weather clock (a game day is 14400 ticks), the same
+			// for everyone and untouched by /time set.
+			const double days = double(_world->weatherClock.ticks) / 14400.0;
+			const glm::vec3 position = cameraPos + glm::vec3(dir(cycle.moonDirection)) * 6000.0f;
+			glUseProgram(_moonProgram);
+			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"view"),1,GL_FALSE,glm::value_ptr(view));
+			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"projection"),1,GL_FALSE,glm::value_ptr(projection));
+			glUniform3fv(glGetUniformLocation(_moonProgram,"sunPosition"),1,glm::value_ptr(position));
+			glUniform1f(glGetUniformLocation(_moonProgram,"discScale"),1.6f);
+			glUniform1f(glGetUniformLocation(_moonProgram,"phase"),float(std::fmod(days / 8.0 + 0.5, 1.0))); // a new world starts at full moon
+			glUniform1f(glGetUniformLocation(_moonProgram,"intensity"),visible);
+			glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA); // premultiplied: the disc hides the stars
+			glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+			glBlendFunc(GL_ONE,GL_ONE);
+			glUseProgram(sunShaderProgram);
+			continue;
+		}
 		const auto& dir = moon ? cycle.moonDirection : cycle.sunDirection;
 		glm::vec3 position = cameraPos + glm::vec3(dir[0],dir[1],dir[2])*6000.0f;
 		glm::vec3 color = moon ? glm::vec3(0.32f,0.52f,1.0f) :
@@ -1550,6 +1570,7 @@ void StoneEngine::initFboShaders()
 	initCloudTarget();
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
 	_holeProgram = compileComputeShader("shaders/compute/cloud_holes.glsl");
+	_moonProgram = createShaderProgram("shaders/render/sun.vert", "shaders/render/moon.frag");
 	for (GLuint &tex : _holeTex)
 	{
 		glGenTextures(1, &tex);
@@ -4012,6 +4033,10 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	glUniform3fv(glGetUniformLocation(shader.program,"skyTopColor"),1,cycle.skyTopColor.data());
 	glUniform3fv(glGetUniformLocation(shader.program,"skyHorizonColor"),1,cycle.skyHorizonColor.data());
 	bindSkyView(shader.program);
+	// Stars: on clear nights, turning with the sun's circle.
+	const float night = cycleSmooth(0.0f, 0.2f, -cycle.sunDirection[1]);
+	glUniform1f(glGetUniformLocation(shader.program, "starVisibility"), night * (1.0f - _weatherDimming));
+	glUniform1f(glGetUniformLocation(shader.program, "skyAngle"), std::atan2(cycle.sunDirection[1], cycle.sunDirection[0]));
 	GLboolean wasCulling = glIsEnabled(GL_CULL_FACE);
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_BLEND);
