@@ -29,10 +29,11 @@ struct AtmosphereParams {
 	float cloudAbsorption = 0.08f; // extinction per block at density 1
 	float cloudLight = 0.05f;    // x sun/moon intensity: direct light on clouds
 	float cloudAmbient = 1.0f;   // x the zenith sky colour
+	float fogDensity = 1.0f;     // ground fog, x the weather's fog amount
 
 	struct Field { const char *key; float AtmosphereParams::*value; float min, max, step; };
-	static const std::array<Field, 19> &fields() {
-		static const std::array<Field, 19> list{{
+	static const std::array<Field, 20> &fields() {
+		static const std::array<Field, 20> list{{
 			{"rayleighScale", &AtmosphereParams::rayleighScale, 0.0f, 4.0f, 0.05f},
 			{"rayleighHeight", &AtmosphereParams::rayleighHeight, 1.0f, 20.0f, 0.1f},
 			{"mieScale", &AtmosphereParams::mieScale, 0.0f, 10.0f, 0.05f},
@@ -52,6 +53,7 @@ struct AtmosphereParams {
 			{"cloudAbsorption", &AtmosphereParams::cloudAbsorption, 0.005f, 0.5f, 0.005f},
 			{"cloudLight", &AtmosphereParams::cloudLight, 0.0f, 0.3f, 0.005f},
 			{"cloudAmbient", &AtmosphereParams::cloudAmbient, 0.0f, 4.0f, 0.05f},
+			{"fogDensity", &AtmosphereParams::fogDensity, 0.0f, 5.0f, 0.05f},
 		}};
 		return list;
 	}

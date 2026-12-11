@@ -4002,6 +4002,7 @@ void StoneEngine::renderSkyView()
 void StoneEngine::updateWeather()
 {
 	World &w = *_world;
+	updateTerrainHeights();
 	if (!w.weatherMap)
 		w.weatherMap = std::make_unique<weather::RegionMap>(w.seed);
 	const glm::vec3 eye = w.camera.getWorldPosition();
@@ -4014,18 +4015,24 @@ void StoneEngine::updateWeather()
 	clock.ticks = step * weather::RECOMPUTE_TICKS;
 	w.weatherMap->build(ox, oz, clock, w.weatherRegions);
 	w.weatherOriginX = ox, w.weatherOriginZ = oz, w.weatherBuiltStep = step, w.weatherBuiltForce = clock.force;
-	_cloudLayerMin = 1e9f, _cloudLayerMax = -1e9f;
+	_cloudLayerMin = _fogLayerMin = 1e9f, _cloudLayerMax = _fogLayerMax = -1e9f;
 	for (const weather::Region &r : w.weatherRegions)
+	{
 		if (r.cover > 0.01f)
 			_cloudLayerMin = std::min(_cloudLayerMin, r.base), _cloudLayerMax = std::max(_cloudLayerMax, r.top);
+		if (r.fog > 0.01f) // valleys go below the mean ground; fog rises up to 1.5 x its depth there
+			_fogLayerMin = std::min(_fogLayerMin, r.ground - 80.0f), _fogLayerMax = std::max(_fogLayerMax, r.ground + 1.5f * r.fogDepth);
+	}
 
-	std::vector<glm::vec4> a, b;
+	std::vector<glm::vec4> a, b, c;
 	for (const weather::Region &r : w.weatherRegions)
 	{
 		a.push_back({r.cover, r.density, r.base, r.top});
 		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation, r.windX, r.windZ});
+		c.push_back({r.fog, r.fogDepth, r.ground, 0.0f});
 	}
-	for (int i = 0; i < 2; ++i)
+	const std::vector<glm::vec4> *data[3] = {&a, &b, &c};
+	for (int i = 0; i < 3; ++i)
 	{
 		if (!_weatherTex[i])
 		{
@@ -4033,15 +4040,62 @@ void StoneEngine::updateWeather()
 			glBindTexture(GL_TEXTURE_2D, _weatherTex[i]);
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, weather::MAP_SIZE, weather::MAP_SIZE, 0, GL_RGBA, GL_FLOAT, nullptr);
 			// Linear on [0] blends cover and heights across region borders; [1] holds a type: nearest.
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i ? GL_NEAREST : GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i == 1 ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i == 1 ? GL_NEAREST : GL_LINEAR);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		}
 		glBindTexture(GL_TEXTURE_2D, _weatherTex[i]);
-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, weather::MAP_SIZE, weather::MAP_SIZE, GL_RGBA, GL_FLOAT, (i ? b : a).data());
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, weather::MAP_SIZE, weather::MAP_SIZE, GL_RGBA, GL_FLOAT, data[i]->data());
 	}
 	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// The terrain's surface height (noise, never under the sea) on a TERRAIN_MAP grid
+// around the camera, for the ground fog; computed on a thread with its own
+// NoiseGenerator (getHeight is not thread-safe), asked again when the camera is
+// a quarter of the map from its middle.
+void StoneEngine::updateTerrainHeights()
+{
+	const int extent = TERRAIN_MAP * TERRAIN_STEP;
+	if (_terrainJob.valid() && _terrainJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+	{
+		const std::vector<float> heights = _terrainJob.get();
+		if (!_terrainTex)
+		{
+			glGenTextures(1, &_terrainTex);
+			glBindTexture(GL_TEXTURE_2D, _terrainTex);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, TERRAIN_MAP, TERRAIN_MAP, 0, GL_RED, GL_FLOAT, nullptr);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		}
+		glBindTexture(GL_TEXTURE_2D, _terrainTex);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, TERRAIN_MAP, TERRAIN_MAP, GL_RED, GL_FLOAT, heights.data());
+		glBindTexture(GL_TEXTURE_2D, 0);
+		_terrainCorner = _terrainJobCorner;
+	}
+	if (_terrainJob.valid())
+		return; // one at a time
+	const glm::vec3 eye = _world->camera.getWorldPosition();
+	const glm::ivec2 centre = glm::ivec2(glm::floor(glm::vec2(eye.x, eye.z) / float(TERRAIN_STEP))) * TERRAIN_STEP;
+	const glm::ivec2 offset = centre - (_terrainCorner + extent / 2);
+	if (_terrainTex && _terrainSeed == _world->seed && std::max(std::abs(offset.x), std::abs(offset.y)) < extent / 4)
+		return;
+	_terrainSeed = _world->seed;
+	_terrainJobCorner = centre - extent / 2;
+	const int seed = _world->seed;
+	const glm::ivec2 corner = _terrainJobCorner;
+	_terrainJob = std::async(std::launch::async, [seed, corner] {
+		NoiseGenerator noise{size_t(seed)};
+		std::vector<float> heights(size_t(TERRAIN_MAP * TERRAIN_MAP));
+		for (int z = 0; z < TERRAIN_MAP; ++z)
+			for (int x = 0; x < TERRAIN_MAP; ++x)
+				heights[size_t(z * TERRAIN_MAP + x)] = float(std::max(double(OCEAN_HEIGHT),
+					noise.getHeight({corner.x + x * TERRAIN_STEP, corner.y + z * TERRAIN_STEP})));
+		return heights;
+	});
 }
 
 const weather::Region *StoneEngine::weatherAt(glm::vec3 position) const
@@ -4123,7 +4177,10 @@ void StoneEngine::initCloudTarget()
 // Raymarches the clouds into _cloudTex, then composites them over readFBO into writeFBO.
 bool StoneEngine::renderClouds()
 {
-	if (_world->weatherRegions.empty() || _cloudLayerMax <= _cloudLayerMin)
+	const bool fog = _settings.volumetricFog && _fogLayerMax > _fogLayerMin && _terrainTex;
+	const float layerMin = fog ? std::min(_cloudLayerMin, _fogLayerMin) : _cloudLayerMin;
+	const float layerMax = fog ? std::max(_cloudLayerMax, _fogLayerMax) : _cloudLayerMax;
+	if (_world->weatherRegions.empty() || layerMax <= layerMin)
 		return false;
 	// Weather seconds, smoothed between the clock's ticks so the drift does not stutter.
 	const double now = glfwGetTime();
@@ -4182,8 +4239,18 @@ bool StoneEngine::renderClouds()
 		float(_world->weatherOriginZ * weather::REGION_SIZE));
 	glUniform1f(glGetUniformLocation(program, "regionSize"), float(weather::REGION_SIZE));
 	glUniform1f(glGetUniformLocation(program, "mapSize"), float(weather::MAP_SIZE));
-	glUniform1f(glGetUniformLocation(program, "layerMin"), _cloudLayerMin);
-	glUniform1f(glGetUniformLocation(program, "layerMax"), _cloudLayerMax);
+	glUniform1f(glGetUniformLocation(program, "layerMin"), layerMin);
+	glUniform1f(glGetUniformLocation(program, "layerMax"), layerMax);
+	glUniform1i(glGetUniformLocation(program, "fogEnabled"), fog);
+	glActiveTexture(GL_TEXTURE6);
+	glBindTexture(GL_TEXTURE_2D, _weatherTex[2]);
+	glUniform1i(glGetUniformLocation(program, "weatherC"), 6);
+	glActiveTexture(GL_TEXTURE7);
+	glBindTexture(GL_TEXTURE_2D, _terrainTex);
+	glUniform1i(glGetUniformLocation(program, "terrainHeight"), 7);
+	glUniform2f(glGetUniformLocation(program, "terrainCorner"), float(_terrainCorner.x), float(_terrainCorner.y));
+	glUniform1f(glGetUniformLocation(program, "terrainExtent"), float(TERRAIN_MAP * TERRAIN_STEP));
+	glUniform1f(glGetUniformLocation(program, "fogDensity"), _atmosphere.fogDensity);
 	glUniform3fv(glGetUniformLocation(program, "shapeOffset"), 1, glm::value_ptr(shapeOffset));
 	glUniform3fv(glGetUniformLocation(program, "detailOffset"), 1, glm::value_ptr(detailOffset));
 	glUniform1f(glGetUniformLocation(program, "shapeScale"), a.cloudScale);

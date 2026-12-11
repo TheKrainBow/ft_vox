@@ -1,5 +1,6 @@
 [next]
 Weather
+• Fog that lies in the valleys on humid, calm nights and mornings, and clouds that come down to the ground
 • Volumetric clouds that follow the weather: cumulus, layers, storm towers, high veils; lit by the sun (red at sunset) and the moon, carried by the wind
 • The weather: every player sees the same weather, coming from the climate of each biome, fronts carried by the wind and the time of day (F3 shows it)
 • /weather clear, cloudy, rain or storm [minutes], and /weather auto (ops)

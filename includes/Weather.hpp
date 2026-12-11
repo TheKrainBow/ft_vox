@@ -55,6 +55,8 @@ struct Region {
 	float windX = 0, windZ = 0; // blocks per second
 	float precipitation = 0; // 0..1
 	float ground = 0;      // mean ground height (sea level over water)
+	float fog = 0;         // 0..1: ground fog pooling in the valleys (radiation and sea fog)
+	float fogDepth = 0;    // blocks: how high it rises above the ground (more in valleys)
 	CloudType type = CloudType::CIRRUS;
 	Precip precip = Precip::DRY;
 };
@@ -182,7 +184,18 @@ public:
 			base = OCEAN_HEIGHT + 8000.0 * HEIGHT_RATIO;
 			thickness = 30.0, density = 0.15;
 		}
+		// Ground fog: humid, stable air cooling at night settles in the low ground.
+		double fog = std::clamp((humidity - 0.8) / 0.15, 0.0, 1.0) * std::clamp(0.5 - 2.0 * stability, 0.0, 1.0)
+			* std::clamp(0.3 - 0.7 * day, 0.0, 1.0);
+		if (type == CloudType::STRATUS)
+			fog = std::max(fog, 0.8);
 		applyForce(clock, type, cover, base, thickness, density, precipitation, c.ground);
+		if (clock.force == Force::CLEAR || clock.force == Force::STORM)
+			fog = 0.0;
+		else if (clock.force == Force::RAIN)
+			fog *= 0.5;
+		r.fog = float(fog);
+		r.fogDepth = float(8.0 + 30.0 * fog);
 		double wx, wz;
 		wind(_seed, t, wx, wz);
 		if (type == CloudType::CUMULONIMBUS) { wx *= 1.8; wz *= 1.8; } // gusts under storms
@@ -290,6 +303,8 @@ inline std::string describe(const Region &r) {
 	std::string s = std::string(cloudName(r.type)) + ", cover " + std::to_string(int(r.cover * 100.0f + 0.5f)) + "%";
 	if (r.precip != Precip::DRY)
 		s += std::string(r.precip == Precip::SNOWS ? ", snow " : ", rain ") + std::to_string(int(r.precipitation * 100.0f + 0.5f)) + "%";
+	if (r.fog > 0.01f)
+		s += ", ground fog " + std::to_string(int(r.fog * 100.0f + 0.5f)) + "%";
 	s += ", base y " + std::to_string(int(r.base)) + "-" + std::to_string(int(r.top));
 	s += ", " + fixed1(r.temperature) + " C (dew " + fixed1(r.dewPoint) + ")";
 	return s;

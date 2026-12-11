@@ -17,7 +17,13 @@ uniform sampler2D weatherB; // type, precipitation, wind x, wind z
 uniform vec2 weatherOrigin; // world xz of the map's corner
 uniform float regionSize;
 uniform float mapSize;      // regions across
-uniform float layerMin, layerMax; // lowest base and highest top of the map
+uniform float layerMin, layerMax; // lowest base and highest top of the map (and of the fog)
+uniform sampler2D weatherC; // fog, fog depth, mean ground
+uniform sampler2D terrainHeight; // the surface around the camera (noise only)
+uniform vec2 terrainCorner;
+uniform float terrainExtent;
+uniform bool fogEnabled;
+uniform float fogDensity;
 
 uniform sampler3D shapeNoise;
 uniform sampler3D detailNoise;
@@ -65,11 +71,36 @@ float lumpiness(int type)
 
 vec2 weatherUV(vec3 p) { return (p.xz - weatherOrigin) / (regionSize * mapSize); }
 
+float cloudDensity(vec3 p, vec2 uv, bool cheap);
+
+// Ground fog: the same matter as the clouds, pooled over the ground, deeper where
+// the ground lies below the region's mean (valleys). Mountains poke out of it.
+float groundFog(vec3 p, vec2 uv)
+{
+	vec4 c = texture(weatherC, uv);
+	if (c.x < 0.01) return 0.0;
+	vec2 tuv = (p.xz - terrainCorner) / terrainExtent;
+	float ground = all(greaterThanEqual(tuv, vec2(0.0))) && all(lessThanEqual(tuv, vec2(1.0)))
+		? texture(terrainHeight, tuv).r : c.z;
+	float above = p.y - ground;
+	if (above < -4.0) return 0.0; // under the surface: caves stay clear
+	float pool = clamp((c.z - ground) / 40.0, 0.0, 1.0);
+	float depth = c.y * (0.5 + pool);
+	float n = texture(shapeNoise, (p + shapeOffset * 0.5) / (shapeScale * 0.5)).g; // slow wisps
+	return c.x * (1.0 - smoothstep(0.0, depth, above)) * mix(0.5, 1.0, n) * fogDensity;
+}
+
 // Cloud density at p (0 = clear). cheap: skip the detail erosion (light rays).
 float density(vec3 p, bool cheap)
 {
 	vec2 uv = weatherUV(p);
 	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
+	float fog = fogEnabled ? groundFog(p, uv) : 0.0;
+	return max(fog, cloudDensity(p, uv, cheap));
+}
+
+float cloudDensity(vec3 p, vec2 uv, bool cheap)
+{
 	vec4 a = texture(weatherA, uv);
 	float cover = a.x;
 	if (cover < 0.01) return 0.0;

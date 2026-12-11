@@ -1,5 +1,7 @@
 #pragma once
 
+#include <future>
+
 #include "ServerList.hpp"
 #include <optional>
 #include "SubChunk.hpp"
@@ -214,13 +216,22 @@ class StoneEngine {
 		GLuint _skyViewFbo = 0, _skyViewTex = 0;
 		// The weather region map as two 16x16 RGBA32F textures (updateWeather):
 		// [0] cover, density, base y, top y; [1] cloud type, precipitation (< 0 snow), wind x, wind z.
-		GLuint _weatherTex[2] = {0, 0};
+		GLuint _weatherTex[3] = {0, 0, 0}; // [2] fog, fog depth, mean ground
+		// Fog: the terrain's height (noise only, no edits) around the camera, made on a
+		// worker thread (updateTerrainHeights) whenever the camera leaves its middle.
+		static constexpr int TERRAIN_MAP = 128, TERRAIN_STEP = 8; // texels across, blocks per texel
+		GLuint _terrainTex = 0;
+		glm::ivec2 _terrainCorner{0}; // world xz of texel (0, 0)
+		int _terrainSeed = 0;
+		std::future<std::vector<float>> _terrainJob;
+		glm::ivec2 _terrainJobCorner{0};
 		// Clouds: 3D noise made once (cloud_noise.glsl), the cloud pass's target
 		// (half resolution below Ultra), the slab holding every cloud of the map.
 		GLuint _cloudNoise[2] = {0, 0}; // shape 128^3, detail 32^3
 		GLuint _cloudFbo = 0, _cloudTex = 0;
 		int _cloudW = 0, _cloudH = 0;
 		float _cloudLayerMin = 0.0f, _cloudLayerMax = 0.0f;
+		float _fogLayerMin = 0.0f, _fogLayerMax = 0.0f; // the ground fog's slab, kept apart: it can be turned off
 		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
 		AtmosphereParams _atmosphere;
 		bool _skyTuning = false; // F3+T: the atmosphere sliders
@@ -428,6 +439,7 @@ class StoneEngine {
 		void drawSkyGradient(const glm::mat4& viewRotation);
 		void renderSkyView();
 		void updateWeather();
+		void updateTerrainHeights();
 		void initCloudNoise();
 		void initCloudTarget();
 		bool renderClouds(); // false: nothing drawn
