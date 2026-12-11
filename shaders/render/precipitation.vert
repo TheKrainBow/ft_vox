@@ -14,6 +14,7 @@ uniform float time;        // seconds
 uniform vec3 boxSize;
 uniform vec2 wind;         // blocks per second at the camera
 uniform sampler2D weatherB; // type, precipitation (< 0 snow), wind
+uniform sampler2D weatherA; // cover, density, cloud base, cloud top
 uniform vec2 weatherOrigin;
 uniform float weatherExtent;
 uniform sampler2D roofMap;  // the highest solid or liquid block + 1, per column (64 wrap)
@@ -49,6 +50,7 @@ void main()
 		xz += vec2(sin(time * 1.3 + h.x * 40.0), cos(time * 1.1 + h.z * 40.0)) * 0.4;
 	float roof = texelFetch(roofMap, ivec2(mod(floor(xz), float(roofSize))), 0).r;
 	if (y < roof) return; // under a roof, or under the ground
+	if (y > texture(weatherA, uv).z) return; // it falls from the cloud base: none above the clouds
 	vec3 rel = vec3(xz.x, y, xz.y) - cameraPos;
 	float distance = length(rel);
 	vAlpha = 1.0 - smoothstep(boxSize.x * 0.3, boxSize.x * 0.5, distance);

@@ -4190,25 +4190,35 @@ void StoneEngine::updateWeather()
 	int64_t ox, oz;
 	weather::RegionMap::originAround(eye.x, eye.z, ox, oz);
 	const uint64_t step = w.weatherClock.ticks / weather::RECOMPUTE_TICKS;
-	if (ox == w.weatherOriginX && oz == w.weatherOriginZ && step == w.weatherBuiltStep && w.weatherClock.force == w.weatherBuiltForce)
-		return;
-	weather::Clock clock = w.weatherClock;
-	clock.ticks = step * weather::RECOMPUTE_TICKS;
-	w.weatherMap->build(ox, oz, clock, w.weatherRegions);
-	w.weatherOriginX = ox, w.weatherOriginZ = oz, w.weatherBuiltStep = step, w.weatherBuiltForce = clock.force;
-	// Overcast within about 1 km dims the light; rain or snow here thickens the fog.
+	const bool rebuild = ox != w.weatherOriginX || oz != w.weatherOriginZ || step != w.weatherBuiltStep
+		|| w.weatherClock.force != w.weatherBuiltForce || w.weatherRegions.empty();
+	if (rebuild)
+	{
+		weather::Clock clock = w.weatherClock;
+		clock.ticks = step * weather::RECOMPUTE_TICKS;
+		w.weatherMap->build(ox, oz, clock, w.weatherRegions);
+		w.weatherOriginX = ox, w.weatherOriginZ = oz, w.weatherBuiltStep = step, w.weatherBuiltForce = clock.force;
+	}
+	// Overcast within about 1 km dims the light; rain or snow here thickens the fog. Only
+	// the clouds above the camera count: climbing through a layer clears the sky (every
+	// frame, as the camera's height changes).
+	const auto above = [&](const weather::Region &r) {
+		return 1.0f - glm::smoothstep(r.base, std::max(r.top, r.base + 1.0f), eye.y);
+	};
 	float cover = 0.0f;
 	int counted = 0;
 	for (int z = weather::MAP_SIZE / 2 - 4; z <= weather::MAP_SIZE / 2 + 4; ++z)
 		for (int x = weather::MAP_SIZE / 2 - 4; x <= weather::MAP_SIZE / 2 + 4; ++x, ++counted)
 		{
 			const weather::Region &r = w.weatherRegions[size_t(z * weather::MAP_SIZE + x)];
-			cover += r.type == weather::CloudType::CIRRUS ? r.cover * 0.2f : r.cover; // veils barely dim
+			cover += (r.type == weather::CloudType::CIRRUS ? r.cover * 0.2f : r.cover) * above(r); // veils barely dim
 		}
 	const weather::Region &here = w.weatherRegions[size_t((weather::MAP_SIZE / 2) * weather::MAP_SIZE + weather::MAP_SIZE / 2)];
-	_rainTarget = here.precipitation;
+	_rainTarget = here.precipitation * above(here);
 	_hereTemperature = here.temperature, _hereGround = here.ground;
-	_dimTarget = std::clamp(0.55f * cover / float(counted) + 0.25f * here.precipitation, 0.0f, 0.8f);
+	_dimTarget = std::clamp(0.55f * cover / float(counted) + 0.25f * _rainTarget, 0.0f, 0.8f);
+	if (!rebuild)
+		return;
 	_cloudLayerMin = _fogLayerMin = 1e9f, _cloudLayerMax = _fogLayerMax = -1e9f;
 	for (const weather::Region &r : w.weatherRegions)
 	{
@@ -4736,6 +4746,9 @@ void StoneEngine::renderPrecipitation()
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, _roofTex);
 	glUniform1i(glGetUniformLocation(_precipProgram, "roofMap"), 1);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, _weatherTex[0]);
+	glUniform1i(glGetUniformLocation(_precipProgram, "weatherA"), 2);
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_LESS);
 	glDepthMask(GL_FALSE);
