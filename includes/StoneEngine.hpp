@@ -53,6 +53,8 @@ class StoneEngine {
 			SKY_GRADIENT = 5,
 			LIQUID_COMPOSITE = 6,
 			SKY_VIEW = 7,
+			CLOUDS = 8,
+			CLOUD_COMPOSITE = 9,
 		} ShaderType;
 	private:
 		// Display
@@ -213,6 +215,13 @@ class StoneEngine {
 		// The weather region map as two 16x16 RGBA32F textures (updateWeather):
 		// [0] cover, density, base y, top y; [1] cloud type, precipitation (< 0 snow), wind x, wind z.
 		GLuint _weatherTex[2] = {0, 0};
+		// Clouds: 3D noise made once (cloud_noise.glsl), the cloud pass's target
+		// (half resolution below Ultra), the slab holding every cloud of the map.
+		GLuint _cloudNoise[2] = {0, 0}; // shape 128^3, detail 32^3
+		GLuint _cloudFbo = 0, _cloudTex = 0;
+		int _cloudW = 0, _cloudH = 0;
+		float _cloudLayerMin = 0.0f, _cloudLayerMax = 0.0f;
+		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
 		AtmosphereParams _atmosphere;
 		bool _skyTuning = false; // F3+T: the atmosphere sliders
 		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
@@ -419,6 +428,9 @@ class StoneEngine {
 		void drawSkyGradient(const glm::mat4& viewRotation);
 		void renderSkyView();
 		void updateWeather();
+		void initCloudNoise();
+		void initCloudTarget();
+		bool renderClouds(); // false: nothing drawn
 		const weather::Region *weatherAt(glm::vec3 position) const;
 		std::string weatherDebugLine(bool clock) const;
 		void setAtmosphereUniforms(GLuint program);
