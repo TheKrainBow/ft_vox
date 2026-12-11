@@ -197,7 +197,7 @@ WIN_GLFW_URL	=	https://github.com/glfw/glfw/releases/download/3.4/glfw-3.4.bin.W
 # GLEW's own include dir comes first so glew.h matches glew.c
 WIN_CFLAGS		=	-Wall -Wextra -Werror -O3 -std=c++17 -DGLEW_STATIC -D_USE_MATH_DEFINES \
 					-I$(GLEW_BUILD_DIR)/include -I$(WIN_GLFW_DIR)/include $(INCLUDES)
-WIN_LDFLAGS		=	-static -L$(WIN_GLFW_DIR)/lib-mingw-w64 -lglfw3 -lopengl32 -lglu32 -lgdi32 -lws2_32
+WIN_LDFLAGS		=	-static -Wl,--no-insert-timestamp -L$(WIN_GLFW_DIR)/lib-mingw-w64 -lglfw3 -lopengl32 -lglu32 -lgdi32 -lws2_32
 WIN_DIST		=	dist_win/ft_vox
 WIN_ZIP			=	ft_vox-windows.zip
 
@@ -233,7 +233,7 @@ ft_voxDebug.exe: $(WIN_OBJ)
 	$(WIN_CXX) $(WIN_OBJ) -o $@ $(WIN_LDFLAGS)
 
 ft_vox_server.exe: $(addprefix $(WIN_OBJ_PATH), $(SERVER_OBJ_NAME))
-	$(WIN_CXX) $^ -o $@ -static -lws2_32
+	$(WIN_CXX) $^ -o $@ -static -Wl,--no-insert-timestamp -lws2_32
 
 -include $(WIN_OBJ_PATH)server_main.d
 
@@ -257,11 +257,29 @@ $(WIN_OBJ_PATH)launcher-icon.o: launcher/launcher.rc launcher/ft_vox.ico
 	@mkdir -p $(@D)
 	x86_64-w64-mingw32-windres launcher/launcher.rc -O coff -o $@
 ft_vox-launcher.exe: launcher/launcher.cpp launcher/Update.hpp $(WIN_OBJ_PATH)launcher-icon.o
-	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp $(WIN_OBJ_PATH)launcher-icon.o -o $@ -mwindows -static -lwinhttp -lbcrypt -lgdi32 -lshell32 -lole32 -luuid -ladvapi32
+	$(WIN_CXX) -std=c++17 -O2 -Wall -Wextra -Werror launcher/launcher.cpp $(WIN_OBJ_PATH)launcher-icon.o -o $@ -mwindows -static -Wl,--no-insert-timestamp -lwinhttp -lbcrypt -lgdi32 -lshell32 -lole32 -luuid -ladvapi32
 
-PROTOCOL		=	$(shell sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' includes/Protocol.hpp)
-publish: $(WIN_ZIP) ft_vox-launcher.exe
-	scripts/publish-update.sh $(WIN_DIST) $(UPDATES_DIR) $(PROTOCOL) ft_vox-launcher.exe
+# From main, clean tree: next version, CHANGELOG.md [next] -> [v1.x.y], tag v1.x.y
+# (scripts/release.sh); any failure before the push undoes it all. On a machine without
+# UPDATES_DIR (collaborators), it only pushes the tag: scripts/deploy-tags.sh on the
+# server publishes it and restarts the server (make snapshot likewise pushes snapshot/<branch>).
+publish:
+	scripts/release.sh $(UPDATES_DIR)
+
+# `make snapshot` publishes the current commit (BRANCH=<branch>: that local branch, built
+# in a temporary worktree) as that branch's snapshot, replacing its previous one, with
+# this checkout's launcher: no new version, nothing added to versions.txt.
+# `make delete-snapshot [BRANCH=<branch>]` takes one down (default: the current branch;
+# the git branch may be gone), `make delete-all-snapshots` all of them.
+.PHONY: snapshot delete-snapshot delete-all-snapshots
+snapshot:
+	scripts/snapshot.sh $(UPDATES_DIR) $(BRANCH)
+
+delete-snapshot:
+	scripts/publish-update.sh --delete-snapshot $(UPDATES_DIR) "$(or $(BRANCH),$(shell git rev-parse --abbrev-ref HEAD))"
+
+delete-all-snapshots:
+	scripts/publish-update.sh --delete-all-snapshots $(UPDATES_DIR)
 
 serve-updates:
 	python3 -m http.server --bind 0.0.0.0 --directory $(UPDATES_DIR) $(UPDATES_PORT)
@@ -284,8 +302,9 @@ PROD_ENV		=	PROD_DIR=$(PROD_DIR) UPDATES_DIR=$(UPDATES_DIR) UPDATES_PORT=$(UPDAT
 prod-install: server
 	$(PROD_ENV) scripts/prod-server.sh install
 
-# Client and server together: a protocol change needs both.
-prod: publish prod-server
+# Client and server together: a protocol change needs both. Away from the server's machine
+# (no UPDATES_DIR) publish only pushes the tag, and the server deploys both itself.
+prod: publish $(if $(wildcard $(UPDATES_DIR)),prod-server)
 
 prod-server: server
 	$(PROD_ENV) scripts/prod-server.sh deploy
@@ -301,6 +320,31 @@ prod-log:
 
 prod-status:
 	systemctl --user --no-pager status ft_vox-server ft_vox-updates
+
+# Tags pushed to GitHub publish themselves (scripts/deploy-tags.sh): v1.x.y a version and
+# the server restarted on it, snapshot/<name> a snapshot; built in a sandbox container,
+# polled every minute.
+#   make deploy-install   once, and again after a change to scripts/ or the deps (it runs
+#                         its own copy of scripts/)
+#   make deploy-now       poll now; make deploy-log  what happened (also <updates>/deploy.log)
+DEPLOY_DIR		?=	$(HOME)/ft_vox-deploy
+.PHONY: deploy-install deploy-now deploy-log
+deploy-install: windows-deps
+	DEPLOY_DIR=$(DEPLOY_DIR) $(PROD_ENV) scripts/deploy-tags.sh install $(CURDIR)
+	mkdir -p $(HOME)/.config/systemd/user
+	for u in service timer; do \
+		sed -e "s|@DEPLOY_DIR@|$(DEPLOY_DIR)|g" -e "s|@UPDATES_DIR@|$(UPDATES_DIR)|g" \
+			-e "s|@PROD_DIR@|$(PROD_DIR)|g" -e "s|@UPDATES_PORT@|$(UPDATES_PORT)|g" \
+			scripts/systemd/ft_vox-deploy.$$u > $(HOME)/.config/systemd/user/ft_vox-deploy.$$u; \
+	done
+	systemctl --user daemon-reload
+	systemctl --user enable --now ft_vox-deploy.timer
+
+deploy-now:
+	systemctl --user start ft_vox-deploy
+
+deploy-log:
+	tail -n 50 -f $(UPDATES_DIR)/deploy.log
 
 clean:
 	@echo "$(CYAN)♻  Cleaning obj files ♻ $(WHITE)"

@@ -44,6 +44,15 @@ const float LOG_INSET = 0.10; // shrink logs/leaves a bit so they look rounded
 // DEBUG: set to 1 to draw 1x1 markers at each subchunk origin (ignores instances)
 #define DEBUG_DRAW_ORIGIN 0
 
+// Solid faces are in Direction order behind a header of 5 ints: where directions
+// 1..5 start, counted from the draw's first face (Chunk::snapshotDisplayData).
+int solidDirection() {
+	int face = (gl_VertexID >> 2) - gl_BaseInstance;
+	int h = gl_BaseInstance - 5;
+	return int(face >= inst[h]) + int(face >= inst[h + 1]) + int(face >= inst[h + 2])
+		+ int(face >= inst[h + 3]) + int(face >= inst[h + 4]);
+}
+
 void main() {
 	// subchunk origin for this draw
 	vec4 ssboValue = ssbo[gl_DrawID];
@@ -55,11 +64,10 @@ void main() {
 	int x         = (instanceData >>  0) & 0x1F;
 	int y         = (instanceData >>  5) & 0x1F;
 	int z         = (instanceData >> 10) & 0x1F;
-	int material  = (instanceData >> 25) & 0x7F; // atlas layer * 6 + direction
-	int direction = material % 6;
+	int textureID = (instanceData >> 25) & 0x7F; // atlas layer
+	int direction = solidDirection();
 	int lengthX   = (instanceData >> 15) & 0x1F;
 	int lengthY   = (instanceData >> 20) & 0x1F;
-	int textureID = material / 6;
 
 	lengthX++; lengthY++; // greedy lengths are stored (len-1)
 

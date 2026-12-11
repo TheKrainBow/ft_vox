@@ -19,14 +19,8 @@ is not: a saved spectator loads as creative.
 - Plants and cacti falling with a broken block (`ServerCore::dropUnsupported`) drop nothing.
 - Armor: the 4 slots accept nothing yet.
 - Crafting: only one-item recipes (log -> 4 planks); shaped recipes and the 3x3 crafting
-  table, which needs the texture re-encoding below first.
+  table.
 - The server does not check line of sight for breaking (reach only).
-
-## Textures
-
-- The texture array is full at 21 layers (`TextureType.hpp`: 7 bits hold layer * 6 +
-  direction), 19 used. Before new blocks (crafting table, tools' blocks): 64-bit faces, or
-  the direction out of those bits.
 
 ## Inventory
 
@@ -40,3 +34,8 @@ is not: a saved spectator loads as creative.
 - Survival mining: a hit sound per swing on the block being broken.
 - Music is ~22 MB (mp3/ogg as published); re-encode smaller if the repo size matters.
 - Voice chat: Opus instead of mu-law (~3 KB/s instead of 16 KB/s per speaker) if bandwidth matters; per-player mute; IPv6 servers (UDP is IPv4 only, like the TCP listener).
+
+## Windows
+- Fullscreen: the mouse cursor stays invisible in the menus and after M releases the
+  capture (seen on 1.7.4 and later; windowed is fine). `MouseCapture::release` sets
+  `GLFW_CURSOR_NORMAL`; look at GLFW's fullscreen cursor handling and the focus events.

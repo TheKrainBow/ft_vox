@@ -17,12 +17,21 @@ layout(std430, binding = 4) readonly buffer instBuf {
 layout(std430, binding = 7) readonly buffer drawMetaBuf { uint drawMeta[]; };
 
 uniform mat4 lightSpaceMatrix;
-uniform bool solidFaces; // solid faces carry their direction (SubChunk::addTextureVertex)
+uniform bool solidFaces; // solid faces get their direction from the draw header (solidDirection)
 
 out vec2 TexCoord;
 flat out int TextureID;
 
 const float LOG_INSET = 0.10; // must match terrain.vert
+
+// Solid faces are in Direction order behind a header of 5 ints: where directions
+// 1..5 start, counted from the draw's first face (Chunk::snapshotDisplayData).
+int solidDirection() {
+	int face = (gl_VertexID >> 2) - gl_BaseInstance;
+	int h = gl_BaseInstance - 5;
+	return int(face >= inst[h]) + int(face >= inst[h + 1]) + int(face >= inst[h + 2])
+		+ int(face >= inst[h + 3]) + int(face >= inst[h + 4]);
+}
 
 void main() {
 	// Decode draw and instance data (mirrors terrain.vert)
@@ -33,11 +42,10 @@ void main() {
 	int x         = (instanceData >>  0) & 0x1F;
 	int y         = (instanceData >>  5) & 0x1F;
 	int z         = (instanceData >> 10) & 0x1F;
-	int material  = (instanceData >> 25) & 0x7F;
-	int direction = solidFaces ? material % 6 : int(drawMeta[gl_DrawID] & 0x7u);
+	int textureID = (instanceData >> 25) & 0x7F;
+	int direction = solidFaces ? solidDirection() : int(drawMeta[gl_DrawID] & 0x7u);
 	int lengthX   = (instanceData >> 15) & 0x1F;
 	int lengthY   = (instanceData >> 20) & 0x1F;
-	int textureID = solidFaces ? material / 6 : material;
 	if (!solidFaces && (textureID == 6 || (textureID >= 14 && textureID <= 23) || (uint(instanceData) & 0x80000000u) != 0u)) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 		TexCoord = vec2(0.0); TextureID = 6;

@@ -32,7 +32,7 @@ constexpr int blockTextureLayer(TextureType texture) {
 }
 constexpr int N_TEXTURES = blockTextureLayer(T_PLANKS) + 1;
 
-// Opaque mesh instances share seven bits between the atlas layer and direction:
-// 21 layers at most (docs/TODO.md).
-constexpr int SOLID_FACE_DIRECTIONS = 6;
-static_assert(N_TEXTURES * SOLID_FACE_DIRECTIONS <= 128);
+// Opaque mesh instances hold the atlas layer in seven bits (SubChunk::addTextureVertex).
+static_assert(N_TEXTURES <= 128);
+// Ints in front of a layer's solid faces: where face directions 1..5 start (terrain.vert).
+constexpr int SOLID_DRAW_HEADER = 5;
