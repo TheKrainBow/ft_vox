@@ -112,7 +112,9 @@ class StoneEngine {
 		FBODatas msaaFBO{};
 		FBODatas readFBO{};
 		FBODatas writeFBO{};
-		FBODatas tmpFBO{};
+		FBODatas tmpFBO{}; // planar water reflection, at half the window size
+		int reflectionWidth() const { return std::max(1, windowWidth / 2); }
+		int reflectionHeight() const { return std::max(1, windowHeight / 2); }
 		FBODatas liquidLayers[2]{};
 
 		int windowHeight;

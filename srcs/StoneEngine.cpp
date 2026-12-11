@@ -1478,7 +1478,7 @@ void StoneEngine::initFboShaders()
 {
 	initFramebuffers(readFBO, windowWidth, windowHeight);
 	initFramebuffers(writeFBO, windowWidth, windowHeight);
-	initFramebuffers(tmpFBO, windowWidth, windowHeight);
+	initFramebuffers(tmpFBO, reflectionWidth(), reflectionHeight());
 	initMsaaFramebuffers(msaaFBO, windowWidth, windowHeight);
 	initLiquidFramebuffers();
 	createPostProcessShader(postProcessShaders[LIQUID_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/liquidComposite.frag");
@@ -3777,7 +3777,7 @@ void StoneEngine::renderPlanarReflection()
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
 	glClearColor(sky[0],sky[1],sky[2],1.0f);
 	glBindFramebuffer(GL_FRAMEBUFFER, tmpFBO.fbo);
-	glViewport(0, 0, windowWidth, windowHeight);
+	glViewport(0, 0, reflectionWidth(), reflectionHeight());
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
@@ -3809,9 +3809,12 @@ void StoneEngine::renderPlanarReflection()
 	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
 	glUniform1i(glGetUniformLocation(shaderProgram, "textureArray"), 0);
 
+	// The mirrored camera is a plain rotation (no reflection matrix), so its
+	// winding is the main view's: cull like the terrain pass.
 	GLboolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
-	if (cullWasEnabled)
-		glDisable(GL_CULL_FACE);
+	glEnable(GL_CULL_FACE);
+	glCullFace(GL_FRONT);
+	glFrontFace(GL_CCW);
 
 	glm::mat4 prevView = this->viewMatrix;
 	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, false); // <- use oblique for culling too
@@ -3844,7 +3847,10 @@ void StoneEngine::renderPlanarReflection()
 
 	if (cullWasEnabled)
 		glEnable(GL_CULL_FACE);
+	else
+		glDisable(GL_CULL_FACE);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, windowWidth, windowHeight);
 }
 
 void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
@@ -4682,7 +4688,7 @@ void StoneEngine::resetFrameBuffers()
 
 	// Init second time
 	initFramebuffers(readFBO, windowWidth, windowHeight);
-	initFramebuffers(tmpFBO, windowWidth, windowHeight);
+	initFramebuffers(tmpFBO, reflectionWidth(), reflectionHeight());
 	initFramebuffers(writeFBO, windowWidth, windowHeight);
 	initMsaaFramebuffers(msaaFBO, windowWidth, windowHeight);
 	initLiquidFramebuffers();

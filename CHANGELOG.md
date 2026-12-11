@@ -3,6 +3,9 @@ World
 • Faster world generation: the world loads in about half the time
 • Caves have slightly new shapes: in existing worlds your builds stay, the caves around them may move a little
 
+Graphics
+• Higher FPS near water: reflections cost about half as much
+
 Fixes
 • Overlapping trees no longer look different from one player to another on the same server
 
