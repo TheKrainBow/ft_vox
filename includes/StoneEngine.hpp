@@ -247,6 +247,7 @@ class StoneEngine {
 		glm::vec3 _cloudShadowDir{0.0f, 1.0f, 0.0f};
 		// Weather on the light, eased over a few seconds: overcast dims, rain thickens the fog.
 		float _weatherDimming = 0.0f, _weatherFog = 0.0f, _dimTarget = 0.0f, _rainTarget = 0.0f;
+		float _hereTemperature = 15.0f, _hereGround = 0.0f; // the camera's region, for the aurora
 		double _weatherEaseTime = 0.0;
 		// Rain and snow (precipitation.vert): drops from instance hashes, hidden under
 		// the roof map: the top solid or liquid block + 1 of each column, wrapped every

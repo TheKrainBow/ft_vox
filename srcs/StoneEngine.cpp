@@ -4075,6 +4075,14 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	const float night = cycleSmooth(0.0f, 0.2f, -cycle.sunDirection[1]);
 	glUniform1f(glGetUniformLocation(shader.program, "starVisibility"), night * (1.0f - _weatherDimming));
 	glUniform1f(glGetUniformLocation(shader.program, "skyAngle"), std::atan2(cycle.sunDirection[1], cycle.sunDirection[0]));
+	// Northern lights: on clear nights, from the high mountains, in cold air (the region's
+	// temperature carried up to the camera at 6.5 C per km).
+	const float eyeY = _world->camera.getWorldPosition().y;
+	const float air = _hereTemperature - 6.5f * (eyeY - _hereGround) / float(weather::HEIGHT_RATIO) / 1000.0f;
+	const float aurora = night * (1.0f - _weatherDimming) * cycleSmooth(MOUNT_HEIGHT - 20.0f, MOUNT_HEIGHT + 60.0f, eyeY)
+		* cycleSmooth(3.0f, -5.0f, air);
+	glUniform1f(glGetUniformLocation(shader.program, "auroraVisibility"), aurora);
+	glUniform1f(glGetUniformLocation(shader.program, "auroraTime"), float(std::fmod(std::max(_cloudTime, 0.0), 100000.0)));
 	GLboolean wasCulling = glIsEnabled(GL_CULL_FACE);
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_BLEND);
@@ -4185,6 +4193,7 @@ void StoneEngine::updateWeather()
 		}
 	const weather::Region &here = w.weatherRegions[size_t((weather::MAP_SIZE / 2) * weather::MAP_SIZE + weather::MAP_SIZE / 2)];
 	_rainTarget = here.precipitation;
+	_hereTemperature = here.temperature, _hereGround = here.ground;
 	_dimTarget = std::clamp(0.55f * cover / float(counted) + 0.25f * here.precipitation, 0.0f, 0.8f);
 	_cloudLayerMin = _fogLayerMin = 1e9f, _cloudLayerMax = _fogLayerMax = -1e9f;
 	for (const weather::Region &r : w.weatherRegions)

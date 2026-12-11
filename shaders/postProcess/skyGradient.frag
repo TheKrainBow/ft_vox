@@ -9,6 +9,8 @@ uniform bool physicalSky; // else the old two-colour gradient
 uniform sampler2D skyView;
 uniform float starVisibility; // 0 by day .. 1 on a clear night
 uniform float skyAngle;       // the sun's angle on its circle: the stars turn with it
+uniform float auroraVisibility; // 0 .. 1: clear, cold nights high in the mountains
+uniform float auroraTime;       // seconds: the curtains drift and ripple
 
 // Copy of skyview.glsl: tests/water_lighting.cpp compiles this file without #include.
 vec2 skyViewUV(vec3 dir)
@@ -54,13 +56,54 @@ vec3 stars(vec3 direction)
 	return sum * starVisibility * smoothstep(-0.05, 0.25, direction.y);
 }
 
+float auroraHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+float auroraNoise(vec2 p)
+{
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(auroraHash(i), auroraHash(i + vec2(1, 0)), f.x),
+		mix(auroraHash(i + vec2(0, 1)), auroraHash(i + vec2(1, 1)), f.x), f.y);
+}
+
+// Northern lights: curtains hanging in a layer high above the ground (real ones,
+// 100 to 300 km up), sampled where the view ray crosses stacked heights. The lower
+// edge is the bright oxygen green (557.7 nm); higher up, where the air is thinner,
+// the red oxygen line (630 nm) and a little blue-violet nitrogen take over. Fixed to
+// the ground, not the stars; strongest towards the north (-z).
+vec3 aurora(vec3 direction)
+{
+	if (auroraVisibility <= 0.0 || direction.y < 0.01) return vec3(0.0);
+	const int LAYERS = 32;
+	vec3 sum = vec3(0.0);
+	float jitter = auroraHash(gl_FragCoord.xy); // per pixel: no bands between the layers
+	for (int i = 0; i < LAYERS; ++i) {
+		float h = (float(i) + jitter) / float(LAYERS); // 0 the lower edge .. 1 the top
+		vec2 p = direction.xz / direction.y * (1.0 + 1.2 * h); // where the ray reaches this height
+		// The curtain folds: a wavy line running east-west, slowly writhing.
+		float fold = p.y + 2.2 * auroraNoise(vec2(p.x * 0.22, auroraTime * 0.02))
+			+ 0.5 * auroraNoise(vec2(p.x * 1.1 - auroraTime * 0.06, p.y * 0.4));
+		float across = abs(fract(fold * 0.3) - 0.5) * 2.0;     // 0 on a curtain
+		float sheet = 1.0 - smoothstep(0.0, 0.05 + 0.12 * h, across); // the top spreads and blurs
+		// Rays: vertical streaks along the curtain, flickering slowly.
+		float rays = pow(auroraNoise(vec2(p.x * 9.0 + fold * 3.0, auroraTime * 0.25)), 2.0) * 1.6 + 0.2;
+		// Northward, and not right overhead nor far off at the horizon.
+		float north = smoothstep(2.0, -1.5, p.y) * smoothstep(-9.0, -3.0, p.y);
+		vec3 tint = mix(vec3(0.15, 1.0, 0.45), vec3(0.85, 0.15, 0.45), smoothstep(0.3, 0.9, h))
+			+ vec3(0.2, 0.1, 0.6) * smoothstep(0.85, 1.0, h);
+		sum += tint * sheet * rays * north * exp(-3.5 * h);
+	}
+	// Air near the horizon swallows it, like the stars.
+	return sum * (0.16 / float(LAYERS) * 24.0) * auroraVisibility * smoothstep(0.01, 0.2, direction.y);
+}
+
 void main() {
 	vec4 ray = invProjection * vec4(texCoords*2.0-1.0,1.0,1.0);
 	vec3 direction = normalize(invViewRot * ray.xyz);
 	if (physicalSky) {
-		FragColor = vec4(sampleSkyView(skyView, direction) + stars(direction), 1.0);
+		FragColor = vec4(sampleSkyView(skyView, direction) + stars(direction) + aurora(direction), 1.0);
 		return;
 	}
 	float height = pow(clamp(direction.y,0.0,1.0),0.55);
-	FragColor = vec4(mix(skyHorizonColor,skyTopColor,height) + stars(direction),1.0);
+	FragColor = vec4(mix(skyHorizonColor,skyTopColor,height) + stars(direction) + aurora(direction),1.0);
 }
