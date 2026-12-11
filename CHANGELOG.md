@@ -1,5 +1,6 @@
 [next]
 Weather
+• Settings > Sky: Clouds (Off, Low, Fast, Fancy, Ultra), cloud shadows, volumetric fog, rain & snow, physical or simple sky, cloud simulation, and a Low-end PC button; Settings > Simulation: how far clouds show
 • Flying fast through a cloud leaves a hole behind you that the wind carries away and that closes in about 30 seconds; fog slides down the slopes into the valleys
 • Rain and snow fall where the weather brings them, blown by the wind; roofs and trees keep you dry
 • Clouds cast moving shadows on the ground, as dark as they are thick; light shafts shine through the gaps

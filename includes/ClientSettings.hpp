@@ -57,6 +57,8 @@ struct ClientSettings {
 	bool cloudShadows = true;
 	bool precipitation = true; // rain and snow particles
 	bool cloudSimulation = true; // holes from fast flyers, fog flowing downhill
+	static constexpr int MAX_CLOUD_DISTANCE = 64; // chunks: the weather map's half width (2048 blocks)
+	int cloudDistance = 0; // chunks to the farthest clouds; 0: the render distance's radius
 	// Debug (log mode only)
 	bool sendDebugLogs = false; // console output and a machine/settings snapshot to the server
 	// Multiplayer (not on the Settings screen)
@@ -71,7 +73,7 @@ struct ClientSettings {
 			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
-			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && precipitation == o.precipitation && cloudSimulation == o.cloudSimulation;
+			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && precipitation == o.precipitation && cloudSimulation == o.cloudSimulation && cloudDistance == o.cloudDistance;
 	}
 	bool operator!=(const ClientSettings &o) const { return !(*this == o); }
 
@@ -118,6 +120,7 @@ struct ClientSettings {
 			else if (key == "cloudShadows") readBool(value, cloudShadows);
 			else if (key == "precipitation") readBool(value, precipitation);
 			else if (key == "cloudSimulation") readBool(value, cloudSimulation);
+			else if (key == "cloudDistance") readInt(value, cloudDistance, 0, MAX_CLOUD_DISTANCE);
 			else if (key == "username") { if (net::validUsername(value)) username = value; }
 			else if (key == "lastServer") { if (value.size() <= 255) lastServer = value; }
 			else if (key == "msaa") {
@@ -162,6 +165,7 @@ struct ClientSettings {
 			<< "cloudShadows=" << cloudShadows << "\n"
 			<< "precipitation=" << precipitation << "\n"
 			<< "cloudSimulation=" << cloudSimulation << "\n"
+			<< "cloudDistance=" << cloudDistance << "\n"
 			<< "username=" << username << "\n"
 			<< "lastServer=" << lastServer << "\n";
 	}

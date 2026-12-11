@@ -295,7 +295,7 @@ class StoneEngine {
 
 		// Menus
 		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS, SCREEN_JOIN, SCREEN_SERVER_EDIT };
-		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_AUDIO, TAB_SERVER, TAB_COUNT };
+		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SKY, TAB_SIMULATION, TAB_AUDIO, TAB_SERVER, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU, ACTION_JOIN };
 		static constexpr int DEFAULT_SEED = 42;
 		Screen _screen = SCREEN_MAIN;
@@ -477,6 +477,7 @@ class StoneEngine {
 		void initCloudTarget();
 		bool renderClouds(); // false: nothing drawn
 		void renderCloudShadow();
+		float cloudDistanceBlocks() const;
 		void updateRoofMap();
 		void updateCloudSimulation();
 		void renderPrecipitation();

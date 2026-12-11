@@ -2017,11 +2017,12 @@ void StoneEngine::drawSettings()
 	ClientSettings &p = _pendingSettings;
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
-	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Simulation", "Audio", "Server"};
+	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Sky", "Simulation", "Audio", "Server"};
 	const int tabCount = serverTabVisible() ? TAB_COUNT : TAB_SERVER; // Server: ops of a played world only
 	if (_settingsTab >= tabCount)
 		_settingsTab = TAB_VIDEO; // deopped while on it
-	const float tabW = 240.0f * s, tabGap = 20.0f * s, tabH = 60.0f * s;
+	const float tabGap = 20.0f * s, tabH = 60.0f * s;
+	const float tabW = std::min(240.0f * s, (_ui.width() * 0.96f - (tabCount - 1) * tabGap) / tabCount);
 	const float tabsX = cx - (tabCount * tabW + (tabCount - 1) * tabGap) * 0.5f + tabW * 0.5f;
 	for (int i = 0; i < tabCount; ++i)
 		if (_ui.button(std::string("settings.tab.") + TAB_NAMES[i], TAB_NAMES[i], tabsX + i * (tabW + tabGap), y(290.0f), tabW, tabH))
@@ -2108,6 +2109,32 @@ void StoneEngine::drawSettings()
 		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, cx, row(3), colW * 2 + colGap, rowH))
 			p.msaa = samples[selected];
 	}
+	else if (_settingsTab == TAB_SKY)
+	{
+		// What the weather looks like here; everyone has the same weather.
+		const float colW = 420.0f * s, colGap = 20.0f * s, fullW = colW * 2 + colGap;
+		const float left = cx - (colW + colGap) * 0.5f, right = cx + (colW + colGap) * 0.5f;
+		struct Toggle { const char *id, *name; bool &value; } toggles[] = {
+			{"settings.cloudShadows", "Cloud shadows", p.cloudShadows},
+			{"settings.volumetricFog", "Volumetric fog", p.volumetricFog},
+			{"settings.precipitation", "Rain & snow", p.precipitation},
+			{"settings.cloudSimulation", "Cloud simulation", p.cloudSimulation},
+		};
+		for (int i = 0; i < 4; ++i)
+			if (_ui.button(toggles[i].id, std::string(toggles[i].name) + ": " + onoff(toggles[i].value),
+				i % 2 ? right : left, row(1 + i / 2), colW, rowH))
+				toggles[i].value = !toggles[i].value;
+		if (_ui.button("settings.physicalSky", std::string("Sky: ") + (p.physicalSky ? "Physical" : "Simple"), left, row(3), colW, rowH))
+			p.physicalSky = !p.physicalSky;
+		if (_ui.button("settings.lowEnd", "Low-end PC", right, row(3), colW, rowH))
+		{
+			// Everything at its cheapest; the weather itself (dimming, rain fog) stays.
+			p.clouds = 1, p.cloudShadows = false, p.volumetricFog = false, p.cloudSimulation = false, p.physicalSky = false;
+		}
+		// Its list opens downward over the toggles.
+		static const std::vector<std::string> CLOUDS = {"Off", "Low", "Fast", "Fancy", "Ultra"};
+		_ui.dropdown("settings.clouds", "Clouds", p.clouds, CLOUDS, cx, row(0), fullW, rowH);
+	}
 	else if (_settingsTab == TAB_SIMULATION)
 	{
 		// Rings around the player; fewer is faster.
@@ -2125,8 +2152,13 @@ void StoneEngine::drawSettings()
 				cx, row(i), rowW, rowH);
 			distances[i].value = int(std::lround(value));
 		}
+		float clouds = float(p.cloudDistance);
+		_ui.slider("settings.cloudDistance", clouds, 0.0f, float(ClientSettings::MAX_CLOUD_DISTANCE), 1.0f,
+			[](float v) { return v < 0.5f ? std::string("Clouds: render distance") : "Clouds: " + std::to_string(int(std::lround(v))) + " chunks"; },
+			cx, row(3), rowW, rowH);
+		p.cloudDistance = int(std::lround(clouds));
 		if (perf::enabled()) // started with log: ft_voxDebug.exe or FT_VOX_PERF=1
-			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(3), rowW, rowH))
+			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(4), rowW, rowH))
 				p.sendDebugLogs = !p.sendDebugLogs;
 	}
 	else if (_settingsTab == TAB_AUDIO)
@@ -4249,6 +4281,17 @@ void StoneEngine::initCloudTarget()
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+// Settings > Simulation > Clouds: blocks to the farthest clouds, at most the weather
+// map's half width. Its default follows the render distance's radius, but not under
+// 512 blocks: at the default render distance clouds would hardly show.
+float StoneEngine::cloudDistanceBlocks() const
+{
+	const float chunks = _settings.cloudDistance ? float(_settings.cloudDistance) : _settings.renderDistance * 0.5f;
+	const float blocks = chunks * CHUNK_SIZE;
+	return std::clamp(_settings.cloudDistance ? blocks : std::max(blocks, 512.0f), 64.0f,
+		float(weather::MAP_SIZE * weather::REGION_SIZE / 2));
+}
+
 // Raymarches the clouds into _cloudTex, then composites them over readFBO into writeFBO.
 // The uniforms of clouds_density.glsl (clouds and their shadows), textures on units 2-7.
 void StoneEngine::setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog)
@@ -4355,8 +4398,7 @@ bool StoneEngine::renderClouds()
 	glUniform1i(glGetUniformLocation(program, "quality"), q);
 	glUniform1i(glGetUniformLocation(program, "steps"), STEPS[q]);
 	glUniform1i(glGetUniformLocation(program, "lightSteps"), LIGHT_STEPS[q]);
-	// shortcut: the map's half width; step 9 adds the Cloud distance setting.
-	glUniform1f(glGetUniformLocation(program, "maxDistance"), float(weather::MAP_SIZE * weather::REGION_SIZE / 2));
+	glUniform1f(glGetUniformLocation(program, "maxDistance"), cloudDistanceBlocks());
 	glUniform1ui(glGetUniformLocation(program, "frame"), 0u); // shortcut: a fixed jitter until a temporal filter hides a moving one
 
 	glBindVertexArray(shader.vao);

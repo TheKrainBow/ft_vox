@@ -57,7 +57,9 @@ Notes 7: drawn into writeFBO with the scene's depth (writeFBO.depth is the greed
 Notes 8: `StoneEngine::updateCloudSimulation` (before the cloud shadows each frame; Fast and up). Fast flyer: flying and faster than 50 b/s, i.e. sprint flight (x20 of 5 b/s = 100) but not plain flight; radius 6 + 0.04 x speed blocks; positions come from `World::entities` (the local player and remote ones), a jump over 200 blocks (teleport) starts a new path. The volume's y follows the camera region's cloud middle: a region change moves it and old holes reappear at other heights until they heal (rare). "Clouds falling into valleys" is done without state: the ground fog's noise is advected down the terrain's slope (up to 2 b/s), not a fluid simulation; say if a real one is wanted.
 
 ## Step 9: Sky tab
-- [ ] Settings > Sky: Clouds Off / Low (flat 2D layer) / Fast (default) / Fancy / Ultra, Cloud shadows, Volumetric fog, Rain & snow, Sky Physical/Simple, Cloud simulation, "Low-end PC" button. Cloud distance in Simulation (default: the render distance).
+- [x] Settings > Sky: Clouds Off / Low (flat 2D layer) / Fast (default) / Fancy / Ultra, Cloud shadows, Volumetric fog, Rain & snow, Sky Physical/Simple, Cloud simulation, "Low-end PC" button. Cloud distance in Simulation (default: the render distance).
+
+Notes 9: tab order Video, Controls, Shaders, Sky, Simulation, Audio, Server; tabs narrow to fit (7 x 240 px was 1800 at 1080p). Low-end PC sets Clouds Low, cloud shadows, volumetric fog, cloud simulation off and the Simple sky; it keeps Rain & snow (the ADR: low-end PCs keep the same weather, drawn cheaper; at Low there are 3000 drops). Cloud distance: slider 0..64 chunks (64 = the map's half width, 2048 blocks), 0 = the render distance's radius with a 512-block floor (my choice: at the default render distance, 15 chunks across = 240 blocks, the clouds would barely show).
 
 ## Step 10: stars and moon
 - [ ] Procedural star field fading in with `moonVisibility`, turning with the sky; textured moon with phases (`shaders/render/sun.frag`). Replaces the two `docs/TODO.md` Sky items.
