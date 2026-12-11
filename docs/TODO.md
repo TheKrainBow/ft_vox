@@ -39,3 +39,9 @@ is not: a saved spectator loads as creative.
 - Fullscreen: the mouse cursor stays invisible in the menus and after M releases the
   capture (seen on 1.7.4 and later; windowed is fine). `MouseCapture::release` sets
   `GLFW_CURSOR_NORMAL`; look at GLFW's fullscreen cursor handling and the focus events.
+
+## Sky
+
+- Stars at night: a procedural star field that fades in with `moonVisibility`, turning with
+  the sky.
+- Better moon: a textured moon with phases instead of the plain disc (`shaders/render/sun.frag`).
