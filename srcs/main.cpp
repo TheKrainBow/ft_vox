@@ -73,8 +73,18 @@ static void waitIfOwnConsole()
 
 static LONG WINAPI onCrash(EXCEPTION_POINTERS *info)
 {
-	std::cerr << "\nft_vox crashed (exception 0x" << std::hex
-		<< info->ExceptionRecord->ExceptionCode << ")" << std::endl;
+	const uintptr_t base = uintptr_t(GetModuleHandleW(nullptr));
+	const EXCEPTION_RECORD &record = *info->ExceptionRecord;
+	std::cerr << "\nft_vox crashed (exception 0x" << std::hex << record.ExceptionCode
+		<< " at exe+0x" << uintptr_t(record.ExceptionAddress) - base;
+	if (record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record.NumberParameters >= 2)
+		std::cerr << (record.ExceptionInformation[0] ? ", writing 0x" : ", reading 0x") << record.ExceptionInformation[1];
+	std::cerr << ", thread " << std::dec << GetCurrentThreadId() << ")\nstack:" << std::hex;
+	// The handler runs on the crashed thread's stack: the frames below it are the crash's.
+	void *frames[48];
+	for (USHORT i = 0, n = RtlCaptureStackBackTrace(0, 48, frames, nullptr); i < n; ++i)
+		std::cerr << " " << uintptr_t(frames[i]) - base;
+	std::cerr << std::dec << std::endl;
 	waitIfOwnConsole();
 	return EXCEPTION_EXECUTE_HANDLER;
 }
