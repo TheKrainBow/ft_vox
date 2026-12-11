@@ -158,6 +158,7 @@ class SubChunk
 			return _meshSnapshot ? char(_meshSnapshot[p.x + p.z*CHUNK_SIZE + p.y*CHUNK_SIZE*CHUNK_SIZE]) : getBlock(p);
 		}
 		void processFaces(bool isTransparent);
+		void mergeOpaqueFaces(Direction dir, std::vector<Face>& faces, std::vector<int>& out);
 		void processUpVertex(std::vector<Face> *faces, std::vector<int> *vertexData);
 		void processDownVertex(std::vector<Face> *faces, std::vector<int> *vertexData);
 		void processNorthVertex(std::vector<Face> *faces, std::vector<int> *vertexData);

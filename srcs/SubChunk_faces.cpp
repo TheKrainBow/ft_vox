@@ -562,12 +562,43 @@ void SubChunk::sendFacesToDisplay()
 	clearFaces();
 	_ores.clear();
 
+	// Full detail: one bit per block of each (x, z) column, over y. A block that is
+	// opaque with its 6 neighbours in this layer is opaque has no face: skipped
+	// without reading anything (most of a layer underground). Ores are still listed.
+	// Edge blocks are never "buried": their neighbours are in other layers.
+	static thread_local uint32_t work[CHUNK_SIZE*CHUNK_SIZE];
+	if (_meshSnapshot) {
+		uint32_t opaque[CHUNK_SIZE*CHUNK_SIZE], solid[CHUNK_SIZE*CHUNK_SIZE], ores[CHUNK_SIZE*CHUNK_SIZE];
+		for (int x = 0; x < CHUNK_SIZE; ++x) for (int z = 0; z < CHUNK_SIZE; ++z) {
+			uint32_t o = 0, n = 0, r = 0;
+			for (int y = 0; y < CHUNK_SIZE; ++y) {
+				const char b = meshRead({x, y, z});
+				o |= uint32_t(!isTransparent(b)) << y;
+				n |= uint32_t(b != AIR) << y;
+				r |= uint32_t(isOre(b)) << y;
+			}
+			opaque[x*CHUNK_SIZE+z] = o; solid[x*CHUNK_SIZE+z] = n; ores[x*CHUNK_SIZE+z] = r;
+		}
+		for (int x = 0; x < CHUNK_SIZE; ++x) for (int z = 0; z < CHUNK_SIZE; ++z) {
+			const int i = x*CHUNK_SIZE+z;
+			const uint32_t o = opaque[i];
+			uint32_t buried = o & (o << 1) & (o >> 1);
+			buried &= x > 0 ? opaque[i-CHUNK_SIZE] : 0;
+			buried &= x < CHUNK_SIZE-1 ? opaque[i+CHUNK_SIZE] : 0;
+			buried &= z > 0 ? opaque[i-1] : 0;
+			buried &= z < CHUNK_SIZE-1 ? opaque[i+1] : 0;
+			work[i] = (solid[i] & ~buried) | ores[i];
+		}
+	}
+
 	for (int x = 0; x < CHUNK_SIZE; x += _resolution)
 	{
 		for (int y = 0; y < CHUNK_SIZE; y += _resolution)
 		{
 			for (int z = 0; z < CHUNK_SIZE; z += _resolution)
 			{
+				if (_meshSnapshot && !(work[x*CHUNK_SIZE+z] >> y & 1u))
+					continue;
 				const char block = meshRead({x, y, z});
 				if (isOre(block)) // the F8 view draws these as cubes, without remeshing
 					_ores.push_back({_position * CHUNK_SIZE + ivec3(x, y, z), _resolution, block});
@@ -698,6 +729,77 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 	vertexData->push_back(static_cast<int>(newVertex));
 }
 
+// Same rectangles as process*Vertex (same rules per direction), from a grid instead
+// of two sorts: runs along a first axis, then runs of equal length stacked along a
+// second. Only the order of the packed faces differs. Log and cactus tops never merge;
+// their sides merge vertically only.
+void SubChunk::mergeOpaqueFaces(Direction dir, std::vector<Face>& faces, std::vector<int>& out)
+{
+	if (faces.empty()) return;
+	constexpr int CELLS = CHUNK_SIZE*CHUNK_SIZE*CHUNK_SIZE;
+	// Texture per cell, -1 = none; left empty after each call.
+	static thread_local std::vector<int16_t> cells(CELLS, -1), strips(CELLS, -1), lengths(CELLS, 0);
+	static thread_local std::vector<int> rows, groups;
+	static thread_local std::vector<uint8_t> rowSeen(CHUNK_SIZE*CHUNK_SIZE, 0), groupSeen(CHUNK_SIZE*CHUNK_SIZE, 0);
+	const int r = _resolution, n = CHUNK_SIZE / r;
+	// Axes as ivec3 indices: the face plane P, the first merge axis A, then B.
+	const bool vertical = dir == UP || dir == DOWN, ns = dir == NORTH || dir == SOUTH;
+	const int P = vertical ? 1 : ns ? 2 : 0, A = vertical ? 2 : ns ? 0 : 1, B = vertical ? 0 : ns ? 1 : 2;
+	auto isTop = [](int t) { return t == T_LOG_TOP || t == T_CACTUS_TOP; };
+	auto isSide = [](int t) { return t == T_LOG_SIDE || t == T_CACTUS_SIDE; };
+	auto alone1 = [&](int t) { return vertical ? isTop(t) : ns && isSide(t); };
+	auto alone2 = [&](int t) { return vertical ? isTop(t) : !ns && isSide(t); };
+
+	rows.clear();
+	for (const Face& face : faces) {
+		const int p = face.position[P] / r, a = face.position[A] / r, b = face.position[B] / r;
+		const int row = p*n + b;
+		cells[row*n + a] = int16_t(face.texture);
+		if (!rowSeen[row]) { rowSeen[row] = 1; rows.push_back(row); }
+	}
+	// Runs along A: strips stored by (p, start on A), indexed along B.
+	groups.clear();
+	for (int row : rows) {
+		rowSeen[row] = 0;
+		const int p = row / n, b = row % n;
+		int16_t* line = &cells[size_t(row)*n];
+		for (int a = 0; a < n;) {
+			const int16_t t = line[a];
+			if (t < 0) { ++a; continue; }
+			int len = 1;
+			if (!alone1(t)) while (a + len < n && line[a + len] == t) ++len;
+			for (int i = 0; i < len; ++i) line[a + i] = -1;
+			const int group = p*n + a;
+			strips[size_t(group)*n + b] = t;
+			lengths[size_t(group)*n + b] = int16_t(len);
+			if (!groupSeen[group]) { groupSeen[group] = 1; groups.push_back(group); }
+			a += len;
+		}
+	}
+	// Strips of the same texture and length, contiguous along B, become one face.
+	for (int group : groups) {
+		groupSeen[group] = 0;
+		const int p = group / n, a = group % n;
+		int16_t* line = &strips[size_t(group)*n];
+		int16_t* lens = &lengths[size_t(group)*n];
+		for (int b = 0; b < n;) {
+			const int16_t t = line[b];
+			if (t < 0) { ++b; continue; }
+			const int len = lens[b];
+			int count = 1;
+			if (!alone2(t)) while (b + count < n && line[b + count] == t && lens[b + count] == len) ++count;
+			for (int i = 0; i < count; ++i) { line[b + i] = -1; lens[b + i] = 0; }
+			Face face;
+			face.position[P] = p*r; face.position[A] = a*r; face.position[B] = b*r;
+			face.size = vertical ? ivec2(count*r, len*r) : ivec2(len*r, count*r);
+			face.texture = TextureType(t);
+			face.direction = dir;
+			addTextureVertex(face, &out);
+			b += count;
+		}
+	}
+}
+
 void SubChunk::processFaces(bool isTransparent)
 {
 	if (isTransparent)
@@ -751,12 +853,10 @@ void SubChunk::processFaces(bool isTransparent)
 	{
 		// Emitted in Direction order: terrain.vert finds a face's direction from where
 		// each direction starts (Chunk::snapshotDisplayData).
-		void (SubChunk::*process[6])(std::vector<Face>*, std::vector<int>*) = {
-			&SubChunk::processNorthVertex, &SubChunk::processSouthVertex, &SubChunk::processWestVertex,
-			&SubChunk::processEastVertex, &SubChunk::processDownVertex, &SubChunk::processUpVertex };
+		const Direction order[6] = { NORTH, SOUTH, WEST, EAST, DOWN, UP };
 		for (int d = 0; d < 6; ++d) {
 			size_t before = _vertexData.size();
-			(this->*process[d])(_faces, &_vertexData);
+			mergeOpaqueFaces(order[d], _faces[order[d]], _vertexData);
 			_dirCounts[d] = (int)(_vertexData.size() - before);
 		}
 	}
