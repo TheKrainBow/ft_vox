@@ -497,6 +497,7 @@ class StoneEngine {
 		float moonPhase() const;
 		float moonLight() const;
 		float auroraVisibility() const;
+		float eyeAirTemperature() const;
 		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth = 0);
 		void renderShadowMap();
 		void activateRenderShader();

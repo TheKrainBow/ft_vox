@@ -1382,15 +1382,21 @@ float StoneEngine::moonLight() const
 	return MOON_LIGHT_STRENGTH * (0.7f + 0.3f * lit);
 }
 
-// Northern lights: on clear nights, from the high mountains, in cold air (the region's
-// temperature carried up to the camera at 6.5 C per km).
+// The camera region's temperature carried up to the camera at 6.5 C per km (C).
+float StoneEngine::eyeAirTemperature() const
+{
+	const float eyeY = _world->camera.getWorldPosition().y;
+	return _hereTemperature - 6.5f * (eyeY - _hereGround) / float(weather::HEIGHT_RATIO) / 1000.0f;
+}
+
+// Northern lights: on clear nights, full from mountain tops (MOUNT_HEIGHT + 10) in
+// freezing air, gone below the mountains or above 6 C.
 float StoneEngine::auroraVisibility() const
 {
 	const float night = cycleSmooth(0.0f, 0.2f, -dayNightCycle(_world->timeValue).sunDirection[1]);
 	const float eyeY = _world->camera.getWorldPosition().y;
-	const float air = _hereTemperature - 6.5f * (eyeY - _hereGround) / float(weather::HEIGHT_RATIO) / 1000.0f;
-	return night * (1.0f - _weatherDimming) * cycleSmooth(MOUNT_HEIGHT - 20.0f, MOUNT_HEIGHT + 60.0f, eyeY)
-		* cycleSmooth(3.0f, -5.0f, air);
+	return night * (1.0f - _weatherDimming) * cycleSmooth(MOUNT_HEIGHT - 40.0f, MOUNT_HEIGHT + 10.0f, eyeY)
+		* cycleSmooth(6.0f, 0.0f, eyeAirTemperature());
 }
 
 void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth)
@@ -2474,8 +2480,8 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glm::vec3 sunDir = computeSunDirection(_world->timeValue);
 	glUniform3fv(glGetUniformLocation(program, "sunDir"), 1, glm::value_ptr(sunDir));
 	glUniform1f(glGetUniformLocation(program,"moonLightStrength"),moonLight());
-	// The aurora's soft green from the whole sky: about half the full moon's sky fill.
-	const glm::vec3 aurora = glm::vec3(0.2f, 1.0f, 0.6f) * 0.06f * auroraVisibility();
+	// The aurora's soft green from the whole sky: about the full moon's sky fill.
+	const glm::vec3 aurora = glm::vec3(0.2f, 1.0f, 0.6f) * 0.1f * auroraVisibility();
 	glUniform3fv(glGetUniformLocation(program, "auroraLight"), 1, glm::value_ptr(aurora));
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
 	glUniform3f(glGetUniformLocation(program,"skyColor"),sky[0],sky[1],sky[2]);
@@ -4309,7 +4315,8 @@ std::string StoneEngine::weatherDebugLine(bool clock) const
 		return line;
 	}
 	const weather::Region *r = weatherAt(_world->camera.getWorldPosition());
-	return r ? "Weather: " + weather::describe(*r) : "Weather: -";
+	return (r ? "Weather: " + weather::describe(*r) : "Weather: -")
+		+ ", air " + fixed1(eyeAirTemperature()) + " C, aurora " + std::to_string(int(std::lround(auroraVisibility() * 100.0f))) + " %";
 }
 
 // The clouds' tiling noise, once: 128^3 shape and 32^3 detail (cloud_noise.glsl).
