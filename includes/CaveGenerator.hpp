@@ -5,7 +5,9 @@
 
 // Frequencies are inverse blocks; thresholds use signed Perlin noise [-1, 1].
 struct CaveGenerationSettings {
-	int noiseSampleStep = 1; // 1: original layout; 2/4: interpolate slow fields.
+	// 1: every field at every block; 2/4: smooth fields on a lattice, interpolated.
+	// The game uses 4 (client and server): caves generate several times faster.
+	int noiseSampleStep = 4;
 	int minY = 1, maxY = 640; // Bedrock is y=0; current surface peaks reach ~630.
 	float bottomProtectionHeight = 10, topProtectionHeight = 16;
 	float surfaceProtectionDepth = 14, deepCaveDepth = 75;
@@ -40,6 +42,10 @@ public:
 	};
 	Column prepareColumn(int x, int z, int surfaceY) const;
 	CaveKind classify(const Column& column, int y) const;
+	// A size^3 block at world origin (ox, oy, oz), multiples of the sample step, with
+	// columns[z*size+x] prepared for it: out[(z*size+x)*size+y] == classify(column, oy+y),
+	// bit for bit, but each lattice field is evaluated once per block, not per voxel.
+	void classifyBlock(int ox, int oy, int oz, const Column* columns, int size, CaveKind* out) const;
 	bool isAir(int x, int y, int z, int surfaceY) const {
 		return classify(prepareColumn(x, z, surfaceY), y) != CaveKind::Solid;
 	}
@@ -58,11 +64,24 @@ private:
 	}
 	float sample(Field field, float x, float y, float z, float xzScale, float yScale) const {
 		if (m_settings.noiseSampleStep > 1 &&
-			(field == Cheese || field == Region || field == Thickness || field == NoodleRegion))
+			latticeSlot(field) >= 0)
 			return interpolatedSample(field,x,y,z,xzScale,yScale);
 		return rawSample(field,x,y,z,xzScale,yScale);
 	}
 	float interpolatedSample(Field field, float x, float y, float z, float xzScale, float yScale) const;
-	float tunnelDistance(Field a, Field b, float x, float y, float z, float xzScale, float yScale) const;
-	bool isCheese(const Column& column, float x, float y, float z, float protection, float depth) const;
+	// Smooth fields read from the lattice when noiseSampleStep > 1; the others stay exact.
+	static int latticeSlot(Field field) {
+		switch (field) {
+			case Cheese: return 0; case Region: return 1; case Thickness: return 2; case NoodleRegion: return 3;
+			case SpaghettiA: return 4; case SpaghettiB: return 5;
+			default: return -1; // Noodles are too thin for the lattice: they would lose >10 %.
+		}
+	}
+	static constexpr int LATTICE_FIELDS = 6;
+	// Sample(field, x, y, z, xzScale, yScale) gives the noise: per voxel, or from a block's lattice.
+	template <class Sample> CaveKind classifyWith(const Column& column, int y, Sample&& sample) const;
+	template <class Sample> float tunnelDistance(Sample& sample, Field a, Field b, float x, float y, float z,
+		float xzScale, float yScale) const;
+	template <class Sample> bool isCheese(Sample& sample, const Column& column, float x, float y, float z,
+		float protection, float depth) const;
 };

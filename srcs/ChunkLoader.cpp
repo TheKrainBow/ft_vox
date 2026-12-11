@@ -1708,25 +1708,11 @@ void ChunkLoader::scanAndRecordFlowersFor(const glm::ivec2& cpos, int subY, SubC
 		_flowersScannedKeys.insert(key);
 	}
 
-	// Iterate the subchunk cells at its resolution and record any FLOWER blocks
+	// Record any plant cells, in world coordinates
 	std::vector<std::pair<glm::ivec3, BlockType>> flowers;
-	flowers.reserve(8);
-	for (int z = 0; z < CHUNK_SIZE; z += resolution) {
-		for (int y = 0; y < CHUNK_SIZE; y += resolution) {
-			for (int x = 0; x < CHUNK_SIZE; x += resolution) {
-				BlockType b = sc->getBlock({x, y, z});
-				if (b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH) {
-					// Convert to absolute world cell
-					glm::ivec3 cell(
-						x + cpos.x * CHUNK_SIZE,
-						y + subY   * CHUNK_SIZE,
-						z + cpos.y * CHUNK_SIZE
-					);
-					flowers.emplace_back(cell, b);
-				}
-			}
-		}
-	}
+	sc->findFlowers(resolution, flowers);
+	for (auto& flower : flowers)
+		flower.first += glm::ivec3(cpos.x * CHUNK_SIZE, subY * CHUNK_SIZE, cpos.y * CHUNK_SIZE);
 	if (!flowers.empty()) {
 		std::lock_guard<std::mutex> lk(_flowersMutex);
 		auto &bySub = _discoveredFlowers[cpos];

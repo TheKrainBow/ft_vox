@@ -158,6 +158,11 @@ const CaveGenerator::Column& Chunk::caveColumn(int x, int z) {
 	return _caveColumns->columns[z*CHUNK_SIZE+x];
 }
 
+const CaveGenerator::Column* Chunk::caveColumns() {
+	prepareCaveColumns();
+	return _caveColumns->columns.data();
+}
+
 bool Chunk::surfaceCave(int x, int z) {
 	prepareCaveColumns();
 	return _caveColumns->surfaceAir[z*CHUNK_SIZE+x];

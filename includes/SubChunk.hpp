@@ -97,6 +97,8 @@ class SubChunk
 		float treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
+		// Local cells of plants every `step` blocks, read under one lock.
+		void findFlowers(int step, std::vector<std::pair<ivec3, BlockType>>& out);
 		bool isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution);
 		void setBlock(int x, int y, int z, char block);
 		void setBlockInLayer(int x, int y, int z, char block);

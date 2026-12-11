@@ -48,6 +48,14 @@ void SubChunk::loadHeight(int prevResolution)
 		// These writes are already local; avoid world routing and a lock per voxel.
 		std::lock_guard<std::mutex> lock(_dataMutex);
 		const size_t plane = size_t(_chunkSize)*_chunkSize;
+		// Caves of the whole layer at once: their noise lattice is shared by its columns.
+		static thread_local std::vector<CaveKind> caves;
+		const bool hasCaves = CAVES && _resolution == 1;
+		if (hasCaves) {
+			caves.resize(size_t(CHUNK_SIZE)*CHUNK_SIZE*CHUNK_SIZE);
+			_caveGen.classifyBlock(_position.x*CHUNK_SIZE, _position.y*CHUNK_SIZE, _position.z*CHUNK_SIZE,
+				_chunk.caveColumns(), CHUNK_SIZE, caves.data());
+		}
 		for (int lz = 0; lz < _chunkSize; ++lz)
 		{
 			int z = lz*_resolution;
@@ -55,8 +63,8 @@ void SubChunk::loadHeight(int prevResolution)
 			{
 				int x = lx*_resolution;
 				int maxHeight = (*_heightMap)[z*CHUNK_SIZE+x];
-				const auto* caveColumn = CAVES && _resolution == 1 && _position.y*CHUNK_SIZE <= maxHeight
-					? &_chunk.caveColumn(x,z) : nullptr;
+				const CaveKind* caveColumn = hasCaves && _position.y*CHUNK_SIZE <= maxHeight
+					? &caves[size_t(lz*CHUNK_SIZE + lx)*CHUNK_SIZE] : nullptr;
 				const size_t columnIndex = size_t(lx) + size_t(lz)*_chunkSize;
 				for (int ly = 0; ly < _chunkSize; ++ly)
 				{
@@ -66,7 +74,7 @@ void SubChunk::loadHeight(int prevResolution)
 						continue;
 					}
 					if (globalY > maxHeight) break;
-					if (!caveColumn || _caveGen.classify(*caveColumn,globalY) == CaveKind::Solid)
+					if (!caveColumn || caveColumn[ly] == CaveKind::Solid)
 						_blocks[columnIndex + size_t(ly)*plane] = STONE;
 				}
 			}
@@ -978,6 +986,17 @@ char SubChunk::getBlock(ivec3 position)
 	return lookupBlock(_blocks.get(), _chunkSize, position);
 }
 
+void SubChunk::findFlowers(int step, std::vector<std::pair<ivec3, BlockType>>& out)
+{
+	std::lock_guard<std::mutex> lk(_dataMutex);
+	for (int z = 0; z < CHUNK_SIZE; z += step)
+		for (int y = 0; y < CHUNK_SIZE; y += step)
+			for (int x = 0; x < CHUNK_SIZE; x += step) {
+				char b = lookupBlock(_blocks.get(), _chunkSize, {x, y, z});
+				if (isFlower(b)) out.emplace_back(ivec3(x, y, z), BlockType(b));
+			}
+}
+
 char SubChunk::lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position) const
 {
 	if (chunkSize <= 0)
@@ -988,9 +1007,12 @@ char SubChunk::lookupBlock(const uint8_t* blocks, int chunkSize, ivec3 position)
 	int z = position.z;
 
 	// Convert to local cell coordinates at this subchunk's resolution
-	x /= _resolution;
-	y /= _resolution;
-	z /= _resolution;
+	// (skipped at full detail: three integer divisions per lookup showed in meshing profiles)
+	if (_resolution != 1) {
+		x /= _resolution;
+		y /= _resolution;
+		z /= _resolution;
+	}
 	if (x < 0 || y < 0 || z < 0 || x >= chunkSize || y >= chunkSize || z >= chunkSize)
 		return AIR;
 
