@@ -357,6 +357,9 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 			{
 				config.rules = info.rules;
 				config.time = _world->timeValue = info.time;
+				config.weatherTicks = _world->weatherClock.ticks = info.weatherTicks;
+				config.weather = info.weather;
+				config.weatherUntil = info.weatherUntil;
 				applyRules(info.rules);
 			}
 			if (auto player = save::readPlayer(config.saveDir, _settings.username))
@@ -692,8 +695,14 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::Rules && net::decode(payload, r))
 			applyRules(r);
-		else if (type == net::Msg::Time && net::decode(payload, time) && !_timeAccelerating)
-			_world->timeValue = time.value;
+		else if (type == net::Msg::Time && net::decode(payload, time))
+		{
+			if (!_timeAccelerating)
+				_world->timeValue = time.value;
+			_world->weatherClock.ticks = time.weatherTicks;
+			_world->weatherClock.force = time.weather < uint8_t(weather::Force::COUNT) ? weather::Force(time.weather) : weather::Force::AUTO;
+			_world->weatherClock.forceUntil = time.weatherUntil;
+		}
 		else if (type == net::Msg::EntityState && net::decode(payload, state))
 		{
 			if (state.id == _world->playerId)
@@ -1616,6 +1625,8 @@ std::vector<std::string> StoneEngine::debugLines()
 		"time: " + std::to_string(_world->timeValue.load()),
 		std::string("Facing: ") + directionNames[std::clamp(int(*cam.getDirectionPtr()), 0, 7)],
 		std::string("Biome: ") + biomeNames[std::clamp(_biome, 0, NB_BIOMES - 1)],
+		weatherDebugLine(false),
+		weatherDebugLine(true),
 		"Temperature: " + fixed1(_temperature),
 		"Humidity: " + fixed1(_humidity),
 		std::string("Selected block: ") + itemName(_world->inventory.slots[_world->inventory.selected].block),
@@ -3973,6 +3984,77 @@ void StoneEngine::renderSkyView()
 	glViewport(0, 0, windowWidth, windowHeight);
 }
 
+// The weather region map around the camera, rebuilt when the camera enters another
+// region, every RECOMPUTE_TICKS of the weather clock, and when /weather changes it;
+// uploaded for the clouds. Biome climates are cached per region (Weather.hpp), so a
+// rebuild is only noise.
+void StoneEngine::updateWeather()
+{
+	World &w = *_world;
+	if (!w.weatherMap)
+		w.weatherMap = std::make_unique<weather::RegionMap>(w.seed);
+	const glm::vec3 eye = w.camera.getWorldPosition();
+	int64_t ox, oz;
+	weather::RegionMap::originAround(eye.x, eye.z, ox, oz);
+	const uint64_t step = w.weatherClock.ticks / weather::RECOMPUTE_TICKS;
+	if (ox == w.weatherOriginX && oz == w.weatherOriginZ && step == w.weatherBuiltStep && w.weatherClock.force == w.weatherBuiltForce)
+		return;
+	weather::Clock clock = w.weatherClock;
+	clock.ticks = step * weather::RECOMPUTE_TICKS;
+	w.weatherMap->build(ox, oz, clock, w.weatherRegions);
+	w.weatherOriginX = ox, w.weatherOriginZ = oz, w.weatherBuiltStep = step, w.weatherBuiltForce = clock.force;
+
+	std::vector<glm::vec4> a, b;
+	for (const weather::Region &r : w.weatherRegions)
+	{
+		a.push_back({r.cover, r.density, r.base, r.top});
+		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation, r.windX, r.windZ});
+	}
+	for (int i = 0; i < 2; ++i)
+	{
+		if (!_weatherTex[i])
+		{
+			glGenTextures(1, &_weatherTex[i]);
+			glBindTexture(GL_TEXTURE_2D, _weatherTex[i]);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, weather::MAP_SIZE, weather::MAP_SIZE, 0, GL_RGBA, GL_FLOAT, nullptr);
+			// Linear on [0] blends cover and heights across region borders; [1] holds a type: nearest.
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		}
+		glBindTexture(GL_TEXTURE_2D, _weatherTex[i]);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, weather::MAP_SIZE, weather::MAP_SIZE, GL_RGBA, GL_FLOAT, (i ? b : a).data());
+	}
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+const weather::Region *StoneEngine::weatherAt(glm::vec3 position) const
+{
+	const int64_t x = weather::regionOf(position.x) - _world->weatherOriginX;
+	const int64_t z = weather::regionOf(position.z) - _world->weatherOriginZ;
+	if (x < 0 || z < 0 || x >= weather::MAP_SIZE || z >= weather::MAP_SIZE || _world->weatherRegions.empty())
+		return nullptr;
+	return &_world->weatherRegions[size_t(z * weather::MAP_SIZE + x)];
+}
+
+std::string StoneEngine::weatherDebugLine(bool clock) const
+{
+	const weather::Clock &c = _world->weatherClock;
+	if (clock)
+	{
+		std::string line = "Weather clock: " + std::to_string(c.ticks / weather::TICKS_PER_SECOND) + " s, "
+			+ weather::forceName(c.force);
+		if (c.force != weather::Force::AUTO && c.forceUntil > c.ticks)
+			line += " (" + std::to_string((c.forceUntil - c.ticks) / weather::TICKS_PER_SECOND) + " s left)";
+		if (const weather::Region *r = weatherAt(_world->camera.getWorldPosition()))
+			line += ", wind " + fixed1(r->windX) + " " + fixed1(r->windZ) + " b/s";
+		return line;
+	}
+	const weather::Region *r = weatherAt(_world->camera.getWorldPosition());
+	return r ? "Weather: " + weather::describe(*r) : "Weather: -";
+}
+
 void StoneEngine::bindSkyView(GLuint program)
 {
 	glUniform1i(glGetUniformLocation(program, "physicalSky"), _settings.physicalSky);
@@ -4643,7 +4725,10 @@ void StoneEngine::updateGameTick()
 {
 	_world->chunkMgr.updateWaterTick();
 	if (!_world->pauseTime)
+	{
 		_world->timeValue += 6; // Increment time value per game tick
+		++_world->weatherClock.ticks; // the server's Time corrects it every second
+	}
 	// std::cout << "timeValue: " << _world->timeValue << std::endl;
 	// _world->chunkMgr.printSizes(); Debug container sizes
 	int cycleTime = _world->timeValue.load();
@@ -4793,6 +4878,7 @@ void StoneEngine::update()
 	sendDebugLogs();
 	perf::mark("movement");
 	updateBiomeData();
+	updateWeather();
 	perf::mark("biome");
 	updateBlockBreaking();
 	perf::mark("breaking");

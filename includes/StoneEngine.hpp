@@ -210,6 +210,9 @@ class StoneEngine {
 		static constexpr GLenum SKY_VIEW_UNIT = 9;
 		static constexpr const char *SKY_FILE = "sky.cfg";
 		GLuint _skyViewFbo = 0, _skyViewTex = 0;
+		// The weather region map as two 16x16 RGBA32F textures (updateWeather):
+		// [0] cover, density, base y, top y; [1] cloud type, precipitation (< 0 snow), wind x, wind z.
+		GLuint _weatherTex[2] = {0, 0};
 		AtmosphereParams _atmosphere;
 		bool _skyTuning = false; // F3+T: the atmosphere sliders
 		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
@@ -415,6 +418,9 @@ class StoneEngine {
 		void prepareRenderPipeline();
 		void drawSkyGradient(const glm::mat4& viewRotation);
 		void renderSkyView();
+		void updateWeather();
+		const weather::Region *weatherAt(glm::vec3 position) const;
+		std::string weatherDebugLine(bool clock) const;
 		void setAtmosphereUniforms(GLuint program);
 		void bindSkyView(GLuint program);
 		void drawSkyTuning();

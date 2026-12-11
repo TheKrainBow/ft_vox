@@ -1,4 +1,7 @@
 [next]
+Weather
+• The weather: every player sees the same weather, coming from the climate of each biome, fronts carried by the wind and the time of day (F3 shows it)
+• /weather clear, cloudy, rain or storm [minutes], and /weather auto (ops)
 Sky
 • A physically based sky: the blue of the day, sunsets and twilight come from light scattering in the air, and the distant fog takes the colour of the sky behind it
 Controls

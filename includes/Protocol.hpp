@@ -13,12 +13,12 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 7;
+constexpr uint16_t PROTOCOL_VERSION = 8;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 7;
 // A generation change is a protocol change (Version.hpp): bump both, then this line.
-static_assert(PROTOCOL_VERSION == 7 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 8 && GENERATOR_VERSION == 7, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
@@ -94,6 +94,10 @@ struct EntityState {
 struct Time {
 	static constexpr Msg TYPE = Msg::Time;
 	int32_t value = 0;
+	// The weather clock (Weather.hpp): server -> client only; an op's Time sets the time of day alone.
+	uint64_t weatherTicks = 0;
+	uint8_t weather = 0;       // weather::Force, 0: auto
+	uint64_t weatherUntil = 0; // weather ticks; 0: forced until /weather auto
 };
 // Server -> client at join and on change; client (op) -> server to change them.
 struct Rules {
@@ -266,7 +270,7 @@ template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {
 	x(m.id); x(m.type); x(m.position); x(m.velocity); x(m.bodyYaw); x(m.headYaw); x(m.headPitch); x(m.flags); x(m.swing);
 }
-template <class IO> void io(IO &x, Time &m) { x(m.value); }
+template <class IO> void io(IO &x, Time &m) { x(m.value); x(m.weatherTicks); x(m.weather); x(m.weatherUntil); }
 template <class IO> void io(IO &x, Rules &m) { x(m.pauseTime); x(m.gravity); x(m.generation); x(m.tickRate); }
 template <class IO> void io(IO &x, PlayerList::Entry &m) { x(m.id); x(m.name); x(m.pingMs); x(m.position); }
 template <class IO> void io(IO &x, PlayerList &m) { x(m.players); }

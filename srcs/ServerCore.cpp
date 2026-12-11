@@ -81,7 +81,8 @@ void ServerCore::load()
 void ServerCore::save()
 {
 	if (_config.saveDir.empty()) return;
-	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time});
+	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time,
+		_config.weatherTicks, _config.weather, _config.weatherUntil});
 	std::unordered_set<ivec2, ivec2_hash> regions;
 	for (ivec2 c : _unsaved) regions.insert({regionOf(c.x), regionOf(c.y)});
 	_unsaved.clear();
@@ -231,7 +232,7 @@ void ServerCore::run()
 			if (_setTime) {
 				_config.time = (*_setTime % 86400 + 86400) % 86400;
 				_setTime.reset();
-				broadcast(encode(Time{_config.time}));
+				broadcast(encode(timeMessage()));
 				log("Time set to " + std::to_string(_config.time));
 			}
 		}
@@ -273,12 +274,20 @@ void ServerCore::run()
 			nextSave = Clock::now() + SAVE_INTERVAL;
 		}
 
-		if (!_config.rules.pauseTime)
+		if (!_config.rules.pauseTime) {
 			_config.time = (_config.time + 6) % 86400; // the client's day cycle step per tick
+			++_config.weatherTicks;
+		}
+		if (_config.weather && _config.weatherUntil && _config.weatherTicks >= _config.weatherUntil) {
+			_config.weather = 0;
+			_config.weatherUntil = 0;
+			broadcast(encode(timeMessage()));
+			log("The forced weather ended");
+		}
 		_time = _config.time;
 		const auto now = Clock::now();
 		if (now >= nextSecond || _clients.size() != before) {
-			broadcast(encode(Time{_config.time}));
+			broadcast(encode(timeMessage()));
 			const PlayerList list = playerList();
 			broadcast(encode(list));
 			{
@@ -343,7 +352,7 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		if (!decode(payload, time)) return false;
 		if (client.op) {
 			_config.time = (time.value % 86400 + 86400) % 86400;
-			broadcast(encode(Time{_config.time}));
+			broadcast(encode(timeMessage()));
 		}
 		return true;
 	}
@@ -477,7 +486,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.conn->send(encode(welcome));
 	if (client.op) client.conn->send(encode(Op{true}));
 	client.conn->send(encode(_config.rules));
-	client.conn->send(encode(Time{_config.time}));
+	client.conn->send(encode(timeMessage()));
 	std::random_device random;
 	client.voiceToken = (uint64_t(random()) << 32) ^ random();
 	sendVoiceSetup(client);
@@ -841,9 +850,34 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		if (t < 0 || t >= 86400) return reply(from, "Usage: time set day|night|<0-86399>");
 		_config.time = t;
 		_time = t;
-		broadcast(encode(Time{t}));
+		broadcast(encode(timeMessage()));
 		log("Time set to " + std::to_string(t) + " by " + by);
 		if (from) reply(from, "Time set to " + std::to_string(t));
+	} else if (cmd == "weather" && words.size() == 1) {
+		std::string line = "Weather " + std::string(weather::forceName(weather::Force(_config.weather)));
+		if (_config.weather && _config.weatherUntil)
+			line += " for " + std::to_string((_config.weatherUntil - _config.weatherTicks) / (60 * weather::TICKS_PER_SECOND) + 1) + " more min";
+		line += ", clock " + std::to_string(_config.weatherTicks / weather::TICKS_PER_SECOND) + " s";
+		if (from && from->hasState) {
+			if (!_weatherMap) _weatherMap = std::make_unique<weather::RegionMap>(_config.seed);
+			const weather::Clock clock{_config.weatherTicks, weather::Force(_config.weather), _config.weatherUntil};
+			const glm::vec3 p = from->state.position;
+			line += "; here: " + weather::describe(_weatherMap->at(weather::regionOf(p.x), weather::regionOf(p.z), clock));
+		}
+		reply(from, line);
+	} else if (cmd == "weather" && (words.size() == 2 || words.size() == 3)) {
+		int force = -1;
+		for (int f = 0; f < int(weather::Force::COUNT); ++f)
+			if (words[1] == weather::forceName(weather::Force(f))) force = f;
+		float minutes = 0.0f;
+		if (force < 0 || (words.size() == 3 && (force == 0 || !number(words[2], minutes) || minutes <= 0.0f || minutes > 100000.0f)))
+			return reply(from, "Usage: weather [clear|cloudy|rain|storm [minutes]|auto]");
+		_config.weather = uint8_t(force);
+		_config.weatherUntil = words.size() == 3 ? _config.weatherTicks + uint64_t(minutes * 60.0f * weather::TICKS_PER_SECOND) : 0;
+		broadcast(encode(timeMessage()));
+		const std::string what = force ? std::string(words[1]) + (words.size() == 3 ? " for " + words[2] + " min" : "") : "auto";
+		log("Weather set to " + what + " by " + by);
+		if (from) reply(from, "Weather set to " + what);
 	} else if (cmd == "tp" && words.size() == 3) {
 		doTeleport({words[1], words[2], {}}, from);
 	} else if (cmd == "tp" && words.size() == 5) {
@@ -863,6 +897,11 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		reply(from, cmd == "stop" ? "Stopping the server" : "Reloading server.cfg");
 	} else
 		reply(from, "Commands: " + std::string(COMMANDS));
+}
+
+net::Time ServerCore::timeMessage() const
+{
+	return Time{_config.time, _config.weatherTicks, _config.weather, _config.weatherUntil};
 }
 
 void ServerCore::doTeleport(const Teleport &t, Client *from)

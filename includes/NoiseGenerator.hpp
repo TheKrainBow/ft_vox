@@ -17,6 +17,21 @@ enum Biome {
 	BEACH
 };
 
+// What each biome gives the weather above it (Weather.hpp averages it over a region):
+// a mean temperature (C), how far the dew point sits below it (C: dry air is far),
+// extra cloud cover, how readily fronts rain, stability (> 0: convection, < 0: layers),
+// and what falls (0 nothing, 1 rain or snow when cold, 2 always snow).
+struct BiomeWeather { double temperature, dewSpread, coverBias, rainChance, stability; uint8_t precipitation; };
+inline constexpr BiomeWeather BIOME_WEATHER[NB_BIOMES] = {
+	{15.0, 8.0, 0.0, 0.5, 0.0, 1},    // PLAINS
+	{32.0, 25.0, -0.4, 0.05, 0.4, 0}, // DESERT: hot, dry, convective; rain evaporates
+	{-8.0, 5.0, 0.1, 0.5, -0.2, 2},   // SNOWY
+	{2.0, 6.0, 0.15, 0.6, 0.2, 1},    // MOUNTAINS: cold from height too (lapse rate)
+	{13.0, 6.0, 0.1, 0.6, 0.0, 1},    // FOREST
+	{17.0, 4.0, 0.05, 0.5, -0.3, 1},  // OCEAN: moist, stable: stratus and fog
+	{20.0, 6.0, -0.05, 0.4, -0.1, 1}, // BEACH
+};
+
 struct NoiseData {
 	double amplitude = 1.0;
 	double frequency = 0.001;
