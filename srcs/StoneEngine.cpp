@@ -5544,7 +5544,7 @@ void StoneEngine::update()
 		startSwing(_world->entities[0], false); // keeps swinging while held
 	_world->player.updatePlayerDirection();
 	// Sprint flight: Ctrl held while flying goes where you look, fast.
-	_world->player.setFlyForward(!gravity && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
+	_world->player.setFlyForward(!_world->player.hasGravity() && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
 		&& glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS);
 	perf::mark("placing");
 	_world->player.updateMovement();
