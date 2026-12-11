@@ -9,7 +9,9 @@ Design: `docs/adr/20261211-01-weather-and-sky.md` (read it first). Branch: `feat
 4. `docs/plans/weather-sky-handover.md`: what is waiting for the user (tests, tuning, questions).
 
 ## Step 1: sprint flight
-- [ ] Flying, Ctrl HELD = fly along the look direction at x20 (looking up climbs); without Ctrl, level keyboard flight at normal speed. The walking sprint stays a Ctrl toggle (only toggled with gravity on). The middle button no longer flies: it always picks the block in creative.
+- [x] Flying, Ctrl HELD = fly along the look direction at x20 (looking up climbs); without Ctrl, level keyboard flight at normal speed. The walking sprint stays a Ctrl toggle (only toggled with gravity on). The middle button no longer flies: it always picks the block in creative.
+
+Notes 1: `StoneEngine::update` sets `Player::setFlyForward` from Ctrl held (was the middle button); `Player::findMoveRotationSpeed` gives x20 only with it. Untested in game.
 
 ## Step 2: physical atmosphere
 - [ ] Single-scattering atmosphere (Rayleigh + Mie + ozone absorption) rendered each frame into a small sky-view texture, sampled by the sky pass and by the distance fog (fog takes the sky colour in its own direction, so the horizon and the fog match). Sun and moon light both scatter (moon much weaker). Old gradient kept as "Simple" (the Sky tab of step 9 chooses).

@@ -1622,6 +1622,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
 		std::string("Space x2: Fly (creative) ") + onoff(!_world->player.hasGravity()),
+		"Ctrl held while flying: fly where you look, fast",
 		"E:      Inventory",
 		"1-9 / Wheel: Toolbar slot",
 		"Enter:  Chat (/ for server commands, ops)",
@@ -1632,7 +1633,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		"",
 		"Mouse Left:  Hold to break blocks",
 		"Mouse Right: Place block",
-		"Mouse Middle: Pick block; flying: hold to fly where you look",
+		"Mouse Middle: Pick block",
 		"Z (hold):    Zoom",
 	};
 }
@@ -4661,8 +4662,9 @@ void StoneEngine::update()
 	if (_world->player.isPlacing())
 		startSwing(_world->entities[0], false); // keeps swinging while held
 	_world->player.updatePlayerDirection();
+	// Sprint flight: Ctrl held while flying goes where you look, fast.
 	_world->player.setFlyForward(!gravity && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-		&& glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
+		&& glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS);
 	perf::mark("placing");
 	_world->player.updateMovement();
 	updateViewPosition(float(delta.count()) / 1000.0f);
@@ -4880,7 +4882,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE)
 		_world->player.setPlacing(false); // even with an empty hand: the last block may have just gone
-	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && gravity && !survival) // flying: held to fly forward (update)
+	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && !survival)
 	{
 		// Ray origin and direction in WORLD space
 		glm::vec3 origin = _world->camera.getWorldPosition();
@@ -5067,7 +5069,7 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	if (action == GLFW_PRESS && key == GLFW_KEY_F6) {
 		_gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_LEFT_CONTROL)
+	if (action == GLFW_PRESS && key == GLFW_KEY_LEFT_CONTROL && _world->player.hasGravity()) // flying: held (sprint flight)
 		_world->player.toggleSprint();
 	if (action == GLFW_PRESS && key == GLFW_KEY_KP_ADD)
 		accelPlus = true;

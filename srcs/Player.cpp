@@ -253,7 +253,7 @@ void Player::findMoveRotationSpeed()
 	_lastSpeedTime = currentTime;
 
 	// Apply delta to rotation and movespeed (legacy scheme)
-	if (!_gravity && (keyStates[GLFW_KEY_LEFT_CONTROL] || _flyForward)) // flying where you look is always fast
+	if (!_gravity && _flyForward) // sprint flight: Ctrl held, where you look
 		_moveSpeed = (MOVEMENT_SPEED * ((20.0 * !_gravity) + (2 * _gravity))) * _deltaTime;
 	else if (_gravity && _sprinting)
 	{

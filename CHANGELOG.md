@@ -1,4 +1,6 @@
 [next]
+Controls
+• Flying: hold Ctrl to fly fast where you look; the middle mouse button only picks blocks now
 
 [v1.7.6]
 Launcher
