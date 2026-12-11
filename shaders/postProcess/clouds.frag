@@ -15,6 +15,7 @@ uniform vec3 cameraPos;
 uniform vec3 lightDir;       // sun, or moon at night
 uniform float lightIntensity;
 uniform float exposure;
+uniform float auroraVisibility; // the northern lights (skyGradient.frag) are not in skyView: added here
 uniform sampler2D skyView;
 uniform int quality;        // 1 low (flat layer), 2 fast, 3 fancy, 4 ultra
 uniform int steps;
@@ -88,12 +89,15 @@ void main()
 	lightLow *= adapt, lightHigh *= adapt;
 	vec3 light = 0.5 * (lightLow + lightHigh);
 	// The whole sky lights the clouds, not the zenith only: at dusk its pinks and oranges.
+	// Under the northern lights, the sky above is blue with green curtains: about the
+	// aurora's average over the sky in skyGradient.frag (display colour).
+	vec3 aurora = (vec3(0.01, 0.035, 0.10) + vec3(0.2, 1.0, 0.6) * 0.2) * auroraVisibility;
 	vec3 ambient = vec3(0.0);
 	for (int k = 0; k < 4; ++k) {
 		float a = float(k) * 1.5707963;
-		ambient += pow(sampleSkyView(skyView, normalize(vec3(cos(a), 0.35, sin(a)))), vec3(2.2)); // display -> roughly linear
+		ambient += pow(sampleSkyView(skyView, normalize(vec3(cos(a), 0.35, sin(a)))) + aurora * 0.6, vec3(2.2)); // display -> roughly linear
 	}
-	ambient = 0.5 * ambient / 4.0 + 0.5 * pow(sampleSkyView(skyView, vec3(0.0, 1.0, 0.0)), vec3(2.2));
+	ambient = 0.5 * ambient / 4.0 + 0.5 * pow(sampleSkyView(skyView, vec3(0.0, 1.0, 0.0)) + aurora, vec3(2.2));
 	ambient = mix(ambient, vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), 0.2) * ambientStrength * 1.5;
 	float cosTheta = dot(dir, lightDir);
 	float phase = mix(henyeyGreenstein(cosTheta, 0.75), henyeyGreenstein(cosTheta, -0.25), 0.35) * 4.0 * PI;

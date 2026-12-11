@@ -4470,6 +4470,7 @@ bool StoneEngine::renderClouds()
 	glUniform3fv(glGetUniformLocation(program, "lightDir"), 1, glm::value_ptr(lightDir));
 	glUniform1f(glGetUniformLocation(program, "lightIntensity"), intensity);
 	glUniform1f(glGetUniformLocation(program, "exposure"), a.exposure);
+	glUniform1f(glGetUniformLocation(program, "auroraVisibility"), auroraVisibility());
 	// Quality: Low is one flat layer; Fast and Fancy at half resolution, Ultra at full.
 	static const int STEPS[5] = {0, 1, 48, 80, 128}, LIGHT_STEPS[5] = {0, 0, 4, 6, 6};
 	const int q = std::clamp(_settings.clouds, 1, 4);
