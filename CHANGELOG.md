@@ -10,6 +10,7 @@ Graphics
 
 Fixes
 • Overlapping trees no longer look different from one player to another on the same server
+• Quitting the game on Windows no longer crashes or hangs
 
 [v1.7.6]
 Launcher

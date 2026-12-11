@@ -66,6 +66,11 @@ typedef  struct {
 } DrawElementsIndirectCommand;
 
 // Instances copied into one column's slot of the GPU buffer (InstanceArena.hpp).
+// TLS_NO_DTOR: a thread_local with a destructor crashed worker threads on exit
+// under MinGW (its storage was freed before the destructor ran: quit crashed with
+// 0xc0000005). Thread-local buffers are heap objects that are never freed instead.
+// shortcut: threads that restart per world (chunk, display) leak their buffers
+// (tens of KB) on each world join; fine unless worlds are joined thousands of times.
 // Teardown trace: where quitting spends its time; after a freeze, the last line is the step that hangs.
 inline void quitStep(const char *step)
 {

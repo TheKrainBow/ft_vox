@@ -50,7 +50,7 @@ void SubChunk::loadHeight(int prevResolution)
 		std::lock_guard<std::mutex> lock(_dataMutex);
 		const size_t plane = size_t(_chunkSize)*_chunkSize;
 		// Caves of the whole layer at once: their noise lattice is shared by its columns.
-		static thread_local std::vector<CaveKind> caves;
+		static thread_local auto& caves = *new std::vector<CaveKind>; // never freed: see TLS_NO_DTOR in Core.hpp
 		const bool hasCaves = CAVES && _resolution == 1;
 		if (hasCaves) {
 			caves.resize(size_t(CHUNK_SIZE)*CHUNK_SIZE*CHUNK_SIZE);
@@ -976,7 +976,7 @@ void SubChunk::setBlockLocal(int x, int y, int z, char block)
 // deadlock: neighboring columns mesh in parallel and read each other.
 namespace {
 	thread_local const SubChunk* t_meshing = nullptr;
-	thread_local std::vector<uint8_t> t_meshBlocks;
+	thread_local auto& t_meshBlocks = *new std::vector<uint8_t>; // never freed: see TLS_NO_DTOR in Core.hpp
 	thread_local int t_meshSize = 0;
 }
 

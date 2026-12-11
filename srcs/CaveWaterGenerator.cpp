@@ -83,7 +83,7 @@ struct PocketShape {
 // Shared, never modified once built: lava's sampler can generate water (another
 // shape) while a lava pocket still uses its own.
 std::shared_ptr<const PocketShape> pocketShape(int radius, int depth, uint64_t hash) {
-	static thread_local std::shared_ptr<const PocketShape> last;
+	static thread_local auto& last = *new std::shared_ptr<const PocketShape>; // never freed: see TLS_NO_DTOR in Core.hpp
 	if (last && last->radius == radius && last->depth == depth && last->hash == hash) return last;
 	auto built = std::make_shared<PocketShape>();
 	PocketShape& shape = *built;

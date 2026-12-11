@@ -738,9 +738,14 @@ void SubChunk::mergeOpaqueFaces(Direction dir, std::vector<Face>& faces, std::ve
 	if (faces.empty()) return;
 	constexpr int CELLS = CHUNK_SIZE*CHUNK_SIZE*CHUNK_SIZE;
 	// Texture per cell, -1 = none; left empty after each call.
-	static thread_local std::vector<int16_t> cells(CELLS, -1), strips(CELLS, -1), lengths(CELLS, 0);
-	static thread_local std::vector<int> rows, groups;
-	static thread_local std::vector<uint8_t> rowSeen(CHUNK_SIZE*CHUNK_SIZE, 0), groupSeen(CHUNK_SIZE*CHUNK_SIZE, 0);
+	// Never freed: see TLS_NO_DTOR in Core.hpp.
+	static thread_local auto& cells = *new std::vector<int16_t>(CELLS, -1);
+	static thread_local auto& strips = *new std::vector<int16_t>(CELLS, -1);
+	static thread_local auto& lengths = *new std::vector<int16_t>(CELLS, 0);
+	static thread_local auto& rows = *new std::vector<int>;
+	static thread_local auto& groups = *new std::vector<int>;
+	static thread_local auto& rowSeen = *new std::vector<uint8_t>(CHUNK_SIZE*CHUNK_SIZE, 0);
+	static thread_local auto& groupSeen = *new std::vector<uint8_t>(CHUNK_SIZE*CHUNK_SIZE, 0);
 	const int r = _resolution, n = CHUNK_SIZE / r;
 	// Axes as ivec3 indices: the face plane P, the first merge axis A, then B.
 	const bool vertical = dir == UP || dir == DOWN, ns = dir == NORTH || dir == SOUTH;

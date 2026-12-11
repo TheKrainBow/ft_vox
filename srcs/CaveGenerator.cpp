@@ -65,7 +65,7 @@ float CaveGenerator::interpolatedSample(Field field, float x, float y, float z, 
 		std::array<Tile,8> tiles;
 		size_t last = 0, next = 0;
 	};
-	static thread_local Cache cache;
+	static thread_local Cache& cache = *new Cache; // never freed: see TLS_NO_DTOR in Core.hpp
 	const int cells = step == 4 ? 8 : 16, side = cells+1;
 	const size_t nodes = size_t(side)*side*side, words = (nodes+63)/64;
 	int cx = int(std::floor(x*inverseStep)), cz = int(std::floor(z*inverseStep));
@@ -240,7 +240,9 @@ void CaveGenerator::classifyBlock(int ox, int oy, int oz, const Column* columns,
 	const int nodes = size/step + 1;
 	const int rows = lastY < oy ? 0 : (lastY - oy)/step + 2;
 	auto lerp = [](float a, float b, float t) { return a + t*(b-a); };
-	static thread_local std::vector<float> nodeValues[LATTICE_FIELDS], columnRows[LATTICE_FIELDS];
+	// Never freed: see TLS_NO_DTOR in Core.hpp.
+	static thread_local auto& nodeValues = *new std::array<std::vector<float>,LATTICE_FIELDS>;
+	static thread_local auto& columnRows = *new std::array<std::vector<float>,LATTICE_FIELDS>;
 	bool nodesReady[LATTICE_FIELDS] = {}, rowsReady[LATTICE_FIELDS] = {};
 	auto nodesOf = [&](int slot, Field field, float xzScale, float yScale) -> const float* {
 		std::vector<float>& values = nodeValues[slot];
@@ -276,7 +278,7 @@ void CaveGenerator::classifyBlock(int ox, int oy, int oz, const Column* columns,
 	// out cave kinds for any depth and protection: those samples are then skipped.
 	enum : uint8_t { NoTunnel = 1, NoCheese = 2, NoNoodle = 4, AllSolid = 7 };
 	const int cellsXZ = size/step, cellsY = std::max(rows - 1, 0);
-	static thread_local std::vector<uint8_t> cellFlags;
+	static thread_local auto& cellFlags = *new std::vector<uint8_t>; // never freed: see TLS_NO_DTOR in Core.hpp
 	cellFlags.assign(size_t(cellsXZ)*cellsXZ*cellsY, 0);
 	if (cellsY > 0) {
 		constexpr float margin = 1e-4f; // Float rounding can step an interpolated value past a corner.
