@@ -14,9 +14,11 @@ Design: `docs/adr/20261211-01-weather-and-sky.md` (read it first). Branch: `feat
 Notes 1: `StoneEngine::update` sets `Player::setFlyForward` from Ctrl held (was the middle button); `Player::findMoveRotationSpeed` gives x20 only with it. Untested in game.
 
 ## Step 2: physical atmosphere
-- [ ] Single-scattering atmosphere (Rayleigh + Mie + ozone absorption) rendered each frame into a small sky-view texture, sampled by the sky pass and by the distance fog (fog takes the sky colour in its own direction, so the horizon and the fog match). Sun and moon light both scatter (moon much weaker). Old gradient kept as "Simple" (the Sky tab of step 9 chooses).
-- [ ] Tuning panel (F3+T while the debug overlay shows, or a Sky tuning screen): sliders for the atmosphere constants, written to `sky.cfg` so the user can keep values they like.
-- [ ] F3+S: reload every shader from disk (hot reload while tuning).
+- [x] Single-scattering atmosphere (Rayleigh + Mie + ozone absorption) rendered each frame into a small sky-view texture, sampled by the sky pass and by the distance fog (fog takes the sky colour in its own direction, so the horizon and the fog match). Sun and moon light both scatter (moon much weaker). Old gradient kept as "Simple" (the Sky tab of step 9 chooses).
+- [x] Tuning panel (F3+T while the debug overlay shows, or a Sky tuning screen): sliders for the atmosphere constants, written to `sky.cfg` so the user can keep values they like.
+- [x] F3+S: reload every shader from disk (hot reload while tuning).
+
+Notes 2: LUT pass `StoneEngine::renderSkyView` (before `prepareRenderPipeline` in `display`), bound on texture unit 9 by `bindSkyView` (sky gradient and fog). Mapping in `skyview.glsl` (u = azimuth, v = sqrt(elevation)); below the horizon reads the horizon. Output is exposed (`1 - exp(-L*exposure)`) and gamma-encoded, plus the old night colours as a floor (`nightFloor`). The moon scatters like the sun at `moonIntensity`. Viewer altitude = `altitude` + blocks above sea level x `altitudeScale` / 1000 km. `ClientSettings::physicalSky` (no UI until step 9). F3 now toggles the overlay on release (as on `feat/f3-a-reload-chunks`, same `_f3Combo` member: merge keeps one). Lighting (`skyColor` in `lighting.glsl`, clear colour) still uses `dayNightCycle`. Untested in game: the defaults (sunIntensity 20, exposure 2) are a guess, tune with F3+T.
 
 ## Step 3: shared weather
 - [ ] `includes/Weather.hpp` (GL-free, shared by client and server, `DetMath` only): weather clock + seed + position -> region map (16x16 regions of 256 blocks around a centre): temperature, dew point (biome climate + daily cycle + drifting fronts), wind, stability -> cover, density, cloud type (7), precipitation (none/rain/snow), cloud base (LCL ≈ 125 m × (T − Td) × height ratio 0.3).

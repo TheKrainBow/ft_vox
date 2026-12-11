@@ -1,4 +1,6 @@
 [next]
+Sky
+• A physically based sky: the blue of the day, sunsets and twilight come from light scattering in the air, and the distant fog takes the colour of the sky behind it
 Controls
 • Flying: hold Ctrl to fly fast where you look; the middle mouse button only picks blocks now
 

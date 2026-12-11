@@ -775,7 +775,7 @@ int StoneEngine::randomSeed()
 
 bool StoneEngine::wantCapture() const
 {
-	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle && !_chatOpen && !_inventoryOpen;
+	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle && !_chatOpen && !_inventoryOpen && !_skyTuning;
 }
 
 void StoneEngine::applyMouseCapture()
@@ -1521,6 +1521,19 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[UNDERWATER_FILTER], "shaders/postProcess/postProcess.vert", "shaders/postProcess/underwater.frag");
 	createPostProcessShader(postProcessShaders[SKY_GRADIENT], "shaders/postProcess/postProcess.vert", "shaders/postProcess/skyGradient.frag");
 	createPostProcessShader(postProcessShaders[GODRAYS], "shaders/postProcess/postProcess.vert", "shaders/postProcess/lightshafts.frag");
+	createPostProcessShader(postProcessShaders[SKY_VIEW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/skyView.frag");
+	glGenTextures(1, &_skyViewTex);
+	glBindTexture(GL_TEXTURE_2D, _skyViewTex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, SKY_VIEW_W, SKY_VIEW_H, 0, GL_RGBA, GL_FLOAT, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); // azimuth wraps
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glGenFramebuffers(1, &_skyViewFbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, _skyViewFbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _skyViewTex, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	_atmosphere.load(version::dataPath(SKY_FILE));
 	createPostProcessShader(
 		postProcessShaders[CROSSHAIR],
 		"shaders/postProcess/postProcess.vert",
@@ -1547,6 +1560,13 @@ static const char *const biomeNames[NB_BIOMES] = {
 	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
+
+static std::string fixed2(double value)
+{
+	std::ostringstream oss;
+	oss << std::fixed << std::setprecision(2) << value;
+	return oss.str();
+}
 
 static std::string fixed1(double value)
 {
@@ -1615,6 +1635,8 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("Ctrl:  Sprinting ") + onoff(_world->player.isSprinting()),
 		"",
 		std::string("F3:     Debug Overlay ") + onoff(showDebugInfo),
+		"F3+S:   Reload shaders",
+		std::string("F3+T:   Sky tuning ") + onoff(_skyTuning),
 		std::string("H:      Help / Keybinds ") + onoff(showHelp),
 		std::string("F1:     UI ") + onoff(showUI),
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
@@ -3256,6 +3278,7 @@ void StoneEngine::display()
 
 	// Refresh immersion after movement so the filter follows this frame’s _world->camera.
 	_world->player.updateWaterImmersion();
+	renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
 	skyView = glm::rotate(skyView,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
@@ -3687,6 +3710,12 @@ void StoneEngine::postProcessFog()
 	const glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "inverseProjection"),
 		1, GL_FALSE, glm::value_ptr(inverseProjection));
+	glm::mat4 viewRotation(1.0f);
+	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
+	glUniformMatrix3fv(glGetUniformLocation(shader.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
+	bindSkyView(shader.program);
 
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -3879,6 +3908,7 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	glUniformMatrix3fv(glGetUniformLocation(shader.program,"invViewRot"),1,GL_FALSE,glm::value_ptr(invViewRot));
 	glUniform3fv(glGetUniformLocation(shader.program,"skyTopColor"),1,cycle.skyTopColor.data());
 	glUniform3fv(glGetUniformLocation(shader.program,"skyHorizonColor"),1,cycle.skyHorizonColor.data());
+	bindSkyView(shader.program);
 	GLboolean wasCulling = glIsEnabled(GL_CULL_FACE);
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_BLEND);
@@ -3890,6 +3920,90 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	glDepthMask(GL_TRUE);
 	glEnable(GL_DEPTH_TEST);
 	if (wasCulling) glEnable(GL_CULL_FACE);
+}
+
+// The atmosphere's constants (AtmosphereParams) as atmosphere.glsl's uniforms.
+void StoneEngine::setAtmosphereUniforms(GLuint program)
+{
+	const AtmosphereParams &a = _atmosphere;
+	const glm::vec3 rayleigh = glm::vec3(5.802e-3f, 13.558e-3f, 33.1e-3f) * a.rayleighScale;
+	const glm::vec3 ozone = glm::vec3(0.650e-3f, 1.881e-3f, 0.085e-3f) * a.ozoneScale;
+	glUniform3fv(glGetUniformLocation(program, "rayleighScattering"), 1, glm::value_ptr(rayleigh));
+	glUniform1f(glGetUniformLocation(program, "rayleighHeight"), a.rayleighHeight);
+	glUniform1f(glGetUniformLocation(program, "mieScattering"), 3.996e-3f * a.mieScale);
+	glUniform1f(glGetUniformLocation(program, "mieAbsorption"), 4.4e-3f * a.mieScale);
+	glUniform1f(glGetUniformLocation(program, "mieHeight"), a.mieHeight);
+	glUniform1f(glGetUniformLocation(program, "mieG"), a.mieG);
+	glUniform3fv(glGetUniformLocation(program, "ozoneAbsorption"), 1, glm::value_ptr(ozone));
+	glUniform1f(glGetUniformLocation(program, "multiScatter"), a.multiScatter);
+	const float aboveSea = std::max(0.0f, _world->camera.getWorldPosition().y - float(OCEAN_HEIGHT));
+	glUniform1f(glGetUniformLocation(program, "viewerAltitude"), a.altitude + aboveSea * a.altitudeScale / 1000.0f);
+}
+
+// Draws the physical sky for every direction into _skyViewTex (a few hundred
+// microseconds: 32k texels); the sky pass, the reflection and the fog sample it.
+void StoneEngine::renderSkyView()
+{
+	if (!_settings.physicalSky)
+		return;
+	const auto cycle = dayNightCycle(_world->timeValue);
+	const PostProcessShader &shader = postProcessShaders[SKY_VIEW];
+	glBindFramebuffer(GL_FRAMEBUFFER, _skyViewFbo);
+	glViewport(0, 0, SKY_VIEW_W, SKY_VIEW_H);
+	glUseProgram(shader.program);
+	glUniform3fv(glGetUniformLocation(shader.program, "sunDir"), 1, cycle.sunDirection.data());
+	glUniform3fv(glGetUniformLocation(shader.program, "moonDir"), 1, cycle.moonDirection.data());
+	glUniform1f(glGetUniformLocation(shader.program, "sunIntensity"), _atmosphere.sunIntensity);
+	glUniform1f(glGetUniformLocation(shader.program, "moonIntensity"), _atmosphere.moonIntensity);
+	glUniform1f(glGetUniformLocation(shader.program, "exposure"), _atmosphere.exposure);
+	// The old night colours (DayNightCycle.hpp) as a floor.
+	const glm::vec3 nightTop = glm::vec3(0.006f, 0.010f, 0.025f) * _atmosphere.nightFloor;
+	const glm::vec3 nightHorizon = glm::vec3(0.012f, 0.020f, 0.050f) * _atmosphere.nightFloor;
+	glUniform3fv(glGetUniformLocation(shader.program, "nightTop"), 1, glm::value_ptr(nightTop));
+	glUniform3fv(glGetUniformLocation(shader.program, "nightHorizon"), 1, glm::value_ptr(nightHorizon));
+	setAtmosphereUniforms(shader.program);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_FALSE);
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glDepthMask(GL_TRUE);
+	glEnable(GL_DEPTH_TEST);
+	glViewport(0, 0, windowWidth, windowHeight);
+}
+
+void StoneEngine::bindSkyView(GLuint program)
+{
+	glUniform1i(glGetUniformLocation(program, "physicalSky"), _settings.physicalSky);
+	glActiveTexture(GL_TEXTURE0 + SKY_VIEW_UNIT);
+	glBindTexture(GL_TEXTURE_2D, _skyViewTex);
+	glUniform1i(glGetUniformLocation(program, "skyView"), SKY_VIEW_UNIT);
+	glActiveTexture(GL_TEXTURE0);
+}
+
+// F3+T: a slider per atmosphere constant, live; Save writes sky.cfg.
+void StoneEngine::drawSkyTuning()
+{
+	const float k = _ui.scale(), w = 420.0f * k, rowH = 34.0f * k;
+	const auto &fields = AtmosphereParams::fields();
+	const float x = _ui.width() - w - 20.0f * k, top = 80.0f * k;
+	_ui.rect(x - 10.0f * k, top - 50.0f * k, w + 20.0f * k, rowH * (fields.size() + 3) + 30.0f * k, glm::vec4(0, 0, 0, 0.6f));
+	_ui.text("Sky tuning (F3+T closes, F3+S reloads shaders)", x, top - 30.0f * k, UI::BOLD, 18.0f * k, glm::vec4(1));
+	float y = top;
+	for (const AtmosphereParams::Field &f : fields)
+	{
+		float &value = _atmosphere.*f.value;
+		const std::string key = f.key;
+		_ui.slider(std::string("sky.") + f.key, value, f.min, f.max, f.step,
+			[&key](float v) { return key + ": " + fixed2(v); }, x + w / 2, y + rowH / 2, w, rowH * 0.85f);
+		y += rowH;
+	}
+	y += rowH * 0.5f;
+	if (_ui.button("sky.save", "Save", x + w * 0.25f, y, w * 0.45f, rowH * 0.9f))
+		_ui.toast(_atmosphere.save(version::dataPath(SKY_FILE)) ? "Saved sky.cfg" : "Could not save sky.cfg");
+	if (_ui.button("sky.reset", "Defaults", x + w * 0.75f, y, w * 0.45f, rowH * 0.9f))
+		_atmosphere = AtmosphereParams();
 }
 
 void StoneEngine::prepareRenderPipeline()
@@ -4173,6 +4287,8 @@ void StoneEngine::renderOverlayAndUI()
 	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _inventoryOpen)
 		drawInventory();
+	if (!_menuWorld && _screen == SCREEN_GAME && _skyTuning)
+		drawSkyTuning();
 	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
 		drawPlayerList();
 	drawLoadingCover();
@@ -5042,7 +5158,28 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		_world->shadowCache.inited = false;
 		_ui.toast(enabled ? "Ores-only view on" : "Ores-only view off");
 	}
+	// F3+letter: the letter the layout types (A on AZERTY is GLFW_KEY_Q), as UI::onKey does.
+	const char *keyName = glfwGetKeyName(key, scancode);
+	const char letter = keyName && keyName[0] && !keyName[1] ? char(std::tolower((unsigned char)keyName[0])) : 0;
+	if (action == GLFW_PRESS && (letter == 's' || letter == 't') && glfwGetKey(_window, GLFW_KEY_F3) == GLFW_PRESS)
+	{
+		_f3Combo = true;
+		if (letter == 's')
+		{
+			const int failed = reloadShaderPrograms();
+			_ui.toast(failed ? std::to_string(failed) + " shader(s) failed: see the console" : "Shaders reloaded");
+		}
+		else
+		{
+			_skyTuning = !_skyTuning;
+			applyMouseCapture();
+		}
+		return; // not a move key
+	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F3)
+		_f3Combo = false;
+	// On release, like Minecraft, so F3+key leaves the overlay as it was.
+	if (action == GLFW_RELEASE && key == GLFW_KEY_F3 && !_f3Combo)
 	{
 		showDebugInfo = !showDebugInfo;
 		if (showDebugInfo)

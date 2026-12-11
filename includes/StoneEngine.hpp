@@ -6,6 +6,7 @@
 #include "TextureManager.hpp"
 #include "UI.hpp"
 #include "ClientSettings.hpp"
+#include "Atmosphere.hpp"
 #include "define.hpp"
 #include "Chrono.hpp"
 #include "ChunkManager.hpp"
@@ -51,6 +52,7 @@ class StoneEngine {
 			UNDERWATER_FILTER = 4,
 			SKY_GRADIENT = 5,
 			LIQUID_COMPOSITE = 6,
+			SKY_VIEW = 7,
 		} ShaderType;
 	private:
 		// Display
@@ -201,6 +203,15 @@ class StoneEngine {
 		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
 		int _previewW = 0, _previewH = 0;
 		double _lastSpacePress = -1.0;   // double Space: creative flight
+		bool _f3Combo = false;           // F3 was used with another key: its release keeps the overlay
+		// Physical sky: the sky for every direction, drawn each frame into a small texture
+		// (shaders/postProcess/skyView.frag) that the sky and the fog sample.
+		static constexpr int SKY_VIEW_W = 256, SKY_VIEW_H = 128;
+		static constexpr GLenum SKY_VIEW_UNIT = 9;
+		static constexpr const char *SKY_FILE = "sky.cfg";
+		GLuint _skyViewFbo = 0, _skyViewTex = 0;
+		AtmosphereParams _atmosphere;
+		bool _skyTuning = false; // F3+T: the atmosphere sliders
 		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
 		double _scrollAccum = 0.0;
 		std::unordered_map<uint8_t, GLuint> _itemIcons; // block code -> UI image
@@ -403,6 +414,10 @@ class StoneEngine {
 		void resolveMsaaToFbo(FBODatas &destinationFBO, bool resolveDepth);
 		void prepareRenderPipeline();
 		void drawSkyGradient(const glm::mat4& viewRotation);
+		void renderSkyView();
+		void setAtmosphereUniforms(GLuint program);
+		void bindSkyView(GLuint program);
+		void drawSkyTuning();
 		void displayCelestialBodies(FBODatas &targetFBO);
 		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection);
 		void renderShadowMap();

@@ -48,6 +48,11 @@ const float SKY_DEPTH_START = 0.999;   // classify as sky when depth >= this
 const float SKY_FOG_CAP     = 0.12;    // max fog amount allowed on sky (0 to disable)
 uniform float skyDepthThreshold;
 uniform vec3 fogColor;
+uniform bool physicalSky; // fog takes the sky's colour in its own direction
+uniform sampler2D skyView;
+uniform mat3 invViewRot;
+
+#include "skyview.glsl"
 
 
 // Fog helpers
@@ -129,6 +134,9 @@ void main() {
 		// Never let it get fully opaque
 		const float OUT_MAX = 0.78;
 		fog = min(fog, OUT_MAX);
+
+		if (physicalSky)
+			fogLin = pow(sampleSkyView(skyView, invViewRot * (viewPosition.xyz / viewPosition.w)), vec3(2.2));
 
 		// Blend
 		vec3 mixedLin  = mix(sceneLin, fogLin, fog);

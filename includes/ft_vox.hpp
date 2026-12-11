@@ -19,3 +19,5 @@ const float rectangleVertices[] =
 GLuint compileShader(const char* filePath, GLenum shaderType);
 GLuint createShaderProgram(const char* vertexShaderPath, const char* fragmentShaderPath);
 GLuint compileComputeShader(const char* src);
+// F3+S: every program again from its files; returns how many failed (they keep their old code).
+int reloadShaderPrograms();
