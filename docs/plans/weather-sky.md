@@ -1,0 +1,47 @@
+# Plan: weather and sky
+
+Design: `docs/adr/20261211-01-weather-and-sky.md` (read it first). Branch: `feat/weather-sky`, one commit per step; tick the box in the same commit as the code, so this file always shows where work stopped. The user tests each step on their PC (RTX 3060, Windows); the agent only checks that it builds (`make`, `make server`, the shaders through `glslangValidator`).
+
+## How to resume
+1. `git log --oneline main..feat/weather-sky` and this file: the first unticked box is the next task.
+2. `git status`: uncommitted work belongs to the first unticked box.
+3. "Notes" under each step record facts found while working (file:line) and what is left to check in game.
+4. `docs/plans/weather-sky-handover.md`: what is waiting for the user (tests, tuning, questions).
+
+## Step 1: sprint flight
+- [ ] Flying, Ctrl HELD = fly along the look direction at x20 (looking up climbs); without Ctrl, level keyboard flight at normal speed. The walking sprint stays a Ctrl toggle (only toggled with gravity on). The middle button no longer flies: it always picks the block in creative.
+
+## Step 2: physical atmosphere
+- [ ] Single-scattering atmosphere (Rayleigh + Mie + ozone absorption) rendered each frame into a small sky-view texture, sampled by the sky pass and by the distance fog (fog takes the sky colour in its own direction, so the horizon and the fog match). Sun and moon light both scatter (moon much weaker). Old gradient kept as "Simple" (the Sky tab of step 9 chooses).
+- [ ] Tuning panel (F3+T while the debug overlay shows, or a Sky tuning screen): sliders for the atmosphere constants, written to `sky.cfg` so the user can keep values they like.
+- [ ] F3+S: reload every shader from disk (hot reload while tuning).
+
+## Step 3: shared weather
+- [ ] `includes/Weather.hpp` (GL-free, shared by client and server, `DetMath` only): weather clock + seed + position -> region map (16x16 regions of 256 blocks around a centre): temperature, dew point (biome climate + daily cycle + drifting fronts), wind, stability -> cover, density, cloud type (7), precipitation (none/rain/snow), cloud base (LCL ≈ 125 m × (T − Td) × height ratio 0.3).
+- [ ] `BIOME_WEATHER[NB_BIOMES]` next to `enum Biome` in `NoiseGenerator.hpp` (cover bias, rain chance, precipitation kind); the region map reads the biome through `NoiseGenerator::getBiome`.
+- [ ] Weather clock: seconds, forward only, stops with `pauseTime`, not changed by `/time set`; kept by the server, saved in `world.cfg`, sent in `Time` with the override; clients extrapolate.
+- [ ] `/weather clear|cloudy|rain|storm [minutes]`, `/weather auto` (ops). Saved with the world.
+- [ ] Protocol 8 (`PROTOCOL_VERSION`; generation unchanged, the determinism hash too).
+- [ ] F3 shows the weather at the player (type, cover, precipitation, base, wind, clock, override).
+- [ ] Client uploads the region map as a small texture (recomputed on region change or every weather change).
+
+## Step 4: volumetric clouds
+- [ ] Raymarched clouds (half resolution, temporal reprojection later if needed) between the region's cloud base and top, shaped by noise (3D noise textures generated on the GPU once) and the region map (cover, density, type: cumulus, stratocumulus, stratus/fog, nimbostratus, cumulonimbus, altocumulus, cirrus). Lit by the sun with the atmosphere's transmittance (sunset colours the clouds), Beer-powder and two-lobe phase. Composited over sky and terrain (depth-aware).
+
+## Step 5: ground, valley and mountain fog
+- [ ] Same matter as the clouds: where the cloud base is below the ground, the raymarch reaches the ground. Coarse terrain height map on the GPU (from the loaded columns) to put valley fog in valleys and clouds on mountains.
+
+## Step 6: cloud shadows, dimming, god rays
+- [ ] Cloud shadow map (transmittance towards the sun, top view, around the camera), read by `lighting.glsl` (terrain, entities, water), by the fog and the god rays (light through gaps). Global dimming under cover (stays with Clouds off), thicker distance fog in rain.
+
+## Step 7: rain and snow
+- [ ] GPU particles (streaks / flakes) around the camera where the region map says so, stopped by a roof height map (top-most solid block per column around the player, uploaded as a texture). Sound later.
+
+## Step 8: local simulation
+- [ ] Small 3D texture around the camera: holes punched by flying players faster than sprint flight (from `World::entities`), healing in about 30 s; cloud falling into valleys. Not synced.
+
+## Step 9: Sky tab
+- [ ] Settings > Sky: Clouds Off / Low (flat 2D layer) / Fast (default) / Fancy / Ultra, Cloud shadows, Volumetric fog, Rain & snow, Sky Physical/Simple, Cloud simulation, "Low-end PC" button. Cloud distance in Simulation (default: the render distance).
+
+## Step 10: stars and moon
+- [ ] Procedural star field fading in with `moonVisibility`, turning with the sky; textured moon with phases (`shaders/render/sun.frag`). Replaces the two `docs/TODO.md` Sky items.
