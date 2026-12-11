@@ -46,7 +46,7 @@ float profile(int type, float h)
 // How much the shape noise shows per type: layers are smooth, cumulus lumpy.
 float lumpiness(int type)
 {
-	return type == 2 ? 0.25 : type == 3 ? 0.4 : type == 1 ? 0.6 : 1.0;
+	return type == 2 ? 0.5 : type == 3 ? 0.7 : type == 1 ? 0.95 : 1.0;
 }
 
 vec2 weatherUV(vec3 p) { return (p.xz - weatherOrigin) / (regionSize * mapSize); }
@@ -101,8 +101,10 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	vec4 n = texture(shapeNoise, q / shapeScale);
 	float fbm = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
 	float shape = remap(n.r, fbm - 1.0, 1.0, 0.0, 1.0);
+	shape = clamp(remap(shape, 0.55, 0.95, 0.0, 1.0), 0.0, 1.0); // the noise's 2%..98%: spread it over 0..1
 	shape = mix(1.0, shape, lumpiness(type));
-	float d = clamp(remap(shape * shapeH, 1.0 - cover, 1.0, 0.0, 1.0), 0.0, 1.0);
+	// Even a full cover keeps a threshold: its base stays lumpy instead of a flat plane.
+	float d = clamp(remap(shape * shapeH, 1.0 - cover * 0.85, 1.0, 0.0, 1.0), 0.0, 1.0);
 	if (d <= 0.0) return 0.0;
 	if (!cheap) {
 		vec3 e = texture(detailNoise, (p + detailOffset) / detailScale).rgb;

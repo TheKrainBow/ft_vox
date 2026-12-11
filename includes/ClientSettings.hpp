@@ -58,7 +58,7 @@ struct ClientSettings {
 	bool precipitation = true; // rain and snow particles
 	bool cloudSimulation = true; // holes from fast flyers, fog flowing downhill
 	static constexpr int MAX_CLOUD_DISTANCE = 64; // chunks: the weather map's half width (2048 blocks)
-	int cloudDistance = 0; // chunks to the farthest clouds; 0: the render distance's radius
+	int cloudDistance = 0; // chunks to the farthest clouds; 0: as far as the weather map goes
 	// Debug (log mode only)
 	bool sendDebugLogs = false; // console output and a machine/settings snapshot to the server
 	// Multiplayer (not on the Settings screen)

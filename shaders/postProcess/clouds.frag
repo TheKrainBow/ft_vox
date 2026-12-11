@@ -42,7 +42,10 @@ float lightTransmittance(vec3 p)
 		sum += density(p, true) * step;
 		step *= 1.8;
 	}
-	return exp(-sum * absorption);
+	// Light scattered many times inside the cloud goes deeper than the direct beam
+	// (Wrenninge's octaves): it brightens the shadowed sides and bases.
+	float x = sum * absorption;
+	return max(exp(-x), 0.5 * exp(-x * 0.25));
 }
 
 // Stable per-pixel jitter that changes each frame: hides the steps' banding.
@@ -78,7 +81,9 @@ void main()
 	vec3 layerPoint = vec3(0.0, PLANET_RADIUS + viewerAltitude + 0.3, 0.0);
 	vec3 light = transmittanceTo(layerPoint, lightDir) * lightIntensity;
 	vec3 ambient = sampleSkyView(skyView, vec3(0.0, 1.0, 0.0));
-	ambient = pow(ambient, vec3(2.2)) * ambientStrength; // display -> roughly linear
+	ambient = pow(ambient, vec3(2.2)); // display -> roughly linear
+	// Under a cloud the light comes from the whole sky and the ground, not the zenith only: less blue.
+	ambient = mix(ambient, vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), 0.5) * ambientStrength;
 	float cosTheta = dot(dir, lightDir);
 	float phase = mix(henyeyGreenstein(cosTheta, 0.75), henyeyGreenstein(cosTheta, -0.25), 0.35) * 4.0 * PI;
 
@@ -92,7 +97,8 @@ void main()
 			vec3 p = cameraPos + dir * t;
 			vec4 a = texture(weatherA, weatherUV(p));
 			vec4 n = texture(shapeNoise, vec3((p.xz + shapeOffset.xz) / shapeScale, 0.5).xzy);
-			float d = clamp(remap(n.r, 1.0 - a.x, 1.0, 0.0, 1.0), 0.0, 1.0) * clamp(a.y * 2.0, 0.0, 1.0);
+			float shape = clamp(remap(n.r, 0.4, 0.9, 0.0, 1.0), 0.0, 1.0); // the noise's 2%..98%
+			float d = clamp(remap(shape, 1.0 - a.x, 1.0, 0.0, 1.0), 0.0, 1.0) * clamp(a.y * 2.0, 0.0, 1.0);
 			transmittance = 1.0 - d;
 			radiance = (light * (0.6 + 0.4 * phase) * 0.5 + ambient) * d;
 			weightedT = t, weightSum = 1.0;
@@ -114,7 +120,9 @@ void main()
 			float stepT = exp(-extinction * dt);
 			float lightT = lightTransmittance(p);
 			float powder = 1.0 - exp(-2.0 * d * absorption * 20.0);
-			vec3 scattered = (light * lightT * phase * mix(1.0, powder, 0.5) + ambient) * extinction;
+			// Less sky light reaches low in the layer: darker bases, bright tops.
+			float height = clamp((p.y - layerMin) / max(layerMax - layerMin, 1.0), 0.0, 1.0);
+			vec3 scattered = (light * lightT * phase * mix(1.0, powder, 0.5) + ambient * mix(0.4, 1.0, height)) * extinction;
 			radiance += transmittance * (scattered - scattered * stepT) / max(extinction, 1e-6);
 			weightedT += t * transmittance * (1.0 - stepT);
 			weightSum += transmittance * (1.0 - stepT);
@@ -126,7 +134,7 @@ void main()
 	vec3 color = pow(1.0 - exp(-radiance / alpha * exposure), vec3(1.0 / 2.2));
 	// Far clouds fade into the sky behind them (aerial perspective).
 	float distance = weightedT / max(weightSum, 1e-5);
-	float haze = 1.0 - exp(-distance / (maxDistance * 0.6));
+	float haze = 1.0 - exp(-distance / 5000.0); // air between, not the draw distance
 	color = mix(color, sampleSkyView(skyView, dir), haze * 0.8);
 	alpha *= 1.0 - haze * haze * 0.5;
 	FragColor = vec4(color * alpha, alpha);

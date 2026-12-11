@@ -490,7 +490,7 @@ class StoneEngine {
 		void bindSkyView(GLuint program);
 		void drawSkyTuning();
 		void displayCelestialBodies(FBODatas &targetFBO);
-		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection);
+		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth = 0);
 		void renderShadowMap();
 		void activateRenderShader();
 		size_t renderOres();

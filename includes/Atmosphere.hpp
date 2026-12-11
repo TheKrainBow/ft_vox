@@ -25,9 +25,9 @@ struct AtmosphereParams {
 	// Clouds (shaders/postProcess/clouds.frag)
 	float cloudScale = 800.0f;   // blocks per shape noise tile (4 cells: a cumulus ~ 200 blocks)
 	float cloudDetail = 120.0f;  // blocks per detail noise tile
-	float cloudDensity = 1.0f;
+	float cloudDensity = 5.0f;
 	float cloudAbsorption = 0.08f; // extinction per block at density 1
-	float cloudLight = 0.05f;    // x sun/moon intensity: direct light on clouds
+	float cloudLight = 0.08f;    // x sun/moon intensity: direct light on clouds
 	float cloudAmbient = 1.0f;   // x the zenith sky colour
 	float fogDensity = 1.0f;     // ground fog, x the weather's fog amount
 
@@ -49,7 +49,7 @@ struct AtmosphereParams {
 			{"nightFloor", &AtmosphereParams::nightFloor, 0.0f, 3.0f, 0.05f},
 			{"cloudScale", &AtmosphereParams::cloudScale, 100.0f, 4000.0f, 10.0f},
 			{"cloudDetail", &AtmosphereParams::cloudDetail, 20.0f, 600.0f, 5.0f},
-			{"cloudDensity", &AtmosphereParams::cloudDensity, 0.0f, 5.0f, 0.05f},
+			{"cloudDensity", &AtmosphereParams::cloudDensity, 0.0f, 20.0f, 0.1f},
 			{"cloudAbsorption", &AtmosphereParams::cloudAbsorption, 0.005f, 0.5f, 0.005f},
 			{"cloudLight", &AtmosphereParams::cloudLight, 0.0f, 0.3f, 0.005f},
 			{"cloudAmbient", &AtmosphereParams::cloudAmbient, 0.0f, 4.0f, 0.05f},

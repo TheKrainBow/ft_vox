@@ -1,6 +1,6 @@
 // What the weather does to the light on surfaces (terrain, entities, leaves,
 // plants). StoneEngine::setLightingUniforms sets these.
-uniform sampler2D cloudShadowMap; // cloudShadow.frag: light left under the clouds
+layout(binding = 8) uniform sampler2D cloudShadowMap; // CLOUD_SHADOW_UNIT: never left on unit 0 next to another sampler type
 uniform vec2 cloudShadowCorner;
 uniform float cloudShadowExtent;
 uniform float cloudShadowPlane;   // world y of the map's plane (bottom of the clouds)

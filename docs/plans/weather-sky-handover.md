@@ -32,6 +32,23 @@ Each step's choices and known limits are in the "Notes N" paragraphs of `weather
 | 9 Settings > Sky | All toggles and the Clouds dropdown apply. Low-end PC. Simulation > Clouds distance. 7 tabs fit at 1080p and on small windows. | Dropdown list overlapping toggles |
 | 10 Stars and moon | Stars on clear nights that turn with the sky and fade under clouds. Moon phase (8-day cycle, a new world starts at full). | Star density or size; moon disc size (`discScale` 1.6) |
 
+## After the first test (2026-12-11)
+
+Fixed from the screenshots ("no texture, a grey sheet the colour of the sky"), checked with a
+headless render of `clouds.frag` (EGL, scratch harness, not in the repo):
+- The shape noise had almost no contrast (90% of values in 0.71..0.84): any cover filled the sky.
+  Perlin octaves are stretched in `cloud_noise.glsl` and the shape is spread over 0..1 in `clouds_density.glsl`.
+- Clouds were as thin as haze and lit mostly by the blue zenith: density x5, direct light 0.08,
+  multiple scattering (Wrenninge), a less blue ambient, darker bases.
+- Haze faded clouds into the sky by the draw distance (512 blocks): now by 5000 blocks of air, and the
+  default cloud distance is the farthest (2048).
+- Full cover kept a flat base: a threshold stays, so overcast bases are lumpy.
+- The moon disc covered the terrain: `moon.frag` now discards where the scene depth is not sky.
+- `weather_light.glsl`'s `cloudShadowMap` was left on unit 0 when unset (GL error in `test-player-light`):
+  fixed binding 8. `test-player-light` still fails with "Fixture must contain a visible sun shadow",
+  as it does on main.
+If an old `sky.cfg` exists, its cloud values override the new defaults: press Defaults in F3+T.
+
 ## Tuning
 
 - F3+T: live sliders for the atmosphere, clouds and fog (`AtmosphereParams`, 20 fields). Save

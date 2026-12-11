@@ -1360,7 +1360,7 @@ void StoneEngine::setShadowResolution(int newSize)
 	rebuildShadowResources(RENDER_DISTANCE);
 }
 
-void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection)
+void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth)
 {
 	const auto dir = [](const std::array<float, 3> &d) { return glm::vec3(d[0], d[1], d[2]); };
 	const auto cycle = dayNightCycle(_world->timeValue);
@@ -1391,6 +1391,10 @@ void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat
 			glUniform1f(glGetUniformLocation(_moonProgram,"discScale"),1.6f);
 			glUniform1f(glGetUniformLocation(_moonProgram,"phase"),float(std::fmod(days / 8.0 + 0.5, 1.0))); // a new world starts at full moon
 			glUniform1f(glGetUniformLocation(_moonProgram,"intensity"),visible);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D,sceneDepth);
+			glUniform1i(glGetUniformLocation(_moonProgram,"sceneDepth"),0);
+			glUniform1i(glGetUniformLocation(_moonProgram,"useSceneDepth"),sceneDepth != 0);
 			glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA); // premultiplied: the disc hides the stars
 			glDrawArrays(GL_TRIANGLE_STRIP,0,4);
 			glBlendFunc(GL_ONE,GL_ONE);
@@ -1422,7 +1426,7 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	view = glm::rotate(view,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
 	view = glm::rotate(view,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
 	view = glm::translate(view,-_viewPos);
-	drawCelestialBodies(_viewPos,view,projectionMatrix);
+	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth); // callers blit writeFBO's depth into readFBO first
 }
 
 void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
@@ -2175,7 +2179,7 @@ void StoneEngine::drawSettings()
 		}
 		float clouds = float(p.cloudDistance);
 		_ui.slider("settings.cloudDistance", clouds, 0.0f, float(ClientSettings::MAX_CLOUD_DISTANCE), 1.0f,
-			[](float v) { return v < 0.5f ? std::string("Clouds: render distance") : "Clouds: " + std::to_string(int(std::lround(v))) + " chunks"; },
+			[](float v) { return v < 0.5f ? std::string("Clouds: farthest") : "Clouds: " + std::to_string(int(std::lround(v))) + " chunks"; },
 			cx, row(3), rowW, rowH);
 		p.cloudDistance = int(std::lround(clouds));
 		if (perf::enabled()) // started with log: ft_voxDebug.exe or FT_VOX_PERF=1
@@ -4306,15 +4310,12 @@ void StoneEngine::initCloudTarget()
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-// Settings > Simulation > Clouds: blocks to the farthest clouds, at most the weather
-// map's half width. Its default follows the render distance's radius, but not under
-// 512 blocks: at the default render distance clouds would hardly show.
+// Settings > Simulation > Clouds: blocks to the farthest clouds, at most (and by
+// default) the weather map's half width. The cost is in the steps, not the distance.
 float StoneEngine::cloudDistanceBlocks() const
 {
-	const float chunks = _settings.cloudDistance ? float(_settings.cloudDistance) : _settings.renderDistance * 0.5f;
-	const float blocks = chunks * CHUNK_SIZE;
-	return std::clamp(_settings.cloudDistance ? blocks : std::max(blocks, 512.0f), 64.0f,
-		float(weather::MAP_SIZE * weather::REGION_SIZE / 2));
+	const float most = float(weather::MAP_SIZE * weather::REGION_SIZE / 2);
+	return _settings.cloudDistance ? std::clamp(float(_settings.cloudDistance * CHUNK_SIZE), 64.0f, most) : most;
 }
 
 // Raymarches the clouds into _cloudTex, then composites them over readFBO into writeFBO.

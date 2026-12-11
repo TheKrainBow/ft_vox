@@ -7,6 +7,8 @@ out vec4 FragColor;
 
 uniform float phase;     // 0 new, 0.5 full, 1 new again
 uniform float intensity; // visibility (0 by day)
+uniform sampler2D sceneDepth; // the frame's depth: the opaque disc must not cover terrain
+uniform bool useSceneDepth;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
@@ -19,6 +21,8 @@ float valueNoise(vec2 p)
 
 void main()
 {
+	if (useSceneDepth && texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).r < 0.99999)
+		discard;
 	const float RADIUS = 0.30; // of the billboard's half-size: the rest is halo
 	vec2 q = (UV - 0.5) * 2.0 / (RADIUS * 2.0);
 	float r = length(q);

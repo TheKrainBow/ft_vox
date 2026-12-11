@@ -66,7 +66,8 @@ float perlinFbm(vec3 uv, int cells)
 		norm += amplitude;
 		amplitude *= 0.5;
 	}
-	return sum / norm * 0.5 + 0.5;
+	// Summed octaves cluster around 0: stretch them to fill 0..1.
+	return clamp(sum / norm * 1.6 + 0.5, 0.0, 1.0);
 }
 
 float remap(float v, float a, float b, float c, float d) { return c + (v - a) / (b - a) * (d - c); }
