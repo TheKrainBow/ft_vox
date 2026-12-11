@@ -19,6 +19,7 @@ struct ClientSettings {
 	static constexpr int MIN_SIMULATION_DISTANCE = 2, MAX_SIMULATION_DISTANCE = 16;
 	static constexpr int MIN_LAVA_LIGHT_DISTANCE = 1, MAX_LAVA_LIGHT_DISTANCE = 16;
 	static constexpr int MIN_FLOWER_DISTANCE = 2, MAX_FLOWER_DISTANCE = 32;
+	static constexpr int MIN_LEAF_DISTANCE = 0, MAX_LEAF_DISTANCE = 8;
 
 	// Video
 	int renderDistance = 15; // chunks across, odd
@@ -31,6 +32,7 @@ struct ClientSettings {
 	int simulationDistance = 8; // rings around the player where water and lava flow
 	int lavaLightDistance = 4; // rings around the player whose lava lights blocks
 	int flowerDistance = 12; // rings around the player where flowers and grass show
+	int leafDistance = 2; // rings around the player with see-through leaves; solid beyond (0: solid everywhere)
 	// Controls
 	float mouseSensitivity = 1.0f;
 	// Audio (0..1)
@@ -58,7 +60,7 @@ struct ClientSettings {
 
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
-			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && mouseSensitivity == o.mouseSensitivity
+			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && leafDistance == o.leafDistance && mouseSensitivity == o.mouseSensitivity
 			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume
 			&& voiceVolume == o.voiceVolume && micEnabled == o.micEnabled && pushToTalk == o.pushToTalk
 			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
@@ -89,6 +91,7 @@ struct ClientSettings {
 			else if (key == "simulationDistance") readInt(value, simulationDistance, MIN_SIMULATION_DISTANCE, MAX_SIMULATION_DISTANCE);
 			else if (key == "lavaLightDistance") readInt(value, lavaLightDistance, MIN_LAVA_LIGHT_DISTANCE, MAX_LAVA_LIGHT_DISTANCE);
 			else if (key == "flowerDistance") readInt(value, flowerDistance, MIN_FLOWER_DISTANCE, MAX_FLOWER_DISTANCE);
+			else if (key == "leafDistance") readInt(value, leafDistance, MIN_LEAF_DISTANCE, MAX_LEAF_DISTANCE);
 			else if (key == "mouseSensitivity") readFloat(value, mouseSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
 			else if (key == "masterVolume") readFloat(value, masterVolume, 0.0f, 1.0f);
 			else if (key == "musicVolume") readFloat(value, musicVolume, 0.0f, 1.0f);
@@ -126,6 +129,7 @@ struct ClientSettings {
 			<< "simulationDistance=" << simulationDistance << "\n"
 			<< "lavaLightDistance=" << lavaLightDistance << "\n"
 			<< "flowerDistance=" << flowerDistance << "\n"
+			<< "leafDistance=" << leafDistance << "\n"
 			<< "mouseSensitivity=" << mouseSensitivity << "\n"
 			<< "masterVolume=" << masterVolume << "\n"
 			<< "musicVolume=" << musicVolume << "\n"

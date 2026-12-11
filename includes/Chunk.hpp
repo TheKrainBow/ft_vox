@@ -98,6 +98,8 @@ class Chunk
 		// this column, cleared when it leaves the displayed set. revealMs is the
 		// rise start on revealClockMs(), 0 for no animation.
 		std::atomic_bool revealed{false};
+		// See-through leaves (near the player, ChunkLoader::updateLeafColumns); solid otherwise.
+		std::atomic_bool fancyLeaves{false};
 		std::atomic<uint32_t> revealMs{0};
 		std::unique_ptr<SubChunk> generateLayer(int layer);
 		// LOD upgrade through the generation queue: beginUpgrade (before any job),

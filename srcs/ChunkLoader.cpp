@@ -853,6 +853,7 @@ void ChunkLoader::updateFillData(bool incremental)
 		auto* chunk=getChunk(pos);
 		if (chunk && !chunk->isBuilding()) applyPendingFor(pos);
 	}
+	updateLeafColumns();
 	bool urgent = flushDirtyChunks(incremental);
 	if (_oreView)
 		collectOres();
@@ -1269,6 +1270,25 @@ bool ChunkLoader::flushDirtyChunks(bool incremental) {
 	while (work->done.load() < work->jobs.size()) std::this_thread::yield();
 	if (incremental && more) scheduleDisplayUpdate();
 	return urgent;
+}
+
+// See-through leaves cost every pass a face between each pair of leaves: only
+// the rings near the player have them. A column crossing the edge is remeshed.
+void ChunkLoader::updateLeafColumns() {
+	const int rings = _leafDistance.load();
+	const ivec2 center = _camera.getChunkPosition(CHUNK_SIZE);
+	std::unordered_set<ivec2, ivec2_hash> wanted;
+	for (int dz = -rings; rings > 0 && dz <= rings; ++dz)
+		for (int dx = -rings; dx <= rings; ++dx) wanted.insert(center + ivec2(dx, dz));
+	auto set = [&](ivec2 pos, bool fancy) {
+		Chunk* chunk = getChunk(pos);
+		if (!chunk || chunk->fancyLeaves.exchange(fancy) == fancy) return;
+		if (chunk->hasBlockData()) markChunkDirty(pos); // otherwise its first mesh reads the flag
+	};
+	for (ivec2 pos : wanted) set(pos, true);
+	for (ivec2 pos : _fancyLeafColumns)
+		if (!wanted.count(pos)) set(pos, false);
+	_fancyLeafColumns = std::move(wanted);
 }
 
 void ChunkLoader::markChunkDirty(const ivec2& pos) {

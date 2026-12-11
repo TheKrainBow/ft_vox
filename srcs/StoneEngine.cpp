@@ -252,6 +252,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
 	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
 	_world->chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
+	_world->chunkMgr.loader().setLeafDistance(_settings.leafDistance);
 	_world->chunkMgr.setSimulationDistance(_settings.simulationDistance);
 	_world->lavaLightChunks = _settings.lavaLightDistance;
 	_world->chunkMgr.initGLBuffer();
@@ -2028,8 +2029,9 @@ void StoneEngine::drawSettings()
 			{"settings.simulation", "Liquids flow", p.simulationDistance, ClientSettings::MIN_SIMULATION_DISTANCE, ClientSettings::MAX_SIMULATION_DISTANCE},
 			{"settings.lavaLight", "Lava light", p.lavaLightDistance, ClientSettings::MIN_LAVA_LIGHT_DISTANCE, ClientSettings::MAX_LAVA_LIGHT_DISTANCE},
 			{"settings.flowers", "Flowers & grass", p.flowerDistance, ClientSettings::MIN_FLOWER_DISTANCE, ClientSettings::MAX_FLOWER_DISTANCE},
+			{"settings.leaves", "See-through leaves", p.leafDistance, ClientSettings::MIN_LEAF_DISTANCE, ClientSettings::MAX_LEAF_DISTANCE},
 		};
-		for (int i = 0; i < 3; ++i)
+		for (int i = 0; i < 4; ++i)
 		{
 			float value = float(distances[i].value);
 			const std::string name = distances[i].name;
@@ -2039,7 +2041,7 @@ void StoneEngine::drawSettings()
 			distances[i].value = int(std::lround(value));
 		}
 		if (perf::enabled()) // started with log: ft_voxDebug.exe or FT_VOX_PERF=1
-			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(3), rowW, rowH))
+			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(4), rowW, rowH))
 				p.sendDebugLogs = !p.sendDebugLogs;
 	}
 	else if (_settingsTab == TAB_AUDIO)
@@ -2157,6 +2159,8 @@ void StoneEngine::applySettings(const ClientSettings &next)
 	}
 	if (next.simulationDistance != old.simulationDistance && _world)
 		_world->chunkMgr.setSimulationDistance(next.simulationDistance);
+	if (next.leafDistance != old.leafDistance && _world)
+		_world->chunkMgr.loader().setLeafDistance(next.leafDistance);
 	if (next.lavaLightDistance != old.lavaLightDistance && _world)
 	{
 		_world->lavaLightChunks = next.lavaLightDistance;

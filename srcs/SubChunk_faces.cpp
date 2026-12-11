@@ -517,6 +517,8 @@ void SubChunk::addEastFace(BlockType current, ivec3 position, TextureType textur
 	addFace(position, EAST, texture, isTransparent);
 }
 
+bool SubChunk::solidLeaves() const { return _resolution > 1 || !_chunk.fancyLeaves.load(std::memory_order_relaxed); }
+
 void SubChunk::addBlock(BlockType block, ivec3 position, TextureType down, TextureType up, TextureType north, TextureType south, TextureType east, TextureType west, bool isTransparent = false)
 {
 	addUpFace(block, position, up, isTransparent);
@@ -660,9 +662,9 @@ void SubChunk::sendFacesToDisplay()
 						addBlock(LOG, ivec3(x, y, z), T_LOG_TOP, T_LOG_TOP, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE);
 						break;
 					case LEAF:
-						// Far (coarse) leaves are an opaque shell in the solid pass: drawn once,
-						// merged into big quads, and they hide what is behind them.
-						addBlock(LEAF, ivec3(x, y, z), T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, _resolution == 1);
+						// Solid leaves (SubChunk.hpp) go to the solid pass: drawn once, merged
+						// into big quads, and they hide what is behind them.
+						addBlock(LEAF, ivec3(x, y, z), T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, !solidLeaves());
 						break;
 					case CACTUS:
 						addBlock(CACTUS, ivec3(x, y, z), T_CACTUS_TOP, T_CACTUS_TOP, T_CACTUS_SIDE, T_CACTUS_SIDE, T_CACTUS_SIDE, T_CACTUS_SIDE);

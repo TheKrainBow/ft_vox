@@ -9,7 +9,7 @@ Graphics
 • No more small hitch twice a second as the sun moves: shadows are a bit softer
 • Fewer stutters while flying or exploring: the game no longer re-sends the whole world to the graphics card at once
 • Higher FPS around water and forests: water and leaves you cannot see are no longer drawn
-• Much higher FPS looking at distant forests: far trees are drawn as solid leaf blocks
+• Much higher FPS in forests: leaves more than 2 chunks away are drawn solid (Settings > Simulation > See-through leaves)
 
 Fixes
 • Overlapping trees no longer look different from one player to another on the same server

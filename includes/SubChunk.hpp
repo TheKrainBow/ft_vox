@@ -19,11 +19,12 @@ class GenerationHost;
 class SubChunk
 {
 	public:
-		// Coarse (far) columns draw a leaf canopy as one opaque shell: the faces
-		// between two leaves are subpixel there (forests at render distance 127
-		// took 15 ms of GPU).
+		// Away from the player (ChunkLoader::updateLeafColumns) and in coarse columns,
+		// a leaf canopy is one opaque shell in the solid pass: no face between two
+		// leaves (a dense forest at render distance 127 took 25 ms of GPU).
+		bool solidLeaves() const;
 		bool showFace(char current, char neighbor, Direction dir) const {
-			if (current == LEAF && neighbor == LEAF && _resolution > 1) return false;
+			if (current == LEAF && neighbor == LEAF && solidLeaves()) return false;
 			return faceDisplayCondition(current, neighbor, dir);
 		}
 		// An ore block (or a coarse cell holding one) at its world position.
