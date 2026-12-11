@@ -881,7 +881,7 @@ void SubChunk::setBlock(int x, int y, int z, char block)
 				const size_t idx = static_cast<size_t>(lx)
 					+ static_cast<size_t>(lz) * static_cast<size_t>(_chunkSize)
 					+ static_cast<size_t>(ly) * plane;
-				_blocks[idx] = block;
+				_blocks[idx] = treeMerge(_blocks[idx], block);
 			}
 		}
 		return;
@@ -900,7 +900,7 @@ void SubChunk::adoptGeneratedBlocks(SubChunk& generated)
 	ensureBlocks();
 	const size_t size = size_t(_chunkSize) * _chunkSize * _chunkSize;
 	for (size_t i = 0; i < size; ++i)
-		if (_blocks[i] != AIR) generated._blocks[i] = _blocks[i];
+		if (_blocks[i] != AIR) generated._blocks[i] = treeMerge(generated._blocks[i], _blocks[i]);
 	_blocks = std::move(generated._blocks);
 	_isFullyLoaded = true;
 	_hasSentFaces = false; // a placeholder's mesh does not show the generated terrain
@@ -942,7 +942,7 @@ void SubChunk::setBlockLocal(int x, int y, int z, char block)
 	const size_t idx = static_cast<size_t>(lx)
 		+ static_cast<size_t>(lz) * static_cast<size_t>(_chunkSize)
 		+ static_cast<size_t>(ly) * plane;
-	_blocks[idx] = block;
+	_blocks[idx] = treeMerge(_blocks[idx], block);
 }
 
 

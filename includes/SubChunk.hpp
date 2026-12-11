@@ -4,6 +4,7 @@
 #include "Core.hpp"
 #include "TextureType.hpp"
 #include "define.hpp"
+#include "Water.hpp"
 #include "Chrono.hpp"
 #include <atomic>
 #include <memory>
@@ -112,6 +113,13 @@ class SubChunk
 		void scanLiquids();
 		// Direct local write (coords in [0..CHUNK_SIZE)) used by ChunkLoader
 		void setBlockLocal(int x, int y, int z, char block);
+		// Trees and plants of neighbouring columns write the same blocks in an order that
+		// depends on threads: log > leaf > plant, whatever came first. Players only place
+		// over air, liquids and plants, so their edits are never refused.
+		static char treeMerge(char current, char incoming) {
+			auto rank = [](char b) { return b == LOG ? 3 : b == LEAF ? 2 : isFlower(b) ? 1 : 0; };
+			return rank(incoming) && rank(incoming) < rank(current) ? current : incoming;
+		}
 		void sendFacesToDisplay();
 		const std::vector<Ore> &ores() const { return _ores; }
 		ivec2 getBorderWarping(double x, double z,  NoiseGenerator &noise_gen) const;
