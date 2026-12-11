@@ -417,7 +417,7 @@ void SubChunk::addDownFace(BlockType current, ivec3 position, TextureType textur
 		else
 			block = underChunk->getBlock({position.x, CHUNK_SIZE - _resolution, position.z});
 	}
-	if (faceDisplayCondition(current, block, DOWN))
+	if (showFace(current, block, DOWN))
 		addFace(position, DOWN, texture, isTransparent);
 }
 
@@ -435,7 +435,7 @@ void SubChunk::addUpFace(BlockType current, ivec3 position, TextureType texture,
 			block = AIR;
 
 	}
-	if (faceDisplayCondition(current, block, UP))
+	if (showFace(current, block, UP))
 		addFace(position, UP, texture, isTransparent);
 }
 
@@ -444,7 +444,7 @@ void SubChunk::addNorthFace(BlockType current, ivec3 position, TextureType textu
 {
 	if (position.z != 0) {
 		// Same layer, same detail: isNeighborTransparent reduces to this one read.
-		if (faceDisplayCondition(current, meshRead(ivec3(position.x, position.y, position.z - _resolution)), NORTH))
+		if (showFace(current, meshRead(ivec3(position.x, position.y, position.z - _resolution)), NORTH))
 			return addFace(position, NORTH, texture, isTransparent);
 		return;
 	}
@@ -464,7 +464,7 @@ void SubChunk::addSouthFace(BlockType current, ivec3 position, TextureType textu
 {
 	if (position.z != CHUNK_SIZE - _resolution) {
 		// Same layer, same detail: isNeighborTransparent reduces to this one read.
-		if (faceDisplayCondition(current, meshRead(ivec3(position.x, position.y, position.z + _resolution)), SOUTH))
+		if (showFace(current, meshRead(ivec3(position.x, position.y, position.z + _resolution)), SOUTH))
 			return addFace(position, SOUTH, texture, isTransparent);
 		return;
 	}
@@ -483,7 +483,7 @@ void SubChunk::addWestFace(BlockType current, ivec3 position, TextureType textur
 {
 	if (position.x != 0) {
 		// Same layer, same detail: isNeighborTransparent reduces to this one read.
-		if (faceDisplayCondition(current, meshRead(ivec3(position.x - _resolution, position.y, position.z)), WEST))
+		if (showFace(current, meshRead(ivec3(position.x - _resolution, position.y, position.z)), WEST))
 			return addFace(position, WEST, texture, isTransparent);
 		return;
 	}
@@ -502,7 +502,7 @@ void SubChunk::addEastFace(BlockType current, ivec3 position, TextureType textur
 {
 	if (position.x != CHUNK_SIZE - _resolution) {
 		// Same layer, same detail: isNeighborTransparent reduces to this one read.
-		if (faceDisplayCondition(current, meshRead(ivec3(position.x + _resolution, position.y, position.z)), EAST))
+		if (showFace(current, meshRead(ivec3(position.x + _resolution, position.y, position.z)), EAST))
 			return addFace(position, EAST, texture, isTransparent);
 		return;
 	}

@@ -3759,6 +3759,8 @@ void StoneEngine::postProcessFog()
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
 	glUniform1i(glGetUniformLocation(shader.program, "depthTexture"), 1);
+	glBindTextureUnit(2, liquidLayers[0].depth);
+	glUniform1i(glGetUniformLocation(shader.program, "liquidDepth"), 2);
 
 	glUniform1f(glGetUniformLocation(shader.program, "nearPlane"), NEAR_PLANE);
 	glUniform1f(glGetUniformLocation(shader.program, "farPlane"), FAR_PLANE);

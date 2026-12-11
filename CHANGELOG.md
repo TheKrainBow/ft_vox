@@ -9,10 +9,12 @@ Graphics
 • No more small hitch twice a second as the sun moves: shadows are a bit softer
 • Fewer stutters while flying or exploring: the game no longer re-sends the whole world to the graphics card at once
 • Higher FPS around water and forests: water and leaves you cannot see are no longer drawn
+• Much higher FPS looking at distant forests: far trees are drawn as solid leaf blocks
 
 Fixes
 • Overlapping trees no longer look different from one player to another on the same server
 • Quitting the game on Windows no longer crashes or hangs
+• Falling water and lava in front of the sky no longer look washed out
 
 [v1.7.6]
 Launcher

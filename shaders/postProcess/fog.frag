@@ -5,6 +5,9 @@ in vec2 texCoords;
 
 uniform sampler2D screenTexture;
 uniform sampler2D depthTexture;
+// Nearest liquid, else the opaque depth: liquids keep no depth in the scene, and
+// one in front of the sky would take the sky's full fog.
+uniform sampler2D liquidDepth;
 uniform float loadedDistance;
 uniform mat4 inverseProjection;
 uniform int isUnderwater;
@@ -60,7 +63,7 @@ float linearizeDepth(float depth)
 
 void main() {
 	vec3 sceneSRGB = texture(screenTexture, texCoords).rgb;
-	float currentDepth = texture(depthTexture, texCoords).r;
+	float currentDepth = min(texture(depthTexture, texCoords).r, texture(liquidDepth, texCoords).r);
 	vec3 finalColor = sceneSRGB;
 
 	// gamma -> linear
