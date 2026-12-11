@@ -698,7 +698,12 @@ void StoneEngine::pollServer()
 		else if (type == net::Msg::Time && net::decode(payload, time))
 		{
 			if (!_timeAccelerating)
+			{
+				// A jump of the day (/time set, someone's numpad) moves the moon phase with it.
+				const int jump = ((time.value - _world->timeValue.load()) % 86400 + 86400 + 43200) % 86400 - 43200;
+				_moonSkipDays += jump / 86400.0;
 				_world->timeValue = time.value;
+			}
 			_world->weatherClock.ticks = time.weatherTicks;
 			_world->weatherClock.force = time.weather < uint8_t(weather::Force::COUNT) ? weather::Force(time.weather) : weather::Force::AUTO;
 			_world->weatherClock.forceUntil = time.weatherUntil;
@@ -1360,19 +1365,23 @@ void StoneEngine::setShadowResolution(int newSize)
 	rebuildShadowResources(RENDER_DISTANCE);
 }
 
-// 0 new, 0.5 full: 8 days of the weather clock (a game day is 14400 ticks), the same
-// for everyone and untouched by /time set; a new world starts at full moon.
+// 0 new, 0.5 full: 8 days of the weather clock (a game day is 14400 ticks), plus the
+// days skipped by time jumps; a new world starts at full moon.
+// shortcut: the skipped days are counted per client since it joined, so players can see
+// different phases after a skip; a shared day counter in net::Time would fix it.
 float StoneEngine::moonPhase() const
 {
-	return float(std::fmod(double(_world->weatherClock.ticks) / 14400.0 / 8.0 + 0.5, 1.0));
+	const double days = double(_world->weatherClock.ticks) / 14400.0 + _moonSkipDays;
+	const double phase = std::fmod(days / 8.0 + 0.5, 1.0);
+	return float(phase < 0.0 ? phase + 1.0 : phase); // numpad - can go back past day 0
 }
 
 // Soft moonlight on surfaces, by the lit fraction of the disc: a new moon still
-// leaves a third (starlight, earthshine), enough to see around you.
+// leaves 70 % (starlight, airglow), enough to see around you.
 float StoneEngine::moonLight() const
 {
 	const float lit = 0.5f - 0.5f * std::cos(moonPhase() * 6.2831853f);
-	return MOON_LIGHT_STRENGTH * (0.35f + 0.65f * lit);
+	return MOON_LIGHT_STRENGTH * (0.7f + 0.3f * lit);
 }
 
 void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth)
@@ -5471,8 +5480,8 @@ void StoneEngine::update()
 	perf::mark("mouse");
 	// Time acceleration (numeric keypad + / -)
 	_timeAccelerating = (accelPlus || accelMinus);
-	if (accelPlus)  { _world->timeValue += 50; }
-	if (accelMinus) { _world->timeValue -= 50; }
+	if (accelPlus)  { _world->timeValue += 50; _moonSkipDays += 50 / 86400.0; }
+	if (accelMinus) { _world->timeValue -= 50; _moonSkipDays -= 50 / 86400.0; }
 	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
 	pollServer();
 

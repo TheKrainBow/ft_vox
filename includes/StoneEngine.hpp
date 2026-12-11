@@ -170,6 +170,7 @@ class StoneEngine {
 
 		// Time-acceleration tracking to throttle shadow updates
 		bool _timeAccelerating = false;
+		double _moonSkipDays = 0.0; // days added by time jumps: moonPhase
 		int  _shadowUpdateDivider = 4;   // update shadows every Nth eligible frame while accelerating
 		int  _shadowUpdateCounter = 0;   // modulo counter used with divider
 		GridDebugMode _gridMode = GRID_OFF;
