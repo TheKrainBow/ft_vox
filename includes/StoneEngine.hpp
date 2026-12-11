@@ -57,6 +57,7 @@ class StoneEngine {
 			SKY_VIEW = 7,
 			CLOUDS = 8,
 			CLOUD_COMPOSITE = 9,
+			CLOUD_SHADOW = 10,
 		} ShaderType;
 	private:
 		// Display
@@ -232,6 +233,19 @@ class StoneEngine {
 		int _cloudW = 0, _cloudH = 0;
 		float _cloudLayerMin = 0.0f, _cloudLayerMax = 0.0f;
 		float _fogLayerMin = 0.0f, _fogLayerMax = 0.0f; // the ground fog's slab, kept apart: it can be turned off
+		bool _cloudsDrawn = false; // last frame's _cloudTex holds clouds (god rays read it)
+		// Cloud shadows: light left under the clouds, seen from the light (cloudShadow.frag).
+		static constexpr int CLOUD_SHADOW_SIZE = 256;
+		static constexpr float CLOUD_SHADOW_EXTENT = 2048.0f; // blocks across
+		static constexpr GLenum CLOUD_SHADOW_UNIT = 8;
+		GLuint _cloudShadowFbo = 0, _cloudShadowTex = 0;
+		bool _cloudShadowValid = false;
+		glm::vec2 _cloudShadowCorner{0.0f};
+		float _cloudShadowPlane = 0.0f;
+		glm::vec3 _cloudShadowDir{0.0f, 1.0f, 0.0f};
+		// Weather on the light, eased over a few seconds: overcast dims, rain thickens the fog.
+		float _weatherDimming = 0.0f, _weatherFog = 0.0f, _dimTarget = 0.0f, _rainTarget = 0.0f;
+		double _weatherEaseTime = 0.0;
 		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
 		AtmosphereParams _atmosphere;
 		bool _skyTuning = false; // F3+T: the atmosphere sliders
@@ -443,6 +457,9 @@ class StoneEngine {
 		void initCloudNoise();
 		void initCloudTarget();
 		bool renderClouds(); // false: nothing drawn
+		void renderCloudShadow();
+		void setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog);
+		glm::vec3 cloudLightDir(float &intensity) const;
 		const weather::Region *weatherAt(glm::vec3 position) const;
 		std::string weatherDebugLine(bool clock) const;
 		void setAtmosphereUniforms(GLuint program);

@@ -1,5 +1,7 @@
 [next]
 Weather
+• Clouds cast moving shadows on the ground, as dark as they are thick; light shafts shine through the gaps
+• Grey skies dim the day, and rain or snow thickens the distant fog
 • Fog that lies in the valleys on humid, calm nights and mornings, and clouds that come down to the ground
 • Volumetric clouds that follow the weather: cumulus, layers, storm towers, high veils; lit by the sun (red at sunset) and the moon, carried by the wind
 • The weather: every player sees the same weather, coming from the climate of each biome, fronts carried by the wind and the time of day (F3 shows it)

@@ -1,0 +1,24 @@
+// What the weather does to the light on surfaces (terrain, entities, leaves,
+// plants). StoneEngine::setLightingUniforms sets these.
+uniform sampler2D cloudShadowMap; // cloudShadow.frag: light left under the clouds
+uniform vec2 cloudShadowCorner;
+uniform float cloudShadowExtent;
+uniform float cloudShadowPlane;   // world y of the map's plane (bottom of the clouds)
+uniform vec3 cloudShadowDir;      // toward the light that casts them
+uniform bool cloudShadowsEnabled;
+uniform float weatherDimming;     // 0 clear .. 0.8 dark overcast with rain
+
+// Direct sun or moon light left at p after the clouds above it.
+float cloudSunLight(vec3 p)
+{
+	if (!cloudShadowsEnabled || cloudShadowDir.y < 0.05 || p.y > cloudShadowPlane)
+		return 1.0 - weatherDimming;
+	vec3 q = p + cloudShadowDir * ((cloudShadowPlane - p.y) / cloudShadowDir.y);
+	vec2 uv = (q.xz - cloudShadowCorner) / cloudShadowExtent;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+		return 1.0 - weatherDimming;
+	return texture(cloudShadowMap, uv).r;
+}
+
+// Sky light under the overcast: grey days are darker, never black.
+float weatherSkyLight() { return 1.0 - 0.45 * weatherDimming; }

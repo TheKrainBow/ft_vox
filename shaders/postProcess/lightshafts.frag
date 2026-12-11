@@ -15,6 +15,8 @@ uniform mat4 projection;
 
 uniform float rayIntensity;        // 0..1 from CPU (sun height, etc.)
 uniform int   isUnderwater;        // 1 if camera underwater
+uniform sampler2D cloudCoverage;   // last frame's clouds (alpha): shafts come through the gaps
+uniform bool  hasClouds;
 
 in vec2 texCoords;
 out vec4 FragColor;
@@ -38,7 +40,8 @@ float skyMask(vec2 uv)
 	// Classify true sky using a strict threshold so underwater fogged regions don't count as sky.
 	float d = texture(depthTexture, uv).r;
 	float thr = (isUnderwater == 1) ? 0.9996 : 0.997; // much stricter underwater
-	return smoothstep(thr, 1.0, d);
+	float sky = smoothstep(thr, 1.0, d);
+	return hasClouds ? sky * (1.0 - texture(cloudCoverage, uv).a) : sky;
 }
 
 void main()

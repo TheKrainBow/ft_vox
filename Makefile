@@ -463,8 +463,10 @@ test-player-light:
 	/tmp/ft_vox-player-light-test
 	$(call expand_glsl,shaders/render/terrain.frag,/tmp/ft_vox-terrain.frag)
 	glslangValidator -l shaders/render/terrain.vert /tmp/ft_vox-terrain.frag
-	glslangValidator -l shaders/render/alpha.vert shaders/render/alpha.frag
-	glslangValidator -l shaders/render/flower.vert shaders/render/flower.frag
+	$(call expand_glsl,shaders/render/alpha.frag,/tmp/ft_vox-alpha.frag)
+	glslangValidator -l shaders/render/alpha.vert /tmp/ft_vox-alpha.frag
+	$(call expand_glsl,shaders/render/flower.frag,/tmp/ft_vox-flower.frag)
+	glslangValidator -l shaders/render/flower.vert /tmp/ft_vox-flower.frag
 	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
 
 .PHONY: test-spawn-flora

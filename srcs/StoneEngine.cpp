@@ -1545,6 +1545,7 @@ void StoneEngine::initFboShaders()
 	_atmosphere.load(version::dataPath(SKY_FILE));
 	createPostProcessShader(postProcessShaders[CLOUDS], "shaders/postProcess/postProcess.vert", "shaders/postProcess/clouds.frag");
 	createPostProcessShader(postProcessShaders[CLOUD_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudComposite.frag");
+	createPostProcessShader(postProcessShaders[CLOUD_SHADOW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudShadow.frag");
 	initCloudNoise();
 	initCloudTarget();
 	createPostProcessShader(
@@ -2367,6 +2368,16 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glActiveTexture(GL_TEXTURE5);
 	glBindTexture(GL_TEXTURE_2D, shadowMap);
 	glUniform1i(glGetUniformLocation(program, "shadowMap"), 5);
+	// The weather (weather_light.glsl): cloud shadows, overcast.
+	glActiveTexture(GL_TEXTURE0 + CLOUD_SHADOW_UNIT);
+	glBindTexture(GL_TEXTURE_2D, _cloudShadowTex);
+	glUniform1i(glGetUniformLocation(program, "cloudShadowMap"), CLOUD_SHADOW_UNIT);
+	glUniform1i(glGetUniformLocation(program, "cloudShadowsEnabled"), _cloudShadowValid);
+	glUniform2fv(glGetUniformLocation(program, "cloudShadowCorner"), 1, glm::value_ptr(_cloudShadowCorner));
+	glUniform1f(glGetUniformLocation(program, "cloudShadowExtent"), CLOUD_SHADOW_EXTENT);
+	glUniform1f(glGetUniformLocation(program, "cloudShadowPlane"), _cloudShadowPlane);
+	glUniform3fv(glGetUniformLocation(program, "cloudShadowDir"), 1, glm::value_ptr(_cloudShadowDir));
+	glUniform1f(glGetUniformLocation(program, "weatherDimming"), _weatherDimming);
 	_entityRenderer.setShadowUniforms(program);
 }
 
@@ -3271,6 +3282,7 @@ void StoneEngine::display()
 	updateLavaLighting();
 	perf::mark("lava");
 
+	renderCloudShadow();
 	// Pass 0: shadow map
 	renderShadowMap();
 	if (_settings.shadows)
@@ -3359,8 +3371,9 @@ void StoneEngine::display()
 	displayCelestialBodies(writeFBO);
 	blitColor(writeFBO, readFBO);
 
-	if (_settings.clouds && !showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava()
-		&& renderClouds())
+	_cloudsDrawn = _settings.clouds && !showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava()
+		&& renderClouds();
+	if (_cloudsDrawn)
 		blitColor(writeFBO, readFBO);
 	perf::mark("clouds");
 
@@ -3738,6 +3751,7 @@ void StoneEngine::postProcessFog()
 	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
 	glUniformMatrix3fv(glGetUniformLocation(shader.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	bindSkyView(shader.program);
+	glUniform1f(glGetUniformLocation(shader.program, "weatherFog"), _weatherFog);
 
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -3823,6 +3837,12 @@ void StoneEngine::postProcessGodRays()
 	float baseIntensity = _world->player.isUnderWater() ? 1.25f : 0.60f;
 	float rayIntensity = baseIntensity * sunHeight;
 	glUniform1f(glGetUniformLocation(shader.program, "rayIntensity"), rayIntensity);
+	// Shafts come through gaps in the clouds: last frame's cloud coverage masks the sky.
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, _cloudTex);
+	glUniform1i(glGetUniformLocation(shader.program, "cloudCoverage"), 2);
+	glUniform1i(glGetUniformLocation(shader.program, "hasClouds"), _cloudsDrawn);
+	glActiveTexture(GL_TEXTURE0);
 
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -3983,6 +4003,7 @@ void StoneEngine::renderSkyView()
 	const glm::vec3 nightHorizon = glm::vec3(0.012f, 0.020f, 0.050f) * _atmosphere.nightFloor;
 	glUniform3fv(glGetUniformLocation(shader.program, "nightTop"), 1, glm::value_ptr(nightTop));
 	glUniform3fv(glGetUniformLocation(shader.program, "nightHorizon"), 1, glm::value_ptr(nightHorizon));
+	glUniform1f(glGetUniformLocation(shader.program, "overcast"), _weatherDimming);
 	setAtmosphereUniforms(shader.program);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_BLEND);
@@ -4003,6 +4024,19 @@ void StoneEngine::updateWeather()
 {
 	World &w = *_world;
 	updateTerrainHeights();
+	// Weather seconds, smoothed between the clock's ticks so the clouds' drift does not stutter.
+	const double now = glfwGetTime();
+	const double seconds = weather::seconds(w.weatherClock.ticks);
+	if (_cloudTime < 0.0 || std::abs(_cloudTime - seconds) > 2.0)
+		_cloudTime = seconds;
+	else if (!w.pauseTime)
+		_cloudTime += (now - _cloudFrameTime) + (seconds - _cloudTime) * 0.02;
+	_cloudFrameTime = now;
+	// Dimming and rain fog follow the map's targets over about 5 s (the map moves in 10 s steps).
+	const float ease = float(std::min(1.0, (now - _weatherEaseTime) / 5.0));
+	_weatherEaseTime = now;
+	_weatherDimming += (_dimTarget - _weatherDimming) * ease;
+	_weatherFog += (_rainTarget - _weatherFog) * ease;
 	if (!w.weatherMap)
 		w.weatherMap = std::make_unique<weather::RegionMap>(w.seed);
 	const glm::vec3 eye = w.camera.getWorldPosition();
@@ -4015,6 +4049,18 @@ void StoneEngine::updateWeather()
 	clock.ticks = step * weather::RECOMPUTE_TICKS;
 	w.weatherMap->build(ox, oz, clock, w.weatherRegions);
 	w.weatherOriginX = ox, w.weatherOriginZ = oz, w.weatherBuiltStep = step, w.weatherBuiltForce = clock.force;
+	// Overcast within about 1 km dims the light; rain or snow here thickens the fog.
+	float cover = 0.0f;
+	int counted = 0;
+	for (int z = weather::MAP_SIZE / 2 - 4; z <= weather::MAP_SIZE / 2 + 4; ++z)
+		for (int x = weather::MAP_SIZE / 2 - 4; x <= weather::MAP_SIZE / 2 + 4; ++x, ++counted)
+		{
+			const weather::Region &r = w.weatherRegions[size_t(z * weather::MAP_SIZE + x)];
+			cover += r.type == weather::CloudType::CIRRUS ? r.cover * 0.2f : r.cover; // veils barely dim
+		}
+	const weather::Region &here = w.weatherRegions[size_t((weather::MAP_SIZE / 2) * weather::MAP_SIZE + weather::MAP_SIZE / 2)];
+	_rainTarget = here.precipitation;
+	_dimTarget = std::clamp(0.55f * cover / float(counted) + 0.25f * here.precipitation, 0.0f, 0.8f);
 	_cloudLayerMin = _fogLayerMin = 1e9f, _cloudLayerMax = _fogLayerMax = -1e9f;
 	for (const weather::Region &r : w.weatherRegions)
 	{
@@ -4175,6 +4221,58 @@ void StoneEngine::initCloudTarget()
 }
 
 // Raymarches the clouds into _cloudTex, then composites them over readFBO into writeFBO.
+// The uniforms of clouds_density.glsl (clouds and their shadows), textures on units 2-7.
+void StoneEngine::setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog)
+{
+	const AtmosphereParams &a = _atmosphere;
+	double dx, dz;
+	weather::drift(uint64_t(_world->seed), _cloudTime, dx, dz);
+	// The noise tiles, so its offset wraps: floats keep their precision after hours of wind.
+	const glm::vec3 shapeOffset(-std::fmod(dx, double(a.cloudScale)), std::fmod(_cloudTime * 0.3, double(a.cloudScale)),
+		-std::fmod(dz, double(a.cloudScale)));
+	const glm::vec3 detailOffset(-std::fmod(dx * 1.2, double(a.cloudDetail)), std::fmod(_cloudTime, double(a.cloudDetail)),
+		-std::fmod(dz * 1.2, double(a.cloudDetail)));
+	const GLuint textures[6] = {_weatherTex[0], _weatherTex[1], _cloudNoise[0], _cloudNoise[1], _weatherTex[2], _terrainTex};
+	const GLenum targets[6] = {GL_TEXTURE_2D, GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_3D, GL_TEXTURE_2D, GL_TEXTURE_2D};
+	const char *names[6] = {"weatherA", "weatherB", "shapeNoise", "detailNoise", "weatherC", "terrainHeight"};
+	for (int i = 0; i < 6; ++i)
+	{
+		glActiveTexture(GL_TEXTURE2 + i);
+		glBindTexture(targets[i], textures[i]);
+		glUniform1i(glGetUniformLocation(program, names[i]), 2 + i);
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glUniform2f(glGetUniformLocation(program, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE),
+		float(_world->weatherOriginZ * weather::REGION_SIZE));
+	glUniform1f(glGetUniformLocation(program, "regionSize"), float(weather::REGION_SIZE));
+	glUniform1f(glGetUniformLocation(program, "mapSize"), float(weather::MAP_SIZE));
+	glUniform1f(glGetUniformLocation(program, "layerMin"), layerMin);
+	glUniform1f(glGetUniformLocation(program, "layerMax"), layerMax);
+	glUniform1i(glGetUniformLocation(program, "fogEnabled"), fog);
+	glUniform2f(glGetUniformLocation(program, "terrainCorner"), float(_terrainCorner.x), float(_terrainCorner.y));
+	glUniform1f(glGetUniformLocation(program, "terrainExtent"), float(TERRAIN_MAP * TERRAIN_STEP));
+	glUniform1f(glGetUniformLocation(program, "fogDensity"), a.fogDensity);
+	glUniform3fv(glGetUniformLocation(program, "shapeOffset"), 1, glm::value_ptr(shapeOffset));
+	glUniform3fv(glGetUniformLocation(program, "detailOffset"), 1, glm::value_ptr(detailOffset));
+	glUniform1f(glGetUniformLocation(program, "shapeScale"), a.cloudScale);
+	glUniform1f(glGetUniformLocation(program, "detailScale"), a.cloudDetail);
+	glUniform1f(glGetUniformLocation(program, "densityScale"), a.cloudDensity);
+	glUniform1f(glGetUniformLocation(program, "absorption"), a.cloudAbsorption);
+	glUniform1f(glGetUniformLocation(program, "ambientStrength"), a.cloudAmbient);
+}
+
+// The light the clouds are lit by and cast shadows from: the sun until it is 3
+// degrees under the horizon, then the moon.
+glm::vec3 StoneEngine::cloudLightDir(float &intensity) const
+{
+	const auto cycle = dayNightCycle(_world->timeValue);
+	const bool day = cycle.sunDirection[1] > -0.05f;
+	const auto &d = day ? cycle.sunDirection : cycle.moonDirection;
+	intensity = (day ? _atmosphere.sunIntensity : _atmosphere.moonIntensity) * _atmosphere.cloudLight;
+	return glm::vec3(d[0], d[1], d[2]);
+}
+
+// Raymarches the clouds into _cloudTex, then composites them over readFBO into writeFBO.
 bool StoneEngine::renderClouds()
 {
 	const bool fog = _settings.volumetricFog && _fogLayerMax > _fogLayerMin && _terrainTex;
@@ -4182,23 +4280,7 @@ bool StoneEngine::renderClouds()
 	const float layerMax = fog ? std::max(_cloudLayerMax, _fogLayerMax) : _cloudLayerMax;
 	if (_world->weatherRegions.empty() || layerMax <= layerMin)
 		return false;
-	// Weather seconds, smoothed between the clock's ticks so the drift does not stutter.
-	const double now = glfwGetTime();
-	const double clock = weather::seconds(_world->weatherClock.ticks);
-	if (_cloudTime < 0.0 || std::abs(_cloudTime - clock) > 2.0)
-		_cloudTime = clock;
-	else if (!_world->pauseTime)
-		_cloudTime += (now - _cloudFrameTime) + (clock - _cloudTime) * 0.02;
-	_cloudFrameTime = now;
-	double dx, dz;
-	weather::drift(uint64_t(_world->seed), _cloudTime, dx, dz);
 	const AtmosphereParams &a = _atmosphere;
-	// The noise tiles, so its offset wraps: floats keep their precision after hours of wind.
-	const glm::vec3 shapeOffset(-std::fmod(dx, double(a.cloudScale)), std::fmod(_cloudTime * 0.3, double(a.cloudScale)),
-		-std::fmod(dz, double(a.cloudScale)));
-	const glm::vec3 detailOffset(-std::fmod(dx * 1.2, double(a.cloudDetail)), std::fmod(_cloudTime, double(a.cloudDetail)),
-		-std::fmod(dz * 1.2, double(a.cloudDetail)));
-
 	const PostProcessShader &shader = postProcessShaders[CLOUDS];
 	const GLuint program = shader.program;
 	glBindFramebuffer(GL_FRAMEBUFFER, _cloudFbo);
@@ -4211,18 +4293,7 @@ bool StoneEngine::renderClouds()
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
 	glUniform1i(glGetUniformLocation(program, "depthTexture"), 1);
-	glActiveTexture(GL_TEXTURE2);
-	glBindTexture(GL_TEXTURE_2D, _weatherTex[0]);
-	glUniform1i(glGetUniformLocation(program, "weatherA"), 2);
-	glActiveTexture(GL_TEXTURE3);
-	glBindTexture(GL_TEXTURE_2D, _weatherTex[1]);
-	glUniform1i(glGetUniformLocation(program, "weatherB"), 3);
-	glActiveTexture(GL_TEXTURE4);
-	glBindTexture(GL_TEXTURE_3D, _cloudNoise[0]);
-	glUniform1i(glGetUniformLocation(program, "shapeNoise"), 4);
-	glActiveTexture(GL_TEXTURE5);
-	glBindTexture(GL_TEXTURE_3D, _cloudNoise[1]);
-	glUniform1i(glGetUniformLocation(program, "detailNoise"), 5);
+	setCloudDensityUniforms(program, layerMin, layerMax, fog);
 	bindSkyView(program);
 	setAtmosphereUniforms(program);
 
@@ -4235,34 +4306,10 @@ bool StoneEngine::renderClouds()
 	glUniformMatrix3fv(glGetUniformLocation(program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	glUniform3fv(glGetUniformLocation(program, "cameraPos"), 1, glm::value_ptr(_viewPos));
 
-	glUniform2f(glGetUniformLocation(program, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE),
-		float(_world->weatherOriginZ * weather::REGION_SIZE));
-	glUniform1f(glGetUniformLocation(program, "regionSize"), float(weather::REGION_SIZE));
-	glUniform1f(glGetUniformLocation(program, "mapSize"), float(weather::MAP_SIZE));
-	glUniform1f(glGetUniformLocation(program, "layerMin"), layerMin);
-	glUniform1f(glGetUniformLocation(program, "layerMax"), layerMax);
-	glUniform1i(glGetUniformLocation(program, "fogEnabled"), fog);
-	glActiveTexture(GL_TEXTURE6);
-	glBindTexture(GL_TEXTURE_2D, _weatherTex[2]);
-	glUniform1i(glGetUniformLocation(program, "weatherC"), 6);
-	glActiveTexture(GL_TEXTURE7);
-	glBindTexture(GL_TEXTURE_2D, _terrainTex);
-	glUniform1i(glGetUniformLocation(program, "terrainHeight"), 7);
-	glUniform2f(glGetUniformLocation(program, "terrainCorner"), float(_terrainCorner.x), float(_terrainCorner.y));
-	glUniform1f(glGetUniformLocation(program, "terrainExtent"), float(TERRAIN_MAP * TERRAIN_STEP));
-	glUniform1f(glGetUniformLocation(program, "fogDensity"), _atmosphere.fogDensity);
-	glUniform3fv(glGetUniformLocation(program, "shapeOffset"), 1, glm::value_ptr(shapeOffset));
-	glUniform3fv(glGetUniformLocation(program, "detailOffset"), 1, glm::value_ptr(detailOffset));
-	glUniform1f(glGetUniformLocation(program, "shapeScale"), a.cloudScale);
-	glUniform1f(glGetUniformLocation(program, "detailScale"), a.cloudDetail);
-	glUniform1f(glGetUniformLocation(program, "densityScale"), a.cloudDensity);
-	glUniform1f(glGetUniformLocation(program, "absorption"), a.cloudAbsorption);
-	glUniform1f(glGetUniformLocation(program, "ambientStrength"), a.cloudAmbient);
-
-	const auto cycle = dayNightCycle(_world->timeValue);
-	const bool day = cycle.sunDirection[1] > -0.05f;
-	glUniform3fv(glGetUniformLocation(program, "lightDir"), 1, (day ? cycle.sunDirection : cycle.moonDirection).data());
-	glUniform1f(glGetUniformLocation(program, "lightIntensity"), (day ? a.sunIntensity : a.moonIntensity) * a.cloudLight);
+	float intensity = 0.0f;
+	const glm::vec3 lightDir = cloudLightDir(intensity);
+	glUniform3fv(glGetUniformLocation(program, "lightDir"), 1, glm::value_ptr(lightDir));
+	glUniform1f(glGetUniformLocation(program, "lightIntensity"), intensity);
 	glUniform1f(glGetUniformLocation(program, "exposure"), a.exposure);
 	// Quality: Low is one flat layer; Fast and Fancy at half resolution, Ultra at full.
 	static const int STEPS[5] = {0, 1, 48, 80, 128}, LIGHT_STEPS[5] = {0, 0, 4, 6, 6};
@@ -4293,9 +4340,66 @@ bool StoneEngine::renderClouds()
 	glBindVertexArray(0);
 	glDepthMask(GL_TRUE);
 	glEnable(GL_DEPTH_TEST);
-	glBindTexture(GL_TEXTURE_3D, 0);
+	for (int unit : {4, 5})
+	{
+		glActiveTexture(GL_TEXTURE0 + unit);
+		glBindTexture(GL_TEXTURE_3D, 0);
+	}
 	glCleanupTextureState();
 	return true;
+}
+
+// Before the scene: the light left under the clouds on a 2048-block square around
+// the camera, seen from the light (cloudShadow.frag); setLightingUniforms binds it.
+void StoneEngine::renderCloudShadow()
+{
+	float intensity = 0.0f;
+	_cloudShadowDir = cloudLightDir(intensity);
+	_cloudShadowValid = _settings.cloudShadows && _settings.clouds && !_world->weatherRegions.empty()
+		&& _cloudLayerMax > _cloudLayerMin && _cloudShadowDir.y > 0.05f;
+	if (!_cloudShadowValid)
+		return;
+	if (!_cloudShadowFbo)
+	{
+		glGenTextures(1, &_cloudShadowTex);
+		glBindTexture(GL_TEXTURE_2D, _cloudShadowTex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SIZE, 0, GL_RED, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glGenFramebuffers(1, &_cloudShadowFbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, _cloudShadowFbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _cloudShadowTex, 0);
+	}
+	// Snapped to whole texels so the shadows do not shimmer as the camera moves.
+	const float texel = CLOUD_SHADOW_EXTENT / CLOUD_SHADOW_SIZE;
+	_cloudShadowCorner = glm::floor(glm::vec2(_viewPos.x, _viewPos.z) / texel) * texel - CLOUD_SHADOW_EXTENT * 0.5f;
+	_cloudShadowPlane = _cloudLayerMin;
+	const PostProcessShader &shader = postProcessShaders[CLOUD_SHADOW];
+	glBindFramebuffer(GL_FRAMEBUFFER, _cloudShadowFbo);
+	glViewport(0, 0, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SIZE);
+	glUseProgram(shader.program);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_FALSE);
+	setCloudDensityUniforms(shader.program, _cloudLayerMin, _cloudLayerMax, false);
+	glUniform2fv(glGetUniformLocation(shader.program, "shadowCorner"), 1, glm::value_ptr(_cloudShadowCorner));
+	glUniform1f(glGetUniformLocation(shader.program, "shadowExtent"), CLOUD_SHADOW_EXTENT);
+	glUniform3fv(glGetUniformLocation(shader.program, "lightDir"), 1, glm::value_ptr(_cloudShadowDir));
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glDepthMask(GL_TRUE);
+	glEnable(GL_DEPTH_TEST);
+	for (int unit : {4, 5})
+	{
+		glActiveTexture(GL_TEXTURE0 + unit);
+		glBindTexture(GL_TEXTURE_3D, 0);
+	}
+	glCleanupTextureState();
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, windowWidth, windowHeight);
 }
 
 void StoneEngine::bindSkyView(GLuint program)

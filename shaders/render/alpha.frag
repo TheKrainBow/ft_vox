@@ -14,6 +14,7 @@ in vec3 FragPos;
 
 out vec4 FragColor;
 
+#include "weather_light.glsl"
 uniform vec3 playerLightPos;
 uniform float playerLightRadius;
 uniform bool playerLightEnabled;
@@ -184,7 +185,10 @@ void main() {
 	float diffuseFactor = 0.2 * (sun+moonAmt);
 
 	float visibility = 1.0 - computeShadow(FragPos,Normal,lightDir);
-	float skyFill = mix(0.008,ambient * ambientWeight + 0.1,sun) + 0.15 * moonAmt;
+	float skyFill = (mix(0.008,ambient * ambientWeight + 0.1,sun) + 0.15 * moonAmt) * weatherSkyLight();
+	float cloudLight = cloudSunLight(FragPos);
+	diffuse *= cloudLight;
+	specular *= cloudLight;
 	// A little scattered daylight softens surface shadows. Probe above low
 	// occluders; a cave roof still blocks this fill. Direct sun stays shadowed.
 	float surfaceFill = 0.0;

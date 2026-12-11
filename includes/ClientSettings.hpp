@@ -54,6 +54,7 @@ struct ClientSettings {
 	bool physicalSky = true; // else the old two-colour gradient
 	int clouds = 2; // 0 off, 1 low (flat layer), 2 fast, 3 fancy, 4 ultra
 	bool volumetricFog = true; // ground and valley fog in the cloud raymarch
+	bool cloudShadows = true;
 	// Debug (log mode only)
 	bool sendDebugLogs = false; // console output and a machine/settings snapshot to the server
 	// Multiplayer (not on the Settings screen)
@@ -68,7 +69,7 @@ struct ClientSettings {
 			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
-			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog;
+			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows;
 	}
 	bool operator!=(const ClientSettings &o) const { return !(*this == o); }
 
@@ -112,6 +113,7 @@ struct ClientSettings {
 			else if (key == "physicalSky") readBool(value, physicalSky);
 			else if (key == "clouds") readInt(value, clouds, 0, 4);
 			else if (key == "volumetricFog") readBool(value, volumetricFog);
+			else if (key == "cloudShadows") readBool(value, cloudShadows);
 			else if (key == "username") { if (net::validUsername(value)) username = value; }
 			else if (key == "lastServer") { if (value.size() <= 255) lastServer = value; }
 			else if (key == "msaa") {
@@ -153,6 +155,7 @@ struct ClientSettings {
 			<< "physicalSky=" << physicalSky << "\n"
 			<< "clouds=" << clouds << "\n"
 			<< "volumetricFog=" << volumetricFog << "\n"
+			<< "cloudShadows=" << cloudShadows << "\n"
 			<< "username=" << username << "\n"
 			<< "lastServer=" << lastServer << "\n";
 	}
