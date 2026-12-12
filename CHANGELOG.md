@@ -37,10 +37,9 @@ Sky
 • A physically based sky: the blue of the day, sunsets and twilight come from light scattering in the air, and the distant fog takes the colour of the sky behind it
 Controls
 • Flying: hold Ctrl to fly fast where you look; the middle mouse button only picks blocks now
-Fixes
-• No more bright outline around blocks seen against the sky
 
 Fixes
+• No more bright outline around blocks seen against the sky
 • Overlapping trees no longer look different from one player to another on the same server
 • Quitting the game on Windows no longer crashes or hangs
 • Falling water and lava in front of the sky no longer look washed out
