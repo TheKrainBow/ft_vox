@@ -92,18 +92,32 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	float cover = a.x;
 	if (cover < 0.01) return 0.0;
 	float h = (p.y - a.z) / max(a.w - a.z, 1.0);
-	int type = int(texture(weatherB, uv).x + 0.5);
-	float shapeH = profile(type, h);
+	// The type is per region: blend the four nearest regions' profiles bilinearly,
+	// or the border between two types is a vertical wall.
+	vec2 f = uv * mapSize - 0.5;
+	ivec2 i0 = ivec2(floor(f));
+	vec2 w = f - floor(f);
+	float shapeH = 0.0, lumps = 0.0, anvil = 0.0, cirrus = 0.0;
+	for (int k = 0; k < 4; ++k) {
+		ivec2 c = clamp(i0 + ivec2(k & 1, k >> 1), ivec2(0), ivec2(int(mapSize) - 1));
+		float wk = ((k & 1) == 1 ? w.x : 1.0 - w.x) * ((k >> 1) == 1 ? w.y : 1.0 - w.y);
+		int type = int(texelFetch(weatherB, c, 0).x + 0.5);
+		shapeH += wk * profile(type, h);
+		lumps += wk * lumpiness(type);
+		anvil += type == 4 ? wk : 0.0;
+		cirrus += type == 6 ? wk : 0.0;
+	}
 	if (shapeH <= 0.0) return 0.0;
 	vec3 q = p + shapeOffset;
-	if (type == 6) q.xz *= vec2(0.35, 1.5); // cirrus: streaks
 	// The cumulonimbus anvil spreads under its top.
-	if (type == 4) cover = min(1.0, cover + smoothstep(0.75, 0.95, h) * 0.4);
-	vec4 n = texture(shapeNoise, q / shapeScale);
+	cover = min(1.0, cover + smoothstep(0.75, 0.95, h) * 0.4 * anvil);
+	// Cirrus: streaks, from stretched noise (a second sample on its borders only).
+	vec4 n = cirrus < 1.0 ? texture(shapeNoise, q / shapeScale) : vec4(0.0);
+	if (cirrus > 0.0) n = mix(n, texture(shapeNoise, vec3(q.x * 0.35, q.y, q.z * 1.5) / shapeScale), cirrus);
 	float fbm = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
 	float shape = remap(n.r, fbm - 1.0, 1.0, 0.0, 1.0);
 	shape = clamp(remap(shape, 0.55, 0.95, 0.0, 1.0), 0.0, 1.0); // the noise's 2%..98%: spread it over 0..1
-	shape = mix(1.0, shape, lumpiness(type));
+	shape = mix(1.0, shape, lumps);
 	// Even a full cover keeps a threshold: its base stays lumpy instead of a flat plane.
 	float d = clamp(remap(shape * shapeH, 1.0 - cover * 0.85, 1.0, 0.0, 1.0), 0.0, 1.0);
 	if (d <= 0.0) return 0.0;

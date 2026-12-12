@@ -1584,6 +1584,7 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[CLOUD_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudComposite.frag");
 	createPostProcessShader(postProcessShaders[CLOUD_SHADOW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudShadow.frag");
 	createPostProcessShader(postProcessShaders[GLARE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/glare.frag");
+	createPostProcessShader(postProcessShaders[CLOUD_RESOLVE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudResolve.frag");
 	initCloudNoise();
 	initCloudTarget();
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
@@ -4087,7 +4088,7 @@ void StoneEngine::postProcessGodRays()
 	}
 	// Shafts come through gaps in the clouds: last frame's cloud coverage masks the sky.
 	glActiveTexture(GL_TEXTURE2);
-	glBindTexture(GL_TEXTURE_2D, _cloudTex);
+	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
 	glUniform1i(glGetUniformLocation(shader.program, "cloudCoverage"), 2);
 	glUniform1i(glGetUniformLocation(shader.program, "hasClouds"), _cloudsDrawn);
 	glActiveTexture(GL_TEXTURE0);
@@ -4473,23 +4474,29 @@ void StoneEngine::initCloudNoise()
 // The cloud pass's target: half the window below Ultra.
 void StoneEngine::initCloudTarget()
 {
-	if (_cloudFbo)
-	{
-		glDeleteFramebuffers(1, &_cloudFbo);
-		glDeleteTextures(1, &_cloudTex);
-	}
+	GLuint *fbos[3] = {&_cloudFbo, &_cloudHistFbo[0], &_cloudHistFbo[1]};
+	GLuint *texs[3] = {&_cloudTex, &_cloudHist[0], &_cloudHist[1]};
 	const int divisor = _settings.clouds >= 4 ? 1 : 2;
 	_cloudW = std::max(1, windowWidth / divisor), _cloudH = std::max(1, windowHeight / divisor);
-	glGenTextures(1, &_cloudTex);
-	glBindTexture(GL_TEXTURE_2D, _cloudTex);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, _cloudW, _cloudH, 0, GL_RGBA, GL_FLOAT, nullptr);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glGenFramebuffers(1, &_cloudFbo);
-	glBindFramebuffer(GL_FRAMEBUFFER, _cloudFbo);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _cloudTex, 0);
+	for (int i = 0; i < 3; ++i)
+	{
+		if (*fbos[i])
+		{
+			glDeleteFramebuffers(1, fbos[i]);
+			glDeleteTextures(1, texs[i]);
+		}
+		glGenTextures(1, texs[i]);
+		glBindTexture(GL_TEXTURE_2D, *texs[i]);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, _cloudW, _cloudH, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glGenFramebuffers(1, fbos[i]);
+		glBindFramebuffer(GL_FRAMEBUFFER, *fbos[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *texs[i], 0);
+	}
+	_cloudHistValid = false;
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
@@ -4612,10 +4619,28 @@ bool StoneEngine::renderClouds()
 	glUniform1i(glGetUniformLocation(program, "steps"), STEPS[q]);
 	glUniform1i(glGetUniformLocation(program, "lightSteps"), LIGHT_STEPS[q]);
 	glUniform1f(glGetUniformLocation(program, "maxDistance"), cloudDistanceBlocks());
-	glUniform1ui(glGetUniformLocation(program, "frame"), 0u); // shortcut: a fixed jitter until a temporal filter hides a moving one
+	glUniform1ui(glGetUniformLocation(program, "frame"), _cloudFrame++); // a new jitter each frame: the resolve averages them
 
 	glBindVertexArray(shader.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
+
+	// Into the history (cloudResolve.frag): the grain of the jitter averages out.
+	const PostProcessShader &resolve = postProcessShaders[CLOUD_RESOLVE];
+	const int next = _cloudHistCur ^ 1;
+	glBindFramebuffer(GL_FRAMEBUFFER, _cloudHistFbo[next]);
+	glUseProgram(resolve.program);
+	glBindTextureUnit(0, _cloudTex);
+	glBindTextureUnit(1, _cloudHist[_cloudHistCur]);
+	glUniform1i(glGetUniformLocation(resolve.program, "current"), 0);
+	glUniform1i(glGetUniformLocation(resolve.program, "history"), 1);
+	glUniform1i(glGetUniformLocation(resolve.program, "historyValid"), _cloudHistValid && _cloudsDrawn);
+	glUniformMatrix4fv(glGetUniformLocation(resolve.program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
+	glUniformMatrix3fv(glGetUniformLocation(resolve.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
+	glUniformMatrix4fv(glGetUniformLocation(resolve.program, "prevViewProj"), 1, GL_FALSE, glm::value_ptr(_cloudPrevViewProj));
+	glBindVertexArray(resolve.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	_cloudHistCur = next, _cloudHistValid = true;
+	_cloudPrevViewProj = projectionMatrix * viewRotation;
 
 	// Over the frame.
 	const PostProcessShader &composite = postProcessShaders[CLOUD_COMPOSITE];
@@ -4626,7 +4651,7 @@ bool StoneEngine::renderClouds()
 	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
 	glUniform1i(glGetUniformLocation(composite.program, "screenTexture"), 0);
 	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, _cloudTex);
+	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
 	glUniform1i(glGetUniformLocation(composite.program, "cloudTexture"), 1);
 	glBindVertexArray(composite.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -4787,7 +4812,7 @@ void StoneEngine::postProcessGlare()
 	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
 	glUniform1i(glGetUniformLocation(shader.program, "depthTexture"), 1);
 	glActiveTexture(GL_TEXTURE2);
-	glBindTexture(GL_TEXTURE_2D, _cloudTex);
+	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
 	glUniform1i(glGetUniformLocation(shader.program, "cloudTexture"), 2);
 	glUniform1i(glGetUniformLocation(shader.program, "hasClouds"), _cloudsDrawn);
 	glUniform2fv(glGetUniformLocation(shader.program, "sunScreen"), 1, glm::value_ptr(sunScreen));

@@ -59,6 +59,7 @@ class StoneEngine {
 			CLOUD_COMPOSITE = 9,
 			CLOUD_SHADOW = 10,
 			GLARE = 11,
+			CLOUD_RESOLVE = 12,
 		} ShaderType;
 	private:
 		// Display
@@ -243,10 +244,16 @@ class StoneEngine {
 		// (half resolution below Ultra), the slab holding every cloud of the map.
 		GLuint _cloudNoise[2] = {0, 0}; // shape 128^3, detail 32^3
 		GLuint _cloudFbo = 0, _cloudTex = 0;
+		// Accumulated clouds (cloudResolve.frag), ping-ponged: [_cloudHistCur] is the latest.
+		GLuint _cloudHistFbo[2] = {0, 0}, _cloudHist[2] = {0, 0};
+		int _cloudHistCur = 0;
+		bool _cloudHistValid = false;
+		glm::mat4 _cloudPrevViewProj{1.0f};
+		uint32_t _cloudFrame = 0;
 		int _cloudW = 0, _cloudH = 0;
 		float _cloudLayerMin = 0.0f, _cloudLayerMax = 0.0f;
 		float _fogLayerMin = 0.0f, _fogLayerMax = 0.0f; // the ground fog's slab, kept apart: it can be turned off
-		bool _cloudsDrawn = false; // last frame's _cloudTex holds clouds (god rays read it)
+		bool _cloudsDrawn = false; // last frame's _cloudHist[_cloudHistCur] holds clouds (god rays read it)
 		// Cloud shadows: light left under the clouds, seen from the light (cloudShadow.frag).
 		static constexpr int CLOUD_SHADOW_SIZE = 256;
 		static constexpr float CLOUD_SHADOW_EXTENT = 2048.0f; // blocks across
