@@ -269,7 +269,10 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 		return Biome::FOREST;
 
 	// Default mid conditions
-	return Biome::PLAINS;
+	// Only existing plains can become meadows. Use the warped climate
+	// coordinates so the edges follow the same scale as surrounding biomes.
+	const double meadow = singleNoise(pos.x / 180.0 + 74.5, pos.y / 180.0 - 31.5);
+	return meadow > 0.52 ? FLOWER_PLAINS : PLAINS;
 }
 
 double smoothBlend(double a, double b, double blendFactor)
@@ -664,7 +667,7 @@ double NoiseGenerator::getGrassNoise(ivec2 pos)
 {
 	NoiseData nData = {
 		1.0,    // amplitude
-		0.02,   // frequency: fairly high for fine distribution
+		0.030,  // Smaller patches with the same proportion of open ground
 		0.6,    // persistence
 		2.0,    // lacunarity
 		4       // octaves
@@ -785,12 +788,12 @@ void NoiseGenerator::buildOakSites(PerlinMap *map)
 		if ((score >> 58) != 63) continue;
 		const double height = getHeight(pos);
 		const Biome biome = getBiome(pos, height);
-		if (biome != FOREST && biome != PLAINS) continue;
-		if (biome == PLAINS && 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
+		if (biome != FOREST && !isPlains(biome)) continue;
+		if (isPlains(biome) && 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
 		if (!wins(pos, score, biome == FOREST)) continue;
 		// Thin only after spacing is resolved so forest trees keep their positions.
 		const uint64_t variant = detmath::splitmix64(score);
-		if (biome == PLAINS && detmath::splitmix64(variant) % 26 != 0) continue;
+		if (isPlains(biome) && detmath::splitmix64(variant) % 26 != 0) continue;
 		map->oaks.push_back({{x, int(height), z}, variant});
 	}
 }

@@ -70,7 +70,7 @@ static void run() {
 		<< few << " (1 worker, distance 16)" << std::dec << std::endl;
 	assert(centerA == centerB);
 	assert(many == few);
-	const uint64_t golden = 0xc2b3acb961b0f845ull;
+	const uint64_t golden = 0xea8384841710068full;
 	if (many != golden)
 		std::cout << "golden hash differs: update GOLDEN_HASH if generation changed on purpose" << std::endl;
 	assert(many == golden);

@@ -32,7 +32,7 @@ static std::vector<ivec3> oakBlocks(World& world, ivec2 center) {
 				return world.chunkMgr.getBlock(column, ground + ivec3(0, height, 0));
 			};
 			if (at(1) != OAK_LOG) continue;
-			assert(map->biomeMap[index] == PLAINS || map->biomeMap[index] == FOREST);
+			assert(isPlains(map->biomeMap[index]) || map->biomeMap[index] == FOREST);
 			if (map->biomeMap[index] == FOREST) ++forestTrees;
 			assert(at(0) == GRASS);
 			int logs = 1;

@@ -242,14 +242,16 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 	const double roll = draw(11);
 	if (roll >= 2.0 * density) return;
 	const double flowers = *_flowerMask ? (*_flowerMask)[index] : 0.5;
-	const double flowerShare = 0.07 + 0.18 * glm::smoothstep(0.42, 0.62, flowers);
+	// Flower plains shift the patch interiors toward blossoms, keeping
+	// scattered plants in the gaps as sparse as ordinary plains.
+	const double bloom = (*_biomeMap)[index] == FLOWER_PLAINS ? patch : 0.0;
+	const double flowerShare = glm::mix(0.07 + 0.18 * glm::smoothstep(0.42, 0.62, flowers), 0.58, bloom);
 	if (draw(12) >= flowerShare) {
 		setBlock(x, y + 1, z, FLOWER_SHORT_GRASS);
 		return;
 	}
 
-	// Only grass gets the expanded range. Keep existing flower locations.
-	if (roll >= density) return;
+	if (roll >= density * (1.0 + bloom)) return;
 	const double red = *_flowerR ? (*_flowerR)[index] : 0.33;
 	const double yellow = *_flowerY ? (*_flowerY)[index] : 0.33;
 	const double blue = *_flowerB ? (*_flowerB)[index] : 0.34;
@@ -437,7 +439,7 @@ void SubChunk::loadBiome(int prevResolution)
 			int adjustOceanHeight = OCEAN_HEIGHT - (OCEAN_HEIGHT % _resolution);
 			// These biomes only touch their local cap (trees require local grass).
 			// Other layers would just query out-of-range AIR five or six times.
-			if (biome == PLAINS || biome == FOREST || isSnowForest(biome) || biome == MOUNTAINS || biome == SNOWY) {
+			if (isPlains(biome) || biome == FOREST || isSnowForest(biome) || biome == MOUNTAINS || biome == SNOWY) {
 				int bottom = _position.y*CHUNK_SIZE;
 				if (surfaceLevel < bottom-(_resolution-1) || surfaceLevel-5*_resolution >= bottom+CHUNK_SIZE)
 					continue;
@@ -447,6 +449,7 @@ void SubChunk::loadBiome(int prevResolution)
 			switch (biome)
 			{
 				case PLAINS:
+				case FLOWER_PLAINS:
 				case FOREST:
 					loadGroundCover(x, z, surfaceLevel, shade[z * CHUNK_SIZE + x]);
 					break ;

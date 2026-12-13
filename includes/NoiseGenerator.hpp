@@ -6,7 +6,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 11
+#define NB_BIOMES 12
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -18,8 +18,13 @@ enum Biome {
 	RIVER,
 	STONE_PLATEAU,
 	SNOW_FOREST,
-	DENSE_SNOW_FOREST
+	DENSE_SNOW_FOREST,
+	FLOWER_PLAINS
 };
+
+inline constexpr bool isPlains(int biome) {
+	return biome == PLAINS || biome == FLOWER_PLAINS;
+}
 
 inline constexpr bool isSnowForest(int biome) {
 	return biome == SNOW_FOREST || biome == DENSE_SNOW_FOREST;
@@ -30,14 +35,17 @@ inline constexpr bool isSnowForest(int biome) {
 // extra cloud cover, how readily fronts rain, stability (> 0: convection, < 0: layers),
 // and what falls (0 nothing, 1 rain or snow when cold, 2 always snow).
 struct BiomeWeather { double temperature, dewSpread, coverBias, rainChance, stability; uint8_t precipitation; };
+inline constexpr BiomeWeather PLAINS_WEATHER{15.0, 8.0, 0.0, 0.5, 0.0, 1};
 inline constexpr BiomeWeather BIOME_WEATHER[NB_BIOMES] = {
-	{15.0, 8.0, 0.0, 0.5, 0.0, 1},    // PLAINS
+	PLAINS_WEATHER,
 	{32.0, 25.0, -0.4, 0.05, 0.4, 0}, // DESERT: hot, dry, convective; rain evaporates
 	{-8.0, 5.0, 0.1, 0.5, -0.2, 2},   // SNOWY
 	{2.0, 6.0, 0.15, 0.6, 0.2, 1},    // MOUNTAINS: cold from height too (lapse rate)
 	{13.0, 6.0, 0.1, 0.6, 0.0, 1},    // FOREST
 	{17.0, 4.0, 0.05, 0.5, -0.3, 1},  // OCEAN: moist, stable: stratus and fog
 	{20.0, 6.0, -0.05, 0.4, -0.1, 1}, // BEACH
+	{}, {}, {}, {}, // River, stone plateau and both snow forests
+	PLAINS_WEATHER, // FLOWER_PLAINS
 };
 
 struct NoiseData {

@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
 	settings.entranceThreshold = -1;
 	CaveGenerator mouths(42, settings);
 	size_t openings = 0;
-	for (Biome biome : {PLAINS, DESERT, MOUNTAINS, SNOWY, FOREST}) {
+	for (Biome biome : {PLAINS, FLOWER_PLAINS, DESERT, MOUNTAINS, SNOWY, FOREST}) {
 		PerlinMap map;
 		map.heightMap = new double[32*32];
 		map.treeMap = new float[32*32]();
