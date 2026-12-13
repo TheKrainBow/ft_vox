@@ -1,4 +1,6 @@
 [next]
+
+[v1.9.2]
 Fixes
 • F3 shows your position as the player list does: the position of your feet, with the right signs
 
