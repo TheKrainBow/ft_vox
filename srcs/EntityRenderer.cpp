@@ -33,7 +33,8 @@ void EntityRenderer::init()
 	// Armour: boxes a little bigger than the parts they cover (each piece its own margin,
 	// so overlapping ones never fight for depth).
 	if (const GpuModel *m = model(MODEL_PLAYER)) {
-		auto box = [&](const char *name, float from, float to, float grow, int piece) {
+		// xz: the part's width (x0, x1) and depth (z0, z1) covered, 0..1, front at z 1.
+		auto box = [&](const char *name, float from, float to, float grow, int piece, glm::vec4 xz = {0, 1, 0, 1}) {
 			const int i = m->data.partIndex(name);
 			if (i < 0) return;
 			const EntityModel::Part &p = m->data.parts[size_t(i)];
@@ -43,10 +44,15 @@ void EntityRenderer::init()
 				hi = glm::max(hi, m->data.vertices[size_t(v)].pos);
 			}
 			const float h = hi.y - lo.y; // from/to: the part's height covered, 0 bottom .. 1 top
-			_armorBoxes[piece].push_back({i, glm::vec3(lo.x - grow, lo.y + h * from - grow, lo.z - grow),
-				glm::vec3(hi.x + grow, lo.y + h * to + grow, hi.z + grow)});
+			const glm::vec3 size = hi - lo;
+			_armorBoxes[piece].push_back({i, glm::vec3(lo.x + size.x * xz.x - grow, lo.y + h * from - grow, lo.z + size.z * xz.z - grow),
+				glm::vec3(lo.x + size.x * xz.y + grow, lo.y + h * to + grow, lo.z + size.z * xz.w + grow)});
 		};
-		box("head", 0.45f, 1.0f, 0.035f, 0);
+		// The helmet: a cap, sides and back, open at the front so the face shows.
+		box("head", 0.75f, 1.0f, 0.035f, 0);
+		box("head", 0.45f, 0.75f, 0.035f, 0, {0.0f, 0.12f, 0.0f, 1.0f});
+		box("head", 0.45f, 0.75f, 0.035f, 0, {0.88f, 1.0f, 0.0f, 1.0f});
+		box("head", 0.45f, 0.75f, 0.035f, 0, {0.0f, 1.0f, 0.0f, 0.15f});
 		box("body", 0.25f, 1.0f, 0.03f, 1); box("arm_l", 0.55f, 1.0f, 0.03f, 1); box("arm_r", 0.55f, 1.0f, 0.03f, 1);
 		box("body", 0.0f, 0.3f, 0.022f, 2); box("leg_l", 0.35f, 1.0f, 0.022f, 2); box("leg_r", 0.35f, 1.0f, 0.022f, 2);
 		box("leg_l", 0.0f, 0.38f, 0.04f, 3); box("leg_r", 0.0f, 0.38f, 0.04f, 3);

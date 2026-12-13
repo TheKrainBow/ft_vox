@@ -265,7 +265,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_tableOpen.reset();
 	_breakTarget.reset();
 	_oreCount = 0; // the last world's
-	_thirdPerson = false;
+	_thirdPerson = _frontView = false;
 	_viewDistance = 0.0f;
 	if (menuBackground)
 	{
@@ -1454,8 +1454,8 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	if (showTriangleMesh) return;
 	glBindFramebuffer(GL_FRAMEBUFFER,targetFBO.fbo);
 	glm::mat4 view(1.0f);
-	view = glm::rotate(view,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
-	view = glm::rotate(view,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
+	view = glm::rotate(view,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
+	view = glm::rotate(view,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
 	view = glm::translate(view,-_viewPos);
 	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth); // callers blit writeFBO's depth into readFBO first
 }
@@ -1739,7 +1739,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("H:      Help / Keybinds ") + onoff(showHelp),
 		std::string("F1:     UI ") + onoff(showUI),
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
-		"F5:     Third person view",
+		"F5:     Third person view (press again: from the front)",
 		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
 		std::string("Space x2: Fly (creative) ") + onoff(!_world->player.hasGravity()),
@@ -2546,8 +2546,8 @@ void StoneEngine::activateRenderShader()
 {
 	mat4 modelMatrix = mat4(1.0f);
 	float radY, radX;
-	radX = _world->camera.getAngles().x * (M_PI / 180.0);
-	radY = _world->camera.getAngles().y * (M_PI / 180.0);
+	radX = viewAngles().x * (M_PI / 180.0);
+	radY = viewAngles().y * (M_PI / 180.0);
 
 	// Build rotation-only view
 	mat4 viewRot = mat4(1.0f);
@@ -2864,8 +2864,8 @@ void StoneEngine::renderChunkGrid()
 	glLineWidth(1.0f);
 
 	// rotation-only view (same as terrain)
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1, 0, 0));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0, -1, 0));
@@ -2929,8 +2929,8 @@ void StoneEngine::activateTransparentShader()
 	mat4 modelMatrix = mat4(1.0f);
 
 	float radY, radX;
-	radX = _world->camera.getAngles().x * (M_PI / 180.0);
-	radY = _world->camera.getAngles().y * (M_PI / 180.0);
+	radX = viewAngles().x * (M_PI / 180.0);
+	radY = viewAngles().y * (M_PI / 180.0);
 
 	// Rotation-only for rendering
 	mat4 viewRot = mat4(1.0f);
@@ -2971,8 +2971,8 @@ void StoneEngine::activateTransparentShader()
 	// --- Planar reflection source (tmpFBO) ---
 	{
 		const float waterY = OCEAN_HEIGHT + 2.0f;
-		float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-		float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+		float radY = viewAngles().y * (M_PI / 180.0f);
+		float radX = viewAngles().x * (M_PI / 180.0f);
 
 		glm::mat4 viewRotMirror(1.0f);
 		viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
@@ -3382,8 +3382,8 @@ void StoneEngine::renderFlowers()
 	setLightingUniforms(flowerProgram);
 
 	// Build rotation-only view (same convention as terrain/water)
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3558,8 +3558,8 @@ void StoneEngine::display()
 	renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
-	skyView = glm::rotate(skyView,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
-	skyView = glm::rotate(skyView,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
+	skyView = glm::rotate(skyView,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
+	skyView = glm::rotate(skyView,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
 	if (!showTriangleMesh) drawSkyGradient(skyView);
 
 	renderSolidObjects(); // -> msaaFBO
@@ -3844,8 +3844,8 @@ void StoneEngine::renderAimHighlight()
 	glLineWidth(2.0f);
 
 	// Same transforms as terrain: projection + rotation-only view
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3888,8 +3888,8 @@ void StoneEngine::drawBreakOverlay()
 	}
 	if (stages.empty())
 		return;
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -4004,8 +4004,8 @@ void StoneEngine::postProcessFog()
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "inverseProjection"),
 		1, GL_FALSE, glm::value_ptr(inverseProjection));
 	glm::mat4 viewRotation(1.0f);
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
 	glUniformMatrix3fv(glGetUniformLocation(shader.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	bindSkyView(shader.program);
@@ -4072,8 +4072,8 @@ void StoneEngine::postProcessGodRays()
 
 	// View matrix built from camera
 	glm::mat4 viewMatrix = glm::mat4(1.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
 	viewMatrix = glm::rotate(viewMatrix, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewMatrix = glm::rotate(viewMatrix, radX, glm::vec3(0.0f, -1.0f, 0.0f));
 	viewMatrix = glm::translate(viewMatrix, -_viewPos);
@@ -4141,8 +4141,8 @@ void StoneEngine::renderPlanarReflection()
 	glViewport(0, 0, reflectionWidth(), reflectionHeight());
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 
 	glm::mat4 viewRotMirror(1.0f);
 	viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
@@ -4620,8 +4620,8 @@ bool StoneEngine::renderClouds()
 	const glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
 	glUniformMatrix4fv(glGetUniformLocation(program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
 	glm::mat4 viewRotation(1.0f);
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
 	glUniformMatrix3fv(glGetUniformLocation(program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	glUniform3fv(glGetUniformLocation(program, "cameraPos"), 1, glm::value_ptr(_viewPos));
@@ -4809,8 +4809,8 @@ void StoneEngine::postProcessGlare()
 {
 	const glm::vec3 sunDir = computeSunDirection(_world->timeValue);
 	glm::mat4 view(1.0f);
-	view = glm::rotate(view, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	view = glm::rotate(view, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	view = glm::rotate(view, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	view = glm::rotate(view, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const glm::vec3 forward = -glm::vec3(view[0][2], view[1][2], view[2][2]);
 	const glm::vec4 clip = projectionMatrix * view * glm::vec4(sunDir * 6000.0f, 1.0f);
 	const float facing = glm::dot(forward, sunDir);
@@ -4883,8 +4883,8 @@ void StoneEngine::renderPrecipitation()
 	static const int DROPS[5] = {3000, 3000, 6000, 12000, 20000};
 	const int drops = DROPS[std::clamp(_settings.clouds, 0, 4)];
 	glm::mat4 viewRot(1.0f);
-	viewRot = glm::rotate(viewRot, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	viewRot = glm::rotate(viewRot, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const auto cycle = dayNightCycle(_world->timeValue);
 	const float light = (0.15f + 0.85f * cycle.sunVisibility) * (1.0f - 0.5f * _weatherDimming);
 
@@ -5019,9 +5019,16 @@ void StoneEngine::renderSolidObjects()
 	glCleanupTextureState();
 }
 
+// The camera's angles, turned round in the front view to look back at the player.
+fvec2 StoneEngine::viewAngles()
+{
+	const fvec2 a = _world->camera.getAngles();
+	return _frontView && _thirdPerson && !_menuWorld ? fvec2{a.x + 180.0f, -a.y} : a;
+}
+
 glm::mat4 StoneEngine::viewRotation()
 {
-	const fvec2 angles = _world->camera.getAngles();
+	const fvec2 angles = viewAngles();
 	mat4 view = rotate(mat4(1.0f), radians(angles.y), vec3(-1.0f, 0.0f, 0.0f));
 	return rotate(view, radians(angles.x), vec3(0.0f, -1.0f, 0.0f));
 }
@@ -5086,8 +5093,8 @@ void StoneEngine::renderTransparentObjects()
 		// Activate alpha shader and draw only leaves (shader filters by TextureID)
 		mat4 modelMatrix = mat4(1.0f);
 		float radY, radX;
-		radX = _world->camera.getAngles().x * (M_PI / 180.0);
-		radY = _world->camera.getAngles().y * (M_PI / 180.0);
+		radX = viewAngles().x * (M_PI / 180.0);
+		radY = viewAngles().y * (M_PI / 180.0);
 		mat4 viewRot = mat4(1.0f);
 		viewRot = rotate(viewRot, radY, vec3(-1.0f, 0.0f, 0.0f));
 		viewRot = rotate(viewRot, radX, vec3(0.0f, -1.0f, 0.0f));
@@ -5596,13 +5603,21 @@ void StoneEngine::updateViewPosition(float dt)
 		return;
 	}
 	// Pulled in at once when terrain gets between the eye and the camera, eased back out.
-	// shortcut: one ray from the eye, so a corner can still clip the view's edges; cast
-	// a few rays around it if that shows.
-	const glm::vec3 back = -_world->camera.getDirection();
+	// Plants and liquids do not count. shortcut: one ray from the eye, sampled every
+	// 5 cm, so a corner can still clip the view's edges; cast a few rays if that shows.
+	// Behind the player, or in front of it facing it (the second F5).
+	const glm::vec3 back = _frontView ? _world->camera.getDirection() : -_world->camera.getDirection();
 	float target = THIRD_PERSON_DISTANCE;
-	glm::ivec3 hit;
-	if (_world->chunkMgr.raycastHit(eye, back, THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP, hit))
-		target = std::max(0.0f, rayEntryDistance(eye, back, hit) - THIRD_PERSON_WALL_GAP);
+	for (float d = 0.0f; d < THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP; d += 0.05f)
+	{
+		const glm::ivec3 p(glm::floor(eye + back * d));
+		const BlockType b = _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
+		if (b != AIR && !isFlower(b) && !isLiquid(b))
+		{
+			target = std::max(0.0f, rayEntryDistance(eye, back, p) - THIRD_PERSON_WALL_GAP);
+			break;
+		}
+	}
 	_viewDistance = followDistance(_viewDistance, target, dt);
 	_viewPos = eye + back * _viewDistance;
 }
@@ -6166,7 +6181,10 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		mouseCaptureToggle = !mouseCaptureToggle;
 		applyMouseCapture();
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_F5) _thirdPerson = !_thirdPerson;
+	if (action == GLFW_PRESS && key == GLFW_KEY_F5) { // first person, behind, in front, first person
+		_frontView = _thirdPerson && !_frontView;
+		_thirdPerson = _frontView || !_thirdPerson;
+	}
 	if (action == GLFW_PRESS && (key == GLFW_KEY_P))
 	{
 		net::Rules r = rules();

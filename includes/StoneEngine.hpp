@@ -309,6 +309,7 @@ class StoneEngine {
 		// Third person (F5, per world): the view sits behind the eye, pulled in by
 		// terrain. Rendering uses _viewPos; physics, streaming and aiming use the eye.
 		bool _thirdPerson = false;
+		bool _frontView = false; // third person from the front
 		float _viewDistance = 0.0f; // from the eye
 		glm::vec3 _viewPos{0.0f};   // world
 		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
@@ -490,6 +491,7 @@ class StoneEngine {
 		void renderLiquidLayers();
 		void renderSolidObjects();
 		void renderEntities();
+		fvec2 viewAngles();
 		glm::mat4 viewRotation();
 		void renderFlowers();
 		void resolveMsaaToFbo(FBODatas &destinationFBO, bool resolveDepth);
