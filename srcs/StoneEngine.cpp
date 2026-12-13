@@ -4984,6 +4984,24 @@ void StoneEngine::updateLightning()
 		const float t = float(now - b.received);
 		const glm::vec3 at = b.ground() ? b.strikePoint() : b.cloudPoint();
 		const float distance = glm::distance(at, _viewPos);
+		if (b.ground() && !b.coronaReady && distance < 300.0f)
+		{
+			// The block tops in a circle around the strike column, highest first (where streamers start).
+			b.coronaReady = true;
+			const int r = int(lightning::CORONA_RADIUS);
+			for (int dz = -r; dz <= r; ++dz)
+				for (int dx = -r; dx <= r; ++dx)
+				{
+					if (dx * dx + dz * dz > r * r || (dx == 0 && dz == 0))
+						continue;
+					const glm::ivec2 column(b.flash.x + dx, b.flash.z + dz);
+					const TopBlock top = _world->chunkMgr.loader().findTopBlockY(
+						glm::ivec2(glm::floor(glm::vec2(column) / float(CHUNK_SIZE))), column, false);
+					if (top.type)
+						b.corona.push_back(glm::vec3(float(column.x) + 0.5f, float(top.height) + 1.0f, float(column.y) + 0.5f));
+				}
+			std::sort(b.corona.begin(), b.corona.end(), [](const glm::vec3 &a, const glm::vec3 &c) { return a.y > c.y; });
+		}
 		const float glow = lightning::cloudGlow(b.flash.seed, t, b.lead, b.ground());
 		if (glow > 0.01f)
 			glows.push_back(glm::vec4(b.cloudPoint(), glow));
@@ -5150,6 +5168,37 @@ void StoneEngine::renderLightning()
 			if (glow > 0.02f)
 				draw(lightning::leaderArcs(b.flash.seed, uint32_t(t * 12.0f),
 					glm::vec3(float(b.flash.x) + 0.5f, b.flash.cloudBase, float(b.flash.z) + 0.5f)), 0.6f * glow, haze);
+			// The leader: the channel's pieces above its tip, faint, stepping down.
+			const float tipY = b.flash.cloudBase - (b.flash.cloudBase - b.strikePoint().y) * lightning::leaderReach(t, b.lead);
+			std::vector<lightning::Segment> leader;
+			for (const lightning::Segment &s : b.path)
+				if (std::min(s.a.y, s.b.y) >= tipY)
+					leader.push_back(s);
+			draw(leader, 0.18f + 0.1f * lightning::unit(b.flash.seed, uint32_t(t * 20.0f)), haze);
+			// St. Elmo's fire: a faint blue flicker on the block tops around the spot, and on the
+			// ground under it, growing until the strike.
+			const float build = (t / b.lead) * (t / b.lead);
+			const glm::vec3 spot = b.strikePoint();
+			quad(spot + glm::vec3(0.0f, 0.02f, 0.0f) - _viewPos, glm::vec3(lightning::CORONA_RADIUS, 0.0f, 0.0f),
+				glm::vec3(0.0f, 0.0f, lightning::CORONA_RADIUS), glm::vec4(0.25f, 0.3f, 0.8f, 0.0f) * 0.05f * build, true);
+			for (size_t i = 0; i < b.corona.size(); ++i)
+			{
+				const float h = lightning::unit(b.flash.seed, 11000 + uint32_t(i));
+				const float flicker = 0.6f + 0.4f * float(std::sin(now * (20.0 + 13.0 * h) + 6.28 * h));
+				const float near = 1.0f - glm::length(glm::vec2(b.corona[i].x - spot.x, b.corona[i].z - spot.z)) / (lightning::CORONA_RADIUS + 1.0f);
+				quad(b.corona[i] - _viewPos, right * 0.3f, up * 0.3f,
+					glm::vec4(0.5f, 0.55f, 1.0f, 0.0f) * 0.15f * build * near * flicker, true);
+			}
+			// The streamers, from the spot and the highest tops near it, rising to meet the leader.
+			const float early = b.lead - lightning::STREAMER_SECONDS;
+			if (t > early)
+			{
+				std::vector<glm::vec3> from{spot};
+				for (size_t i = 0; i < b.corona.size() && from.size() < 4; ++i)
+					from.push_back(b.corona[i]);
+				draw(lightning::streamers(b.flash.seed, uint32_t(t * 15.0f), from, (t - early) / lightning::STREAMER_SECONDS),
+					0.5f * (t - early) / lightning::STREAMER_SECONDS, haze);
+			}
 			continue;
 		}
 		const float brightness = std::max(lightning::boltBrightness(b.flash.seed, t, b.lead), lightning::afterglow(t, b.lead));

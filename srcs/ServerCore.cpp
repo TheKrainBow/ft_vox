@@ -1140,7 +1140,7 @@ void ServerCore::flash(const Storm &storm, bool ground, float x, float z, std::o
 		const int from = int(std::floor(storm.base));
 		l.y = block ? *block : lightning::strikeHeight([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
 			l.x, l.z, from, int(std::lround(storm.ground)));
-		l.leadMs = leadMs ? leadMs : uint16_t(400.0f + 1200.0f * unit(_lightningRandom));
+		l.leadMs = leadMs ? leadMs : uint16_t(2000.0f + 1000.0f * unit(_lightningRandom)); // time to see it coming and run
 	} else {
 		l.y = int32_t(storm.base + (0.2f + 0.5f * unit(_lightningRandom)) * (storm.top - storm.base));
 		l.leadMs = uint16_t(150.0f + 650.0f * unit(_lightningRandom));

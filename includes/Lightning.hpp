@@ -176,6 +176,40 @@ inline float cloudGlow(uint32_t seed, float t, float lead, bool ground)
 	return ground ? boltBrightness(seed, t, lead) : 0.0f;
 }
 
+// Before a ground strike, what shows where it will land (to dodge it): St. Elmo's fire on
+// the block tops around the spot, the leader stepping down from the cloud, and in the
+// last moment the streamers rising to meet it.
+constexpr float CORONA_RADIUS = 4.0f;     // blocks around the strike column that glow
+constexpr float STREAMER_SECONDS = 0.5f;  // before the strike
+constexpr float LEADER_REACH = 0.85f;     // of the way down when the streamers meet it
+
+// How far down the leader has come, 0..LEADER_REACH of the channel: in steps of 50 ms,
+// slow at first, faster as it nears the ground.
+inline float leaderReach(float t, float lead)
+{
+	if (t <= 0.0f || lead <= 0.0f)
+		return 0.0f;
+	const float stepped = std::floor(t / 0.05f) * 0.05f;
+	return LEADER_REACH * std::pow(std::min(1.0f, stepped / lead), 1.5f);
+}
+
+// Upward streamers from `from` (the strike point first, the longest), `growth` 0..1 of
+// their length; a new shape at each `flicker`.
+inline std::vector<Segment> streamers(uint32_t seed, uint32_t flicker, const std::vector<glm::vec3> &from, float growth)
+{
+	std::vector<Segment> out;
+	const uint32_t s = seed ^ (flicker * 0x85EBCA6Bu);
+	uint32_t n = 200;
+	for (uint32_t i = 0; i < from.size(); ++i) {
+		const float length = (i == 0 ? 6.0f : 1.0f + 3.0f * unit(s, 50 + i)) * growth;
+		if (length < 0.2f)
+			continue;
+		const glm::vec3 to = from[i] + glm::vec3((unit(s, 60 + i) - 0.5f) * length * 0.5f, length, (unit(s, 70 + i) - 0.5f) * length * 0.5f);
+		subdivide(s, n, from[i], to, 2, 0.3f, out);
+	}
+	return out;
+}
+
 // The channel's afterimage once struck (0..0.3), fading over half a second.
 inline float afterglow(float t, float lead) { return t < lead ? 0.0f : 0.3f * std::exp(-(t - lead) / 0.5f); }
 
@@ -260,6 +294,8 @@ struct Bolt {
 	double received = 0.0;      // seconds (glfwGetTime)
 	float lead = 0.0f;          // flash.leadMs, checked
 	std::vector<Segment> path;  // GROUND: the channel, made once
+	std::vector<glm::vec3> corona; // GROUND, close: the block tops around the spot (the client fills it)
+	bool coronaReady = false;
 	bool buzzed = false, cracked = false, thundered = false;
 	bool ground() const { return flash.kind == net::Lightning::GROUND; }
 	// Where it glows in the cloud.

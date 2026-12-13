@@ -70,6 +70,19 @@ int main()
 	}
 	assert(close > 250 && close < 420); // about a third
 
+	// Before the strike: the leader steps down, never quite to the ground; the streamers
+	// grow from their points.
+	assert(leaderReach(0.0f, 2.0f) == 0.0f && leaderReach(2.0f, 2.0f) == LEADER_REACH);
+	assert(leaderReach(0.52f, 2.0f) == leaderReach(0.54f, 2.0f)); // in steps
+	for (float t = 0.1f; t < 2.0f; t += 0.05f)
+		assert(leaderReach(t, 2.0f) >= leaderReach(t - 0.05f, 2.0f));
+	const std::vector<glm::vec3> sources{{0.5f, 71.0f, 0.5f}, {2.5f, 72.0f, 0.5f}};
+	assert(streamers(seed, 1, sources, 0.0f).empty());
+	const std::vector<Segment> rising = streamers(seed, 1, sources, 1.0f);
+	assert(!rising.empty() && rising.front().a == sources[0]);
+	for (const Segment &s : rising)
+		assert(s.b.y > 70.0f && s.b.y < 80.0f);
+
 	// What a strike leaves: sparks fall, smoke rises, all gone after their life; the
 	// scorch mark holds, then fades over its last third.
 	std::vector<Particle> particles;
