@@ -2,7 +2,8 @@
 #include "Items.hpp"
 #include "stb_image.h"
 
-static bool isArm(const std::string &name) { return name == "arm_l" || name == "arm_r"; }
+// First person: renderFirstPerson draws the right arm when it holds something, so the model leaves it out.
+static bool fpArm(const Entity &e, int part, int armR) { return e.hideHead && part == armR && handItem(e); }
 
 static const char *MODEL_PATHS[] = {"models/player.ftm"}; // indexed by ModelId
 
@@ -305,8 +306,8 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 		glBindTexture(GL_TEXTURE_2D, m->texture);
 		glBindVertexArray(m->vao);
 		for (size_t i = 0; i < m->data.parts.size(); ++i) {
-			// First person: no head, and no arms (renderFirstPerson draws the right one).
-			if (e.hideHead && (m->data.parts[i].name == "head" || isArm(m->data.parts[i].name))) continue;
+			if (e.hideHead && m->data.parts[i].name == "head") continue;
+			if (e.model == MODEL_PLAYER && fpArm(e, int(i), _armR)) continue;
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[i]));
 			glDrawArrays(GL_TRIANGLES, m->data.parts[i].first, m->data.parts[i].count);
 		}
@@ -475,7 +476,6 @@ glm::mat4 EntityRenderer::inHand(uint8_t id)
 // With onlyPart, just that part's boxes, placement then mapping the part's model-space positions.
 void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement, int onlyPart)
 {
-	const GpuModel *player = model(MODEL_PLAYER);
 	const GLint locModel = glGetUniformLocation(_program, "model");
 	bool any = false;
 	for (int piece = 0; piece < 4; ++piece) {
@@ -509,7 +509,7 @@ void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement, int 
 		glBindTexture(GL_TEXTURE_2D, tex);
 		glBindVertexArray(_cubeVao);
 		for (const ArmorBox &b : _armorBoxes[piece]) {
-			if (onlyPart >= 0 ? b.part != onlyPart : e.hideHead && player && isArm(player->data.parts[size_t(b.part)].name)) continue;
+			if (onlyPart >= 0 ? b.part != onlyPart : fpArm(e, b.part, _armR)) continue;
 			const glm::mat4 m = glm::scale(glm::translate(onlyPart >= 0 ? placement : placement * _pose[size_t(b.part)], b.lo), b.hi - b.lo);
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(m));
 			glDrawArrays(GL_TRIANGLES, 0, 36);
@@ -524,6 +524,7 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	const GpuModel *player = model(MODEL_PLAYER);
 	if (!_program || !player || _armR < 0) return;
 	const uint8_t item = handItem(e);
+	if (!item) return; // an empty hand: the model's own arm shows, nothing here
 	glUniformMatrix4fv(glGetUniformLocation(_program, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniformMatrix4fv(glGetUniformLocation(_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
 	glUniform3fv(glGetUniformLocation(_program, "cameraPos"), 1, glm::value_ptr(cameraPos));

@@ -9,7 +9,7 @@ Crafting
 • A tool belt in your inventory: one pickaxe, one axe and one shovel, taken out on their own when you break stone, wood or dirt, and hanging on your belt otherwise; a worn-out belt tool stays on the belt until you repair it; a bar left of the toolbar shows your belt tools and their wear
 • Your best sword is carried on your back
 • Helmets are open at the front, so faces still show
-• You see your arm holding the block or tool in first person, and other players see it in your hand (with your chestplate's sleeve; looking down you no longer see your model's arms)
+• You see your arm holding the block or tool in first person (with your chestplate's sleeve; none when your hand is empty), and other players see it in your hand
 • Every block and item is in the creative inventory
 
 World
