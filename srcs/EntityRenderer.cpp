@@ -48,11 +48,12 @@ void EntityRenderer::init()
 			_armorBoxes[piece].push_back({i, glm::vec3(lo.x + size.x * xz.x - grow, lo.y + h * from - grow, lo.z + size.z * xz.z - grow),
 				glm::vec3(lo.x + size.x * xz.y + grow, lo.y + h * to + grow, lo.z + size.z * xz.w + grow)});
 		};
-		// The helmet: a cap, sides and back, open at the front so the face shows.
+		// The helmet: a cap, sides and back, open at the front so the face shows. Each a
+		// little thinner than the one before, so where they overlap no faces share a plane.
 		box("head", 0.75f, 1.0f, 0.035f, 0);
-		box("head", 0.45f, 0.75f, 0.035f, 0, {0.0f, 0.12f, 0.0f, 1.0f});
-		box("head", 0.45f, 0.75f, 0.035f, 0, {0.88f, 1.0f, 0.0f, 1.0f});
-		box("head", 0.45f, 0.75f, 0.035f, 0, {0.0f, 1.0f, 0.0f, 0.15f});
+		box("head", 0.45f, 0.75f, 0.032f, 0, {0.0f, 0.12f, 0.0f, 1.0f});
+		box("head", 0.45f, 0.75f, 0.032f, 0, {0.88f, 1.0f, 0.0f, 1.0f});
+		box("head", 0.45f, 0.75f, 0.029f, 0, {0.0f, 1.0f, 0.0f, 0.15f});
 		box("body", 0.25f, 1.0f, 0.03f, 1); box("arm_l", 0.55f, 1.0f, 0.03f, 1); box("arm_r", 0.55f, 1.0f, 0.03f, 1);
 		box("body", 0.0f, 0.3f, 0.022f, 2); box("leg_l", 0.35f, 1.0f, 0.022f, 2); box("leg_r", 0.35f, 1.0f, 0.022f, 2);
 		box("leg_l", 0.0f, 0.38f, 0.04f, 3); box("leg_r", 0.0f, 0.38f, 0.04f, 3);
@@ -358,7 +359,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 // turned in toward the middle and pitched forward from hanging down.
 // A flat item is also stood up in the fist and turned to show its face (a block is not).
 static const glm::vec3 FP_SHOULDER(0.62f, -0.34f, -0.32f);
-static constexpr float FP_YAW = 20.0f, FP_PITCH = 70.0f, FP_ROLL = -10.0f, FP_TOOL_SCALE = 0.7f;
+static constexpr float FP_YAW = 20.0f, FP_PITCH = 70.0f, FP_ROLL = -10.0f, FP_TOOL_SCALE = 0.7f, FP_TOOL_ROLL = -25.0f;
 
 // Blocks are held as small cubes; plants, liquids and items as their icon, pushed out.
 bool EntityRenderer::isCube(uint8_t id)
@@ -464,8 +465,9 @@ glm::mat4 EntityRenderer::inHand(uint8_t id)
 {
 	if (isCube(id))
 		return glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.08f, 0.1f)), glm::vec3(0.25f));
-	return glm::translate(glm::scale(glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(0, 1, 0)), glm::vec3(0.6f)),
-		glm::vec3(0.3f, 0.3f, 0.0f));
+	// Turned about the grip in its own plane, so the shaft stands nearer upright (as in first person).
+	const glm::mat4 m = glm::scale(glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(0, 1, 0)), glm::vec3(0.6f));
+	return glm::translate(glm::rotate(m, glm::radians(25.0f), glm::vec3(0, 0, 1)), glm::vec3(0.3f, 0.3f, 0.0f));
 }
 
 // Worn armour: a shell around the parts each piece covers, coloured from its icon.
@@ -560,6 +562,7 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 			drawHeld(item, glm::translate(arm, _hand) * inHand(item));
 		else { // at the hand but turned in view space: its tip ahead toward the middle, its thickness showing
 			glm::mat4 m = glm::rotate(glm::translate(glm::mat4(1.0f), grip), glm::radians(-55.0f * swing), glm::vec3(1, 0, 0));
+			m = glm::rotate(m, glm::radians(FP_TOOL_ROLL), glm::vec3(0, 0, 1)); // leaning less: the shaft looks upright
 			m = glm::scale(glm::rotate(m, glm::radians(110.0f), glm::vec3(0, 1, 0)), glm::vec3(FP_TOOL_SCALE));
 			drawHeld(item, glm::inverse(viewRot) * glm::translate(m, glm::vec3(0.3f, 0.3f, 0.0f)));
 		}
