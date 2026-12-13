@@ -1,4 +1,6 @@
 [next]
+
+[v1.8.0]
 Crafting
 • Crafting: the 2x2 grid in your inventory and a 3x3 grid at the new crafting table (4 planks; right click to open it, shift + right click to place a block against it)
 • Sticks, and wooden, stone, iron, golden and diamond pickaxes, axes, shovels and swords
