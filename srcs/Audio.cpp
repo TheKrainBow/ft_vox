@@ -288,7 +288,7 @@ bool Audio::init(bool nullDevice)
 	for (const char *kind : {"step", "break", "place", "hit"})
 		for (const char *family : FAMILY_NAMES)
 			a.loadFolder(std::string(kind) + "/" + family);
-	for (const char *folder : {"swing", "splash", "stroke", "wind", "click"})
+	for (const char *folder : {"swing", "splash", "stroke", "wind", "click", "toolbreak"})
 		a.loadFolder(folder);
 	std::error_code error;
 	for (const auto &entry : std::filesystem::directory_iterator("sounds/music", error))
@@ -370,6 +370,11 @@ void Audio::click()
 void Audio::swing(const glm::vec3 &at)
 {
 	_impl->play({"swing"}, &at, 0.5f, 0.15f);
+}
+
+void Audio::toolBroken()
+{
+	_impl->play({"toolbreak"}, nullptr, 0.8f, 0.1f);
 }
 
 void Audio::updateEntities(const std::vector<Entity> &entities, const std::function<BlockType(const glm::ivec3 &)> &blockAt)
@@ -491,7 +496,7 @@ Audio::Family Audio::familyOf(BlockType block)
 	if (isWater(block)) return WATER_F;
 	if (isFlower(block)) return LEAVES_F;
 	switch (block) {
-	case LOG: case PLANKS: case CACTUS: return WOOD_F;
+	case LOG: case PLANKS: case CACTUS: case CRAFTING_TABLE: return WOOD_F;
 	case GRASS: case DIRT: return GRASS_F;
 	case SAND: case SNOW: return SAND_F;
 	case LEAF: return LEAVES_F;

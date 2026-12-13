@@ -1,4 +1,5 @@
 #include "EntityRenderer.hpp"
+#include "Items.hpp"
 #include "stb_image.h"
 
 static const char *MODEL_PATHS[] = {"models/player.ftm"}; // indexed by ModelId
@@ -13,6 +14,16 @@ void EntityRenderer::init()
 			_models.back() = GpuModel{};
 		else
 			makeFaceQuad(_models.back());
+	}
+	// The right hand: the bottom middle of arm_r, where held items go.
+	if (const GpuModel *m = model(MODEL_PLAYER); m && (_armR = m->data.partIndex("arm_r")) >= 0) {
+		const EntityModel::Part &arm = m->data.parts[size_t(_armR)];
+		glm::vec3 lo(1e9f), hi(-1e9f);
+		for (int i = arm.first; i < arm.first + arm.count; ++i) {
+			lo = glm::min(lo, m->data.vertices[size_t(i)].pos);
+			hi = glm::max(hi, m->data.vertices[size_t(i)].pos);
+		}
+		_hand = glm::vec3((lo.x + hi.x) * 0.5f, lo.y + 0.06f, (lo.z + hi.z) * 0.5f);
 	}
 	_eyes = loadFaceSheet("textures/face/eyes.png");
 	_mouths = loadFaceSheet("textures/face/mouths.png");
@@ -50,6 +61,12 @@ void EntityRenderer::destroy()
 		*sheet = FaceSheet{};
 	}
 	_models.clear();
+	for (auto &[id, h] : _held) {
+		if (h.vao) glDeleteVertexArrays(1, &h.vao);
+		if (h.vbo) glDeleteBuffers(1, &h.vbo);
+		if (h.texture) glDeleteTextures(1, &h.texture);
+	}
+	_held.clear();
 	if (_program) glDeleteProgram(_program);
 	if (_shadowProgram) glDeleteProgram(_shadowProgram);
 	if (_shadowFbo) glDeleteFramebuffers(1, &_shadowFbo);
@@ -226,6 +243,17 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[i]));
 			glDrawArrays(GL_TRIANGLES, m->data.parts[i].first, m->data.parts[i].count);
 		}
+		// In the right hand; in first person renderFirstPerson draws it instead.
+		if (e.held && !e.hideHead && _armR >= 0 && e.model == MODEL_PLAYER) {
+			glm::mat4 hand = placement * _pose[size_t(_armR)] * glm::translate(glm::mat4(1.0f), _hand);
+			if (isCube(e.held))
+				hand = glm::scale(glm::translate(hand, glm::vec3(0.0f, -0.08f, 0.1f)), glm::vec3(0.25f));
+			else // the icon's x along the front (+Z), its handle (bottom left) in the hand
+				hand = glm::translate(glm::scale(glm::rotate(hand, glm::radians(-90.0f), glm::vec3(0, 1, 0)), glm::vec3(0.6f)),
+					glm::vec3(0.3f, 0.3f, 0.0f));
+			drawHeld(e.held, hand);
+			glBindTexture(GL_TEXTURE_2D, m->texture);
+		}
 		if (m->faceVao && !e.hideHead) {
 			// Eyes then mouth over the head's skin: same quad, one frame of each sheet.
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[size_t(m->head)]));
@@ -241,6 +269,134 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 			glUniform4f(locUvRect, 0.0f, 0.0f, 1.0f, 1.0f);
 		}
 	}
+	glBindVertexArray(0);
+	glCullFace(GL_FRONT); // the terrain passes' setting
+	glActiveTexture(GL_TEXTURE0);
+}
+
+// Blocks are held as small cubes; plants, liquids and items as their icon, pushed out.
+bool EntityRenderer::isCube(uint8_t id)
+{
+	return id < items::FIRST && !isFlower(BlockType(id)) && !isLiquid(BlockType(id));
+}
+
+// Built from itemImage the first time: a cube with the block's faces (one 48x16
+// texture: top, side, bottom), or the icon as a 1/16 thick plate whose edges are each
+// opaque pixel's colour. Units: a block (cube) or the icon's width (plate), centred.
+const EntityRenderer::HeldMesh *EntityRenderer::heldMesh(uint8_t id)
+{
+	auto found = _held.find(id);
+	if (found != _held.end()) return found->second.count ? &found->second : nullptr;
+	HeldMesh &h = _held[id];
+	if (!itemImage) return nullptr;
+	constexpr int N = 16;
+	std::vector<EntityModel::Vertex> v;
+	std::vector<uint8_t> texture;
+	int texW = N;
+	auto quad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n, glm::vec2 ua, glm::vec2 uc) {
+		// a b c d counter-clockwise seen from outside; uv ua at a, uc at c
+		v.push_back({a, n, ua}); v.push_back({b, n, {uc.x, ua.y}}); v.push_back({c, n, uc});
+		v.push_back({a, n, ua}); v.push_back({c, n, uc}); v.push_back({d, n, {ua.x, uc.y}});
+	};
+	if (isCube(id)) {
+		std::vector<uint8_t> faces[3];
+		for (int f = 0; f < 3; ++f)
+			if ((faces[f] = itemImage(id, f)).size() != size_t(N * N * 4)) return nullptr;
+		texW = 3 * N;
+		texture.resize(size_t(texW * N * 4));
+		for (int f = 0; f < 3; ++f)
+			for (int y = 0; y < N; ++y)
+				std::copy_n(&faces[f][size_t(y * N * 4)], N * 4, &texture[size_t((y * texW + f * N) * 4)]);
+		const float o = 0.5f;
+		const glm::vec2 top0(0.0f, 0.0f), top1(1.0f / 3.0f, 1.0f), side0(1.0f / 3.0f, 0.0f), side1(2.0f / 3.0f, 1.0f);
+		const glm::vec2 bot0(2.0f / 3.0f, 0.0f), bot1(1.0f, 1.0f);
+		quad({-o, o, o}, {o, o, o}, {o, o, -o}, {-o, o, -o}, {0, 1, 0}, glm::vec2(top0.x, top1.y), glm::vec2(top1.x, top0.y));
+		quad({-o, -o, -o}, {o, -o, -o}, {o, -o, o}, {-o, -o, o}, {0, -1, 0}, glm::vec2(bot0.x, bot1.y), glm::vec2(bot1.x, bot0.y));
+		// Sides: a at the bottom left seen from outside, v 1 at the bottom.
+		quad({-o, -o, o}, {o, -o, o}, {o, o, o}, {-o, o, o}, {0, 0, 1}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
+		quad({o, -o, -o}, {-o, -o, -o}, {-o, o, -o}, {o, o, -o}, {0, 0, -1}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
+		quad({o, -o, o}, {o, -o, -o}, {o, o, -o}, {o, o, o}, {1, 0, 0}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
+		quad({-o, -o, -o}, {-o, -o, o}, {-o, o, o}, {-o, o, -o}, {-1, 0, 0}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
+	} else {
+		texture = itemImage(id, 0);
+		if (texture.size() != size_t(N * N * 4)) return nullptr;
+		const float t = 0.5f / N, px = 1.0f / N;
+		auto opaque = [&](int x, int y) { return x >= 0 && y >= 0 && x < N && y < N && texture[size_t((y * N + x) * 4 + 3)] >= 128; };
+		quad({-0.5f, -0.5f, t}, {0.5f, -0.5f, t}, {0.5f, 0.5f, t}, {-0.5f, 0.5f, t}, {0, 0, 1}, {0, 1}, {1, 0});
+		quad({0.5f, -0.5f, -t}, {-0.5f, -0.5f, -t}, {-0.5f, 0.5f, -t}, {0.5f, 0.5f, -t}, {0, 0, -1}, {1, 1}, {0, 0});
+		for (int y = 0; y < N; ++y)
+			for (int x = 0; x < N; ++x) {
+				if (!opaque(x, y)) continue;
+				const glm::vec2 uv((x + 0.5f) * px, (y + 0.5f) * px);
+				const float x0 = x * px - 0.5f, x1 = x0 + px, y1 = 0.5f - y * px, y0 = y1 - px;
+				if (!opaque(x - 1, y)) quad({x0, y0, -t}, {x0, y0, t}, {x0, y1, t}, {x0, y1, -t}, {-1, 0, 0}, uv, uv);
+				if (!opaque(x + 1, y)) quad({x1, y0, t}, {x1, y0, -t}, {x1, y1, -t}, {x1, y1, t}, {1, 0, 0}, uv, uv);
+				if (!opaque(x, y - 1)) quad({x0, y1, t}, {x1, y1, t}, {x1, y1, -t}, {x0, y1, -t}, {0, 1, 0}, uv, uv);
+				if (!opaque(x, y + 1)) quad({x0, y0, -t}, {x1, y0, -t}, {x1, y0, t}, {x0, y0, t}, {0, -1, 0}, uv, uv);
+			}
+	}
+	glGenTextures(1, &h.texture);
+	glBindTexture(GL_TEXTURE_2D, h.texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, texW, N, 0, GL_RGBA, GL_UNSIGNED_BYTE, texture.data());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glGenVertexArrays(1, &h.vao);
+	glGenBuffers(1, &h.vbo);
+	glBindVertexArray(h.vao);
+	glBindBuffer(GL_ARRAY_BUFFER, h.vbo);
+	glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(EntityModel::Vertex)), v.data(), GL_STATIC_DRAW);
+	const GLsizei stride = sizeof(EntityModel::Vertex);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, pos));
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, normal));
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, uv));
+	glBindVertexArray(0);
+	h.count = GLsizei(v.size());
+	return &h;
+}
+
+// Texture unit 1 active, the entity program in use. Both sides drawn: plates are thin.
+void EntityRenderer::drawHeld(uint8_t id, const glm::mat4 &model)
+{
+	const HeldMesh *h = heldMesh(id);
+	if (!h) return;
+	glUniformMatrix4fv(glGetUniformLocation(_program, "model"), 1, GL_FALSE, glm::value_ptr(model));
+	glBindTexture(GL_TEXTURE_2D, h->texture);
+	glBindVertexArray(h->vao);
+	glDisable(GL_CULL_FACE);
+	glDrawArrays(GL_TRIANGLES, 0, h->count);
+	glEnable(GL_CULL_FACE);
+}
+
+void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos)
+{
+	if (!_program || !e.held) return;
+	glUniformMatrix4fv(glGetUniformLocation(_program, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
+	glUniformMatrix4fv(glGetUniformLocation(_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+	glUniform3fv(glGetUniformLocation(_program, "cameraPos"), 1, glm::value_ptr(cameraPos));
+	glUniform1i(glGetUniformLocation(_program, "skin"), 1);
+	glUniform4f(glGetUniformLocation(_program, "uvRect"), 0.0f, 0.0f, 1.0f, 1.0f);
+	// In view space (x right, y up, -z ahead), then back to camera-relative world.
+	const float swing = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;
+	const float bob = e.walkAmount * (1.0f - e.flyAmount);
+	glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(
+		0.42f + std::sin(e.walkPhase) * 0.025f * bob - 0.12f * swing,
+		-0.40f - std::abs(std::cos(e.walkPhase)) * 0.035f * bob + 0.06f * swing,
+		-0.72f - 0.12f * swing));
+	m = glm::rotate(m, glm::radians(-55.0f * swing), glm::vec3(1, 0, 0)); // chops down toward the target
+	if (isCube(e.held))
+		m = glm::scale(glm::rotate(m, glm::radians(45.0f), glm::vec3(0, 1, 0)), glm::vec3(0.2f));
+	else // the plate turned to show its face, its tip up and ahead
+		m = glm::scale(glm::rotate(m, glm::radians(110.0f), glm::vec3(0, 1, 0)), glm::vec3(0.55f));
+	// Over the world: the depth it writes is kept in the nearest sliver, so it never goes into walls.
+	glDepthRange(0.0, 0.02);
+	glActiveTexture(GL_TEXTURE1);
+	drawHeld(e.held, glm::inverse(viewRot) * m);
+	glDepthRange(0.0, 1.0);
 	glBindVertexArray(0);
 	glCullFace(GL_FRONT); // the terrain passes' setting
 	glActiveTexture(GL_TEXTURE0);

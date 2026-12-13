@@ -262,6 +262,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
 	_inventoryOpen = false;
+	_tableOpen.reset();
 	_breakTarget.reset();
 	_oreCount = 0; // the last world's
 	_thirdPerson = false;
@@ -642,7 +643,17 @@ void StoneEngine::pollServer()
 			if (sync.sequence != _world->clickSequence)
 				continue;
 			const uint8_t selected = _world->inventory.selected; // ours is newer (SelectSlot)
-			_world->inventory = inventory::sanitize(sync.inventory);
+			// shortcut: a tool that was one or two uses from breaking and is gone broke; a
+			// break message from the server would be exact if this ever misfires.
+			const net::Inventory synced = inventory::sanitize(sync.inventory);
+			for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
+			{
+				const net::Slot &was = _world->inventory.slots[i];
+				const uint16_t max = items::maxDamage(was.block);
+				if (items::isTool(was.block) && was.damage + 2 >= max && inventory::empty(synced.slots[i]))
+					_audio.toolBroken();
+			}
+			_world->inventory = synced;
 			_world->inventory.selected = selected;
 			toolbarChanged();
 		}
@@ -1086,6 +1097,8 @@ void StoneEngine::initTextures()
 		{T_GOLD_ORE, "textures/gold_ore.ppm"},
 		{T_DIAMOND_ORE, "textures/diamond_ore.ppm"},
 		{T_PLANKS, "textures/planks.ppm"},
+		{T_CRAFTING_TOP, "textures/crafting_table_top.png"},
+		{T_CRAFTING_SIDE, "textures/crafting_table_side.png"},
 	});
 
 	glGenTextures(1, &waterNormalMap);
@@ -1622,12 +1635,14 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
 static const char *itemName(uint8_t block)
 {
+	if (const items::Info *info = items::info(block))
+		return info->name;
 	for (int i = 0; i < NB_BLOCKS; ++i)
 		if (uint8_t(blockDebugTab[i].correspondance) == block)
 			return blockNames[blockDebugTab[i].block];
@@ -3861,7 +3876,7 @@ void StoneEngine::drawBreakOverlay()
 	std::unordered_map<ivec3, uint8_t, ivec3_hash> stages = _world->breakStages;
 	if (_breakTarget)
 	{
-		const float seconds = inventory::breakSeconds(_breakTargetBlock);
+		const float seconds = inventory::breakSeconds(_breakTargetBlock, _world->inventory.slots[_world->inventory.selected].block);
 		const int own = seconds > 0.0f ? int((glfwGetTime() - _breakStart) / seconds * net::BreakProgress::STAGES) : 0;
 		uint8_t &stage = stages.try_emplace(*_breakTarget, uint8_t(0)).first->second;
 		stage = uint8_t(std::clamp(std::max<int>(stage, own), 0, net::BreakProgress::STAGES - 1));
@@ -5014,6 +5029,8 @@ void StoneEngine::renderEntities()
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos, glfwGetTime());
+	if (!_thirdPerson)
+		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _viewPos);
 }
 
 void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)
@@ -5218,7 +5235,11 @@ void StoneEngine::renderOverlayAndUI()
 		drawVoiceHud();
 	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _inventoryOpen)
-		drawInventory();
+	{
+		checkTable();
+		if (_inventoryOpen)
+			drawInventory();
+	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _skyTuning)
 		drawSkyTuning();
 	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
@@ -5545,6 +5566,7 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.crawling = _world->player.isCrawling();
 	e.hideHead = !_thirdPerson;
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
+	e.held = _world->inventory.slots[_world->inventory.selected].block;
 	// A camera pulled in close to the head would only show the inside of the model.
 	e.visible = !_thirdPerson || _viewDistance > THIRD_PERSON_HIDE_DISTANCE;
 	animateEntity(e, dt);
@@ -5871,6 +5893,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	BlockType selectedBlock = _world->player.getSelectedBlock();
 
 	const bool survival = _world->gamemode == net::GameMode::SURVIVAL;
+	glm::ivec3 tableHit;
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
 	{
 		_breakingBlocks = true;
@@ -5881,6 +5904,12 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		if (!survival) // survival hits until the server breaks it (updateBlockBreaking)
 			breakTargetedBlock();
 		startSwing(_world->entities[0]);
+	}
+	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && !(mods & GLFW_MOD_SHIFT)
+		&& _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, tableHit) == CRAFTING_TABLE)
+	{
+		startSwing(_world->entities[0]);
+		openTable(tableHit); // shift + right click places against it instead
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
 	{
@@ -6494,19 +6523,21 @@ static void carveBackground(unsigned char *data, int w, int h)
 }
 
 namespace {
-constexpr int GRID_ROWS = 3;
+const int GRID_ROWS = int(inventory::gridItems().size() + net::TOOLBAR_SLOTS - 1) / net::TOOLBAR_SLOTS;
 
 net::Slot gridSlot(int cell)
 {
-	const auto &items = inventory::creativeItems();
-	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[cell]) : net::Slot{};
+	const auto &items = inventory::gridItems();
+	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[size_t(cell)]) : net::Slot{};
 }
 }
 
-void StoneEngine::loadItemIcons()
+// The UI icon of a block or item (its side for blocks); null: none (lava is painted).
+static std::string iconPath(uint8_t id)
 {
-	// Lava has no texture file (its shader draws it): drawItem paints it.
-	const std::pair<BlockType, const char *> files[] = {
+	if (const items::Info *info = items::info(id))
+		return std::string("textures/items/") + info->icon + ".png";
+	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {LOG, "textures/log_side.ppm"},
@@ -6517,14 +6548,49 @@ void StoneEngine::loadItemIcons()
 		{SNOW_BUSH, "textures/flowers/snow_bush.png"},
 		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
 		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
-		{PLANKS, "textures/planks.ppm"}};
+		{PLANKS, "textures/planks.ppm"}, {CRAFTING_TABLE, "textures/crafting_table_side.png"}};
+	for (const auto &[block, path] : files)
+		if (uint8_t(block) == id)
+			return path;
+	return "";
+}
+
+// A held item's picture, 16x16 RGBA (EntityRenderer::itemImage): face 0 the icon or a
+// block's top, 1 its side, 2 its bottom.
+static std::vector<uint8_t> itemImage(uint8_t id, int face)
+{
+	std::string path = iconPath(id);
+	if (face == 0 && EntityRenderer::isCube(id))
+		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/crafting_table_top.png" : path;
+	if (face == 2)
+		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/planks.ppm" : path;
+	int w = 0, h = 0, ch = 0;
+	unsigned char *pixels = path.empty() ? nullptr : stbi_load(path.c_str(), &w, &h, &ch, 4);
+	if (!pixels)
+		return {};
+	if (isFlower(BlockType(id)))
+		carveBackground(pixels, w, h);
+	std::vector<uint8_t> out(16 * 16 * 4);
+	for (int y = 0; y < 16; ++y) // nearest: the flowers are bigger than 16x16
+		for (int x = 0; x < 16; ++x)
+			std::copy_n(pixels + ((y * h / 16) * w + x * w / 16) * 4, 4, &out[size_t((y * 16 + x) * 4)]);
+	stbi_image_free(pixels);
+	return out;
+}
+
+void StoneEngine::loadItemIcons()
+{
 	_heartIcon = _ui.loadImage("textures/ui/heart.png");
 	_speakerIcon = _ui.loadImage("textures/ui/speaker.png");
 	_broadcastIcon = _ui.loadImage("textures/ui/broadcast.png");
 	_bubbleIcon = _ui.loadImage("textures/ui/bubble.png");
 	_itemIcons.clear();
-	for (const auto &[block, path] : files)
-		_itemIcons[uint8_t(block)] = _ui.loadImage(path, isFlower(block) ? carveBackground : nullptr);
+	for (uint8_t id : inventory::gridItems())
+		if (const std::string path = iconPath(id); !path.empty())
+			_itemIcons[id] = _ui.loadImage(path, isFlower(BlockType(id)) ? carveBackground : nullptr);
+	_entityRenderer.itemImage = itemImage;
 }
 
 void StoneEngine::drawItem(uint8_t block, float x, float y, float size)
@@ -6547,8 +6613,22 @@ void StoneEngine::drawSlot(const net::Slot &slot, float x, float y, float size, 
 	_ui.rect(x, y, size, size, glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	_ui.frame(x, y, size, size, std::max(1.0f, 2.0f * s), glm::vec4(0.55f, 0.55f, 0.55f, 0.9f));
 	drawItem(slot.block, x, y, size);
+	drawWear(slot, x, y, size);
 	if (hovered)
 		_ui.rect(x, y, size, size, glm::vec4(1.0f, 1.0f, 1.0f, 0.25f));
+}
+
+// A worn tool or armour piece: a bar under the icon, green when new to red.
+void StoneEngine::drawWear(const net::Slot &slot, float x, float y, float size)
+{
+	const uint16_t max = items::maxDamage(slot.block);
+	if (inventory::empty(slot) || !max || !slot.damage)
+		return;
+	const float left = 1.0f - float(slot.damage) / float(max);
+	const float pad = size * 0.14f, h = std::max(2.0f, size * 0.06f), w = size - 2.0f * pad;
+	const float by = y + size - pad - h;
+	_ui.rect(x + pad, by, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	_ui.rect(x + pad, by, std::max(1.0f, w * left), h * 0.5f, glm::vec4(1.0f - left, left, 0.0f, 1.0f));
 }
 
 // The stack size at the bottom right of a slot, from 2.
@@ -6619,8 +6699,8 @@ void StoneEngine::updateBreath(float dt)
 StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 {
 	InventoryLayout l{};
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
-	const bool survivalScreen = !creative || _survivalTab;
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
+	const bool survivalScreen = !creative || _survivalTab || _tableOpen;
 	const float s = _ui.scale(), pad = 20.0f * s, title = 40.0f * s, gap = 24.0f * s;
 	l.size = 64.0f * s;
 	const float top = survivalScreen ? 4.0f * l.size + gap : title + GRID_ROWS * l.size + gap;
@@ -6633,7 +6713,16 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 	l.tabY = l.y - 44.0f * s;
 	const float x0 = l.x + pad, y0 = l.y + pad;
 	auto box = [&](float col, float row, int id) { l.boxes.push_back({x0 + col * l.size, y0 + row * l.size, id}); };
-	if (survivalScreen)
+	if (_tableOpen)
+	{
+		// Crafting table: the 3x3 grid and its result.
+		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
+			box(1.5f + float(i % 3), 0.5f + float(i / 3), inventory::CRAFT_SLOT + i);
+		box(6.5f, 1.5f, inventory::CRAFT_OUTPUT);
+		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
+			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
+	}
+	else if (survivalScreen)
 	{
 		for (int i = 0; i < 4; ++i)
 			box(0.0f, float(i), inventory::ARMOR_SLOT + i);
@@ -6641,8 +6730,8 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 		l.previewY = y0;
 		l.previewW = 3.0f * l.size;
 		l.previewH = 4.0f * l.size;
-		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
-			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + i);
+		for (int i = 0; i < 4; ++i) // the 2x2: cells 0, 1, 3, 4 of the grid
+			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + (i % 2) + 3 * (i / 2));
 		box(8.0f, 1.5f, inventory::CRAFT_OUTPUT);
 		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
 			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
@@ -6669,7 +6758,7 @@ int StoneEngine::inventoryHit() const
 // Creative: 0 the creative tab, 1 the survival tab, -1 neither.
 int StoneEngine::inventoryTabHit() const
 {
-	if (_world->gamemode != net::GameMode::CREATIVE)
+	if (_world->gamemode != net::GameMode::CREATIVE || _tableOpen)
 		return -1;
 	const glm::vec2 c = cursorPixels();
 	const InventoryLayout l = inventoryLayout();
@@ -6684,12 +6773,14 @@ net::Slot StoneEngine::inventorySlot(int id) const
 	if (id >= inventory::GRID_SLOT)
 		return gridSlot(id - inventory::GRID_SLOT);
 	if (id == inventory::CRAFT_OUTPUT)
-		return inventory::craftResult(inv);
+		return inventory::craftResult(inv, _tableOpen.has_value());
 	if (id >= inventory::CRAFT_SLOT && id < inventory::CRAFT_SLOT + net::CRAFT_SLOTS)
 		return inv.craft[id - inventory::CRAFT_SLOT];
+	if (id >= inventory::ARMOR_SLOT && id < inventory::ARMOR_SLOT + net::ARMOR_SLOTS)
+		return inv.armor[id - inventory::ARMOR_SLOT];
 	if (id >= 0 && id < net::INVENTORY_SLOTS)
 		return inv.slots[id];
-	return {}; // armor
+	return {};
 }
 
 void StoneEngine::drawInventory()
@@ -6697,7 +6788,7 @@ void StoneEngine::drawInventory()
 	const InventoryLayout l = inventoryLayout();
 	const float s = _ui.scale(), pad = 20.0f * s;
 	const int hit = inventoryHit();
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
 	const bool survivalScreen = !creative || _survivalTab;
 	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	if (creative)
@@ -6714,7 +6805,12 @@ void StoneEngine::drawInventory()
 	}
 	_ui.rect(l.x, l.y, l.w, l.h, glm::vec4(0.16f, 0.16f, 0.18f, 0.95f));
 	_ui.frame(l.x, l.y, l.w, l.h, 3.0f * s, glm::vec4(0.45f, 0.45f, 0.5f, 1.0f));
-	if (survivalScreen)
+	if (_tableOpen)
+	{
+		_ui.text("Crafting Table", l.x + pad, l.y + pad + 0.25f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("->", l.x + pad + 5.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
+	}
+	else if (survivalScreen)
 	{
 		_ui.rect(l.previewX, l.previewY, l.previewW, l.previewH, glm::vec4(0.0f, 0.0f, 0.0f, 0.6f));
 		if (_previewTex)
@@ -6740,15 +6836,22 @@ void StoneEngine::drawInventory()
 	}
 	else if (hit >= 0)
 	{
-		const uint8_t block = inventorySlot(hit).block;
-		if (block != uint8_t(AIR))
+		const net::Slot slot = inventorySlot(hit);
+		if (!inventory::empty(slot))
 		{
-			const std::string name = itemName(block);
-			const float px = 24.0f * s, w = _ui.textWidth(name, UI::REGULAR, px) + 16.0f * s, h = 36.0f * s;
+			// The name, and for a worn tool or armour piece its uses left.
+			const std::string name = itemName(slot.block);
+			const uint16_t max = items::maxDamage(slot.block);
+			const std::string uses = max && slot.damage ? "Durability: " + std::to_string(max - slot.damage) + " / " + std::to_string(max) : "";
+			const float px = 24.0f * s, line = 30.0f * s;
+			const float w = std::max(_ui.textWidth(name, UI::REGULAR, px), _ui.textWidth(uses, UI::REGULAR, px * 0.85f)) + 16.0f * s;
+			const float h = 36.0f * s + (uses.empty() ? 0.0f : line);
 			const float x = c.x + 16.0f * s, y = c.y - h - 4.0f * s;
 			_ui.rect(x, y, w, h, glm::vec4(0.08f, 0.02f, 0.12f, 0.92f));
 			_ui.frame(x, y, w, h, 2.0f * s, glm::vec4(0.3f, 0.1f, 0.6f, 1.0f));
-			_ui.text(name, x + 8.0f * s, y + h * 0.5f, UI::REGULAR, px, glm::vec4(1.0f));
+			_ui.text(name, x + 8.0f * s, y + 18.0f * s, UI::REGULAR, px, glm::vec4(1.0f));
+			if (!uses.empty())
+				_ui.text(uses, x + 8.0f * s, y + 18.0f * s + line, UI::REGULAR, px * 0.85f, glm::vec4(0.75f, 0.75f, 0.75f, 1.0f));
 		}
 	}
 }
@@ -6757,7 +6860,7 @@ void StoneEngine::drawInventory()
 // the inventory it gets.
 void StoneEngine::inventoryAction(uint8_t slot, uint8_t action)
 {
-	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE))
+	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE, _tableOpen.has_value()))
 		return;
 	_world->link->send(net::encode(net::InventoryClick{slot, action, ++_world->clickSequence}));
 	toolbarChanged();
@@ -6796,7 +6899,33 @@ void StoneEngine::closeInventory()
 {
 	inventoryAction(0, inventory::CLOSE);
 	_inventoryOpen = false;
+	_tableOpen.reset();
 	applyMouseCapture();
+}
+
+// Right click on a crafting table: its 3x3 screen (the server checks the table at each click).
+void StoneEngine::openTable(const glm::ivec3 &at)
+{
+	if (!_world->link)
+		return;
+	_world->link->send(net::encode(net::OpenTable{at.x, at.y, at.z}));
+	_tableOpen = at;
+	_inventoryOpen = true;
+	_world->player.releaseKeys();
+	_breakingBlocks = false;
+	applyMouseCapture();
+}
+
+// The table broke or we walked away from it: the screen closes.
+void StoneEngine::checkTable()
+{
+	if (!_tableOpen || !_inventoryOpen)
+		return;
+	const glm::ivec3 t = *_tableOpen;
+	const glm::ivec2 chunk = glm::floor(glm::dvec2(t.x, t.z) / double(CHUNK_SIZE));
+	const glm::vec3 eye = _world->camera.getWorldPosition();
+	if (_world->chunkMgr.getBlock(chunk, t) != CRAFTING_TABLE || glm::length(glm::vec3(t) + 0.5f - eye) > 6.0f)
+		closeInventory();
 }
 
 // Survival: a block placed uses one of the selected slot (the server does the same).
@@ -6813,7 +6942,8 @@ void StoneEngine::consumeHeld()
 void StoneEngine::toolbarChanged()
 {
 	const net::Inventory &inv = _world->inventory;
-	_world->player.setSelectedBlock(BlockType(inv.slots[inv.selected].block));
+	const uint8_t held = inv.slots[inv.selected].block;
+	_world->player.setSelectedBlock(inventory::isBlock(held) ? BlockType(held) : AIR); // items are never placed
 	if (_world->player.getSelectedBlock() == AIR)
 		_world->player.setPlacing(false); // the held stack ran out (or an empty slot): nothing left to place
 }

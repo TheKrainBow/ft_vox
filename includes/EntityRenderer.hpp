@@ -1,6 +1,8 @@
 #pragma once
 #include "ft_vox.hpp"
 #include "Entity.hpp"
+#include <functional>
+#include <unordered_map>
 
 // Draws entities with their models (models/*.ftm + PNG) and casts their shadows
 // into a small map of their own around the camera. Lives with the GL context
@@ -21,7 +23,15 @@ public:
 	// lighting uniforms set (StoneEngine::setLightingUniforms).
 	// `now` (seconds) times the blinks.
 	void render(const std::vector<Entity> &entities, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos, double now);
+	// The held item seen from the eye (first person), over everything: the bottom right
+	// of the view, swinging with e.swing and bobbing with the walk. Same program state as render.
+	void renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos);
 	GLuint program() const { return _program; }
+
+	// 16x16 RGBA of an item (face 0) or of a block's top, side and bottom (faces 0, 1, 2);
+	// empty: nothing to draw. Set by the owner; held items are built from it when first drawn.
+	std::function<std::vector<uint8_t>(uint8_t id, int face)> itemImage;
+	static bool isCube(uint8_t id);
 
 	static constexpr int SHADOW_MAP_SIZE = 1024;
 	static constexpr float SHADOW_HALF_EXTENT = 24.0f; // blocks around the center
@@ -33,12 +43,18 @@ private:
 		GLuint faceVao = 0, faceVbo = 0; // a quad just in front of the head's front (+Z) face
 	};
 	struct FaceSheet { GLuint texture = 0; int frames = 0; }; // 16x16 frames side by side
+	struct HeldMesh { GLuint vao = 0, vbo = 0, texture = 0; GLsizei count = 0; };
+	const HeldMesh *heldMesh(uint8_t id);
+	void drawHeld(uint8_t id, const glm::mat4 &model);
 	bool loadModel(const std::string &path, GpuModel &out);
 	static FaceSheet loadFaceSheet(const std::string &path);
 	void makeFaceQuad(GpuModel &m);
 	const GpuModel *model(int id) const;
 
 	std::vector<GpuModel> _models;
+	std::unordered_map<uint8_t, HeldMesh> _held; // built when first drawn; count 0: nothing to draw
+	glm::vec3 _hand{0.0f};                       // the right hand in model space (bottom of arm_r)
+	int _armR = -1;
 	FaceSheet _eyes, _mouths;
 	std::vector<glm::mat4> _pose; // scratch
 	GLuint _program = 0, _shadowProgram = 0;

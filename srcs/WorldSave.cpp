@@ -210,6 +210,19 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 		byte("slot" + std::to_string(i), p.inventory.slots[i].block);
 		byte("count" + std::to_string(i), p.inventory.slots[i].count);
 	}
+	// Wear and armour: saves older than crafting have none (new, nothing worn).
+	auto word = [&keys](const std::string &key, uint16_t &value) {
+		int v = value;
+		readNumber(keys, key.c_str(), v);
+		if (v >= 0 && v <= 65535) value = uint16_t(v);
+	};
+	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
+		word("damage" + std::to_string(i), p.inventory.slots[i].damage);
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i) {
+		byte("armor" + std::to_string(i), p.inventory.armor[i].block);
+		p.inventory.armor[i].count = p.inventory.armor[i].block ? 1 : 0;
+		word("armorDamage" + std::to_string(i), p.inventory.armor[i].damage);
+	}
 	byte("selected", p.inventory.selected);
 	if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) return std::nullopt;
 	return p;
@@ -222,7 +235,10 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
 		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\n";
 	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
-		out << "slot" << i << "=" << int(p.inventory.slots[i].block) << "\ncount" << i << "=" << int(p.inventory.slots[i].count) << "\n";
+		out << "slot" << i << "=" << int(p.inventory.slots[i].block) << "\ncount" << i << "=" << int(p.inventory.slots[i].count)
+			<< "\ndamage" << i << "=" << p.inventory.slots[i].damage << "\n";
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i)
+		out << "armor" << i << "=" << int(p.inventory.armor[i].block) << "\narmorDamage" << i << "=" << p.inventory.armor[i].damage << "\n";
 	out << "selected=" << int(p.inventory.selected) << "\n";
 	return writeFile((fs::path(dir) / "players" / (username + ".cfg")).string(), out.str());
 }

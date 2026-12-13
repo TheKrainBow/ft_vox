@@ -4,98 +4,147 @@
 // client applies a click at once and sends it, the server replays it on its copy.
 // The slots themselves are wire data (net::Slot, net::Inventory in Protocol.hpp).
 #include "Core.hpp"
+#include "Items.hpp"
 #include "Protocol.hpp"
+#include "Recipes.hpp"
 #include <algorithm>
 
 namespace inventory {
 
-constexpr int STACK = 64;
+constexpr int STACK = 64; // the largest stack (items::maxStack)
 
 // Click targets (InventoryClick::slot): 0..35 net::Inventory::slots, then these.
-constexpr uint8_t CRAFT_SLOT = 36;   // 36..39 the 2x2 grid
-constexpr uint8_t CRAFT_OUTPUT = 40;
-constexpr uint8_t ARMOR_SLOT = 41;   // 41..44 helmet to boots: nothing fits yet
+constexpr uint8_t CRAFT_SLOT = 36;   // 36..44 the 3x3 grid; the inventory screen uses cells 0, 1, 3, 4
+constexpr uint8_t CRAFT_OUTPUT = 45;
+constexpr uint8_t ARMOR_SLOT = 46;   // 46..49 helmet to boots
 constexpr uint8_t GRID_SLOT = 100;   // 100 + cell: the creative grid (creative only)
 
 enum Action : uint8_t {
 	LEFT,   // pick up, put down, merge or swap
 	RIGHT,  // pick up half, or put down one
-	SHIFT,  // move the stack across (toolbar <-> storage, craft -> slots); a stack of 64 off the grid
+	SHIFT,  // move the stack across (toolbar <-> storage, craft -> slots, armour); a stack off the grid
 	DELETE, // creative tab: shift-click empties a toolbar slot (creative only)
 	CLOSE,  // screen closed: the craft grid and the mouse go back into the slots
 	KEY_1,  // KEY_1 + n (0..8): swap with toolbar slot n
 };
 
-// Every block but air, in block_types order: the creative grid, and what a slot may hold.
+// Every block but air, in block_types order.
 inline const std::vector<BlockType> &creativeItems()
 {
-	static const std::vector<BlockType> items = [] {
+	static const std::vector<BlockType> list = [] {
 		std::vector<BlockType> v;
 		for (const block_correspondance &b : blockDebugTab)
 			if (b.correspondance != AIR) v.push_back(b.correspondance);
 		return v;
 	}();
-	return items;
+	return list;
 }
 
-inline bool isItem(uint8_t block)
+// The creative grid, and what a slot may hold: the blocks, then every item.
+inline const std::vector<uint8_t> &gridItems()
 {
-	for (BlockType b : creativeItems())
-		if (uint8_t(b) == block) return true;
-	return false;
+	static const std::vector<uint8_t> list = [] {
+		std::vector<uint8_t> v;
+		for (BlockType b : creativeItems()) v.push_back(uint8_t(b));
+		for (const items::Info &i : items::TABLE) v.push_back(i.id);
+		return v;
+	}();
+	return list;
 }
 
-inline net::Slot item(BlockType block, int count = 1) { return {uint8_t(block), uint8_t(count)}; }
+inline bool isItem(uint8_t id)
+{
+	const auto &list = gridItems();
+	return std::find(list.begin(), list.end(), id) != list.end();
+}
+
+// A block that can be placed (items cannot).
+inline bool isBlock(uint8_t id) { return id < items::FIRST && id != uint8_t(AIR); }
+
+inline net::Slot item(uint8_t id, int count = 1) { return {id, uint8_t(count), 0}; }
 inline bool empty(const net::Slot &s) { return s.block == uint8_t(AIR) || s.count == 0; }
+inline int stackOf(uint8_t id) { return items::maxStack(id); }
+// Two slots that may merge into one stack (same item, both new).
+inline bool same(const net::Slot &a, const net::Slot &b) { return a.block == b.block && a.damage == b.damage; }
 
 // A new player's inventory: empty in survival.
 inline net::Inventory defaultInventory() { return {}; }
 
-// From the network or a save file: unknown blocks and zero counts become empty, counts
-// are capped at a stack.
+// From the network or a save file: unknown items and zero counts become empty, counts
+// are capped at a stack, wear below the item's uses (none for items that do not wear),
+// armour only in its own slot.
 inline net::Inventory sanitize(net::Inventory inv)
 {
 	auto clean = [](net::Slot &s) {
-		s = isItem(s.block) && s.count > 0 ? net::Slot{s.block, uint8_t(std::min<int>(s.count, STACK))} : net::Slot{};
+		if (!isItem(s.block) || s.count == 0) { s = {}; return; }
+		s.count = uint8_t(std::min<int>(s.count, stackOf(s.block)));
+		const uint16_t max = items::maxDamage(s.block);
+		s.damage = max ? std::min<uint16_t>(s.damage, uint16_t(max - 1)) : 0;
 	};
 	for (net::Slot &s : inv.slots) clean(s);
 	for (net::Slot &s : inv.craft) clean(s);
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i) {
+		clean(inv.armor[i]);
+		if (!empty(inv.armor[i]) && items::armorPiece(inv.armor[i].block) != i) inv.armor[i] = {};
+	}
 	clean(inv.cursor);
 	inv.selected %= net::TOOLBAR_SLOTS;
 	return inv;
 }
 
-// Puts `count` of `block` in slots first..last-1: onto stacks of it, then into empty
-// slots, in slot order. Returns what did not fit.
-inline int add(net::Inventory &inv, uint8_t block, int count, int first = 0, int last = net::INVENTORY_SLOTS)
+// Puts `what` in slots first..last-1: onto stacks of it, then into empty slots, in
+// slot order. Returns how many did not fit.
+inline int add(net::Inventory &inv, const net::Slot &what, int first = 0, int last = net::INVENTORY_SLOTS)
 {
+	int count = what.count;
+	const int stack = stackOf(what.block);
 	for (int pass = 0; pass < 2 && count > 0; ++pass)
 		for (int i = first; i < last && count > 0; ++i) {
 			net::Slot &s = inv.slots[i];
-			if (pass == 0 ? s.block != block || empty(s) : !empty(s)) continue;
-			const int n = std::min(count, STACK - (pass == 0 ? s.count : 0));
-			s = {block, uint8_t((pass == 0 ? s.count : 0) + n)};
+			if (pass == 0 ? empty(s) || !same(s, what) : !empty(s)) continue;
+			const int n = std::min(count, stack - (pass == 0 ? s.count : 0));
+			if (n <= 0) continue;
+			s = {what.block, uint8_t((pass == 0 ? s.count : 0) + n), what.damage};
 			count -= n;
 		}
 	return count;
 }
-
-// What the 2x2 grid makes. shortcut: only recipes of one item anywhere in the grid
-// (log -> 4 planks); shaped recipes come with the 3x3 crafting table.
-inline net::Slot craftResult(const net::Inventory &inv)
+inline int add(net::Inventory &inv, uint8_t block, int count, int first = 0, int last = net::INVENTORY_SLOTS)
 {
-	struct Recipe { uint8_t input, output, count; };
-	static const Recipe recipes[] = {{uint8_t(LOG), uint8_t(PLANKS), 4}};
-	const net::Slot *only = nullptr;
-	for (const net::Slot &s : inv.craft)
-		if (!empty(s)) {
-			if (only) return {};
-			only = &s;
-		}
-	if (only)
-		for (const Recipe &r : recipes)
-			if (only->block == r.input) return {r.output, r.count};
-	return {};
+	return add(inv, item(block, count), first, last);
+}
+
+// The cells the open screen allows: all 9 at a crafting table, else the 2x2.
+inline bool cellAllowed(int cell, bool table) { return table || (cell % 3 < 2 && cell / 3 < 2); }
+
+// Two of the same tool or armour piece, at least one worn, nothing else: one with
+// both their uses left plus 5% of the new one's, as Minecraft.
+inline net::Slot repairResult(const net::Inventory &inv)
+{
+	const net::Slot *a = nullptr, *b = nullptr;
+	for (const net::Slot &s : inv.craft) {
+		if (empty(s)) continue;
+		if (b) return {};
+		(a ? b : a) = &s;
+	}
+	const uint16_t max = a && b ? items::maxDamage(a->block) : 0;
+	if (!max || a->block != b->block || (a->damage == 0 && b->damage == 0)) return {};
+	const int left = (max - a->damage) + (max - b->damage) + max * 5 / 100;
+	return {a->block, 1, uint16_t(std::max(0, max - left))};
+}
+
+// What the grid makes (empty: nothing). `table`: a crafting table is open, so items
+// outside the 2x2 count; without it they block any result.
+inline net::Slot craftResult(const net::Inventory &inv, bool table = false)
+{
+	recipes::Grid g{};
+	for (int i = 0; i < net::CRAFT_SLOTS; ++i) {
+		if (empty(inv.craft[i])) continue;
+		if (!cellAllowed(i, table)) return {};
+		g[size_t(i)] = inv.craft[i].block;
+	}
+	if (const recipes::Recipe *r = recipes::find(g)) return item(r->output, r->count);
+	return repairResult(inv);
 }
 
 inline void consumeCraft(net::Inventory &inv)
@@ -108,16 +157,17 @@ inline void consumeCraft(net::Inventory &inv)
 inline void close(net::Inventory &inv)
 {
 	for (net::Slot &s : inv.craft) {
-		if (!empty(s)) add(inv, s.block, s.count);
+		if (!empty(s)) add(inv, s);
 		s = {};
 	}
-	if (!empty(inv.cursor)) add(inv, inv.cursor.block, inv.cursor.count);
+	if (!empty(inv.cursor)) add(inv, inv.cursor);
 	inv.cursor = {};
 }
 
 // One click of the inventory screen (slot and action above). False: not allowed
-// (nothing changed), for instance a creative-only action in survival.
-inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creative)
+// (nothing changed), for instance a creative-only action in survival. `table`: the
+// crafting table's 3x3 grid is open.
+inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creative, bool table = false)
 {
 	net::Slot &cursor = inv.cursor;
 	if (action == CLOSE) {
@@ -126,48 +176,64 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 	}
 	if (slot >= GRID_SLOT) {
 		const int cell = slot - GRID_SLOT;
-		if (!creative || action == DELETE || cell >= int(creativeItems().size())) return false;
-		const BlockType block = creativeItems()[cell];
+		if (!creative || action == DELETE || cell >= int(gridItems().size())) return false;
+		const uint8_t id = gridItems()[size_t(cell)];
 		if (action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS)
-			inv.slots[action - KEY_1] = item(block, STACK);
+			inv.slots[action - KEY_1] = item(id, stackOf(id));
 		else if (action == SHIFT)
-			cursor = item(block, STACK);
+			cursor = item(id, stackOf(id));
 		else if (empty(cursor))
-			cursor = item(block);
-		else if (cursor.block == uint8_t(block))
-			cursor.count = uint8_t(std::min(STACK, cursor.count + 1));
+			cursor = item(id);
+		else if (same(cursor, item(id)))
+			cursor.count = uint8_t(std::min(stackOf(id), cursor.count + 1));
 		else
 			cursor = {}; // dropped on the grid: deleted
 		return true;
 	}
 	if (slot == CRAFT_OUTPUT) {
-		net::Slot result = craftResult(inv);
+		net::Slot result = craftResult(inv, table);
 		if (empty(result)) return false;
 		if (action == SHIFT) {
 			// As many as fit in the slots, one craft at a time.
-			for (; !empty(result); result = craftResult(inv)) {
+			for (; !empty(result); result = craftResult(inv, table)) {
 				net::Inventory trial = inv;
-				if (add(trial, result.block, result.count) > 0) break;
+				if (add(trial, result) > 0) break;
 				inv = trial;
 				consumeCraft(inv);
 			}
 			return true;
 		}
 		if (action != LEFT && action != RIGHT) return false;
-		if (!empty(cursor) && (cursor.block != result.block || cursor.count + result.count > STACK)) return false;
-		cursor = {result.block, uint8_t((empty(cursor) ? 0 : cursor.count) + result.count)};
+		if (!empty(cursor) && (!same(cursor, result) || cursor.count + result.count > stackOf(result.block))) return false;
+		result.count = uint8_t((empty(cursor) ? 0 : cursor.count) + result.count);
+		cursor = result;
 		consumeCraft(inv);
 		return true;
 	}
-	if (slot >= ARMOR_SLOT) return false; // no armor yet: nothing fits
+	if (slot >= ARMOR_SLOT && slot < ARMOR_SLOT + net::ARMOR_SLOTS) {
+		const int piece = slot - ARMOR_SLOT;
+		net::Slot &a = inv.armor[piece];
+		if (action == SHIFT) {
+			if (empty(a)) return false;
+			if (add(inv, a) > 0) return false; // full: it stays on
+			a = {};
+			return true;
+		}
+		if (action != LEFT && action != RIGHT) return false;
+		if (!empty(cursor) && items::armorPiece(cursor.block) != piece) return false;
+		if (empty(cursor) && empty(a)) return false;
+		std::swap(cursor, a);
+		return true;
+	}
+	if (slot >= net::INVENTORY_SLOTS && (slot < CRAFT_SLOT || slot - CRAFT_SLOT >= net::CRAFT_SLOTS)) return false;
+	if (slot >= CRAFT_SLOT && !cellAllowed(slot - CRAFT_SLOT, table)) return false;
 	net::Slot &s = slot < net::INVENTORY_SLOTS ? inv.slots[slot] : inv.craft[slot - CRAFT_SLOT];
-	if (slot >= net::INVENTORY_SLOTS && slot - CRAFT_SLOT >= net::CRAFT_SLOTS) return false;
 	switch (action) {
 	case LEFT:
-		if (!empty(cursor) && !empty(s) && cursor.block == s.block) {
-			const int n = std::min<int>(cursor.count, STACK - s.count);
-			s.count += n;
-			cursor.count -= n;
+		if (!empty(cursor) && !empty(s) && same(cursor, s)) {
+			const int n = std::min<int>(cursor.count, stackOf(s.block) - s.count);
+			s.count = uint8_t(s.count + n);
+			cursor.count = uint8_t(cursor.count - n);
 			if (cursor.count == 0) cursor = {};
 		} else
 			std::swap(cursor, s);
@@ -176,22 +242,31 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 		if (empty(cursor)) {
 			if (empty(s)) return false;
 			const int half = (s.count + 1) / 2;
-			cursor = {s.block, uint8_t(half)};
-			s.count -= half;
+			cursor = s;
+			cursor.count = uint8_t(half);
+			s.count = uint8_t(s.count - half);
 			if (s.count == 0) s = {};
-		} else if (empty(s) || (s.block == cursor.block && s.count < STACK)) {
-			s = {cursor.block, uint8_t((empty(s) ? 0 : s.count) + 1)};
+		} else if (empty(s) || (same(s, cursor) && s.count < stackOf(s.block))) {
+			const int had = empty(s) ? 0 : s.count;
+			s = cursor;
+			s.count = uint8_t(had + 1);
 			if (--cursor.count == 0) cursor = {};
 		} else
 			std::swap(cursor, s);
 		return true;
 	case SHIFT: {
 		if (empty(s)) return false;
+		const items::Piece piece = items::armorPiece(s.block);
+		if (slot < net::INVENTORY_SLOTS && piece != items::NO_PIECE && empty(inv.armor[piece])) {
+			std::swap(inv.armor[piece], s); // armour goes on first
+			return true;
+		}
 		int left;
-		if (slot >= net::INVENTORY_SLOTS) left = add(inv, s.block, s.count); // craft grid -> slots
-		else if (slot < net::TOOLBAR_SLOTS) left = add(inv, s.block, s.count, net::TOOLBAR_SLOTS);
-		else left = add(inv, s.block, s.count, 0, net::TOOLBAR_SLOTS);
-		s = left ? net::Slot{s.block, uint8_t(left)} : net::Slot{};
+		if (slot >= net::INVENTORY_SLOTS) left = add(inv, s); // craft grid -> slots
+		else if (slot < net::TOOLBAR_SLOTS) left = add(inv, s, net::TOOLBAR_SLOTS);
+		else left = add(inv, s, 0, net::TOOLBAR_SLOTS);
+		if (left) s.count = uint8_t(left);
+		else s = {};
 		return true;
 	}
 	case DELETE:
@@ -207,36 +282,93 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 	}
 }
 
-// ---- Breaking (survival) ----
+// ---- Breaking (survival), as Minecraft ----
 
-// Seconds to break `block` by hand, as Minecraft: hardness x 1.5, x 5 when the block
-// needs a tool (there are none yet). Negative: it cannot be broken.
-inline float breakSeconds(BlockType block)
+// A block's hardness (negative: unbreakable), the tool that is fast on it, and the
+// pickaxe level it needs to drop anything (-1: drops by hand).
+struct BlockRule {
+	float hardness;
+	items::ToolKind tool;
+	int needs;
+};
+
+inline BlockRule ruleOf(BlockType block)
 {
-	if (isFlower(block)) return 0.0f;
+	using namespace items;
+	if (isFlower(block)) return {0.0f, NO_TOOL, -1};
+	if (isOre(block)) return {3.0f, PICKAXE, block == COAL_ORE ? 0 : block == IRON_ORE ? 1 : 2};
 	switch (block) {
-	case LEAF: return 0.2f * 1.5f;
-	case CACTUS: return 0.4f * 1.5f;
-	case DIRT: case SAND: return 0.5f * 1.5f;
-	case GRASS: return 0.6f * 1.5f;
-	case LOG: case PLANKS: return 2.0f * 1.5f;
-	case SNOW: return 0.2f * 5.0f;  // needs a shovel
-	case STONE: return 1.5f * 5.0f; // needs a pickaxe
-	case COBBLE: return 2.0f * 5.0f;
-	default: return isOre(block) ? 3.0f * 5.0f : -1.0f; // bedrock, liquids, air
+	case LEAF: return {0.2f, SWORD, -1};
+	case CACTUS: return {0.4f, NO_TOOL, -1};
+	case DIRT: case SAND: return {0.5f, SHOVEL, -1};
+	case GRASS: return {0.6f, SHOVEL, -1};
+	case SNOW: return {0.2f, SHOVEL, 0};
+	case LOG: case PLANKS: return {2.0f, AXE, -1};
+	case CRAFTING_TABLE: return {2.5f, AXE, -1};
+	case STONE: return {1.5f, PICKAXE, 0};
+	case COBBLE: return {2.0f, PICKAXE, 0};
+	default: return {-1.0f, NO_TOOL, -1}; // bedrock, liquids, air
 	}
 }
 
-// What breaking `block` gives (AIR: nothing). shortcut: blocks that need a tool drop
-// without it until tools exist.
+// Wood 0, stone 1, iron 2, gold 0 (as wood), diamond 3.
+constexpr int HARVEST_LEVEL[items::TIERS] = {0, 1, 2, 0, 3};
+
+// Whether breaking `block` with `held` in hand drops it.
+inline bool canHarvest(BlockType block, uint8_t held)
+{
+	const BlockRule r = ruleOf(block);
+	if (r.needs < 0) return true;
+	return items::toolKind(held) == r.tool && HARVEST_LEVEL[items::toolTier(held)] >= r.needs;
+}
+
+// Seconds to break `block` with `held` in hand: hardness x 1.5 when it drops, x 5 when
+// it would not, divided by the tool's speed when it is the right tool (a sword cuts
+// leaves 1.5 times faster). Negative: it cannot be broken.
+inline float breakSeconds(BlockType block, uint8_t held = 0)
+{
+	const BlockRule r = ruleOf(block);
+	if (r.hardness <= 0.0f) return r.hardness;
+	const items::ToolKind kind = items::toolKind(held);
+	float speed = 1.0f;
+	if (kind == r.tool) speed = kind == items::SWORD ? 1.5f : items::TOOL_SPEED[items::toolTier(held)];
+	return r.hardness * (canHarvest(block, held) ? 1.5f : 5.0f) / speed;
+}
+
+// What breaking `block` gives when it drops (AIR: nothing); canHarvest says if it does.
 inline uint8_t dropOf(BlockType block)
 {
 	switch (block) {
 	case STONE: return uint8_t(COBBLE);
 	case GRASS: return uint8_t(DIRT);
 	case LEAF: return uint8_t(AIR);
+	case COAL_ORE: return items::COAL;
+	case IRON_ORE: return items::IRON_INGOT;
+	case GOLD_ORE: return items::GOLD_INGOT;
+	case DIAMOND_ORE: return items::DIAMOND;
 	default: return uint8_t(block);
 	}
+}
+
+// Uses a tool loses for breaking `block`: 1, 2 for a sword, none for instant blocks
+// or anything that is not a tool.
+inline int wearOf(BlockType block, uint8_t held)
+{
+	if (!items::isTool(held) || ruleOf(block).hardness <= 0.0f) return 0;
+	return items::toolKind(held) == items::SWORD ? 2 : 1;
+}
+
+// Spends `uses` of the slot's item; true when it broke (the slot is then empty).
+inline bool wear(net::Slot &s, int uses)
+{
+	const uint16_t max = items::maxDamage(s.block);
+	if (!max || uses <= 0 || empty(s)) return false;
+	if (s.damage + uses >= max) {
+		s = {};
+		return true;
+	}
+	s.damage = uint16_t(s.damage + uses);
+	return false;
 }
 
 }

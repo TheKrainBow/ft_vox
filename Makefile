@@ -746,6 +746,13 @@ test-inventory: | deps
 
 test: test-inventory
 
+.PHONY: test-crafting
+test-crafting: $(OBJ_PATH)WorldSave.o | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/crafting.cpp $^ -o /tmp/ft_vox-crafting-test
+	/tmp/ft_vox-crafting-test
+
+test: test-crafting
+
 .PHONY: test-server-list
 test-server-list: $(OBJ_PATH)Net.o
 	$(CC) $(CFLAGS) $(INCLUDES) tests/server_list.cpp $^ -o /tmp/ft_vox-server-list-test -pthread

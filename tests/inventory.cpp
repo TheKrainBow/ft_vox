@@ -83,7 +83,7 @@ int main() {
 	assert(breakSeconds(DIRT) == 0.75f && breakSeconds(STONE) == 7.5f && breakSeconds(LOG) == 3.0f);
 	assert(breakSeconds(FLOWER_POPPY) == 0.0f && breakSeconds(BEDROCK) < 0.0f && breakSeconds(WATER) < 0.0f && breakSeconds(LAVA) < 0.0f);
 	assert(breakSeconds(AIR) < 0.0f);
-	assert(dropOf(STONE) == uint8_t(COBBLE) && dropOf(GRASS) == uint8_t(DIRT) && dropOf(LEAF) == uint8_t(AIR) && dropOf(DIAMOND_ORE) == uint8_t(DIAMOND_ORE));
+	assert(dropOf(STONE) == uint8_t(COBBLE) && dropOf(GRASS) == uint8_t(DIRT) && dropOf(LEAF) == uint8_t(AIR) && dropOf(DIAMOND_ORE) == items::DIAMOND);
 	for (BlockType b : creativeItems())
 		assert(b == BEDROCK || isLiquid(b) || breakSeconds(b) >= 0.0f);
 

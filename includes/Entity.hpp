@@ -37,6 +37,7 @@ struct Entity {
 	float kickAmount = 0.0f;  // leg flutter while swimming up
 	float swimPhase = 0.0f;
 	float voice = 0.0f;       // loudness of what they say now, 0..1 (the mouth)
+	uint8_t held = 0;         // block or item in the right hand (Items.hpp), 0: none
 };
 
 constexpr float WALK_SPEED = 5.0f;    // blocks per second (MOVEMENT_SPEED in world units)
