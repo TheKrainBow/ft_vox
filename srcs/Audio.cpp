@@ -406,7 +406,7 @@ void Audio::setRain(float level)
 		a.rain = a.startLoop("rain", false);
 	if (!a.rain) return;
 	const float gain = ma_sound_get_volume(a.rain.get());
-	const float next = gain + (0.6f * level - gain) * 0.02f; // eased over frames: no jump at a region edge or a roof
+	const float next = gain + (level - gain) * 0.02f; // eased over frames: no jump at a region edge or a roof
 	ma_sound_set_volume(a.rain.get(), next);
 	if (level <= 0.0f && next < 0.005f) {
 		ma_sound_uninit(a.rain.get());

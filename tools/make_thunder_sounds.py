@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthesizes the thunderstorm sounds into sounds/thunder/ and sounds/rain/ (placeholders,
+"""Synthesizes the thunderstorm sounds into sounds/thunder/ (placeholders,
 CC0: made here from noise, no samples). Run from the repo root: python3 tools/make_thunder_sounds.py
 
 - buzz/:  the charge crackling and humming where a bolt is about to strike (~1.6 s, rising)
@@ -7,7 +7,6 @@ CC0: made here from noise, no samples). Run from the repo root: python3 tools/ma
 - near/:  a clap and its rumble (~6 s)
 - far/:   a distant rumble, highs absorbed by the air (~7 s)
 - blast/: a strike right next to you: a crack, a saturated boom and its rumble (~5 s)
-- rain/:  steady rain, a seamless loop (6 s)
 Pure Python (no numpy); deterministic: the same files every run.
 """
 import math
@@ -125,26 +124,6 @@ def blast(rng, rate, length=5.0):
     return out
 
 
-def rain(rng, rate, length=6.0, overlap=0.5):
-    n, m = int(length * rate), int(overlap * rate)
-    total = n + m
-    hiss = lowpass(highpass([rng.uniform(-1, 1) for _ in range(total)], 500, rate), 5000, rate)
-    out = [0.0] * total
-    for k in range(total):
-        t = k / rate
-        out[k] = hiss[k] * (0.8 + 0.2 * math.sin(2 * math.pi * 0.23 * t) * math.sin(2 * math.pi * 0.07 * t + 1.0))
-    for _ in range(int(350 * total / rate)):  # drops on leaves and ground: short taps, a few loud
-        at, size = rng.randrange(total), 0.15 + 0.85 * rng.random() ** 4
-        decay, tone = rate * (0.002 + 0.004 * rng.random()), 1.0 if rng.random() < 0.5 else -1.0
-        for k in range(at, min(total, at + int(decay * 5))):
-            out[k] += size * tone * rng.uniform(0.2, 1.0) * math.exp(-(k - at) / decay)
-    # The extra `overlap` at the end fades into the start: the loop has no seam.
-    for k in range(m):
-        w = k / m
-        out[k] = out[k] * w + out[n + k] * (1.0 - w)
-    return out[:n]
-
-
 def main():
     rng = random.Random(20261213)
     for i in range(1, 3):
@@ -157,7 +136,6 @@ def main():
         write("sounds/thunder/far/far%d.wav" % i, rumble(rng, 11025, 7.0, 110.0, 6, False), 11025)
     for i in range(1, 3):
         write("sounds/thunder/blast/blast%d.wav" % i, blast(rng, 22050), 22050)
-    write("sounds/rain/rain_loop.wav", rain(rng, 22050), 22050)
 
 
 if __name__ == "__main__":

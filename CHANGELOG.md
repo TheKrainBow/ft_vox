@@ -8,7 +8,7 @@ Thunderstorms
 • Lightning flashes inside storm clouds, and sometimes strikes the ground: arcs crawl through the cloud just before, the bolt lights up the land and the sky
 • Lightning strikes closer to you under a storm, and now and then right on you
 • A strike right next to you hits with a huge blast, and flashes a black and white impact frame when you see it
-• You can hear the rain, softer under a roof
+• You can hear the rain (a real recording), softer under a roof
 • One storm at a time flashes, and the sky swells and fades instead of blinking
 • A strike close to you whites out the screen, shakes the view, and leaves its glow for a moment
 • Every player sees a bolt strike the same spot
