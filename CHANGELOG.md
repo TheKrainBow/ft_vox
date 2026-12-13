@@ -1,4 +1,6 @@
 [next]
+
+[v1.9.0]
 Graphics
 • Clouds draw several times faster, most of all on Ultra, and look the same
 • Flying through clouds no longer leaves a hole behind you
