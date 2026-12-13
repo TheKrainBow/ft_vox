@@ -14,9 +14,9 @@
 
 namespace lightning {
 
-constexpr float MEAN_FLASH_SECONDS = 40.0f; // in the active storm cell: one flash every 40 s on average
+constexpr float MEAN_FLASH_SECONDS = 8.0f;  // in the active storm cell: one flash every 8 s on average
 constexpr int STORM_CELL_SECONDS = 120;     // then another cumulonimbus region takes over
-constexpr float GROUND_SHARE = 0.2f;      // of the flashes, those that strike the ground
+constexpr float GROUND_SHARE = 0.3f;      // of the flashes, those that strike the ground
 constexpr int STORM_RADIUS = 4;            // regions around a player whose storms flash
 constexpr float SEND_DISTANCE = 2500.0f;   // blocks: players this close are told
 constexpr float SOUND_SPEED = 343.0f;      // blocks are metres: thunder comes 3 s per km late
