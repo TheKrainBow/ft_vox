@@ -21,6 +21,8 @@ constexpr int STORM_RADIUS = 4;            // regions around a player whose stor
 constexpr float SEND_DISTANCE = 2500.0f;   // blocks: players this close are told
 constexpr float SOUND_SPEED = 343.0f;      // blocks are metres: thunder comes 3 s per km late
 constexpr uint16_t MAX_LEAD_MS = 3000;     // the cloud's flicker before the bolt, at most
+constexpr uint16_t COMMAND_LEAD_MS = 2000; // the lightning command's gathering: long enough to watch
+constexpr float AIM_DISTANCE = 256.0f;     // blocks: how far the lightning command finds the aimed block
 
 // A hash of (seed, n) in [0, 1).
 inline float unit(uint32_t seed, uint32_t n)
@@ -38,6 +40,31 @@ int strikeHeight(GetBlock getBlock, int x, int z, int from, int fallback)
 		if (getBlock(x, y, z) != 0)
 			return y;
 	return fallback;
+}
+
+// The first block that is not air along the ray from `eye` (dir: unit vector), within
+// `range` blocks, by voxel traversal (Amanatides-Woo): false when there is none.
+template <class GetBlock>
+bool aimedBlock(GetBlock getBlock, glm::vec3 eye, glm::vec3 dir, float range, glm::ivec3 &out)
+{
+	glm::ivec3 cell(glm::floor(eye));
+	const glm::ivec3 step(dir.x > 0 ? 1 : -1, dir.y > 0 ? 1 : -1, dir.z > 0 ? 1 : -1);
+	glm::vec3 next, delta;
+	for (int i = 0; i < 3; ++i) {
+		delta[i] = dir[i] != 0.0f ? std::abs(1.0f / dir[i]) : INFINITY;
+		next[i] = dir[i] != 0.0f ? (float(cell[i] + (step[i] > 0)) - eye[i]) / dir[i] : INFINITY;
+	}
+	for (float t = 0.0f; t <= range;) {
+		if (getBlock(cell.x, cell.y, cell.z) != 0) {
+			out = cell;
+			return true;
+		}
+		const int axis = next.x < next.y ? (next.x < next.z ? 0 : 2) : (next.y < next.z ? 1 : 2);
+		t = next[axis];
+		next[axis] += delta[axis];
+		cell[axis] += step[axis];
+	}
+	return false;
 }
 
 struct Segment {

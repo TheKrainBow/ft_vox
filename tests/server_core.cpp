@@ -2,6 +2,7 @@
 // player distance, the speed check's snap-back, op-only rules and time, time of
 // day ticking, the player list, and dropping a peer that breaks the protocol.
 #include "ServerCore.hpp"
+#include "Lightning.hpp"
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -202,15 +203,24 @@ int main() {
 	server.teleport("nobody", "", {});
 	server.teleport("alice", "nobody", {});
 
-	// The console's `lightning`: a strike 40 blocks in front of alice (yaw 0: toward -z),
-	// sent to the players near it.
+	// The console's `lightning <name>`: a strike on alice (at 40.5 90 -3: the bolt ends
+	// at her feet), with the full gathering, sent to the players near it.
 	alice.got.clear();
 	server.command("lightning alice");
 	Lightning flash;
-	assert(alice.waitFor(flash) && flash.kind == Lightning::GROUND && std::abs(flash.x - 40) <= 9 && std::abs(flash.z + 43) <= 9
-		&& flash.cloudBase > float(flash.y) && flash.leadMs > 0);
+	assert(alice.waitFor(flash) && flash.kind == Lightning::GROUND && flash.x == 40 && flash.y == 89 && flash.z == -3
+		&& flash.cloudBase > float(flash.y) && flash.leadMs == lightning::COMMAND_LEAD_MS);
 	const Lightning seen = flash;
 	assert(dave.waitFor<Lightning>(flash, [&](const Lightning &l) { return l.x == seen.x && l.z == seen.z && l.seed == seen.seed; }));
+	// `lightning <x> <y> <z>`: there, as tp takes a position.
+	alice.got.clear();
+	server.command("lightning 30 80.5 -10");
+	assert(alice.waitFor(flash) && flash.x == 30 && flash.y == 79 && flash.z == -10 && flash.cloudBase > 79.0f);
+	alice.got.clear();
+	server.command("lightning 30 abc -10");
+	server.command("lightning");      // the console aims at nothing
+	server.command("lightning nobody");
+	assert(alice.never<Lightning>([](const Lightning &) { return true; }));
 
 	// A malformed message drops the peer; the list follows.
 	std::vector<uint8_t> junk = encode(Time{1});

@@ -62,7 +62,7 @@ public:
 	// Commands of the console and of ops in the chat (runCommand). stop and reload
 	// belong to the dedicated server: takeHostCommands hands them over.
 	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
-		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto], lightning [name] (strikes in front of them), tp <player> <player>|<x y z>, reload, stop";
+		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto], lightning [name|x y z] (the block you aim at, a player, a position), tp <player> <player>|<x y z>, reload, stop";
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -186,7 +186,10 @@ private:
 	weather::RegionMap &weatherMap();
 	void stepLightning();
 	// A flash of `storm`; GROUND strikes the block under (x, z), or the column's ground.
-	void flash(const Storm &storm, bool ground, float x, float z);
+	// block: the struck block (else the column's top); leadMs: the gathering (else random).
+	void flash(const Storm &storm, bool ground, float x, float z, std::optional<int> block = {}, uint16_t leadMs = 0);
+	// A ground strike on block (x, y, z) called by the lightning command.
+	void commandStrike(glm::ivec3 block);
 	void loadOps();
 	void saveOps() const;
 	void onEdit(Client &client, const net::EditRequest &request);

@@ -50,6 +50,16 @@ int main()
 		assert(glm::distance(s.b, base) < 90.0f);
 	assert(afterglow(0.5f, lead) == 0.0f && afterglow(lead, lead) > 0.29f && afterglow(lead + 3.0f, lead) < 0.01f);
 
+	// The lightning command's aim: the first block on the ray, through cells in order.
+	auto floor = [](int, int y, int) { return y <= 60 ? 1 : 0; };
+	glm::ivec3 hit;
+	assert(aimedBlock(floor, {0.5f, 70.5f, 0.5f}, glm::normalize(glm::vec3(0.0f, -1.0f, -1.0f)), 256.0f, hit)
+		&& hit.y == 60 && hit.x == 0 && hit.z >= -10 && hit.z <= -9);
+	assert(!aimedBlock(floor, {0.5f, 70.5f, 0.5f}, glm::vec3(0.0f, 1.0f, 0.0f), 256.0f, hit));
+	assert(!aimedBlock(floor, {0.5f, 70.5f, 0.5f}, glm::normalize(glm::vec3(1.0f, -0.01f, 0.0f)), 100.0f, hit)); // out of range
+	auto wall = [](int x, int, int) { return x == 5 ? 1 : 0; };
+	assert(aimedBlock(wall, {0.2f, 70.5f, 0.5f}, glm::normalize(glm::vec3(1.0f, 0.3f, 0.2f)), 256.0f, hit) && hit.x == 5);
+
 	// What the client accepts from the network.
 	net::Lightning m;
 	m.kind = net::Lightning::GROUND, m.x = 10, m.y = 70, m.z = 20, m.cloudBase = 300.0f, m.leadMs = 800, m.seed = 7;

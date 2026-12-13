@@ -10,7 +10,7 @@ Thunderstorms
 • A strike close to you whites out the screen, shakes the view, and leaves its glow for a moment
 • Every player sees a bolt strike the same spot
 • The air buzzes where a bolt is about to strike, then a crack, then thunder that comes later the farther away it struck
-• Ops can call a strike with /lightning [player]
+• Ops can call a strike: /lightning on the block you look at, /lightning <player> on them, /lightning <x> <y> <z> there; the storm gathers for 2 seconds first
 
 [v1.8.1]
 Fixes

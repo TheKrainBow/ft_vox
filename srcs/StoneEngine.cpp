@@ -5040,7 +5040,8 @@ void StoneEngine::renderLightning()
 		const float haze = std::exp(-glm::distance(b.strikePoint(), _viewPos) / 4000.0f);
 		if (t < b.lead) // the charge crawling through the cloud base, a new shape 12 times a second
 		{
-			const float glow = lightning::cloudGlow(b.flash.seed, t, b.lead, true);
+			// The swells, over a glow building up to the strike: the gathering never goes dark.
+			const float glow = std::max(lightning::cloudGlow(b.flash.seed, t, b.lead, true), 0.3f * t / b.lead);
 			if (glow > 0.02f)
 				draw(lightning::leaderArcs(b.flash.seed, uint32_t(t * 12.0f),
 					glm::vec3(float(b.flash.x) + 0.5f, b.flash.cloudBase, float(b.flash.z) + 0.5f)), 0.6f * glow, haze);

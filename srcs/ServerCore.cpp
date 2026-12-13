@@ -918,17 +918,32 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		if (!number(words[2], to.x) || !number(words[3], to.y) || !number(words[4], to.z))
 			return reply(from, "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>");
 		doTeleport({words[1], "", to}, from);
-	} else if (cmd == "lightning" && words.size() <= 2) {
-		Client *target = words.size() == 2 ? findPlayer(words[1]) : from;
-		if (!target) return reply(from, words.size() == 2 ? "No player named " + words[1] : "Usage: lightning <name>");
-		// About 40 blocks in front of them, so they see it.
-		const glm::vec3 p = target->state.position;
-		const float yaw = glm::radians(target->state.headYaw);
-		std::uniform_real_distribution<float> around(-8.0f, 8.0f);
-		const float y = std::max(p.y + 80.0f, float(OCEAN_HEIGHT + 120));
-		flash({weather::regionOf(p.x), weather::regionOf(p.z), y, y + 300.0f, p.y}, true,
-			p.x - std::sin(yaw) * 40.0f + around(_lightningRandom), p.z - std::cos(yaw) * 40.0f + around(_lightningRandom));
-		log("Lightning in front of " + target->name + " by " + by);
+	} else if (cmd == "lightning" && (words.size() <= 2 || words.size() == 4)) {
+		glm::ivec3 block;
+		std::string where;
+		if (words.size() == 1) { // the block the op aims at
+			if (!from) return reply(from, "Usage: lightning <name>  or  lightning <x> <y> <z>");
+			const float yaw = glm::radians(from->state.headYaw), pitch = glm::radians(from->state.headPitch);
+			const glm::vec3 dir(-std::cos(pitch) * std::sin(yaw), std::sin(pitch), -std::cos(pitch) * std::cos(yaw)); // Camera::getDirection
+			if (!lightning::aimedBlock([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
+					from->state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f), dir, lightning::AIM_DISTANCE, block))
+				return reply(from, "No block in sight");
+			where = "the block " + from->name + " aims at";
+		} else if (words.size() == 2) { // on the player: the bolt ends at their feet
+			const Client *target = findPlayer(words[1]);
+			if (!target) return reply(from, "No player named " + words[1]);
+			block = glm::ivec3(glm::floor(target->state.position)) - glm::ivec3(0, 1, 0);
+			where = target->name;
+		} else { // a position, as tp takes it: the bolt ends there
+			glm::vec3 at;
+			if (!number(words[1], at.x) || !number(words[2], at.y) || !number(words[3], at.z) || at.y < -64.0f || at.y > 2000.0f)
+				return reply(from, "Usage: lightning <x> <y> <z>");
+			block = glm::ivec3(glm::floor(at)) - glm::ivec3(0, 1, 0);
+			where = words[1] + " " + words[2] + " " + words[3];
+		}
+		commandStrike(block);
+		log("Lightning on " + where + " by " + by);
+		if (from) reply(from, "Lightning on " + where);
 	} else if (cmd == "broadcast" && words.size() == 1) {
 		if (!from) return reply(from, "broadcast is for players: their voice to everyone");
 		from->broadcasting = !from->broadcasting;
@@ -1069,7 +1084,20 @@ void ServerCore::stepLightning()
 			(float(s.rx) + unit(_lightningRandom)) * weather::REGION_SIZE, (float(s.rz) + unit(_lightningRandom)) * weather::REGION_SIZE);
 }
 
-void ServerCore::flash(const Storm &storm, bool ground, float x, float z)
+void ServerCore::commandStrike(glm::ivec3 block)
+{
+	// From the storm over it if there is one (its cloud gathers the charge), else from
+	// a cloud base made up 80 blocks over the block.
+	const weather::Clock clock{_config.weatherTicks, weather::Force(_config.weather), _config.weatherUntil};
+	const int64_t rx = weather::regionOf(float(block.x)), rz = weather::regionOf(float(block.z));
+	const weather::Region r = weatherMap().at(rx, rz, clock);
+	const bool cloud = r.cover > 0.3f && r.base > float(block.y) + 20.0f && r.base - float(block.y) < 1000.0f;
+	const float base = cloud ? r.base : std::max(float(block.y) + 80.0f, float(OCEAN_HEIGHT + 120));
+	flash({rx, rz, base, cloud ? r.top : base + 300.0f, float(block.y)}, true, float(block.x) + 0.5f, float(block.z) + 0.5f,
+		block.y, lightning::COMMAND_LEAD_MS);
+}
+
+void ServerCore::flash(const Storm &storm, bool ground, float x, float z, std::optional<int> block, uint16_t leadMs)
 {
 	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
 	net::Lightning l;
@@ -1079,9 +1107,9 @@ void ServerCore::flash(const Storm &storm, bool ground, float x, float z)
 	l.seed = uint32_t(_lightningRandom());
 	if (ground) {
 		const int from = int(std::floor(storm.base));
-		l.y = lightning::strikeHeight([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
+		l.y = block ? *block : lightning::strikeHeight([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
 			l.x, l.z, from, int(std::lround(storm.ground)));
-		l.leadMs = uint16_t(400.0f + 1200.0f * unit(_lightningRandom));
+		l.leadMs = leadMs ? leadMs : uint16_t(400.0f + 1200.0f * unit(_lightningRandom));
 	} else {
 		l.y = int32_t(storm.base + (0.2f + 0.5f * unit(_lightningRandom)) * (storm.top - storm.base));
 		l.leadMs = uint16_t(150.0f + 650.0f * unit(_lightningRandom));
