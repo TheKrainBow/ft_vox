@@ -666,7 +666,10 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 		const Biome biome = cached(x, z) ? map->biomeMap[z * size + x] : getBiome(pos, height);
 		if (!isSnowForest(biome)) continue;
 		const uint64_t cell = (uint64_t(uint32_t(pos.x)) << 32) | uint32_t(pos.y);
-		if (biome == SNOW_FOREST && (detmath::splitmix64(cell ^ _seed) & 1)) continue;
+		const uint64_t hash = detmath::splitmix64(cell ^ _seed);
+		if (biome == SNOW_FOREST && (hash & 1)) continue;
+		// Thin both stands independently of the low bit used for regular forests.
+		if ((hash >> 1) % 100 < 15) continue;
 		const int ground = int(height) / resolution * resolution;
 		if (fits(x, z, score, ground, biome == DENSE_SNOW_FOREST)) map->spruces.push_back({x, ground, z});
 	}
