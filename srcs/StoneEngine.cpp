@@ -4962,7 +4962,7 @@ void StoneEngine::updateLightning()
 			glows.push_back(glm::vec4(b.cloudPoint(), glow));
 		// The land lights up under a strike a few hundred blocks away; a flash in the cloud, less.
 		const float light = b.ground() ? lightning::boltBrightness(b.flash.seed, t, b.lead) : 0.3f * glow;
-		_lightningFlash = std::max(_lightningFlash, light / (1.0f + distance / 200.0f));
+		_lightningFlash = std::max(_lightningFlash, std::min(1.5f, 1.5f * light / (1.0f + distance / 150.0f)));
 		if (b.ground() && !b.buzzed)
 		{
 			b.buzzed = true;
@@ -5013,9 +5013,9 @@ void StoneEngine::renderLightning()
 				continue;
 			const glm::vec3 across = glm::normalize(side);
 			// At least a pixel and a half wide however far: thin bolts must not flicker away.
-			const float core = std::max(0.25f * s.width, 1.5f * pixel * glm::length(a + c) * 0.5f);
+			const float core = std::max(0.9f * s.width, 1.5f * pixel * glm::length(a + c) * 0.5f);
 			const glm::vec4 white = glm::vec4(0.95f, 0.95f, 1.0f, 1.0f) * brightness * haze * s.width;
-			const glm::vec4 blue = glm::vec4(0.35f, 0.4f, 1.0f, 1.0f) * 0.35f * brightness * haze * s.width;
+			const glm::vec4 blue = glm::vec4(0.35f, 0.4f, 1.0f, 1.0f) * 0.6f * brightness * haze * s.width;
 			for (const auto &[half, colour] : {std::pair<float, glm::vec4>{core * 8.0f, blue}, {core, white}})
 			{
 				const glm::vec3 o = across * half;
