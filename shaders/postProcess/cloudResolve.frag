@@ -1,7 +1,7 @@
 #version 430 core
 // Temporal accumulation of the clouds: each frame's raymarch (clouds.frag, jittered
 // per frame) blends into the history, reprojected for the camera's rotation. The
-// history is clamped to the new frame's 3x3 neighbourhood, so it cannot ghost. Only
+// history is clamped to the new frame's 3x3 neighbourhood (5x5 if sparse), so it cannot ghost. Only
 // neighbours at about this texel's depth count: at a block's (or the held item's)
 // edge the block's clear air widened the range, so a sky texel kept the "no cloud"
 // it had while the edge covered it, the bright sky showing as an outline.
@@ -30,15 +30,21 @@ void main()
 	if (!historyValid) { FragColor = c; return; }
 	vec2 texel = 1.0 / vec2(textureSize(current, 0));
 	float here = viewDistance(texCoords);
+	// Too few such neighbours (right at a silhouette): the range shrank to this frame's
+	// own noisy raymarch and showed as specks; then the 5x5 counts too.
 	vec4 lo = c, hi = c;
-	for (int y = -1; y <= 1; ++y)
-		for (int x = -1; x <= 1; ++x) {
-			vec2 uv = texCoords + vec2(x, y) * texel;
-			float d = viewDistance(uv);
-			if (abs(d - here) / min(d, here) > 0.1) continue;
-			vec4 s = texture(current, uv);
-			lo = min(lo, s), hi = max(hi, s);
-		}
+	int found = 0;
+	for (int ring = 1; ring <= 2 && found < 4; ++ring)
+		for (int y = -ring; y <= ring; ++y)
+			for (int x = -ring; x <= ring; ++x) {
+				if (max(abs(x), abs(y)) != ring) continue; // this ring only
+				vec2 uv = texCoords + vec2(x, y) * texel;
+				float d = viewDistance(uv);
+				if (abs(d - here) / min(d, here) > 0.1) continue;
+				vec4 s = texture(current, uv);
+				lo = min(lo, s), hi = max(hi, s);
+				++found;
+			}
 	vec4 v = inverseProjection * vec4(texCoords * 2.0 - 1.0, 1.0, 1.0);
 	vec3 dir = invViewRot * (v.xyz / v.w);
 	vec4 clip = prevViewProj * vec4(dir, 0.0);
