@@ -5929,7 +5929,13 @@ void StoneEngine::update()
 	_timeAccelerating = (accelPlus || accelMinus);
 	// The server counts the same steps in skippedTime; meanwhile the moon follows at once.
 	// The clouds jump with it, or their smoothing (updateWeather) lags behind and snaps.
-	if (accelPlus)  { _world->timeValue += 50; _moonSkippedTime += 50; _cloudTime += 50.0 / DAY_UNITS_PER_WEATHER_SECOND; }
+	// Forward, the weather clock runs on as the server's does (jumpTime): 6 units a tick.
+	if (accelPlus)
+	{
+		_world->timeValue += 48;
+		_world->weatherClock.ticks += 8;
+		_cloudTime += 48.0 / DAY_UNITS_PER_WEATHER_SECOND;
+	}
 	if (accelMinus) { _world->timeValue -= 50; _moonSkippedTime -= 50; _cloudTime -= 50.0 / DAY_UNITS_PER_WEATHER_SECOND; }
 	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
 	pollServer();

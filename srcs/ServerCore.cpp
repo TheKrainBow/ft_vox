@@ -970,6 +970,12 @@ void ServerCore::jumpTime(int32_t to, bool forward)
 	to = (to % 86400 + 86400) % 86400;
 	int32_t jump = ((to - _config.time) % 86400 + 86400) % 86400;
 	if (!forward && jump >= 43200) jump -= 86400;
+	// Forward, the weather lives through the skipped time (6 units a tick); backward it
+	// cannot go back, the moon phase alone counts it.
+	if (jump > 0) {
+		_config.weatherTicks += uint64_t(jump / 6);
+		jump %= 6;
+	}
 	_config.skippedTime += jump;
 	_config.time = to;
 }

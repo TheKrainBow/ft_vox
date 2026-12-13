@@ -1,4 +1,7 @@
 [next]
+Fixes
+• Skipping time (keypad + or /time set) now moves the weather on too, instead of keeping the same sky for days
+
 
 [v1.9.0]
 Graphics
