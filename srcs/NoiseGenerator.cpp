@@ -762,12 +762,13 @@ void NoiseGenerator::buildOakSites(PerlinMap *map)
 		const uint64_t key = (uint64_t(uint32_t(x)) << 32) | uint32_t(z);
 		return detmath::splitmix64(key ^ _seed);
 	};
-	auto wins = [&](ivec2 pos, uint64_t score) {
+	auto wins = [&](ivec2 pos, uint64_t score, bool forest) {
 		// Broad changes in density form groves. A smaller field breaks them
-		// into groups, with an eight-block minimum between seven-wide crowns.
+		// into groups. Seven blocks lets the outer leaves touch.
 		const double grove = singleNoise(pos.x / 96.0 + 37.5, pos.y / 96.0 - 14.5);
 		const double group = singleNoise(pos.x / 29.0 - 21.5, pos.y / 29.0 + 83.5);
-		const int spacing = std::clamp(int(13.0 + 10.0 * grove + 6.0 * group), 8, 19);
+		const double variation = 6.0 * grove + 4.0 * group;
+		const int spacing = std::clamp(int((forest ? 8.5 : 10.0) + variation), 7, forest ? 11 : 14);
 		for (int dz = 1 - spacing; dz < spacing; ++dz)
 		for (int dx = 1 - spacing; dx < spacing; ++dx) {
 			if (dx*dx + dz*dz >= spacing*spacing) continue;
@@ -781,10 +782,16 @@ void NoiseGenerator::buildOakSites(PerlinMap *map)
 		const ivec2 pos = map->position * size + ivec2(x, z);
 		const uint64_t score = priority(pos.x, pos.y);
 		// Only the highest 1/64 of samples compete for a trunk.
-		if ((score >> 58) != 63 || !wins(pos, score)) continue;
+		if ((score >> 58) != 63) continue;
 		const double height = getHeight(pos);
-		if (getBiome(pos, height) != PLAINS || 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
-		map->oaks.push_back({{x, int(height), z}, detmath::splitmix64(score)});
+		const Biome biome = getBiome(pos, height);
+		if (biome != FOREST && biome != PLAINS) continue;
+		if (biome == PLAINS && 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
+		if (!wins(pos, score, biome == FOREST)) continue;
+		// Thin only after spacing is resolved so forest trees keep their positions.
+		const uint64_t variant = detmath::splitmix64(score);
+		if (biome == PLAINS && detmath::splitmix64(variant) % 26 != 0) continue;
+		map->oaks.push_back({{x, int(height), z}, variant});
 	}
 }
 

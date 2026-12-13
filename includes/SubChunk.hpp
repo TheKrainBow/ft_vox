@@ -102,7 +102,7 @@ class SubChunk
 		void loadSnowy(int x, int z, size_t ground);
 		void loadSnowForest(int x, int z, size_t ground);
 		void loadSpruces();
-		void loadPlainsOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
+		void loadOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
 		// Local cells of plants every `step` blocks, read under one lock.

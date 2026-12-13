@@ -371,13 +371,16 @@ void SubChunk::loadSnowForest(int x, int z, size_t ground)
 		setBlock(x, y + 1, z, SNOW_BUSH);
 }
 
-void SubChunk::loadPlainsOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
+void SubChunk::loadOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 {
 	const int bottom = _position.y * CHUNK_SIZE;
 	for (const OakSite& oak : *_oaks) {
 		const int cx = oak.ground.x, cz = oak.ground.z;
 		const int ground = oak.ground.y - oak.ground.y % _resolution;
-		if (bottom > ground + 6 || bottom + CHUNK_SIZE <= ground) continue;
+		// Favor the original two exposed logs, with occasional shorter and taller oaks.
+		constexpr int exposedLogs[] = {1, 2, 2, 2, 2, 3, 3, 4};
+		const int height = exposedLogs[(oak.variant >> 16) % 8] + 4;
+		if (bottom > ground + height || bottom + CHUNK_SIZE <= ground) continue;
 		if (CAVES && _resolution == 1) {
 			const auto column = _caveGen.prepareColumn(_position.x * CHUNK_SIZE + cx,
 				_position.z * CHUNK_SIZE + cz, ground);
@@ -385,17 +388,18 @@ void SubChunk::loadPlainsOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 		}
 
 		// Half the crowns lose a single outer leaf on one of the three tiers.
-		const int clippedTier = (oak.variant & 1) ? 3 + int((oak.variant >> 1) % 3) : 0;
+		const int clippedTier = (oak.variant & 1) ? 1 + int((oak.variant >> 1) % 3) : -1;
 		constexpr ivec2 edges[] = {{1,0}, {-1,0}, {0,1}, {0,-1}};
 		const ivec2 edge = edges[(oak.variant >> 8) % 4];
-		for (int h = 1; h <= 6; ++h) {
+		for (int h = 1; h <= height; ++h) {
 			const int y = ground + h - bottom;
 			if (y < 0 || y > CHUNK_SIZE || y % _resolution) continue;
-			const int radius = h >= 3 && h <= 5 ? OakSite::radius - (h - 3) : 0;
+			const int belowTop = height - h;
+			const int radius = belowTop <= OakSite::radius ? belowTop : 0;
 			for (int dz = -radius; dz <= radius; ++dz)
 			for (int dx = -radius; dx <= radius; ++dx) {
 				if (dx*dx + dz*dz > radius*radius + radius) continue;
-				if (h == clippedTier && ivec2(dx, dz) == edge * radius) continue;
+				if (belowTop == clippedTier && ivec2(dx, dz) == edge * radius) continue;
 				int x = cx + dx, z = cz + dz;
 				if (x < 0 || z < 0 || x >= CHUNK_SIZE || z >= CHUNK_SIZE) continue;
 				x -= x % _resolution;
@@ -403,7 +407,7 @@ void SubChunk::loadPlainsOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 				const int index = z * CHUNK_SIZE + x;
 				if (ground + h <= int((*_heightMap)[index])) continue;
 				shade[index] = true;
-				const bool trunk = h <= 4 && x <= cx && cx < x + _resolution && z <= cz && cz < z + _resolution;
+				const bool trunk = belowTop >= 2 && x <= cx && cx < x + _resolution && z <= cz && cz < z + _resolution;
 				setBlockInLayer(x, y, z, trunk ? OAK_LOG : LEAF);
 			}
 		}
@@ -419,7 +423,7 @@ void SubChunk::loadBiome(int prevResolution)
 {
 	(void)prevResolution;
 	std::array<bool, CHUNK_SIZE * CHUNK_SIZE> shade{};
-	loadPlainsOaks(shade);
+	loadOaks(shade);
 	loadSpruces();
 	for (int x = 0; x < CHUNK_SIZE ; x += _resolution)
 	{

@@ -17,7 +17,8 @@ static bool allFullDetail(World& world) {
 
 static std::vector<ivec3> oakBlocks(World& world, ivec2 center) {
 	std::vector<ivec3> blocks;
-	int complete = 0, clipped = 0, crossing = 0;
+	int complete = 0, clipped = 0, crossing = 0, forestTrees = 0;
+	std::array<int, 9> heights{};
 	std::vector<ivec3> roots;
 	for (int cz = center.y - 5; cz <= center.y + 5; ++cz)
 	for (int cx = center.x - 5; cx <= center.x + 5; ++cx) {
@@ -31,18 +32,25 @@ static std::vector<ivec3> oakBlocks(World& world, ivec2 center) {
 				return world.chunkMgr.getBlock(column, ground + ivec3(0, height, 0));
 			};
 			if (at(1) != OAK_LOG) continue;
-			assert(map->biomeMap[index] == PLAINS && at(0) == GRASS);
-			for (int h = 1; h <= 6; ++h) {
-				assert(at(h) == (h <= 4 ? OAK_LOG : LEAF));
+			assert(map->biomeMap[index] == PLAINS || map->biomeMap[index] == FOREST);
+			if (map->biomeMap[index] == FOREST) ++forestTrees;
+			assert(at(0) == GRASS);
+			int logs = 1;
+			while (logs < 7 && at(logs + 1) == OAK_LOG) ++logs;
+			const int height = logs + 2;
+			assert(height >= 5 && height <= 8);
+			++heights[height];
+			for (int h = 1; h <= height; ++h) {
+				assert(at(h) == (h <= logs ? OAK_LOG : LEAF));
 				blocks.push_back(ground + ivec3(0, h, 0));
 			}
 
 			// Check the silhouette on both axes, including across chunk seams.
 			int missing = 0;
 			bool clear = true;
-			for (int h = 3; h <= 5; ++h)
+			for (int h = height - 3; h < height; ++h)
 			for (const ivec3 dir : {ivec3(1,0,0), ivec3(-1,0,0), ivec3(0,0,1), ivec3(0,0,-1)})
-			for (int distance = 1; distance <= 7 - h; ++distance) {
+			for (int distance = 1; distance <= height - h; ++distance) {
 				const ivec3 cell = ground + ivec3(0,h,0) + dir * distance;
 				const ivec2 owner = glm::floor(glm::dvec2(cell.x, cell.z) / double(CHUNK_SIZE));
 				if (std::abs(owner.x - center.x) > 5 || std::abs(owner.y - center.y) > 5) {
@@ -50,15 +58,11 @@ static std::vector<ivec3> oakBlocks(World& world, ivec2 center) {
 					continue;
 				}
 				const auto block = world.chunkMgr.getBlock(owner, cell);
-				if (distance == 7 - h) {
-					assert(block != LEAF);
-					continue;
-				}
 				if (block == LEAF) {
 					blocks.push_back(cell);
 					if (owner != column) ++crossing;
 				} else if (block == AIR) {
-					assert(distance == 6 - h);
+					assert(distance == height - h);
 					++missing;
 				} else clear = false; // hillside
 			}
@@ -71,6 +75,9 @@ static std::vector<ivec3> oakBlocks(World& world, ivec2 center) {
 		}
 	}
 	assert(complete > 0 && clipped > 0 && crossing > 0);
+	for (int h = 5; h <= 8; ++h) assert(heights[h] > 0);
+	assert(forestTrees > 0 && size_t(forestTrees) < roots.size());
+	std::cout << forestTrees << " oaks in Forest, " << roots.size() - forestTrees << " in Plains" << std::endl;
 	int grouped = 0, isolated = 0;
 	for (const auto& root : roots) {
 		int nearest = INT_MAX;
@@ -79,12 +86,12 @@ static std::vector<ivec3> oakBlocks(World& world, ivec2 center) {
 			const int dx = root.x - other.x, dz = root.z - other.z;
 			nearest = std::min(nearest, dx * dx + dz * dz);
 		}
-		assert(nearest >= 8 * 8);
-		if (nearest < 12 * 12) ++grouped;
+		assert(nearest >= 7 * 7);
+		if (nearest < 8 * 8) ++grouped;
 		if (nearest >= 18 * 18) ++isolated;
 	}
 	assert(grouped > 0 && isolated > 0);
-	std::cout << roots.size() << " oaks, " << grouped << " with a neighbor closer than 12 blocks, "
+	std::cout << roots.size() << " oaks, " << grouped << " with a neighbor closer than 8 blocks, "
 		<< isolated << " with at least 18 blocks of space in the sample\n";
 	return blocks;
 }
