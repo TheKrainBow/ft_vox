@@ -4687,7 +4687,6 @@ bool StoneEngine::renderClouds()
 	glUniform1i(glGetUniformLocation(composite.program, "depthTexture"), 2);
 	glUniform1i(glGetUniformLocation(composite.program, "liquidDepth"), 3);
 	glUniformMatrix4fv(glGetUniformLocation(composite.program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
-	glUniform1i(glGetUniformLocation(composite.program, "msaa"), msaaSamples() > 1);
 	glBindVertexArray(composite.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	glBindVertexArray(0);

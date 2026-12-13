@@ -4,13 +4,6 @@
 // block's edge against the sky), plain bilinear filtering mixed sky clouds into the
 // block and the block's clear air into the sky, a light outline around blocks. There
 // the texel whose depth is nearest this pixel's is taken alone.
-// MSAA edge pixels are part sky in colour but keep one depth sample: one that says
-// "block" got no cloud, its share of sky undimmed (an outline again, bright when a
-// cloud hides an aurora). Such a pixel next to the sky: its sky share f, from where
-// its colour lies between the sky beside it and the block on the other side, gets
-// that sky's cloud: the sky part S*f is dimmed by the coverage, the cloud's light added.
-// MSAA only, and only when the colour does lie between the two: without it no pixel
-// is part sky, and the block's texture noise read as a sky share left light dots.
 in vec2 texCoords;
 out vec4 FragColor;
 uniform sampler2D screenTexture;
@@ -18,7 +11,6 @@ uniform sampler2D cloudTexture; // premultiplied colour, coverage
 uniform sampler2D depthTexture;
 uniform sampler2D liquidDepth;  // as clouds.frag reads it
 uniform mat4 inverseProjection;
-uniform bool msaa;
 
 const float SKY = 1e9;
 
@@ -55,31 +47,5 @@ void main()
 	vec3 scene = texture(screenTexture, texCoords).rgb;
 	float here = viewDistance(texCoords);
 	vec4 cloud = cloudAt(texCoords, here);
-	vec3 result = scene * (1.0 - cloud.a) + cloud.rgb;
-	if (msaa && here < SKY) {
-		vec2 px = 1.0 / vec2(textureSize(screenTexture, 0));
-		// Diagonals too: on a slanted edge some pixels touch the sky only at a corner.
-		const vec2 OFFSETS[8] = vec2[](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1),
-			vec2(1, 1), vec2(-1, -1), vec2(1, -1), vec2(-1, 1));
-		for (int i = 0; i < 8; ++i) {
-			vec2 uv = texCoords + OFFSETS[i] * px;
-			if (viewDistance(uv) != SKY) continue;
-			vec3 sky = texture(screenTexture, uv).rgb; // before the clouds
-			float f = 0.5; // a sliver with sky on both sides: no block colour to compare with
-			if (viewDistance(texCoords - OFFSETS[i] * px) < SKY) {
-				vec3 block = texture(screenTexture, texCoords - OFFSETS[i] * px).rgb;
-				vec3 span = sky - block;
-				f = 0.0;
-				if (dot(span, span) > 1e-4) {
-					f = clamp(dot(scene - block, span) / dot(span, span), 0.0, 1.0);
-					if (length(scene - (block + f * span)) > 0.25 * length(span)) f = 0.0; // off the line: noise, not a blend
-				}
-			}
-			if (f < 0.1) break;
-			vec4 skyCloud = cloudAt(uv, SKY);
-			result = max(result - f * skyCloud.a * sky + f * skyCloud.rgb, vec3(0.0));
-			break;
-		}
-	}
-	FragColor = vec4(result, 1.0);
+	FragColor = vec4(scene * (1.0 - cloud.a) + cloud.rgb, 1.0);
 }
