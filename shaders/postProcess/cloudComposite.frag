@@ -48,6 +48,25 @@ vec4 cloudAt(vec2 uv, float here)
 	return texelFetch(cloudTexture, nearest, 0);
 }
 
+// The cloud of the nearest texel in a 4x4 window that saw the sky: at a silhouette
+// the four bilinear ones may all have sampled a pixel whose one depth sample is block.
+vec4 skyCloudNear(vec2 uv)
+{
+	vec2 size = vec2(textureSize(cloudTexture, 0));
+	vec2 p = uv * size - 0.5;
+	ivec2 base = ivec2(floor(p)) - 1;
+	float best = 1e30;
+	vec4 cloud = cloudAt(uv, SKY);
+	for (int y = 0; y < 4; ++y)
+		for (int x = 0; x < 4; ++x) {
+			ivec2 t = clamp(base + ivec2(x, y), ivec2(0), ivec2(size) - 1);
+			if (viewDistance((vec2(t) + 0.5) / size) != SKY) continue;
+			float d = dot(vec2(t) - p, vec2(t) - p);
+			if (d < best) best = d, cloud = texelFetch(cloudTexture, t, 0);
+		}
+	return cloud;
+}
+
 void main()
 {
 	vec3 scene = texture(screenTexture, texCoords).rgb;
@@ -69,6 +88,6 @@ void main()
 			if (skyColour == scene && viewDistance(uv) == SKY) skyColour = texture(screenTexture, uv).rgb;
 		}
 	vec4 blockCloud = here < SKY ? cloudAt(texCoords, here) : vec4(0.0);
-	vec4 skyCloud = cloudAt(texCoords, SKY);
+	vec4 skyCloud = skyCloudNear(texCoords);
 	FragColor = vec4(max(scene * (1.0 - blockCloud.a) + blockCloud.rgb + f * (skyCloud.rgb - skyCloud.a * skyColour), vec3(0.0)), 1.0);
 }
