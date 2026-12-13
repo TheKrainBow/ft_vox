@@ -1,4 +1,31 @@
 [next]
+World
+• Oak forests now grow in clusters with natural clearings, varied tree heights and rounded, uneven canopies
+• Plains have only scattered oaks, averaging about one tree every ten chunks
+• Spruce trees grow exclusively in Snow Forests and Dense Snow Forests, with more space between trunks in both variants
+• Grass and flowers grow in smaller, more frequent patches across plains and forests, with scattered plants between patches
+• Rare Flower Plains have patches where wildflowers outnumber the grass
+• Savannahs appear within deserts, with golden grass, dead bushes, sparse flowers and occasional shallow pools
+• Savannah trees lean in different directions and sometimes split into two broad, pale green canopies at different heights
+• Removed the Stone Plateau biome and its raised stone shelves
+
+Blocks
+• The original logs are now spruce logs and keep their original texture and shape
+• Oak and savannah logs fill a whole block. Savannah logs have light grey bark and pastel orange rings
+• Added the new logs, leaves and planks to the creative inventory
+
+Crafting
+• Each oak or savannah log makes four oak planks with the original plank texture
+• Each spruce log makes four darker spruce planks
+• Oak and spruce planks can be mixed in any plank recipe, including sticks, crafting tables and wooden tools
+
+Fixes
+• Fixed large areas of forest generating without trees
+• Fixed trees being cut off at chunk borders when reloading chunks or changing the level of detail
+
+Compatibility
+• Natural terrain and trees in existing worlds may change. Player edits are preserved
+• Multiplayer clients and servers need to run the same updated version
 
 [v1.9.2]
 Fixes
