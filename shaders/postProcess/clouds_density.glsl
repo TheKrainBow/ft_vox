@@ -97,9 +97,10 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	vec4 a = texture(weatherA, uv);
 	float cover = a.x;
 	if (cover < 0.01) return 0.0;
-	float h = (p.y - a.z) / max(a.w - a.z, 1.0);
-	// The type is per region: blend the four nearest regions' profiles bilinearly,
-	// or the border between two types is a vertical wall.
+	float h = (p.y - a.z) / max(a.w - a.z, 1.0); // interpolated heights: erosion only
+	// Type and heights are per region: blend the four nearest regions' profiles, each
+	// at its own base and top. A border between types is otherwise a vertical wall,
+	// and interpolated heights a thin sheet ramping from the fog up to high clouds.
 	vec2 f = uv * mapSize - 0.5;
 	ivec2 i0 = ivec2(floor(f));
 	vec2 w = f - floor(f);
@@ -108,15 +109,17 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 		ivec2 c = clamp(i0 + ivec2(k & 1, k >> 1), ivec2(0), ivec2(int(mapSize) - 1));
 		float wk = ((k & 1) == 1 ? w.x : 1.0 - w.x) * ((k >> 1) == 1 ? w.y : 1.0 - w.y);
 		int type = int(texelFetch(weatherB, c, 0).x + 0.5);
-		shapeH += wk * profile(type, h);
+		vec4 ak = texelFetch(weatherA, c, 0);
+		float hk = (p.y - ak.z) / max(ak.w - ak.z, 1.0);
+		shapeH += wk * profile(type, hk);
 		lumps += wk * lumpiness(type);
-		anvil += type == 4 ? wk : 0.0;
+		anvil += type == 4 ? wk * smoothstep(0.75, 0.95, hk) : 0.0;
 		cirrus += type == 6 ? wk : 0.0;
 	}
 	if (shapeH <= 0.0) return 0.0;
 	vec3 q = p + shapeOffset;
 	// The cumulonimbus anvil spreads under its top.
-	cover = min(1.0, cover + smoothstep(0.75, 0.95, h) * 0.4 * anvil);
+	cover = min(1.0, cover + 0.4 * anvil);
 	// Cirrus: streaks, from stretched noise (a second sample on its borders only).
 	vec4 n = cirrus < 1.0 ? texture(shapeNoise, q / shapeScale) : vec4(0.0);
 	if (cirrus > 0.0) n = mix(n, texture(shapeNoise, vec3(q.x * 0.35, q.y, q.z * 1.5) / shapeScale), cirrus);
