@@ -9,6 +9,8 @@
 // cloud hides an aurora). Such a pixel next to the sky: its sky share f, from where
 // its colour lies between the sky beside it and the block on the other side, gets
 // that sky's cloud: the sky part S*f is dimmed by the coverage, the cloud's light added.
+// MSAA only, and only when the colour does lie between the two: without it no pixel
+// is part sky, and the block's texture noise read as a sky share left light dots.
 in vec2 texCoords;
 out vec4 FragColor;
 uniform sampler2D screenTexture;
@@ -16,6 +18,7 @@ uniform sampler2D cloudTexture; // premultiplied colour, coverage
 uniform sampler2D depthTexture;
 uniform sampler2D liquidDepth;  // as clouds.frag reads it
 uniform mat4 inverseProjection;
+uniform bool msaa;
 
 const float SKY = 1e9;
 
@@ -40,7 +43,11 @@ vec4 cloudAt(vec2 uv, float here)
 		worst = max(worst, diff);
 		if (diff < best) best = diff, nearest = t;
 	}
-	return worst < 0.1 ? texture(cloudTexture, uv) : texelFetch(cloudTexture, nearest, 0);
+	if (worst < 0.1) return texture(cloudTexture, uv);
+	// A block pixel whose four texels all saw the sky (its outermost row at half
+	// resolution): their clouds are not in front of it.
+	if (best >= 0.1 && here < SKY) return vec4(0.0);
+	return texelFetch(cloudTexture, nearest, 0);
 }
 
 void main()
@@ -49,7 +56,7 @@ void main()
 	float here = viewDistance(texCoords);
 	vec4 cloud = cloudAt(texCoords, here);
 	vec3 result = scene * (1.0 - cloud.a) + cloud.rgb;
-	if (here < SKY) {
+	if (msaa && here < SKY) {
 		vec2 px = 1.0 / vec2(textureSize(screenTexture, 0));
 		// Diagonals too: on a slanted edge some pixels touch the sky only at a corner.
 		const vec2 OFFSETS[8] = vec2[](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1),
@@ -62,8 +69,13 @@ void main()
 			if (viewDistance(texCoords - OFFSETS[i] * px) < SKY) {
 				vec3 block = texture(screenTexture, texCoords - OFFSETS[i] * px).rgb;
 				vec3 span = sky - block;
-				if (dot(span, span) > 1e-6) f = clamp(dot(scene - block, span) / dot(span, span), 0.0, 1.0);
+				f = 0.0;
+				if (dot(span, span) > 1e-4) {
+					f = clamp(dot(scene - block, span) / dot(span, span), 0.0, 1.0);
+					if (length(scene - (block + f * span)) > 0.25 * length(span)) f = 0.0; // off the line: noise, not a blend
+				}
 			}
+			if (f < 0.1) break;
 			vec4 skyCloud = cloudAt(uv, SKY);
 			result = max(result - f * skyCloud.a * sky + f * skyCloud.rgb, vec3(0.0));
 			break;
