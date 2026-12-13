@@ -30,24 +30,15 @@ void main()
 	if (!historyValid) { FragColor = c; return; }
 	vec2 texel = 1.0 / vec2(textureSize(current, 0));
 	float here = viewDistance(texCoords);
-	// At a silhouette (a neighbour at another depth) no history: reprojected for
-	// rotation only, it may hold the block's clear air from where the edge was, and the
-	// clamp range of the noisy raymarch let it through as specks. There the frame's own
-	// texels at this depth in the 5x5 are averaged instead.
-	vec4 lo = c, hi = c, sum = vec4(0.0);
-	int same = 0;
-	bool edge = false;
-	for (int y = -2; y <= 2; ++y)
-		for (int x = -2; x <= 2; ++x) {
+	vec4 lo = c, hi = c;
+	for (int y = -1; y <= 1; ++y)
+		for (int x = -1; x <= 1; ++x) {
 			vec2 uv = texCoords + vec2(x, y) * texel;
 			float d = viewDistance(uv);
-			bool near = abs(x) <= 1 && abs(y) <= 1;
-			if (abs(d - here) / min(d, here) > 0.1) { edge = edge || near; continue; }
+			if (abs(d - here) / min(d, here) > 0.1) continue;
 			vec4 s = texture(current, uv);
-			sum += s, ++same;
-			if (near) lo = min(lo, s), hi = max(hi, s);
+			lo = min(lo, s), hi = max(hi, s);
 		}
-	if (edge) { FragColor = sum / float(same); return; }
 	vec4 v = inverseProjection * vec4(texCoords * 2.0 - 1.0, 1.0, 1.0);
 	vec3 dir = invViewRot * (v.xyz / v.w);
 	vec4 clip = prevViewProj * vec4(dir, 0.0);

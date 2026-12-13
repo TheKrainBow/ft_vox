@@ -41,11 +41,7 @@ vec4 cloudAt(vec2 uv, float here)
 		worst = max(worst, diff);
 		if (diff < best) best = diff, nearest = t;
 	}
-	if (worst < 0.1) return texture(cloudTexture, uv);
-	// A block pixel whose four texels all saw the sky (its outermost row at half
-	// resolution): their clouds are not in front of it.
-	if (best >= 0.1 && here < SKY) return vec4(0.0);
-	return texelFetch(cloudTexture, nearest, 0);
+	return worst < 0.1 ? texture(cloudTexture, uv) : texelFetch(cloudTexture, nearest, 0);
 }
 
 // The cloud of the nearest texel in a 4x4 window that saw the sky: at a silhouette
