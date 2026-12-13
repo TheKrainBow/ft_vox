@@ -466,8 +466,6 @@ void SubChunk::loadBiome(int prevResolution)
 				case DENSE_SNOW_FOREST:
 					loadSnowForest(x, z, surfaceLevel);
 					break;
-				case STONE_PLATEAU:
-					break; // Base terrain already exposes stone here.
 				case RIVER:
 				case OCEAN:
 					loadOcean(x, z, surfaceLevel, adjustOceanHeight);

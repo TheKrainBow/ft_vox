@@ -6,7 +6,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 12
+#define NB_BIOMES 11
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -16,7 +16,6 @@ enum Biome {
 	OCEAN,
 	BEACH,
 	RIVER,
-	STONE_PLATEAU,
 	SNOW_FOREST,
 	DENSE_SNOW_FOREST,
 	FLOWER_PLAINS
@@ -44,7 +43,7 @@ inline constexpr BiomeWeather BIOME_WEATHER[NB_BIOMES] = {
 	{13.0, 6.0, 0.1, 0.6, 0.0, 1},    // FOREST
 	{17.0, 4.0, 0.05, 0.5, -0.3, 1},  // OCEAN: moist, stable: stratus and fog
 	{20.0, 6.0, -0.05, 0.4, -0.1, 1}, // BEACH
-	{}, {}, {}, {}, // River, stone plateau and both snow forests
+	{}, {}, {}, // River and both snow forests
 	PLAINS_WEATHER, // FLOWER_PLAINS
 };
 
@@ -134,7 +133,6 @@ class NoiseGenerator {
 		double lerp(double a, double b, double t) const;
 		double grad(int hash, double x, double y) const;
 		double getErosionNoise(ivec2 pos);
-		double plateauNoise(ivec2 pos) const;
 		double getOceanNoise(ivec2 pos);
 		double getPeaksValleysNoise(ivec2 pos);
 		double getTreeNoise(ivec2 pos);

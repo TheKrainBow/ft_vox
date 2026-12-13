@@ -11,7 +11,7 @@ NoiseGenerator::NoiseGenerator(size_t seed): _seed(seed)
 	for (int i = 0; i < 512; i++) _permutation[i] = p[i % 256];
 
 	// Spline points of the height for each noise value (from -1.0 to 1.0)
-	// Continentalness: Base terrain height with plateaux
+	// Continentalness: Base terrain height
 	// Erosion: Erosion simili for somewhat smoothed out areas
 	// Peaks: High height values for mountains and peaks generation
 	std::vector<Point> continentalPoints = {{-1.0, -10.0}, {-0.4, -10.0}, {-0.3, 50.0}, {-0.1, 50.0}, {-0.05, 100.0}, {0, 100.0}, {0.1, 115}, {0.3, 125.0}, {1.0, 145.0}};
@@ -116,11 +116,6 @@ double NoiseGenerator::getOceanNoise(ivec2 pos)
 		+ 0.16 * singleNoise(pos.x * 0.00095, pos.y * 0.00095);
 }
 
-double NoiseGenerator::plateauNoise(ivec2 pos) const
-{
-	return singleNoise(pos.x * 0.00083 - 33.2, pos.y * 0.00083 + 19.7);
-}
-
 ivec2 NoiseGenerator::getBorderWarping(double x, double z)
 {
 	NoiseData nData = {
@@ -214,7 +209,6 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 	if (height < OCEAN_HEIGHT)
 		return getOceanNoise(pos) < -0.10 ? OCEAN : RIVER;
 	const bool shore = height <= OCEAN_HEIGHT + 3 && getOceanNoise(pos) < -0.08;
-	if (height > OCEAN_HEIGHT + 42 && plateauNoise(pos) > 0.51) return STONE_PLATEAU;
 
 	// Domain warp to avoid grid-aligned borders for sampling
 	pos = getBiomeBorderWarping(pos.x, pos.y);
@@ -308,11 +302,6 @@ double NoiseGenerator::getHeight(ivec2 pos)
 	double lowland = OCEAN_HEIGHT + 15 + 10 * detail + 5 * rolls + 2 * hummocks;
 	double relief = singleNoise(world.x * 0.00055 + 4.7, world.y * 0.00055 - 11.3);
 	double land = smoothBlend(lowland, std::max(lowland, hills), ramp(relief, -0.32, 0.12));
-
-	// Rounded shoulders lead onto a gently uneven rock cap. Peaks rise through it.
-	double shelf = smoothBlend(land, OCEAN_HEIGHT + 70 + 4 * detail,
-		ramp(plateauNoise(world), 0.36, 0.56));
-	land = std::max(land, shelf);
 
 	// Shape the flanks independently of the climate map. Warp two drainage
 	// fields at different scales so hollows cut into the sides of broad spurs.

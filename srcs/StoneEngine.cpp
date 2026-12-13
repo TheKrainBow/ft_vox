@@ -1669,7 +1669,7 @@ static const char *itemName(uint8_t block)
 	return "None";
 }
 static const char *const biomeNames[NB_BIOMES] = {
-	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Stone plateau", "Snow forest", "Dense snow forest", "Flower Plains"};
+	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Snow forest", "Dense snow forest", "Flower Plains"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
 
@@ -6000,7 +6000,7 @@ void StoneEngine::updateAudio()
 			rain *= 0.35f;
 	}
 	_audio.setRain(rain);
-	_audio.setMusic(_biome == RIVER ? OCEAN : _biome == STONE_PLATEAU ? MOUNTAINS : isSnowForest(_biome) ? SNOWY : isPlains(_biome) ? PLAINS : _biome, now);
+	_audio.setMusic(_biome == RIVER ? OCEAN : isSnowForest(_biome) ? SNOWY : isPlains(_biome) ? PLAINS : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
