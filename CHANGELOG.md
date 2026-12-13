@@ -1,4 +1,16 @@
 [next]
+Crafting
+• Crafting: the 2x2 grid in your inventory and a 3x3 grid at the new crafting table (4 planks; right click to open it, shift + right click to place a block against it)
+• Sticks, and wooden, stone, iron, golden and diamond pickaxes, axes, shovels and swords
+• Iron, golden and diamond helmets, chestplates, leggings and boots: wear them in the armour slots
+• Ores drop coal, iron ingots, gold ingots and diamonds, no furnace needed
+• Breaking works like Minecraft survival: the right tool is faster, better tools are faster still, and stone and ores drop nothing without a good enough pickaxe
+• Tools wear out and break; the bar under a tool and its tooltip show how many uses are left; two worn tools of the same kind in the grid make one repaired tool
+• A tool belt in your inventory: one pickaxe, one axe and one shovel, taken out on their own when you break stone, wood or dirt, and hanging on your belt otherwise; a worn-out belt tool stays on the belt until you repair it
+• Your best sword is carried on your back
+• You see the block or tool in your hand, and so do other players
+• Every block and item is in the creative inventory
+
 World
 • Faster world generation: the world loads in about half the time
 • Caves have slightly new shapes: in existing worlds your builds stay, the caves around them may move a little

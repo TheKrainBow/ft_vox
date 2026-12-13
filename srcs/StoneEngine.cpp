@@ -653,6 +653,10 @@ void StoneEngine::pollServer()
 				if (items::isTool(was.block) && was.damage + 2 >= max && inventory::empty(synced.slots[i]))
 					_audio.toolBroken();
 			}
+			for (int i = 0; i < net::BELT_SLOTS; ++i) // a belt tool stays, worn out
+				if (!inventory::broken(_world->inventory.belt[i]) && inventory::broken(synced.belt[i])
+					&& synced.belt[i].block == _world->inventory.belt[i].block)
+					_audio.toolBroken();
 			_world->inventory = synced;
 			_world->inventory.selected = selected;
 			toolbarChanged();
@@ -721,6 +725,7 @@ void StoneEngine::sendPlayerState()
 	s.headPitch = e.headPitch;
 	s.flags = (e.flying ? s.FLAG_FLYING : 0) | (e.swimming ? s.FLAG_SWIMMING : 0) | (e.crawling ? s.FLAG_CRAWLING : 0);
 	s.swing = e.swing;
+	s.beltInUse = e.beltInUse;
 	_world->link->send(net::encode(s));
 }
 
@@ -3876,7 +3881,7 @@ void StoneEngine::drawBreakOverlay()
 	std::unordered_map<ivec3, uint8_t, ivec3_hash> stages = _world->breakStages;
 	if (_breakTarget)
 	{
-		const float seconds = inventory::breakSeconds(_breakTargetBlock, _world->inventory.slots[_world->inventory.selected].block);
+		const float seconds = inventory::breakSeconds(_breakTargetBlock, inventory::toolIdFor(_world->inventory, _breakTargetBlock));
 		const int own = seconds > 0.0f ? int((glfwGetTime() - _breakStart) / seconds * net::BreakProgress::STAGES) : 0;
 		uint8_t &stage = stages.try_emplace(*_breakTarget, uint8_t(0)).first->second;
 		stage = uint8_t(std::clamp(std::max<int>(stage, own), 0, net::BreakProgress::STAGES - 1));
@@ -5566,7 +5571,14 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.crawling = _world->player.isCrawling();
 	e.hideHead = !_thirdPerson;
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
-	e.held = _world->inventory.slots[_world->inventory.selected].block;
+	const net::Inventory &inv = _world->inventory;
+	e.held = inv.slots[inv.selected].block;
+	for (int i = 0; i < net::BELT_SLOTS; ++i)
+		e.belt[i] = inv.belt[i].block;
+	const int sword = inventory::bestSword(inv);
+	e.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
+	const bool beltOut = _world->gamemode == net::GameMode::SURVIVAL && _beltSlot >= 0 && glfwGetTime() < _beltUntil;
+	e.beltInUse = beltOut ? uint8_t(_beltSlot + 1) : 0;
 	// A camera pulled in close to the head would only show the inside of the model.
 	e.visible = !_thirdPerson || _viewDistance > THIRD_PERSON_HIDE_DISTANCE;
 	animateEntity(e, dt);
@@ -5818,6 +5830,13 @@ void StoneEngine::updateBlockBreaking()
 			return stop();
 		}
 		startSwing(_world->entities[0], false);
+		int belt;
+		inventory::toolFor(_world->inventory, block, belt);
+		if (belt >= 0)
+		{
+			_beltSlot = belt;
+			_beltUntil = now + 1.0; // stays out while mining a row of blocks
+		}
 		if (_breakTarget != hit)
 		{
 			_breakTarget = hit;
@@ -6572,6 +6591,10 @@ static std::vector<uint8_t> itemImage(uint8_t id, int face)
 		return {};
 	if (isFlower(BlockType(id)))
 		carveBackground(pixels, w, h);
+	if (id == uint8_t(FLOWER_SHORT_GRASS)) // greyscale, tinted like its icon (drawItem)
+		for (int i = 0; i < w * h; ++i)
+			for (int c = 0; c < 3; ++c)
+				pixels[i * 4 + c] = uint8_t(pixels[i * 4 + c] * (c == 0 ? 0.38f : c == 1 ? 0.76f : 0.36f));
 	std::vector<uint8_t> out(16 * 16 * 4);
 	for (int y = 0; y < 16; ++y) // nearest: the flowers are bigger than 16x16
 		for (int x = 0; x < 16; ++x)
@@ -6733,6 +6756,8 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 		for (int i = 0; i < 4; ++i) // the 2x2: cells 0, 1, 3, 4 of the grid
 			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + (i % 2) + 3 * (i / 2));
 		box(8.0f, 1.5f, inventory::CRAFT_OUTPUT);
+		for (int i = 0; i < net::BELT_SLOTS; ++i) // the belt, under the craft
+			box(5.0f + float(i), 3.0f, inventory::BELT_SLOT + i);
 		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
 			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
 	}
@@ -6778,6 +6803,8 @@ net::Slot StoneEngine::inventorySlot(int id) const
 		return inv.craft[id - inventory::CRAFT_SLOT];
 	if (id >= inventory::ARMOR_SLOT && id < inventory::ARMOR_SLOT + net::ARMOR_SLOTS)
 		return inv.armor[id - inventory::ARMOR_SLOT];
+	if (id >= inventory::BELT_SLOT && id < inventory::BELT_SLOT + net::BELT_SLOTS)
+		return inv.belt[id - inventory::BELT_SLOT];
 	if (id >= 0 && id < net::INVENTORY_SLOTS)
 		return inv.slots[id];
 	return {};
@@ -6816,6 +6843,7 @@ void StoneEngine::drawInventory()
 		if (_previewTex)
 			_ui.image(l.previewX, l.previewY, l.previewW, l.previewH, _previewTex);
 		_ui.text("Crafting", l.x + pad + 5.0f * l.size, l.y + pad + 0.6f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("Tools", l.x + pad + 8.15f * l.size, l.y + pad + 3.5f * l.size, UI::BOLD, 20.0f * s, glm::vec4(0.85f));
 		_ui.text("->", l.x + pad + 7.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
 	}
 	else
@@ -6824,6 +6852,14 @@ void StoneEngine::drawInventory()
 	{
 		const net::Slot slot = inventorySlot(b.id);
 		drawSlot(slot, b.x, b.y, l.size, hit == b.id);
+		if (b.id >= inventory::BELT_SLOT && b.id < inventory::BELT_SLOT + net::BELT_SLOTS && inventory::empty(slot))
+		{
+			// An empty belt slot shows a faint outline of the tool it takes.
+			const auto icon = _itemIcons.find(items::tool(items::WOOD, items::ToolKind(b.id - inventory::BELT_SLOT)));
+			const float pad = l.size * 0.14f;
+			if (icon != _itemIcons.end())
+				_ui.image(b.x + pad, b.y + pad, l.size - 2.0f * pad, l.size - 2.0f * pad, icon->second, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
+		}
 		if (b.id < inventory::GRID_SLOT)
 			drawCount(slot, b.x, b.y, l.size);
 	}

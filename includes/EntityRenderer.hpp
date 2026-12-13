@@ -54,7 +54,7 @@ private:
 	std::vector<GpuModel> _models;
 	std::unordered_map<uint8_t, HeldMesh> _held; // built when first drawn; count 0: nothing to draw
 	glm::vec3 _hand{0.0f};                       // the right hand in model space (bottom of arm_r)
-	int _armR = -1;
+	int _armR = -1, _body = -1;
 	FaceSheet _eyes, _mouths;
 	std::vector<glm::mat4> _pose; // scratch
 	GLuint _program = 0, _shadowProgram = 0;

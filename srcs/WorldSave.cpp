@@ -223,6 +223,11 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 		p.inventory.armor[i].count = p.inventory.armor[i].block ? 1 : 0;
 		word("armorDamage" + std::to_string(i), p.inventory.armor[i].damage);
 	}
+	for (int i = 0; i < net::BELT_SLOTS; ++i) {
+		byte("belt" + std::to_string(i), p.inventory.belt[i].block);
+		p.inventory.belt[i].count = p.inventory.belt[i].block ? 1 : 0;
+		word("beltDamage" + std::to_string(i), p.inventory.belt[i].damage);
+	}
 	byte("selected", p.inventory.selected);
 	if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) return std::nullopt;
 	return p;
@@ -239,6 +244,8 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 			<< "\ndamage" << i << "=" << p.inventory.slots[i].damage << "\n";
 	for (int i = 0; i < net::ARMOR_SLOTS; ++i)
 		out << "armor" << i << "=" << int(p.inventory.armor[i].block) << "\narmorDamage" << i << "=" << p.inventory.armor[i].damage << "\n";
+	for (int i = 0; i < net::BELT_SLOTS; ++i)
+		out << "belt" << i << "=" << int(p.inventory.belt[i].block) << "\nbeltDamage" << i << "=" << p.inventory.belt[i].damage << "\n";
 	out << "selected=" << int(p.inventory.selected) << "\n";
 	return writeFile((fs::path(dir) / "players" / (username + ".cfg")).string(), out.str());
 }

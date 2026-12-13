@@ -17,6 +17,7 @@ constexpr int STACK = 64; // the largest stack (items::maxStack)
 constexpr uint8_t CRAFT_SLOT = 36;   // 36..44 the 3x3 grid; the inventory screen uses cells 0, 1, 3, 4
 constexpr uint8_t CRAFT_OUTPUT = 45;
 constexpr uint8_t ARMOR_SLOT = 46;   // 46..49 helmet to boots
+constexpr uint8_t BELT_SLOT = 50;    // 50..52 the belt: pickaxe, axe, shovel
 constexpr uint8_t GRID_SLOT = 100;   // 100 + cell: the creative grid (creative only)
 
 enum Action : uint8_t {
@@ -62,6 +63,18 @@ inline bool isItem(uint8_t id)
 inline bool isBlock(uint8_t id) { return id < items::FIRST && id != uint8_t(AIR); }
 
 inline net::Slot item(uint8_t id, int count = 1) { return {id, uint8_t(count), 0}; }
+// A tool or armour piece with no uses left: kept (on the belt), but used as nothing.
+inline bool broken(const net::Slot &s)
+{
+	const uint16_t max = items::maxDamage(s.block);
+	return max && s.damage >= max;
+}
+// The belt slot a tool goes in (pickaxe, axe, shovel), -1: none.
+inline int beltSlotOf(uint8_t id)
+{
+	const items::ToolKind k = items::toolKind(id);
+	return k == items::PICKAXE || k == items::AXE || k == items::SHOVEL ? int(k) : -1;
+}
 inline bool empty(const net::Slot &s) { return s.block == uint8_t(AIR) || s.count == 0; }
 inline int stackOf(uint8_t id) { return items::maxStack(id); }
 // Two slots that may merge into one stack (same item, both new).
@@ -79,13 +92,17 @@ inline net::Inventory sanitize(net::Inventory inv)
 		if (!isItem(s.block) || s.count == 0) { s = {}; return; }
 		s.count = uint8_t(std::min<int>(s.count, stackOf(s.block)));
 		const uint16_t max = items::maxDamage(s.block);
-		s.damage = max ? std::min<uint16_t>(s.damage, uint16_t(max - 1)) : 0;
+		s.damage = max ? std::min<uint16_t>(s.damage, max) : 0;
 	};
 	for (net::Slot &s : inv.slots) clean(s);
 	for (net::Slot &s : inv.craft) clean(s);
 	for (int i = 0; i < net::ARMOR_SLOTS; ++i) {
 		clean(inv.armor[i]);
 		if (!empty(inv.armor[i]) && items::armorPiece(inv.armor[i].block) != i) inv.armor[i] = {};
+	}
+	for (int i = 0; i < net::BELT_SLOTS; ++i) {
+		clean(inv.belt[i]);
+		if (!empty(inv.belt[i]) && beltSlotOf(inv.belt[i].block) != i) inv.belt[i] = {};
 	}
 	clean(inv.cursor);
 	inv.selected %= net::TOOLBAR_SLOTS;
@@ -210,6 +227,19 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 		consumeCraft(inv);
 		return true;
 	}
+	if (slot >= BELT_SLOT && slot < BELT_SLOT + net::BELT_SLOTS) {
+		net::Slot &b = inv.belt[slot - BELT_SLOT];
+		if (action == SHIFT) {
+			if (empty(b) || add(inv, b) > 0) return false; // full: it stays on
+			b = {};
+			return true;
+		}
+		if (action != LEFT && action != RIGHT) return false;
+		if (!empty(cursor) && beltSlotOf(cursor.block) != slot - BELT_SLOT) return false;
+		if (empty(cursor) && empty(b)) return false;
+		std::swap(cursor, b);
+		return true;
+	}
 	if (slot >= ARMOR_SLOT && slot < ARMOR_SLOT + net::ARMOR_SLOTS) {
 		const int piece = slot - ARMOR_SLOT;
 		net::Slot &a = inv.armor[piece];
@@ -259,6 +289,10 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 		const items::Piece piece = items::armorPiece(s.block);
 		if (slot < net::INVENTORY_SLOTS && piece != items::NO_PIECE && empty(inv.armor[piece])) {
 			std::swap(inv.armor[piece], s); // armour goes on first
+			return true;
+		}
+		if (const int b = beltSlotOf(s.block); slot < net::INVENTORY_SLOTS && b >= 0 && empty(inv.belt[b])) {
+			std::swap(inv.belt[b], s); // so do belt tools
 			return true;
 		}
 		int left;
@@ -315,6 +349,9 @@ inline BlockRule ruleOf(BlockType block)
 constexpr int HARVEST_LEVEL[items::TIERS] = {0, 1, 2, 0, 3};
 
 // Whether breaking `block` with `held` in hand drops it.
+// What a slot counts as in the hand: nothing when broken.
+inline uint8_t usable(const net::Slot &s) { return broken(s) ? uint8_t(0) : s.block; }
+
 inline bool canHarvest(BlockType block, uint8_t held)
 {
 	const BlockRule r = ruleOf(block);
@@ -358,17 +395,56 @@ inline int wearOf(BlockType block, uint8_t held)
 	return items::toolKind(held) == items::SWORD ? 2 : 1;
 }
 
-// Spends `uses` of the slot's item; true when it broke (the slot is then empty).
-inline bool wear(net::Slot &s, int uses)
+// Spends `uses` of the slot's item; true when it broke. A tool in the hand is then
+// gone; one on the belt (`keep`) stays at no uses left, and is no longer used.
+inline bool wear(net::Slot &s, int uses, bool keep = false)
 {
 	const uint16_t max = items::maxDamage(s.block);
-	if (!max || uses <= 0 || empty(s)) return false;
+	if (!max || uses <= 0 || empty(s) || broken(s)) return false;
 	if (s.damage + uses >= max) {
-		s = {};
+		if (keep) s.damage = max;
+		else s = {};
 		return true;
 	}
 	s.damage = uint16_t(s.damage + uses);
 	return false;
+}
+
+// The tool that breaks `block`: the hand's when it is the right kind, else the belt's
+// of that kind if it is not broken, else the hand's whatever it holds. `belt`: -1 the
+// hand, else the belt slot used.
+inline net::Slot &toolFor(net::Inventory &inv, BlockType block, int &belt)
+{
+	net::Slot &hand = inv.slots[inv.selected];
+	const items::ToolKind kind = ruleOf(block).tool;
+	const int b = kind == items::PICKAXE || kind == items::AXE || kind == items::SHOVEL ? int(kind) : -1;
+	belt = -1;
+	if (b < 0 || (items::toolKind(usable(hand)) == kind)) return hand;
+	if (!empty(inv.belt[b]) && !broken(inv.belt[b])) {
+		belt = b;
+		return inv.belt[b];
+	}
+	return hand;
+}
+inline uint8_t toolIdFor(const net::Inventory &inv, BlockType block)
+{
+	int belt;
+	return usable(toolFor(const_cast<net::Inventory &>(inv), block, belt));
+}
+
+// Swords from the weakest: wood, gold, stone, iron, diamond (Minecraft's damage).
+// The best one in the slots (the first of equals), -1: none.
+inline int bestSword(const net::Inventory &inv)
+{
+	constexpr int RANK[items::TIERS] = {0, 2, 3, 1, 4};
+	int best = -1;
+	for (int i = 0; i < net::INVENTORY_SLOTS; ++i) {
+		const uint8_t id = inv.slots[i].block;
+		if (items::toolKind(id) == items::SWORD && !broken(inv.slots[i])
+			&& (best < 0 || RANK[items::toolTier(id)] > RANK[items::toolTier(inv.slots[best].block)]))
+			best = i;
+	}
+	return best;
 }
 
 }

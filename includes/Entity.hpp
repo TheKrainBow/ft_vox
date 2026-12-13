@@ -38,7 +38,20 @@ struct Entity {
 	float swimPhase = 0.0f;
 	float voice = 0.0f;       // loudness of what they say now, 0..1 (the mouth)
 	uint8_t held = 0;         // block or item in the right hand (Items.hpp), 0: none
+	uint8_t belt[3] = {};     // pickaxe, axe, shovel on the belt
+	uint8_t back = 0;         // sword on the back
+	uint8_t beltInUse = 0;    // 1 + the belt slot whose tool is wanted in the hand, 0: none
+	uint8_t beltShown = 0;    // 1 + the belt slot being drawn or put back (animateEntity)
+	float beltDraw = 0.0f;    // 0 on the belt .. 1 in the hand
 };
+
+constexpr float BELT_DRAW_SECONDS = 0.15f;
+
+// What the right hand shows: the belt tool once more than half drawn, else the held item.
+inline uint8_t handItem(const Entity &e)
+{
+	return e.beltShown && e.beltDraw > 0.5f ? e.belt[e.beltShown - 1] : e.held;
+}
 
 constexpr float WALK_SPEED = 5.0f;    // blocks per second (MOVEMENT_SPEED in world units)
 constexpr float SPRINT_SPEED = 10.0f;
@@ -107,6 +120,10 @@ inline void animateEntity(Entity &e, float dt)
 	const float radiansPerBlock = 2.6f + (1.5f - 2.6f) * e.strideAmount;
 	e.walkPhase = std::fmod(e.walkPhase + dt * speed * radiansPerBlock, 2.0f * float(M_PI));
 	if (e.swing >= 0.0f && (e.swing += dt / SWING_SECONDS) >= 1.0f) e.swing = -1.0f;
+	// Belt tool: drawn to the hand, or put back, in BELT_DRAW_SECONDS.
+	if (e.beltInUse) e.beltShown = e.beltInUse;
+	e.beltDraw = std::clamp(e.beltDraw + (e.beltInUse ? dt : -dt) / BELT_DRAW_SECONDS, 0.0f, 1.0f);
+	if (e.beltDraw <= 0.0f) e.beltShown = 0;
 
 	// Flying and front crawl: the body points along its motion (it follows the
 	// mouse); else upright.
@@ -183,6 +200,9 @@ inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<gl
 	// Hit / place swing: the right arm comes up in front and back down, over any pose.
 	const float hit = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;
 	pose[ARM_R] = mix(pose[ARM_R], Limb{-100.0f * deg}, hit);
+	// Drawing a tool from the belt or putting it back: the arm reaches back to the hip.
+	const float reach = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) : 0.0f;
+	pose[ARM_R] = mix(pose[ARM_R], Limb{35.0f * deg, -20.0f * deg}, reach);
 
 	out.assign(model.parts.size(), glm::mat4(1.0f));
 	for (size_t i = 0; i < model.parts.size(); ++i) {

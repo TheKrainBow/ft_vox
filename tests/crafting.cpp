@@ -114,9 +114,9 @@ int main()
 
 	// Tools do not stack; moving one keeps its wear.
 	inv = {};
-	inv.slots[9] = {tool(IRON, AXE), 1, 77};
-	inv.slots[0] = {tool(IRON, AXE), 1, 0};
-	assert(click(inv, 9, SHIFT, false) && inv.slots[1] == Slot({tool(IRON, AXE), 1, 77}) && inv.slots[0].damage == 0);
+	inv.slots[9] = {tool(IRON, SWORD), 1, 77}; // swords: no belt slot to go to
+	inv.slots[0] = {tool(IRON, SWORD), 1, 0};
+	assert(click(inv, 9, SHIFT, false) && inv.slots[1] == Slot({tool(IRON, SWORD), 1, 77}) && inv.slots[0].damage == 0);
 	assert(click(inv, 1, LEFT, false) && click(inv, 0, LEFT, false)); // swap, not merge
 	assert(inv.slots[0].damage == 77 && inv.cursor.damage == 0);
 
@@ -132,13 +132,48 @@ int main()
 	assert(click(inv, 5, SHIFT, false) && inv.armor[3] == Slot({armor(2, BOOTS), 1, 3}) && inv.slots[5] == Slot{});
 	assert(click(inv, ARMOR_SLOT + 3, SHIFT, false) && inv.armor[3] == Slot{} && inv.slots[0].damage == 3);
 
-	// sanitize: wear only on items that wear, below their uses; armour only in its slot.
+	// Belt: one tool of its kind per slot; shift puts it on; breaking uses it when the
+	// hand has no tool of that kind; worn out it stays, unused.
+	inv = {};
+	inv.cursor = item(tool(IRON, AXE));
+	assert(!click(inv, BELT_SLOT + 0, LEFT, false) && click(inv, BELT_SLOT + 1, LEFT, false) && inv.belt[1].block == tool(IRON, AXE));
+	inv.slots[10] = item(tool(STONE_TIER, PICKAXE));
+	inv.slots[11] = item(tool(WOOD, SHOVEL));
+	assert(click(inv, 10, SHIFT, false) && click(inv, 11, SHIFT, false) && inv.belt[0].block == tool(STONE_TIER, PICKAXE));
+	assert(inv.belt[2].block == tool(WOOD, SHOVEL) && inv.slots[10] == Slot{});
+	int belt;
+	inv.slots[0] = item(uint8_t(DIRT), 5); // a block in the hand
+	assert(&toolFor(inv, STONE, belt) == &inv.belt[0] && belt == 0);
+	assert(&toolFor(inv, LOG, belt) == &inv.belt[1] && &toolFor(inv, GRASS, belt) == &inv.belt[2]);
+	assert(&toolFor(inv, LEAF, belt) == &inv.slots[0] && belt == -1);
+	assert(breakSeconds(STONE, toolIdFor(inv, STONE)) == breakSeconds(STONE, tool(STONE_TIER, PICKAXE)));
+	inv.slots[0] = item(tool(DIAMOND_TIER, PICKAXE)); // the hand's own pickaxe wins
+	assert(&toolFor(inv, STONE, belt) == &inv.slots[0] && belt == -1);
+	inv.slots[0] = {};
+	inv.belt[2].damage = 58;
+	assert(wear(inv.belt[2], 1, true) && inv.belt[2].damage == 59 && broken(inv.belt[2]));
+	assert(&toolFor(inv, DIRT, belt) == &inv.slots[0] && toolIdFor(inv, DIRT) == 0);
+	assert(!wear(inv.belt[2], 1, true) && inv.belt[2].damage == 59);
+	assert(click(inv, BELT_SLOT + 2, SHIFT, false) && inv.belt[2] == Slot{} && inv.slots[0] == Slot({tool(WOOD, SHOVEL), 1, 59}));
+	assert(toolIdFor(inv, DIRT) == 0); // broken in the hand: nothing
+
+	// The best sword: diamond over iron over stone over gold over wood.
+	inv = {};
+	assert(bestSword(inv) == -1);
+	inv.slots[3] = item(tool(GOLD, SWORD));
+	inv.slots[20] = item(tool(STONE_TIER, SWORD));
+	inv.slots[5] = item(tool(WOOD, SWORD));
+	assert(bestSword(inv) == 20);
+	inv.slots[30] = item(tool(DIAMOND_TIER, SWORD));
+	assert(bestSword(inv) == 30);
+
+	// sanitize: wear only on items that wear, up to their uses; armour only in its slot.
 	inv = {};
 	inv.slots[0] = {STICK, 3, 9};
 	inv.slots[1] = {tool(WOOD, AXE), 5, 500};
 	inv.armor[0] = item(armor(0, BOOTS));
 	inv = sanitize(inv);
-	assert(inv.slots[0] == item(STICK, 3) && inv.slots[1] == Slot({tool(WOOD, AXE), 1, 58}) && inv.armor[0] == Slot{});
+	assert(inv.slots[0] == item(STICK, 3) && inv.slots[1] == Slot({tool(WOOD, AXE), 1, 59}) && inv.armor[0] == Slot{});
 
 	// Saves: wear and armour round-trip; a save without them loads new and bare.
 	const std::string dir = "/tmp/ft_vox-crafting-test";
@@ -147,14 +182,16 @@ int main()
 	save::PlayerSave p;
 	p.inventory.slots[3] = {tool(DIAMOND_TIER, PICKAXE), 1, 1000};
 	p.inventory.armor[1] = {armor(2, CHESTPLATE), 1, 12};
+	p.inventory.belt[1] = {tool(GOLD, AXE), 1, 32};
 	assert(save::writePlayer(dir, "alice", p));
 	const auto back = save::readPlayer(dir, "alice");
-	assert(back && back->inventory.slots[3] == p.inventory.slots[3] && back->inventory.armor[1] == p.inventory.armor[1]);
+	assert(back && back->inventory.slots[3] == p.inventory.slots[3] && back->inventory.armor[1] == p.inventory.armor[1]
+		&& back->inventory.belt[1] == p.inventory.belt[1]);
 	std::ofstream(dir + "/players/bob.cfg") << "x=0\ny=100\nz=0\nyaw=0\npitch=0\ngamemode=0\nslot0=83\ncount0=5\nselected=0\n";
 	const auto old = save::readPlayer(dir, "bob");
 	assert(old && old->inventory.slots[0] == item(uint8_t(STONE), 5) && old->inventory.armor[0] == Slot{});
 	std::filesystem::remove_all(dir);
 
-	std::cout << "Crafting recipes, repair, tools, wear, armour and saves passed" << std::endl;
+	std::cout << "Crafting recipes, repair, tools, wear, armour, belt, best sword and saves passed" << std::endl;
 	return 0;
 }

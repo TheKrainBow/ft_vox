@@ -58,6 +58,9 @@ public:
 			e.swimming = latest.flags & net::EntityState::FLAG_SWIMMING;
 			e.crawling = latest.flags & net::EntityState::FLAG_CRAWLING;
 			e.held = latest.held;
+			std::copy(std::begin(latest.belt), std::end(latest.belt), e.belt);
+			e.back = latest.back;
+			e.beltInUse = latest.beltInUse;
 			e.model = 0;
 			e.id = id;
 			animateEntity(e, dt);

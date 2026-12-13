@@ -220,6 +220,8 @@ class StoneEngine {
 		bool _inventoryOpen = false;
 		bool _survivalTab = false; // creative: the survival tab is shown
 		std::optional<glm::ivec3> _tableOpen; // the crafting table whose 3x3 screen is open
+		int _beltSlot = -1;      // the belt tool last used to break, shown in the hand...
+		double _beltUntil = 0.0; // ...until then (put back a moment after the last hit)
 		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
 		int _previewW = 0, _previewH = 0;
 		double _lastSpacePress = -1.0;   // double Space: creative flight

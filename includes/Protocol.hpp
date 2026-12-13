@@ -49,12 +49,14 @@ constexpr int TOOLBAR_SLOTS = 9;
 constexpr int INVENTORY_SLOTS = 36; // 0..8 the toolbar, 9..35 the storage
 constexpr int CRAFT_SLOTS = 9;      // the 3x3 grid, row by row; the inventory's 2x2 is cells 0, 1, 3, 4
 constexpr int ARMOR_SLOTS = 4;      // helmet, chestplate, leggings, boots
+constexpr int BELT_SLOTS = 3;       // pickaxe, axe, shovel: used when breaking their blocks
 // A player's items, kept by the server (rules in Inventory.hpp). The craft grid and
 // the item held on the mouse go back into the slots when the screen closes.
 struct Inventory {
 	Slot slots[INVENTORY_SLOTS];
 	Slot craft[CRAFT_SLOTS];
 	Slot armor[ARMOR_SLOTS];
+	Slot belt[BELT_SLOTS];
 	Slot cursor;
 	uint8_t selected = 0; // toolbar slot, 0..8
 };
@@ -94,6 +96,9 @@ struct EntityState {
 	uint8_t flags = 0;
 	float swing = -1.0f;
 	uint8_t held = 0; // the selected slot's block or item (set by the server)
+	uint8_t belt[BELT_SLOTS] = {}; // the tools on the belt (set by the server)
+	uint8_t back = 0;              // the sword on the back (set by the server)
+	uint8_t beltInUse = 0;         // 1 + the belt slot whose tool is in the hand, 0: none (the client's, drawn only)
 };
 // Server -> client every second; client (op) -> server to set it.
 struct Time {
@@ -274,6 +279,7 @@ template <class IO> void io(IO &x, Inventory &m) {
 	for (Slot &s : m.slots) io(x, s);
 	for (Slot &s : m.craft) io(x, s);
 	for (Slot &s : m.armor) io(x, s);
+	for (Slot &s : m.belt) io(x, s);
 	io(x, m.cursor); x(m.selected);
 }
 template <class IO> void io(IO &x, Welcome &m) {
@@ -282,6 +288,8 @@ template <class IO> void io(IO &x, Welcome &m) {
 template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {
 	x(m.id); x(m.type); x(m.position); x(m.velocity); x(m.bodyYaw); x(m.headYaw); x(m.headPitch); x(m.flags); x(m.swing); x(m.held);
+	for (uint8_t &b : m.belt) x(b);
+	x(m.back); x(m.beltInUse);
 }
 template <class IO> void io(IO &x, Time &m) { x(m.value); x(m.weatherTicks); x(m.weather); x(m.weatherUntil); x(m.skippedTime); }
 template <class IO> void io(IO &x, Rules &m) { x(m.pauseTime); x(m.gravity); x(m.generation); x(m.tickRate); }

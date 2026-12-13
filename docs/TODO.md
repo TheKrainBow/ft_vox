@@ -11,15 +11,17 @@ is not: a saved spectator loads as creative.
 
 ## Survival
 
-- Tools: blocks that need one (stone, cobble, ores, snow) still drop without it, at the
-  bare-hand time (x5); `inventory::dropOf` and `breakSeconds`.
 - Crack textures instead of the dark overlay (`StoneEngine::drawBreakOverlay`).
 - Pickup animation: the drop goes straight into the inventory; make it fly to the player
   ("suction"). Full inventory: the drop is lost (no items on the ground).
 - Plants and cacti falling with a broken block (`ServerCore::dropUnsupported`) drop nothing.
-- Armor: the 4 slots accept nothing yet.
-- Crafting: only one-item recipes (log -> 4 planks); shaped recipes and the 3x3 crafting
-  table.
+- Armour is only worn: it does not reduce damage (there is none yet) and never wears,
+  and it is not drawn on the player model.
+- Item names over the toolbar use the slot; no tooltip on the HUD toolbar.
+- Held items, belt tools and the back sword cast no shadow (`EntityRenderer::renderShadows`).
+- Tool break sound: the client guesses it from the inventory sync (a tool 1-2 uses from
+  breaking that vanished); a server message would be exact.
+- Repair only in the grid (two of the same item); no anvil, no enchantments.
 - The server does not check line of sight for breaking (reach only).
 
 ## Inventory

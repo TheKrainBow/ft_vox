@@ -517,7 +517,12 @@ void ServerCore::onState(Client &client, EntityState state)
 {
 	state.id = client.id;
 	state.type = 0;
-	state.held = client.inventory.slots[client.inventory.selected].block;
+	const Inventory &inv = client.inventory;
+	state.held = inv.slots[inv.selected].block;
+	for (int i = 0; i < BELT_SLOTS; ++i) state.belt[i] = inv.belt[i].block;
+	const int sword = inventory::bestSword(inv);
+	state.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
+	if (state.beltInUse > BELT_SLOTS) state.beltInUse = 0;
 	const auto now = Clock::now();
 	if (client.hasState) {
 		const float dt = std::chrono::duration<float>(now - client.stateTime).count();
@@ -639,7 +644,7 @@ void ServerCore::stepBreaks()
 		if (b.block != block) b = {block, 0.0f, BreakProgress::NONE};
 		// Each hitter adds what its own tool gives.
 		for (const Client *c : who) {
-			const float seconds = inventory::breakSeconds(block, c->inventory.slots[c->inventory.selected].block);
+			const float seconds = inventory::breakSeconds(block, inventory::toolIdFor(c->inventory, block));
 			b.progress += seconds <= 0.0f ? 1.0f : 1.0f / (seconds * std::max<int>(1, _config.rules.tickRate));
 		}
 		if (b.progress < 1.0f) {
@@ -654,11 +659,13 @@ void ServerCore::stepBreaks()
 		Client *first = *std::min_element(who.begin(), who.end(),
 			[](const Client *a, const Client *b) { return a->breakingSince < b->breakingSince; });
 		for (Client *c : who) c->breaking.reset(); // each starts the next block itself
-		// The first hitter's tool decides the drop and wears.
-		Slot &tool = first->inventory.slots[first->inventory.selected];
-		const uint8_t drop = inventory::canHarvest(block, tool.block) ? inventory::dropOf(block) : uint8_t(AIR);
-		const int uses = inventory::wearOf(block, tool.block);
-		inventory::wear(tool, uses);
+		// The first hitter's tool (in the hand or from the belt) decides the drop and wears.
+		int belt;
+		Slot &tool = inventory::toolFor(first->inventory, block, belt);
+		const uint8_t id = inventory::usable(tool);
+		const uint8_t drop = inventory::canHarvest(block, id) ? inventory::dropOf(block) : uint8_t(AIR);
+		const int uses = inventory::wearOf(block, id);
+		inventory::wear(tool, uses, belt >= 0);
 		if (drop != uint8_t(AIR))
 			inventory::add(first->inventory, drop, 1); // full: lost
 		if (drop != uint8_t(AIR) || uses) syncInventory(*first);

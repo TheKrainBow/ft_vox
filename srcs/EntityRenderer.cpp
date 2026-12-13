@@ -16,6 +16,8 @@ void EntityRenderer::init()
 			makeFaceQuad(_models.back());
 	}
 	// The right hand: the bottom middle of arm_r, where held items go.
+	if (const GpuModel *m = model(MODEL_PLAYER))
+		_body = m->data.partIndex("body");
 	if (const GpuModel *m = model(MODEL_PLAYER); m && (_armR = m->data.partIndex("arm_r")) >= 0) {
 		const EntityModel::Part &arm = m->data.parts[size_t(_armR)];
 		glm::vec3 lo(1e9f), hi(-1e9f);
@@ -244,14 +246,32 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 			glDrawArrays(GL_TRIANGLES, m->data.parts[i].first, m->data.parts[i].count);
 		}
 		// In the right hand; in first person renderFirstPerson draws it instead.
-		if (e.held && !e.hideHead && _armR >= 0 && e.model == MODEL_PLAYER) {
+		const uint8_t inHand = handItem(e);
+		if (inHand && !e.hideHead && _armR >= 0 && e.model == MODEL_PLAYER) {
 			glm::mat4 hand = placement * _pose[size_t(_armR)] * glm::translate(glm::mat4(1.0f), _hand);
-			if (isCube(e.held))
+			if (isCube(inHand))
 				hand = glm::scale(glm::translate(hand, glm::vec3(0.0f, -0.08f, 0.1f)), glm::vec3(0.25f));
 			else // the icon's x along the front (+Z), its handle (bottom left) in the hand
 				hand = glm::translate(glm::scale(glm::rotate(hand, glm::radians(-90.0f), glm::vec3(0, 1, 0)), glm::vec3(0.6f)),
 					glm::vec3(0.3f, 0.3f, 0.0f));
-			drawHeld(e.held, hand);
+			drawHeld(inHand, hand);
+			glBindTexture(GL_TEXTURE_2D, m->texture);
+		}
+		// Belt tools hang at the hips (pickaxe right, axe left, shovel behind), tips down;
+		// the sword is across the back. Not the one in the hand.
+		if (_body >= 0 && e.model == MODEL_PLAYER) {
+			const glm::mat4 body = placement * _pose[size_t(_body)];
+			auto at = [&](glm::vec3 pos, float turn, float tilt, float scale) {
+				glm::mat4 t = glm::rotate(glm::translate(body, pos), glm::radians(turn), glm::vec3(0, 1, 0));
+				return glm::scale(glm::rotate(t, glm::radians(tilt), glm::vec3(0, 0, 1)), glm::vec3(scale));
+			};
+			const glm::mat4 places[3] = {at({-0.29f, 0.82f, 0.02f}, 90.0f, -135.0f, 0.42f),
+				at({0.29f, 0.82f, 0.02f}, -90.0f, -135.0f, 0.42f), at({0.08f, 0.86f, -0.16f}, 180.0f, -135.0f, 0.42f)};
+			for (int i = 0; i < 3; ++i)
+				if (e.belt[i] && !(e.beltShown == i + 1 && e.beltDraw > 0.5f))
+					drawHeld(e.belt[i], places[i]);
+			if (e.back)
+				drawHeld(e.back, at({0.0f, 1.1f, -0.17f}, 180.0f, 0.0f, 0.75f));
 			glBindTexture(GL_TEXTURE_2D, m->texture);
 		}
 		if (m->faceVao && !e.hideHead) {
@@ -374,7 +394,8 @@ void EntityRenderer::drawHeld(uint8_t id, const glm::mat4 &model)
 
 void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos)
 {
-	if (!_program || !e.held) return;
+	const uint8_t item = handItem(e);
+	if (!_program || !item) return;
 	glUniformMatrix4fv(glGetUniformLocation(_program, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniformMatrix4fv(glGetUniformLocation(_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
 	glUniform3fv(glGetUniformLocation(_program, "cameraPos"), 1, glm::value_ptr(cameraPos));
@@ -383,19 +404,21 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	// In view space (x right, y up, -z ahead), then back to camera-relative world.
 	const float swing = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;
 	const float bob = e.walkAmount * (1.0f - e.flyAmount);
+	// Changing to or from a belt tool: the hand dips out of view and comes back with the other.
+	const float dip = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) * 0.35f : 0.0f;
 	glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(
 		0.42f + std::sin(e.walkPhase) * 0.025f * bob - 0.12f * swing,
-		-0.40f - std::abs(std::cos(e.walkPhase)) * 0.035f * bob + 0.06f * swing,
+		-0.40f - std::abs(std::cos(e.walkPhase)) * 0.035f * bob + 0.06f * swing - dip,
 		-0.72f - 0.12f * swing));
 	m = glm::rotate(m, glm::radians(-55.0f * swing), glm::vec3(1, 0, 0)); // chops down toward the target
-	if (isCube(e.held))
+	if (isCube(item))
 		m = glm::scale(glm::rotate(m, glm::radians(45.0f), glm::vec3(0, 1, 0)), glm::vec3(0.2f));
 	else // the plate turned to show its face, its tip up and ahead
 		m = glm::scale(glm::rotate(m, glm::radians(110.0f), glm::vec3(0, 1, 0)), glm::vec3(0.55f));
 	// Over the world: the depth it writes is kept in the nearest sliver, so it never goes into walls.
 	glDepthRange(0.0, 0.02);
 	glActiveTexture(GL_TEXTURE1);
-	drawHeld(e.held, glm::inverse(viewRot) * m);
+	drawHeld(item, glm::inverse(viewRot) * m);
 	glDepthRange(0.0, 1.0);
 	glBindVertexArray(0);
 	glCullFace(GL_FRONT); // the terrain passes' setting
