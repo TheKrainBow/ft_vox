@@ -38,7 +38,7 @@ Weather
 • Grey skies dim the day, and rain or snow thickens the distant fog
 • Fog that lies in the valleys on humid, calm nights and mornings, and clouds that come down to the ground
 • Volumetric clouds that follow the weather: cumulus, layers, storm towers, high veils; lit by the sun (red at sunset) and the moon, carried by the wind
-• Clouds are smooth instead of grainy, and blend from one kind of weather to the next instead of ending in tall straight walls; no light outline around blocks against a cloudy sky
+• Clouds are smooth instead of grainy, and blend from one kind of weather to the next instead of ending in tall straight walls
 • The weather: every player sees the same weather, coming from the climate of each biome, fronts carried by the wind and the time of day (F3 shows it)
 • /weather clear, cloudy, rain, storm, cumulus, stratus or altocumulus [minutes], and /weather auto (ops)
 Sky

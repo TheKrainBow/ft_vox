@@ -476,8 +476,6 @@ class StoneEngine {
 		void	updateProjection();
 		// MSAA samples: the setting, capped by the GPU (0 = off).
 		int		msaaSamples() const { return std::min(_settings.msaa, int(_maxSamples)); }
-		bool	_msaaDepthTexture = false; // msaaFBO.depth is a multisample texture (else a renderbuffer)
-		void	deleteMsaaDepth();
 
 		// Debug/test helper to add an instance at runtime
 		void	addFlower(glm::vec3 pos, int typeId=0, float rotJitter=0.0f, float scale=1.0f, float heightScale=1.0f);
