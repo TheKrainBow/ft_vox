@@ -14,7 +14,8 @@
 
 namespace lightning {
 
-constexpr float MEAN_FLASH_SECONDS = 40.0f; // per storm region: one flash every 40 s on average
+constexpr float MEAN_FLASH_SECONDS = 40.0f; // in the active storm cell: one flash every 40 s on average
+constexpr int STORM_CELL_SECONDS = 120;     // then another cumulonimbus region takes over
 constexpr float GROUND_SHARE = 0.2f;      // of the flashes, those that strike the ground
 constexpr int STORM_RADIUS = 4;            // regions around a player whose storms flash
 constexpr float SEND_DISTANCE = 2500.0f;   // blocks: players this close are told
@@ -97,7 +98,7 @@ inline float strokeTime(uint32_t seed, int i, float lead)
 }
 
 // How bright the bolt is t seconds after the message (0..1): a flash per stroke,
-// fading in 60 ms; nothing before the first.
+// fading in 200 ms; nothing before the first.
 inline float boltBrightness(uint32_t seed, float t, float lead)
 {
 	float b = 0.0f;
@@ -118,17 +119,38 @@ inline float cloudGlow(uint32_t seed, float t, float lead, bool ground)
 		return 0.0f;
 	float glow = 0.0f;
 	if (t < lead) {
-		const int pulses = ground ? 3 + int(unit(seed, 8000) * 4.0f) : 2 + int(unit(seed, 8000) * 3.0f);
+		const int pulses = 1 + int(unit(seed, 8000) * 3.0f); // 1 to 3: slow swells, not a strobe
 		for (int i = 0; i < pulses; ++i) {
-			const float at = lead * unit(seed, 8100 + i);
+			const float at = lead * unit(seed, 8100 + i) * 0.7f;
 			const float dt = t - at;
-			if (dt >= 0.0f)
+			if (dt >= 0.0f) // rises over 80 ms, fades over 250
 				glow = std::max(glow, (0.3f + 0.7f * unit(seed, 8200 + i)) * (ground ? 0.5f + 0.5f * at / lead : 1.0f)
-					* std::exp(-dt / 0.2f));
+					* std::min(1.0f, dt / 0.08f) * std::exp(-std::max(0.0f, dt - 0.08f) / 0.25f));
 		}
 		return glow;
 	}
 	return ground ? boltBrightness(seed, t, lead) : 0.0f;
+}
+
+// The channel's afterimage once struck (0..0.3), fading over half a second.
+inline float afterglow(float t, float lead) { return t < lead ? 0.0f : 0.3f * std::exp(-(t - lead) / 0.5f); }
+
+// The arcs crawling through the cloud base over the strike column (`top`) before a
+// ground strike: 2 to 4 jagged, mostly level branches, a new shape at each `flicker`.
+inline std::vector<Segment> leaderArcs(uint32_t seed, uint32_t flicker, glm::vec3 top)
+{
+	std::vector<Segment> out;
+	const uint32_t s = seed ^ (flicker * 0x9E3779B9u);
+	uint32_t n = 100;
+	const int count = 2 + int(unit(s, 1) * 3.0f);
+	for (int i = 0; i < count; ++i) {
+		const float angle = unit(s, 10 + i) * 6.2831853f, length = 20.0f + 40.0f * unit(s, 20 + i);
+		const glm::vec3 from = top + glm::vec3(0.0f, 4.0f * unit(s, 30 + i) - 2.0f, 0.0f);
+		const glm::vec3 to = from + glm::vec3(float(detmath::cos(angle)) * length, (unit(s, 40 + i) - 0.5f) * 6.0f,
+			float(detmath::sin(angle)) * length);
+		subdivide(s, n, from, to, 3, 0.35f, out);
+	}
+	return out;
 }
 
 // Seconds after the message when nothing of it shows any more.

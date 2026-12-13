@@ -40,6 +40,16 @@ int main()
 	assert(strokeCount(seed) >= 2 && strokeCount(seed) <= 4);
 	assert(cloudGlow(seed, 0.9f, 0.8f, false) == 0.0f); // a flash in the cloud ends with its lead
 
+	// The arcs before a strike: the same per flicker on every client, another shape at
+	// the next, around the strike column; the afterimage fades after the strike.
+	const glm::vec3 base(10.0f, 300.0f, 20.0f);
+	const std::vector<Segment> arcs = leaderArcs(seed, 3, base), same = leaderArcs(seed, 3, base), next = leaderArcs(seed, 4, base);
+	assert(!arcs.empty() && arcs.size() == same.size() && arcs.back().b == same.back().b);
+	assert(next.size() != arcs.size() || next.back().b != arcs.back().b);
+	for (const Segment &s : arcs)
+		assert(glm::distance(s.b, base) < 90.0f);
+	assert(afterglow(0.5f, lead) == 0.0f && afterglow(lead, lead) > 0.29f && afterglow(lead + 3.0f, lead) < 0.01f);
+
 	// What the client accepts from the network.
 	net::Lightning m;
 	m.kind = net::Lightning::GROUND, m.x = 10, m.y = 70, m.z = 20, m.cloudBase = 300.0f, m.leadMs = 800, m.seed = 7;

@@ -1038,7 +1038,7 @@ weather::RegionMap &ServerCore::weatherMap()
 }
 
 // Each second: the cumulonimbus regions within STORM_RADIUS of a player. Each tick:
-// each of them flashes with a chance of one per MEAN_FLASH_SECONDS.
+// the active one flashes with a chance of one per MEAN_FLASH_SECONDS.
 void ServerCore::stepLightning()
 {
 	const int rate = std::max<int>(1, _config.rules.tickRate);
@@ -1058,11 +1058,15 @@ void ServerCore::stepLightning()
 				}
 		}
 	}
+	if (_storms.empty())
+		return;
+	// One storm cell flashes at a time, another every STORM_CELL_SECONDS.
+	// shortcut: one cell for the whole server, so players far apart share it; one per player group if that shows.
+	const Storm &s = _storms[size_t(_tick / (uint64_t(rate) * uint64_t(lightning::STORM_CELL_SECONDS))) % _storms.size()];
 	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
-	for (const Storm &s : _storms)
-		if (unit(_lightningRandom) < 1.0f / (lightning::MEAN_FLASH_SECONDS * float(rate)))
-			flash(s, unit(_lightningRandom) < lightning::GROUND_SHARE,
-				(float(s.rx) + unit(_lightningRandom)) * weather::REGION_SIZE, (float(s.rz) + unit(_lightningRandom)) * weather::REGION_SIZE);
+	if (unit(_lightningRandom) < 1.0f / (lightning::MEAN_FLASH_SECONDS * float(rate)))
+		flash(s, unit(_lightningRandom) < lightning::GROUND_SHARE,
+			(float(s.rx) + unit(_lightningRandom)) * weather::REGION_SIZE, (float(s.rz) + unit(_lightningRandom)) * weather::REGION_SIZE);
 }
 
 void ServerCore::flash(const Storm &storm, bool ground, float x, float z)

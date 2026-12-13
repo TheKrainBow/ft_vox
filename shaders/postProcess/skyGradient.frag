@@ -108,9 +108,9 @@ void main() {
 	vec4 ray = invProjection * vec4(texCoords*2.0-1.0,1.0,1.0);
 	vec3 direction = normalize(invViewRot * ray.xyz);
 	if (physicalSky) {
-		FragColor = vec4(sampleSkyView(skyView, direction) + stars(direction) + aurora(direction) + vec3(0.55, 0.6, 0.8) * lightningFlash * 0.6, 1.0);
+		FragColor = vec4(sampleSkyView(skyView, direction) + stars(direction) + aurora(direction) + vec3(0.55, 0.6, 0.8) * lightningFlash * 0.35, 1.0);
 		return;
 	}
 	float height = pow(clamp(direction.y,0.0,1.0),0.55);
-	FragColor = vec4(mix(skyHorizonColor,skyTopColor,height) + stars(direction) + aurora(direction) + vec3(0.55, 0.6, 0.8) * lightningFlash * 0.6,1.0);
+	FragColor = vec4(mix(skyHorizonColor,skyTopColor,height) + stars(direction) + aurora(direction) + vec3(0.55, 0.6, 0.8) * lightningFlash * 0.35,1.0);
 }

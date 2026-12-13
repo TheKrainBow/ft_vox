@@ -290,7 +290,10 @@ class StoneEngine {
 		static constexpr int MAX_CLOUD_FLASHES = 4;
 		glm::vec4 _cloudFlashes[MAX_CLOUD_FLASHES] = {}; // xyz the glow's centre, w its strength
 		int _cloudFlashCount = 0;
-		float _lightningFlash = 0.0f;
+		float _lightningFlash = 0.0f;  // eased over frames: no one-frame blinks
+		float _strikeFlash = 0.0f;     // 0..1: white over the screen, a strike right here
+		fvec2 _shake{0.0f, 0.0f};      // degrees added to the view, a strike close by
+		double _lightningTime = 0.0;   // when updateLightning last ran
 		GLuint _boltProgram = 0, _boltVao = 0, _boltVbo = 0;
 		std::vector<float> _boltVertices;
 		std::vector<float> _roofHeights;

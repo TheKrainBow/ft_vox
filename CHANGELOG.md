@@ -5,7 +5,9 @@ Graphics
 • Storm clouds are dark grey
 
 Thunderstorms
-• Lightning flashes inside storm clouds, and sometimes strikes the ground: the cloud flickers just before, the bolt lights up the land and the sky
+• Lightning flashes inside storm clouds, and sometimes strikes the ground: arcs crawl through the cloud just before, the bolt lights up the land and the sky
+• One storm at a time flashes, now and then, and the sky swells and fades instead of blinking
+• A strike close to you whites out the screen, shakes the view, and leaves its glow for a moment
 • Every player sees a bolt strike the same spot
 • The air buzzes where a bolt is about to strike, then a crack, then thunder that comes later the farther away it struck
 • Ops can call a strike with /lightning [player]

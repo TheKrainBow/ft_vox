@@ -1,5 +1,7 @@
 # Thunder v2 (user feedback on snapshot a26ac8c)
 
+Status: 1-4 done (bolt onset kept instant: the return stroke is; no particles); 5 and 6 open.
+
 1. Rarer flashes: `MEAN_FLASH_SECONDS` 6 -> ~40 per region, one storm cell (not every
    cumulonimbus region) active at a time; ground share ~20 %. Server, `Lightning.hpp`.
 2. Slower sky: flash envelope ~150-300 ms rise/decay instead of 60-70 ms; fewer pulses

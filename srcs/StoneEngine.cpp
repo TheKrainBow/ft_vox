@@ -4950,8 +4950,11 @@ void StoneEngine::renderPrecipitation()
 void StoneEngine::updateLightning()
 {
 	const double now = glfwGetTime();
+	const float dt = float(std::clamp(now - _lightningTime, 0.0, 0.1));
+	_lightningTime = now;
 	std::vector<glm::vec4> glows;
-	_lightningFlash = 0.0f;
+	float flash = 0.0f, shake = 0.0f;
+	_strikeFlash = 0.0f;
 	for (lightning::Bolt &b : _world->bolts)
 	{
 		const float t = float(now - b.received);
@@ -4962,7 +4965,12 @@ void StoneEngine::updateLightning()
 			glows.push_back(glm::vec4(b.cloudPoint(), glow));
 		// The land lights up under a strike a few hundred blocks away; a flash in the cloud, less.
 		const float light = b.ground() ? lightning::boltBrightness(b.flash.seed, t, b.lead) : 0.3f * glow;
-		_lightningFlash = std::max(_lightningFlash, std::min(1.5f, 1.5f * light / (1.0f + distance / 150.0f)));
+		flash = std::max(flash, std::min(1.5f, 1.5f * light / (1.0f + distance / 150.0f)));
+		if (b.ground() && t >= b.lead)
+		{
+			_strikeFlash = std::max(_strikeFlash, light * std::clamp(1.0f - distance / 80.0f, 0.0f, 1.0f));
+			shake = std::max(shake, std::clamp(1.0f - distance / 60.0f, 0.0f, 1.0f) * std::exp(-(t - b.lead) / 0.4f));
+		}
 		if (b.ground() && !b.buzzed)
 		{
 			b.buzzed = true;
@@ -4980,6 +4988,10 @@ void StoneEngine::updateLightning()
 			_audio.thunder(at, distance);
 		}
 	}
+	// Rises in about 50 ms, falls in about 150: the land and sky swell and fade, never blink.
+	_lightningFlash += (flash - _lightningFlash) * (1.0f - std::exp(-dt / (flash > _lightningFlash ? 0.05f : 0.15f)));
+	_shake = shake > 0.01f ? fvec2{1.5f * shake * float(std::sin(now * 53.0)), 1.0f * shake * float(std::sin(now * 41.0 + 1.0))}
+						   : fvec2{0.0f, 0.0f};
 	_world->bolts.erase(std::remove_if(_world->bolts.begin(), _world->bolts.end(), [&](const lightning::Bolt &b) {
 		return b.thundered && now - b.received > lightning::duration(b.flash.seed, b.lead, b.ground());
 	}), _world->bolts.end());
@@ -4996,15 +5008,8 @@ void StoneEngine::renderLightning()
 	const double now = glfwGetTime();
 	_boltVertices.clear();
 	const float pixel = 2.0f * std::tan(glm::radians(_fov) * 0.5f) / float(std::max(1, windowHeight));
-	for (const lightning::Bolt &b : _world->bolts)
-	{
-		if (!b.ground())
-			continue;
-		const float brightness = lightning::boltBrightness(b.flash.seed, float(now - b.received), b.lead);
-		if (brightness < 0.02f)
-			continue;
-		const float haze = std::exp(-glm::distance(b.strikePoint(), _viewPos) / 4000.0f);
-		for (const lightning::Segment &s : b.path)
+	auto draw = [&](const std::vector<lightning::Segment> &path, float brightness, float haze) {
+		for (const lightning::Segment &s : path)
 		{
 			const glm::vec3 a = s.a - _viewPos, c = s.b - _viewPos;
 			const glm::vec3 along = glm::normalize(c - a);
@@ -5026,6 +5031,24 @@ void StoneEngine::renderLightning()
 						colour.r, colour.g, colour.b, colour.a, edges[k]});
 			}
 		}
+	};
+	for (const lightning::Bolt &b : _world->bolts)
+	{
+		if (!b.ground())
+			continue;
+		const float t = float(now - b.received);
+		const float haze = std::exp(-glm::distance(b.strikePoint(), _viewPos) / 4000.0f);
+		if (t < b.lead) // the charge crawling through the cloud base, a new shape 12 times a second
+		{
+			const float glow = lightning::cloudGlow(b.flash.seed, t, b.lead, true);
+			if (glow > 0.02f)
+				draw(lightning::leaderArcs(b.flash.seed, uint32_t(t * 12.0f),
+					glm::vec3(float(b.flash.x) + 0.5f, b.flash.cloudBase, float(b.flash.z) + 0.5f)), 0.6f * glow, haze);
+			continue;
+		}
+		const float brightness = std::max(lightning::boltBrightness(b.flash.seed, t, b.lead), lightning::afterglow(t, b.lead));
+		if (brightness >= 0.02f)
+			draw(b.path, brightness, haze);
 	}
 	if (_boltVertices.empty())
 		return;
@@ -5158,7 +5181,7 @@ void StoneEngine::renderSolidObjects()
 // The camera's angles, turned round in the front view to look back at the player.
 fvec2 StoneEngine::viewAngles()
 {
-	const fvec2 a = _world->camera.getAngles();
+	const fvec2 a = _world->camera.getAngles() + _shake;
 	return _frontView && _thirdPerson && !_menuWorld ? fvec2{a.x + 180.0f, -a.y} : a;
 }
 
@@ -5353,6 +5376,8 @@ void StoneEngine::renderOverlayAndUI()
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
 	beginUIFrame();
+	if (_strikeFlash > 0.01f && !_menuWorld) // a strike right here whites out the screen
+		_ui.rect(0.0f, 0.0f, float(windowWidth), float(windowHeight), glm::vec4(1.0f, 1.0f, 1.0f, 0.8f * std::min(1.0f, _strikeFlash)));
 	if (_menuWorld)
 		; // the menu's background world has no HUD
 	else if (_showWaterDebug)
