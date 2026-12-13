@@ -5176,20 +5176,21 @@ void StoneEngine::renderLightning()
 			continue;
 		const float t = float(now - b.received);
 		const float haze = std::exp(-glm::distance(b.strikePoint(), _viewPos) / 4000.0f);
-		if (t < b.lead) // the charge crawling through the cloud base, a new shape 12 times a second
+		if (t < b.lead)
 		{
-			// The swells, over a glow building up to the strike: the gathering never goes dark.
-			const float glow = std::max(lightning::cloudGlow(b.flash.seed, t, b.lead, true), 0.3f * t / b.lead);
-			if (glow > 0.02f)
-				draw(lightning::leaderArcs(b.flash.seed, uint32_t(t * 12.0f),
-					glm::vec3(float(b.flash.x) + 0.5f, b.flash.cloudBase, float(b.flash.z) + 0.5f)), 0.6f * glow, haze);
-			// The leader: the channel's pieces above its tip, faint, stepping down.
-			const float tipY = b.flash.cloudBase - (b.flash.cloudBase - b.strikePoint().y) * lightning::leaderReach(t, b.lead);
-			std::vector<lightning::Segment> leader;
-			for (const lightning::Segment &s : b.path)
-				if (std::min(s.a.y, s.b.y) >= tipY)
-					leader.push_back(s);
-			draw(leader, 0.18f + 0.1f * lightning::unit(b.flash.seed, uint32_t(t * 20.0f)), haze);
+			// The charge gathering: sparks crawling in through the cloud base, each feeding a
+			// point of light over the spot that grows until the last one arrives and it strikes.
+			const float flicker = 0.75f + 0.25f * lightning::unit(b.flash.seed, uint32_t(t * 20.0f));
+			for (const lightning::Gatherer &g : b.gathering)
+				draw(lightning::gathererTrail(g, t), 0.7f * flicker, haze);
+			const float charge = lightning::gathered(b.gathering, t);
+			const glm::vec3 top = glm::vec3(float(b.flash.x) + 0.5f, b.flash.cloudBase, float(b.flash.z) + 0.5f) - _viewPos;
+			if (charge > 0.0f)
+			{
+				const float size = std::max(1.0f + 5.0f * charge, 3.0f * pixel * glm::length(top));
+				quad(top, right * size, up * size, glm::vec4(0.7f, 0.75f, 1.0f, 0.0f) * (0.4f + 1.2f * charge) * flicker * haze, true);
+				quad(top, right * size * 0.3f, up * size * 0.3f, glm::vec4(1.0f, 1.0f, 1.0f, 0.0f) * (0.5f + 1.5f * charge) * flicker * haze, true);
+			}
 			// St. Elmo's fire: a faint blue flicker on the block tops around the spot, and on the
 			// ground under it, growing until the strike.
 			const float build = (t / b.lead) * (t / b.lead);

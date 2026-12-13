@@ -176,23 +176,12 @@ inline float cloudGlow(uint32_t seed, float t, float lead, bool ground)
 	return ground ? boltBrightness(seed, t, lead) : 0.0f;
 }
 
-// Before a ground strike, what shows where it will land (to dodge it): St. Elmo's fire on
-// the block tops around the spot, the leader stepping down from the cloud, and in the
-// last moment the streamers rising to meet it.
+// Before a ground strike, what shows where it will land (to dodge it): sparks crawling
+// through the cloud from far away into a glowing point over the spot (gatherers), St.
+// Elmo's fire on the block tops around the spot, and in the last moment the streamers
+// rising from them.
 constexpr float CORONA_RADIUS = 4.0f;     // blocks around the strike column that glow
 constexpr float STREAMER_SECONDS = 0.5f;  // before the strike
-constexpr float LEADER_REACH = 0.85f;     // of the way down when the streamers meet it
-
-// How far down the leader has come, 0..LEADER_REACH of the channel: in steps of 50 ms,
-// slow at first, faster as it nears the ground.
-inline float leaderReach(float t, float lead)
-{
-	if (t <= 0.0f || lead <= 0.0f)
-		return 0.0f;
-	const float stepped = std::floor(t / 0.05f) * 0.05f;
-	return LEADER_REACH * std::pow(std::min(1.0f, stepped / lead), 1.5f);
-}
-
 // Upward streamers from `from` (the strike point first, the longest), `growth` 0..1 of
 // their length; a new shape at each `flicker`.
 inline std::vector<Segment> streamers(uint32_t seed, uint32_t flicker, const std::vector<glm::vec3> &from, float growth)
@@ -213,22 +202,65 @@ inline std::vector<Segment> streamers(uint32_t seed, uint32_t flicker, const std
 // The channel's afterimage once struck (0..0.3), fading over half a second.
 inline float afterglow(float t, float lead) { return t < lead ? 0.0f : 0.3f * std::exp(-(t - lead) / 0.5f); }
 
-// The arcs crawling through the cloud base over the strike column (`top`) before a
-// ground strike: 2 to 4 jagged, mostly level branches, a new shape at each `flicker`.
-inline std::vector<Segment> leaderArcs(uint32_t seed, uint32_t flicker, glm::vec3 top)
+// A spark crawling through the cloud base toward the point over the strike: its jagged
+// path (from far away to that point) and when it sets off and arrives (seconds after
+// the message).
+struct Gatherer {
+	std::vector<glm::vec3> path;
+	float start = 0.0f, arrive = 0.0f;
+};
+
+// 5 to 9 sparks from 80 to 200 blocks around `top`, arriving one after another; the
+// last at the end of the lead, when the bolt strikes.
+inline std::vector<Gatherer> gatherers(uint32_t seed, glm::vec3 top, float lead)
 {
-	std::vector<Segment> out;
-	const uint32_t s = seed ^ (flicker * 0x9E3779B9u);
-	uint32_t n = 100;
-	const int count = 2 + int(unit(s, 1) * 3.0f);
+	std::vector<Gatherer> out;
+	const int count = 5 + int(unit(seed, 12000) * 5.0f);
+	uint32_t n = 13000;
 	for (int i = 0; i < count; ++i) {
-		const float angle = unit(s, 10 + i) * 6.2831853f, length = 20.0f + 40.0f * unit(s, 20 + i);
-		const glm::vec3 from = top + glm::vec3(0.0f, 4.0f * unit(s, 30 + i) - 2.0f, 0.0f);
-		const glm::vec3 to = from + glm::vec3(float(detmath::cos(angle)) * length, (unit(s, 40 + i) - 0.5f) * 6.0f,
-			float(detmath::sin(angle)) * length);
-		subdivide(s, n, from, to, 3, 0.35f, out);
+		const float angle = unit(seed, 12100 + i) * 6.2831853f, distance = 80.0f + 120.0f * unit(seed, 12200 + i);
+		const glm::vec3 from = top + glm::vec3(float(detmath::cos(angle)) * distance, 5.0f + 15.0f * unit(seed, 12300 + i),
+			float(detmath::sin(angle)) * distance);
+		Gatherer g;
+		std::vector<Segment> pieces;
+		g.path.push_back(from);
+		subdivide(seed, n, from, top, 4, 1.0f, pieces, &g.path);
+		for (glm::vec3 &p : g.path) // kept in the cloud
+			p.y = std::clamp(p.y, top.y - 4.0f, top.y + 25.0f);
+		g.arrive = i == count - 1 ? lead : lead * (0.4f + 0.55f * unit(seed, 12400 + i));
+		g.start = std::max(0.0f, g.arrive - distance / (100.0f + 100.0f * unit(seed, 12500 + i)));
+		out.push_back(std::move(g));
 	}
 	return out;
+}
+
+// What shows of a gatherer at t: its head and a tail fading behind it.
+inline std::vector<Segment> gathererTrail(const Gatherer &g, float t)
+{
+	std::vector<Segment> out;
+	if (t <= g.start || t >= g.arrive + 0.1f || g.path.size() < 2)
+		return out;
+	const float head = std::min(1.0f, (t - g.start) / std::max(0.01f, g.arrive - g.start)) * float(g.path.size() - 1);
+	const float tail = 5.0f; // pieces
+	for (size_t k = 0; k + 1 < g.path.size(); ++k) {
+		const float at = float(k);
+		if (at >= head || at + 1.0f < head - tail)
+			continue;
+		const glm::vec3 b = at + 1.0f > head ? glm::mix(g.path[k], g.path[k + 1], head - at) : g.path[k + 1];
+		out.push_back({g.path[k], b, 0.25f + 0.5f * (1.0f - std::clamp((head - at) / tail, 0.0f, 1.0f))});
+	}
+	return out;
+}
+
+// How much of the charge has reached the point (0..1): the share of gatherers arrived.
+inline float gathered(const std::vector<Gatherer> &gs, float t)
+{
+	if (gs.empty())
+		return 0.0f;
+	int arrived = 0;
+	for (const Gatherer &g : gs)
+		arrived += t >= g.arrive;
+	return float(arrived) / float(gs.size());
 }
 
 // Seconds after the message when nothing of it shows any more.
@@ -294,6 +326,7 @@ struct Bolt {
 	double received = 0.0;      // seconds (glfwGetTime)
 	float lead = 0.0f;          // flash.leadMs, checked
 	std::vector<Segment> path;  // GROUND: the channel, made once
+	std::vector<Gatherer> gathering; // GROUND: the sparks gathering over the spot, made once
 	std::vector<glm::vec3> corona; // GROUND, close: the block tops around the spot (the client fills it)
 	bool coronaReady = false;
 	bool buzzed = false, cracked = false, thundered = false;
@@ -319,8 +352,11 @@ inline bool makeBolt(const net::Lightning &flash, double now, Bolt &out)
 	out.flash = flash;
 	out.received = now;
 	out.lead = float(flash.leadMs) / 1000.0f;
-	if (out.ground())
-		out.path = boltPath(flash.seed, glm::vec3(float(flash.x) + 0.5f, flash.cloudBase, float(flash.z) + 0.5f), out.strikePoint());
+	if (out.ground()) {
+		const glm::vec3 top(float(flash.x) + 0.5f, flash.cloudBase, float(flash.z) + 0.5f);
+		out.path = boltPath(flash.seed, top, out.strikePoint());
+		out.gathering = gatherers(flash.seed, top, out.lead);
+	}
 	return true;
 }
 

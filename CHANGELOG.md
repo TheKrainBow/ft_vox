@@ -1,6 +1,6 @@
 [next]
 Thunderstorms
-• You can see a bolt coming: a faint blue glow creeps over the ground where it will land, the bolt steps down from the cloud, and sparks rise to meet it; you have 2 to 3 seconds to run
+• You can see a bolt coming: sparks crawl in through the clouds from far away into a growing point of light over the spot, a faint blue glow creeps over the ground where it will land, and sparks rise to meet it; it strikes when the last spark arrives; you have 2 to 3 seconds to run
 • Lightning lights up the land at night: everything under the sky flashes, and the ground and walls around a strike light up from the bolt (caves stay dark)
 • Where a bolt lands it throws sparks, leaves rising smoke and a dark scorch mark that fades after two minutes
 
