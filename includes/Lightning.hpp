@@ -253,18 +253,16 @@ inline std::vector<Segment> gathererTrail(const Gatherer &g, float t)
 	return out;
 }
 
-// How much charge the point over the spot holds (0..1): it grows as the gatherers close
-// in (their mean progress, squared: slow, then fast), full when the last one arrives.
+// How much charge the point over the spot holds (0..1): a step at each arrival, full
+// when the last one arrives.
 inline float gathered(const std::vector<Gatherer> &gs, float t)
 {
 	if (gs.empty())
 		return 0.0f;
-	float sum = 0.0f;
-	for (const Gatherer &g : gs) {
-		const float p = std::clamp((t - g.start) / std::max(0.01f, g.arrive - g.start), 0.0f, 1.0f);
-		sum += p * p;
-	}
-	return sum / float(gs.size());
+	int arrived = 0;
+	for (const Gatherer &g : gs)
+		arrived += t >= g.arrive;
+	return float(arrived) / float(gs.size());
 }
 
 // Seconds after the message when nothing of it shows any more.
