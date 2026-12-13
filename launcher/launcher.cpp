@@ -31,6 +31,7 @@ namespace {
 
 constexpr const char *DEFAULT_URL = "https://vox.launcher.maagosti.fr/";
 constexpr const char *INSTALLED_MANIFEST = "installed.txt";
+constexpr const wchar_t *SNAPSHOT_COMMIT = L"commit.txt"; // in a snapshot's folder: the commit installed there
 constexpr const wchar_t *GAME = L"ft_vox.exe", *GAME_LOG = L"ft_voxDebug.exe";
 constexpr int WIDTH = 1000, HEIGHT = 520;
 enum { WM_REFRESH = WM_APP, WM_STARTED };
@@ -45,6 +46,7 @@ struct Row {
 	update::Version version;
 	bool published = false, installed = false;
 	std::string snapshot; // "<branch> <commit>" for a snapshot row (snapshots.txt), else empty
+	bool outdated = false; // a snapshot whose folder holds an older commit of its branch
 };
 std::mutex mutex;
 std::vector<Row> rows; // newest first
@@ -91,6 +93,16 @@ std::string readFile(const std::wstring &path)
 }
 
 bool exists(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+std::string snapshotCommit(const Row &r) { return r.snapshot.substr(r.snapshot.find(' ') + 1); }
+
+// Whether `row` can start from its folder as it is: its files are there and, for a
+// snapshot, they are its published commit (a new push on the branch needs a download).
+bool installedIn(const std::wstring &folder, const Row &row)
+{
+	return exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME)
+		&& (row.snapshot.empty() || readFile(folder + SNAPSHOT_COMMIT) == snapshotCommit(row));
+}
 
 std::string baseUrl()
 {
@@ -457,7 +469,10 @@ void loadVersions()
 	std::vector<Row> snapRows;
 	for (const update::Snapshot &sn : snaps) {
 		const std::wstring folder = versionFolder(sn.version.name);
-		snapRows.push_back({sn.version, true, exists(folder + widen(INSTALLED_MANIFEST)) && exists(folder + GAME), sn.branch + " " + sn.commit});
+		Row r{sn.version, true, false, sn.branch + " " + sn.commit};
+		r.installed = installedIn(folder, r);
+		r.outdated = !r.installed && exists(folder + GAME);
+		snapRows.push_back(r);
 	}
 	if (reached) {
 		HANDLE old = FindFirstFileW((home + L"versions\\snapshot*").c_str(), &entry);
@@ -582,6 +597,8 @@ void play(Row row, bool withLog)
 				installed.files.erase(path);
 			}
 			installed.version = wanted.version;
+			if (!row.snapshot.empty())
+				std::ofstream((folder + SNAPSHOT_COMMIT).c_str(), std::ios::binary) << snapshotCommit(row);
 		}
 		// What is on disk now, also after a failure: the next try fetches only the rest.
 		std::ofstream(installedFile.c_str(), std::ios::binary) << update::write(installed);
@@ -598,7 +615,7 @@ void play(Row row, bool withLog)
 				std::lock_guard<std::mutex> lock(mutex);
 				stay = keepOpen;
 				busy = false;
-				for (Row &r : rows) if (r.version.name == name) r.installed = true;
+				for (Row &r : rows) if (r.version.name == name) r.installed = true, r.outdated = false;
 			}
 			if (stay) setStatus(L"Started " + widen(name) + L".");
 			else PostMessageW(window, WM_STARTED, 0, 0);
@@ -609,7 +626,7 @@ void play(Row row, bool withLog)
 	{
 		std::lock_guard<std::mutex> lock(mutex);
 		busy = false;
-		for (Row &r : rows) if (r.version.name == name) r.installed = exists(installedFile) && exists(folder + GAME);
+		for (Row &r : rows) if (r.version.name == name) r.installed = installedIn(folder, r);
 	}
 	setStatus(L"Failed: " + widen(error));
 }
@@ -788,7 +805,7 @@ void paint(HDC dc)
 		COLORREF tagColor = RGB(170, 255, 140);
 		if (knowServer && row.version.protocol == server.protocol) tags = L"joins the server";
 		else if (knowServer) { tags = L"cannot join the server"; tagColor = RGB(150, 150, 150); }
-		tags = (row.installed ? L"installed" : L"not downloaded") + (tags.empty() ? L"" : L"  \x00B7  " + tags);
+		tags = (row.installed ? L"installed" : row.outdated ? L"update available" : L"not downloaded") + (tags.empty() ? L"" : L"  \x00B7  " + tags);
 		if (latest && row.version.name == latest->name) tags = L"latest  \x00B7  " + tags;
 		RECT tag = r;
 		tag.right -= 12;

@@ -59,6 +59,7 @@ Fixes
 • Overlapping trees no longer look different from one player to another on the same server
 • Quitting the game on Windows no longer crashes or hangs
 • Falling water and lava in front of the sky no longer look washed out
+• Launcher: a snapshot pushed again on the same branch shows "Install and play" (tagged "update available") so you get the new build
 
 [v1.7.6]
 Launcher
