@@ -14,8 +14,8 @@
 
 namespace lightning {
 
-constexpr float MEAN_FLASH_SECONDS = 6.0f; // per storm region: one flash every 6 s on average
-constexpr float GROUND_SHARE = 0.35f;      // of the flashes, those that strike the ground
+constexpr float MEAN_FLASH_SECONDS = 40.0f; // per storm region: one flash every 40 s on average
+constexpr float GROUND_SHARE = 0.2f;      // of the flashes, those that strike the ground
 constexpr int STORM_RADIUS = 4;            // regions around a player whose storms flash
 constexpr float SEND_DISTANCE = 2500.0f;   // blocks: players this close are told
 constexpr float SOUND_SPEED = 343.0f;      // blocks are metres: thunder comes 3 s per km late
@@ -104,7 +104,7 @@ inline float boltBrightness(uint32_t seed, float t, float lead)
 	for (int i = 0; i < strokeCount(seed); ++i) {
 		const float dt = t - strokeTime(seed, i, lead);
 		if (dt >= 0.0f)
-			b = std::max(b, (i == 0 ? 1.0f : 0.6f + 0.4f * unit(seed, 7200 + i)) * std::exp(-dt / 0.06f));
+			b = std::max(b, (i == 0 ? 1.0f : 0.6f + 0.4f * unit(seed, 7200 + i)) * std::exp(-dt / 0.2f));
 	}
 	return b;
 }
@@ -124,7 +124,7 @@ inline float cloudGlow(uint32_t seed, float t, float lead, bool ground)
 			const float dt = t - at;
 			if (dt >= 0.0f)
 				glow = std::max(glow, (0.3f + 0.7f * unit(seed, 8200 + i)) * (ground ? 0.5f + 0.5f * at / lead : 1.0f)
-					* std::exp(-dt / 0.07f));
+					* std::exp(-dt / 0.2f));
 		}
 		return glow;
 	}
@@ -134,7 +134,7 @@ inline float cloudGlow(uint32_t seed, float t, float lead, bool ground)
 // Seconds after the message when nothing of it shows any more.
 inline float duration(uint32_t seed, float lead, bool ground)
 {
-	return ground ? strokeTime(seed, strokeCount(seed) - 1, lead) + 0.4f : lead + 0.4f;
+	return ground ? strokeTime(seed, strokeCount(seed) - 1, lead) + 1.2f : lead + 1.2f;
 }
 
 // A flash a client was told about, from the message until its thunder has rolled.
