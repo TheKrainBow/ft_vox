@@ -39,6 +39,16 @@ unsigned char* loadTexturePPM(const std::string& filename, int& width, int& heig
 	return rgbaData;
 }
 
+void TextureManager::tintSprucePlanks(unsigned char *rgba, int width, int height)
+{
+	for (int i = 0; i < width * height; ++i) {
+		unsigned char *pixel = rgba + 4 * i;
+		pixel[0] = uint8_t(pixel[0] * 0.68f);
+		pixel[1] = uint8_t(pixel[1] * 0.58f);
+		pixel[2] = uint8_t(pixel[2] * 0.54f);
+	}
+}
+
 void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::string>> data) {
 	glGenTextures(1, &_textureArrayID);
 	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureArrayID);
@@ -129,6 +139,7 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 		}
 
 		auto tex = loadTextureGeneric(path);
+		if (tex && texture == T_SPRUCE_PLANKS) tintSprucePlanks(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
 		if (!tex) {
 			// Fallback to a solid magenta checker on failure
 			std::vector<unsigned char> fallback(TEXTURE_SIZE*TEXTURE_SIZE*4, 255);

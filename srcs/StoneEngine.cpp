@@ -1109,6 +1109,7 @@ void StoneEngine::initTextures()
 		{T_GOLD_ORE, "textures/gold_ore.ppm"},
 		{T_DIAMOND_ORE, "textures/diamond_ore.ppm"},
 		{T_PLANKS, "textures/planks.ppm"},
+		{T_SPRUCE_PLANKS, "textures/planks.ppm"},
 		{T_CRAFTING_TOP, "textures/crafting_table_top.png"},
 		{T_CRAFTING_SIDE, "textures/crafting_table_side.png"},
 		{T_OAK_LOG_SIDE, "textures/oak_log_side.ppm"},
@@ -1655,7 +1656,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Wood planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -6951,7 +6952,8 @@ static std::string iconPath(uint8_t id)
 		{SNOW_BUSH, "textures/flowers/snow_bush.png"},
 		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
 		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
-		{PLANKS, "textures/planks.ppm"}, {CRAFTING_TABLE, "textures/crafting_table_side.png"}};
+		{OAK_PLANKS, "textures/planks.ppm"}, {SPRUCE_PLANKS, "textures/planks.ppm"},
+		{CRAFTING_TABLE, "textures/crafting_table_side.png"}};
 	for (const auto &[block, path] : files)
 		if (uint8_t(block) == id)
 			return path;
@@ -6977,6 +6979,7 @@ static std::vector<uint8_t> itemImage(uint8_t id, int face)
 		return {};
 	if (isFlower(BlockType(id)))
 		carveBackground(pixels, w, h);
+	if (id == SPRUCE_PLANKS) TextureManager::tintSprucePlanks(pixels, w, h);
 	if (id == uint8_t(FLOWER_SHORT_GRASS)) // greyscale, tinted like its icon (drawItem)
 		for (int i = 0; i < w * h; ++i)
 			for (int c = 0; c < 3; ++c)
@@ -6998,7 +7001,8 @@ void StoneEngine::loadItemIcons()
 	_itemIcons.clear();
 	for (uint8_t id : inventory::gridItems())
 		if (const std::string path = iconPath(id); !path.empty())
-			_itemIcons[id] = _ui.loadImage(path, isFlower(BlockType(id)) ? carveBackground : nullptr);
+			_itemIcons[id] = _ui.loadImage(path, id == SPRUCE_PLANKS ? TextureManager::tintSprucePlanks
+				: isFlower(BlockType(id)) ? carveBackground : nullptr);
 	_entityRenderer.itemImage = itemImage;
 }
 

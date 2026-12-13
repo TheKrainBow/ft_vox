@@ -15,6 +15,7 @@ class TextureManager {
 	private:
 		GLuint _textureArrayID = 0;
 	public:
+		static void tintSprucePlanks(unsigned char *rgba, int width, int height);
 		TextureManager();
 		~TextureManager();
 		// Explicit GL teardown (safe to call multiple times)

@@ -50,27 +50,27 @@ int main() {
 	// Craft: a log anywhere makes 4 planks; taking them uses the log.
 	inv = {};
 	inv.craft[0] = item(OAK_LOG, 1);
-	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(PLANKS, 4) && empty(inv.craft[0]));
+	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(OAK_PLANKS, 4) && empty(inv.craft[0]));
 	inv = {};
 	inv.slots[0] = item(SPRUCE_LOG, 2);
 	assert(click(inv, 0, LEFT, false) && click(inv, CRAFT_SLOT + 3, LEFT, false));
-	assert(craftResult(inv) == item(PLANKS, 4));
-	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(PLANKS, 4) && inv.craft[3] == item(LOG, 1));
-	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(PLANKS, 8) && inv.craft[3] == Slot{});
+	assert(craftResult(inv) == item(SPRUCE_PLANKS, 4));
+	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(SPRUCE_PLANKS, 4) && inv.craft[3] == item(LOG, 1));
+	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(SPRUCE_PLANKS, 8) && inv.craft[3] == Slot{});
 	assert(!click(inv, CRAFT_OUTPUT, LEFT, false)); // nothing to make
 	// Two different items: no recipe. Shift crafts all that fits.
 	inv.craft[0] = item(LOG, 3);
 	inv.craft[1] = item(DIRT, 1);
 	assert(craftResult(inv) == Slot{});
 	inv.craft[1] = {};
-	assert(click(inv, CRAFT_OUTPUT, SHIFT, false) && inv.craft[0] == Slot{} && inv.slots[0] == item(PLANKS, 12));
+	assert(click(inv, CRAFT_OUTPUT, SHIFT, false) && inv.craft[0] == Slot{} && inv.slots[0] == item(SPRUCE_PLANKS, 12));
 	// Armor: nothing fits yet.
-	assert(!click(inv, ARMOR_SLOT, LEFT, false) && inv.cursor == item(PLANKS, 8));
+	assert(!click(inv, ARMOR_SLOT, LEFT, false) && inv.cursor == item(SPRUCE_PLANKS, 8));
 
 	// Close: the grid and the held item back into the slots.
 	inv.craft[2] = item(LOG, 1);
 	assert(click(inv, 0, CLOSE, false));
-	assert(inv.cursor == Slot{} && inv.craft[2] == Slot{} && inv.slots[0] == item(PLANKS, 20) && inv.slots[1] == item(LOG, 1));
+	assert(inv.cursor == Slot{} && inv.craft[2] == Slot{} && inv.slots[0] == item(SPRUCE_PLANKS, 20) && inv.slots[1] == item(LOG, 1));
 
 	// sanitize: unknown blocks and zero counts emptied, counts capped, selected wrapped.
 	inv = {};

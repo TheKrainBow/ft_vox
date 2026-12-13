@@ -652,9 +652,12 @@ void SubChunk::sendFacesToDisplay()
 					case WATER:
 						addBlock(WATER, ivec3(x, y, z), T_WATER, T_WATER, T_WATER, T_WATER, T_WATER, T_WATER, true);
 						break;
-					case PLANKS:
-						addBlock(PLANKS, ivec3(x, y, z), T_PLANKS, T_PLANKS, T_PLANKS, T_PLANKS, T_PLANKS, T_PLANKS);
+					case OAK_PLANKS:
+					case SPRUCE_PLANKS: {
+						const TextureType wood = block == SPRUCE_PLANKS ? T_SPRUCE_PLANKS : T_PLANKS;
+						addBlock(block, ivec3(x, y, z), wood, wood, wood, wood, wood, wood);
 						break;
+					}
 					case CRAFTING_TABLE:
 						addBlock(CRAFTING_TABLE, ivec3(x, y, z), T_PLANKS, T_CRAFTING_TOP, T_CRAFTING_SIDE, T_CRAFTING_SIDE, T_CRAFTING_SIDE, T_CRAFTING_SIDE);
 						break;

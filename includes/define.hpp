@@ -101,7 +101,8 @@ constexpr char SPRUCE_LOG = 'l', OAK_LOG = 'O';
 constexpr char LOG = SPRUCE_LOG;
 # define LEAF 'L'
 # define CACTUS 'k'
-# define PLANKS 'P' // never generated: crafted from logs
+constexpr char OAK_PLANKS = 'P', SPRUCE_PLANKS = 'p';
+constexpr char PLANKS = OAK_PLANKS; // Original saved plank ID
 # define CRAFTING_TABLE 'T' // never generated: crafted from planks
 constexpr char COAL_ORE = 'o', IRON_ORE = 'I', GOLD_ORE = 'Y', DIAMOND_ORE = 'd';
 
@@ -120,7 +121,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 28
+#define NB_BLOCKS 29
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -150,7 +151,8 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		brown_mushroom,
 		snow_bush,
 		crafting_table,
-		oak_log
+		oak_log,
+		spruce_planks
 };
 struct block_correspondance
 {
@@ -186,6 +188,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{brown_mushroom, BROWN_MUSHROOM},
 	{snow_bush, SNOW_BUSH},
 	{crafting_table, CRAFTING_TABLE},
-	{oak_log, OAK_LOG}
+	{oak_log, OAK_LOG},
+	{spruce_planks, SPRUCE_PLANKS}
 };
 // AND blockNames in srcs/StoneEngine.cpp

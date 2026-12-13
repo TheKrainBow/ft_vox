@@ -25,14 +25,14 @@ enum TextureType {
 	T_COAL_ORE, T_IRON_ORE, T_GOLD_ORE, T_DIAMOND_ORE,
 	T_PLANKS,
 	T_CRAFTING_TOP, T_CRAFTING_SIDE,
-	T_OAK_LOG_SIDE, T_OAK_LOG_TOP,
+	T_OAK_LOG_SIDE, T_OAK_LOG_TOP, T_SPRUCE_PLANKS,
 };
 
 // The liquid-only mesh IDs do not occupy layers in the block texture array.
 constexpr int blockTextureLayer(TextureType texture) {
 	return texture >= T_COAL_ORE ? T_CACTUS_TOP + 1 + (texture - T_COAL_ORE) : int(texture);
 }
-constexpr int N_TEXTURES = blockTextureLayer(T_OAK_LOG_TOP) + 1;
+constexpr int N_TEXTURES = blockTextureLayer(T_SPRUCE_PLANKS) + 1;
 
 // Opaque mesh instances hold the atlas layer in seven bits (SubChunk::addTextureVertex).
 static_assert(N_TEXTURES <= 128);

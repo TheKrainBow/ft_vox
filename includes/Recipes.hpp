@@ -26,8 +26,8 @@ inline const std::vector<Recipe> &all()
 	using namespace items;
 	static const std::vector<Recipe> list = [] {
 		std::vector<Recipe> r = {
-			{{"L"}, {{'L', uint8_t(SPRUCE_LOG)}}, uint8_t(PLANKS), 4, true},
-			{{"L"}, {{'L', uint8_t(OAK_LOG)}}, uint8_t(PLANKS), 4, true},
+			{{"L"}, {{'L', uint8_t(SPRUCE_LOG)}}, uint8_t(SPRUCE_PLANKS), 4, true},
+			{{"L"}, {{'L', uint8_t(OAK_LOG)}}, uint8_t(OAK_PLANKS), 4, true},
 			{{"P", "P"}, {{'P', uint8_t(PLANKS)}}, STICK, 4},
 			{{"PP", "PP"}, {{'P', uint8_t(PLANKS)}}, uint8_t(CRAFTING_TABLE), 1},
 		};
@@ -103,8 +103,10 @@ inline bool matches(const Recipe &r, const Grid &g)
 }
 
 // The recipe the grid makes, or null.
-inline const Recipe *find(const Grid &g)
+inline const Recipe *find(Grid g)
 {
+	// Normalize only the ingredient grid. Outputs and inventory stacks keep their species.
+	std::replace(g.begin(), g.end(), uint8_t(SPRUCE_PLANKS), uint8_t(PLANKS));
 	for (const Recipe &r : all())
 		if (matches(r, g)) return &r;
 	return nullptr;

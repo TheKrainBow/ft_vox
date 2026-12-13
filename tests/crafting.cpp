@@ -59,12 +59,31 @@ int main()
 	assert(craftResult(grid("    XX XX", PL), true) == item(uint8_t(CRAFTING_TABLE)));
 	assert(craftResult(grid("    XX XX", PL), false) == Slot{}); // outside the 2x2
 	assert(craftResult(grid("X  X     ", PL)) == item(STICK, 4));
+	// Every plank position accepts either species, including mixed grids.
+	for (const auto& recipe : recipes::all()) {
+		Inventory wood;
+		std::vector<int> planks;
+		for (size_t y = 0; y < recipe.pattern.size(); ++y)
+		for (size_t x = 0; x < recipe.pattern[y].size(); ++x) {
+			const auto id = recipes::keyOf(recipe, recipe.pattern[y][x]);
+			const int cell = int(3 * y + x);
+			if (id == OAK_PLANKS) planks.push_back(cell);
+			else if (id) wood.craft[cell] = item(id);
+		}
+		if (planks.empty()) continue;
+		for (unsigned mask = 0; mask < (1u << planks.size()); ++mask) {
+			for (size_t i = 0; i < planks.size(); ++i)
+				wood.craft[planks[i]] = item(mask & (1u << i) ? SPRUCE_PLANKS : OAK_PLANKS);
+			assert(craftResult(wood, true) == item(recipe.output, recipe.count));
+		}
+	}
 	// The 2x2 screen cannot reach the other cells.
 	Inventory inv;
 	inv.cursor = item(PL, 4);
 	assert(!click(inv, CRAFT_SLOT + 2, LEFT, false) && click(inv, CRAFT_SLOT + 2, LEFT, false, true));
 	// Taking the table's result consumes one of each.
 	inv = grid("XX XX    ", PL);
+	inv.craft[1] = item(SPRUCE_PLANKS);
 	inv.craft[0].count = 2;
 	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(uint8_t(CRAFTING_TABLE)));
 	assert(inv.craft[0] == item(PL, 1) && inv.craft[1] == Slot{});
