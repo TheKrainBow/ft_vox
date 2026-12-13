@@ -97,7 +97,8 @@ constexpr int LAVA_LIGHT_CHUNKS = 4;
 # define LAVA 'V'
 constexpr char LAVA_FLOW_FIRST = 1, LAVA_FLOW_LAST = 8;
 # define SNOW 'w'
-# define LOG 'l'
+constexpr char SPRUCE_LOG = 'l', OAK_LOG = 'O';
+constexpr char LOG = SPRUCE_LOG;
 # define LEAF 'L'
 # define CACTUS 'k'
 # define PLANKS 'P' // never generated: crafted from logs
@@ -119,7 +120,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 27
+#define NB_BLOCKS 28
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -131,7 +132,7 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		sand,
 		water,
 		snow,
-		oak_log,
+		spruce_log,
 		leaf,
 		flower_poppy,
 		flower_dandelion,
@@ -148,7 +149,8 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		red_mushroom,
 		brown_mushroom,
 		snow_bush,
-		crafting_table
+		crafting_table,
+		oak_log
 };
 struct block_correspondance
 {
@@ -166,7 +168,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{sand, SAND},
 	{water, WATER},
 	{snow, SNOW},
-	{oak_log, LOG},	// ambiguous name so had to specify
+	{spruce_log, SPRUCE_LOG},
 	{leaf, LEAF},
 	{flower_poppy,       FLOWER_POPPY},
 	{flower_dandelion,   FLOWER_DANDELION},
@@ -183,6 +185,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{red_mushroom, RED_MUSHROOM},
 	{brown_mushroom, BROWN_MUSHROOM},
 	{snow_bush, SNOW_BUSH},
-	{crafting_table, CRAFTING_TABLE}
+	{crafting_table, CRAFTING_TABLE},
+	{oak_log, OAK_LOG}
 };
 // AND blockNames in srcs/StoneEngine.cpp

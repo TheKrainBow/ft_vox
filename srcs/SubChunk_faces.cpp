@@ -661,8 +661,12 @@ void SubChunk::sendFacesToDisplay()
 					case SNOW:
 						addBlock(SNOW, ivec3(x, y, z), T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW);
 						break;
-					case LOG:
-						addBlock(LOG, ivec3(x, y, z), T_LOG_TOP, T_LOG_TOP, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE);
+					case OAK_LOG:
+						addBlock(OAK_LOG, ivec3(x, y, z), T_OAK_LOG_TOP, T_OAK_LOG_TOP,
+							T_OAK_LOG_SIDE, T_OAK_LOG_SIDE, T_OAK_LOG_SIDE, T_OAK_LOG_SIDE);
+						break;
+					case SPRUCE_LOG:
+						addBlock(SPRUCE_LOG, ivec3(x, y, z), T_LOG_TOP, T_LOG_TOP, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE);
 						break;
 					case LEAF:
 						// Solid leaves (SubChunk.hpp) go to the solid pass: drawn once, merged

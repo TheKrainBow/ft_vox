@@ -94,14 +94,14 @@ class SubChunk
 		void loadOcean(int x, int z, int ground, int seaLevel);
 		void loadPlaine(int x, int z, size_t ground);
 		void loadPlainsRare(int x, int z, size_t ground);
-		void loadPlainsPatches(int x, int z, size_t ground);
+		void loadPlainsPatches(int x, int z, size_t ground, bool shaded);
 		void loadMountain(int x, int z, size_t ground);
 		void loadDesert(int x, int z, size_t ground);
 		void loadBeach(int x, int z, size_t ground);
 		void loadSnowy(int x, int z, size_t ground);
-		void loadForest(int x, int z, size_t ground, bool snowy);
-		void plantTree(int x, int y, int z);
-		void loadTree(int x, int z);
+		void loadSnowForest(int x, int z, size_t ground);
+		void plantSpruce(int x, int y, int z);
+		void loadPlainsOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
 		float treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
@@ -127,7 +127,7 @@ class SubChunk
 		// depends on threads: log > leaf > plant, whatever came first. Players only place
 		// over air, liquids and plants, so their edits are never refused.
 		static char treeMerge(char current, char incoming) {
-			auto rank = [](char b) { return b == LOG ? 3 : b == LEAF ? 2 : isFlower(b) ? 1 : 0; };
+			auto rank = [](char b) { return (b == SPRUCE_LOG || b == OAK_LOG) ? 3 : b == LEAF ? 2 : isFlower(b) ? 1 : 0; };
 			return rank(incoming) && rank(incoming) < rank(current) ? current : incoming;
 		}
 		void sendFacesToDisplay();

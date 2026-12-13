@@ -22,7 +22,7 @@ static size_t countLogs(World& world, ivec2 center) {
 	size_t logs = 0;
 	for (int cz = center.y - 5; cz <= center.y + 5; ++cz) for (int cx = center.x - 5; cx <= center.x + 5; ++cx)
 	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) for (int y = 0; y < 320; ++y)
-		logs += world.chunkMgr.getBlock({cx, cz}, {cx * CHUNK_SIZE + x, y, cz * CHUNK_SIZE + z}) == LOG;
+		logs += world.chunkMgr.getBlock({cx, cz}, {cx * CHUNK_SIZE + x, y, cz * CHUNK_SIZE + z}) == OAK_LOG;
 	return logs;
 }
 

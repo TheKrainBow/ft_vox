@@ -337,7 +337,7 @@ inline BlockRule ruleOf(BlockType block)
 	case DIRT: case SAND: return {0.5f, SHOVEL, -1};
 	case GRASS: return {0.6f, SHOVEL, -1};
 	case SNOW: return {0.2f, SHOVEL, 0};
-	case LOG: case PLANKS: return {2.0f, AXE, -1};
+	case SPRUCE_LOG: case OAK_LOG: case PLANKS: return {2.0f, AXE, -1};
 	case CRAFTING_TABLE: return {2.5f, AXE, -1};
 	case STONE: return {1.5f, PICKAXE, 0};
 	case COBBLE: return {2.0f, PICKAXE, 0};

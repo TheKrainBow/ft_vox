@@ -1111,6 +1111,8 @@ void StoneEngine::initTextures()
 		{T_PLANKS, "textures/planks.ppm"},
 		{T_CRAFTING_TOP, "textures/crafting_table_top.png"},
 		{T_CRAFTING_SIDE, "textures/crafting_table_side.png"},
+		{T_OAK_LOG_SIDE, "textures/oak_log_side.ppm"},
+		{T_OAK_LOG_TOP, "textures/oak_log_top.ppm"},
 	});
 
 	glGenTextures(1, &waterNormalMap);
@@ -1652,8 +1654,8 @@ void StoneEngine::initFboShaders()
 // Names shown by the debug overlay. Keep blockNames in sync with block_types (define.hpp).
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
-	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table"};
+	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Wood planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -3826,7 +3828,7 @@ void StoneEngine::renderAimHighlight()
 		const auto heights = isLava(hitBlock) ? lavaSurfaceCorners(read) : waterSurfaceCorners(read);
 		topHeights = glm::vec4(heights[0], heights[1], heights[2], heights[3]) / 15.0f;
 	}
-	else if (hitBlock == LOG || hitBlock == CACTUS)
+	else if (hitBlock == SPRUCE_LOG || hitBlock == CACTUS)
 	{
 		// Match the visual inset in shaders/render/terrain.vert.
 		const float inset = 0.10f;
@@ -6941,7 +6943,7 @@ static std::string iconPath(uint8_t id)
 	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"},
-		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {LOG, "textures/log_side.ppm"},
+		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {SPRUCE_LOG, "textures/log_side.ppm"}, {OAK_LOG, "textures/oak_log_side.ppm"},
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
 		{FLOWER_SHORT_GRASS, "textures/flowers/short_grass.png"}, {FLOWER_DEAD_BUSH, "textures/flowers/dead_bush.png"},
@@ -6962,10 +6964,12 @@ static std::vector<uint8_t> itemImage(uint8_t id, int face)
 {
 	std::string path = iconPath(id);
 	if (face == 0 && EntityRenderer::isCube(id))
-		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : id == uint8_t(SPRUCE_LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(OAK_LOG) ? "textures/oak_log_top.ppm"
 			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/crafting_table_top.png" : path;
 	if (face == 2)
-		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : id == uint8_t(SPRUCE_LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(OAK_LOG) ? "textures/oak_log_top.ppm"
 			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/planks.ppm" : path;
 	int w = 0, h = 0, ch = 0;
 	unsigned char *pixels = path.empty() ? nullptr : stbi_load(path.c_str(), &w, &h, &ch, 4);

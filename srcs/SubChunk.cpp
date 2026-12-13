@@ -131,7 +131,7 @@ void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 		setBlockInLayer(x, ground - depth - bottom, z, depth <= sandLayers ? SAND : DIRT);
 }
 
-void SubChunk::plantTree(int x, int y, int z) {
+void SubChunk::plantSpruce(int x, int y, int z) {
 	// vertical unit step in WORLD voxels
 	const int trunkH = 10;
 	const int totalH = 13;
@@ -173,7 +173,7 @@ void SubChunk::plantTree(int x, int y, int z) {
 	// Place trunk and leaves
 	for (int i = 0; i <= totalH; ++i) {
 		int yy = y + i;                 // step = 1, not _resolution
-		if (i <= trunkH) setBlock(x, yy, z, LOG);
+		if (i <= trunkH) setBlock(x, yy, z, SPRUCE_LOG);
 		else             setBlock(x, yy, z, LEAF);
 
 		if (i >= 4 && i <= 10) {
@@ -329,7 +329,7 @@ void SubChunk::loadPlainsRare(int x, int z, size_t ground)
 }
 
 // Plains with clustered patches of grass/flowers + sparse singles
-void SubChunk::loadPlainsPatches(int x, int z, size_t ground)
+void SubChunk::loadPlainsPatches(int x, int z, size_t ground, bool shaded)
 {
 	// --- ground shaping (same as plains) ---
 	int y = ground - _position.y * CHUNK_SIZE;
@@ -339,6 +339,8 @@ void SubChunk::loadPlainsPatches(int x, int z, size_t ground)
 	if (getBlock({x, y, z}) == AIR)
 		return;
 	setBlock(x, y, z, GRASS);
+
+	if (shaded) return;
 
 	// Deterministic RNG helpers
 	auto splitmix64 = [](uint64_t v) {
@@ -563,21 +565,20 @@ float SubChunk::treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>&
 	return (float)noise->getTreeProbability({x + _position.x * CHUNK_SIZE, z + _position.z * CHUNK_SIZE});
 }
 
-void SubChunk::loadForest(int x, int z, size_t ground, bool snowy)
+void SubChunk::loadSnowForest(int x, int z, size_t ground)
 {
-	if (snowy) loadSnowy(x, z, ground);
-	else loadPlaine(x, z, ground);
+	loadSnowy(x, z, ground);
 
 	// Denser than plains, but enforce spacing via local maxima
 	const int groundSnap = (int)ground - ((int)ground % _resolution);
 	const int yLocal = groundSnap - _position.y * CHUNK_SIZE;
 	if (yLocal < 0 || yLocal >= CHUNK_SIZE) return;
 
-	if (getBlock({x, yLocal, z}) != (snowy ? SNOW : GRASS)) return;
+	if (getBlock({x, yLocal, z}) != SNOW) return;
 
 	const double treeP = (*_treeMap)[z * CHUNK_SIZE + x];
 	if (treeP <= 0.64) {
-		if (snowy && _resolution == 1) {
+		if (_resolution == 1) {
 			uint32_t wx = _position.x * CHUNK_SIZE + x;
 			uint32_t wz = _position.z * CHUNK_SIZE + z;
 			uint64_t cell = (uint64_t(wx) << 32) | wz;
@@ -605,40 +606,53 @@ void SubChunk::loadForest(int x, int z, size_t ground, bool snowy)
 		}
 	}
 
-	plantTree(x, yLocal + 1, z);
+	plantSpruce(x, yLocal + 1, z);
 }
 
-void SubChunk::loadTree(int x, int z)
+// Each 16-block square has one seeded candidate in its central five blocks.
+// A crown fits inside its square, so neighboring trees always have breathing room.
+void SubChunk::loadPlainsOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 {
-	const int ground = (int)(*_heightMap)[z * CHUNK_SIZE + x];
+	constexpr int spacing = 16, radius = 5;
+	const int bottom = _position.y * CHUNK_SIZE;
+	for (int z = 0; z < CHUNK_SIZE; z += spacing)
+	for (int x = 0; x < CHUNK_SIZE; x += spacing) {
+		uint32_t wx = _position.x * CHUNK_SIZE + x, wz = _position.z * CHUNK_SIZE + z;
+		uint64_t hash = detmath::splitmix64(((uint64_t(wx) << 32) | wz) ^ _host.getCaveWaterGenerator().seed());
+		int cx = x + 6 + int(hash % 5), cz = z + 6 + int((hash >> 8) % 5);
+		cx -= cx % _resolution;
+		cz -= cz % _resolution;
+		const int i = cz * CHUNK_SIZE + cx;
+		if ((*_biomeMap)[i] != PLAINS || !*_flowerMask || (*_flowerMask)[i] < 0.48f) continue;
+		const int ground = int((*_heightMap)[i]) / _resolution * _resolution;
+		const int height = 17 + int((hash >> 16) % 4);
+		if (bottom > ground + height || bottom + CHUNK_SIZE < ground + _resolution) continue;
+		if (CAVES && _resolution == 1 && _chunk.surfaceCave(cx, cz)) continue;
 
-	// snap to the same quantization used during terrain write
-	const int groundSnap = ground - (ground % _resolution);
-
-	// local to this subchunk
-	const int yLocal = groundSnap - _position.y * CHUNK_SIZE;
-	if (yLocal < 0 || yLocal >= CHUNK_SIZE) return ;
-
-	// only plant on grass
-	if (getBlock({x, yLocal, z}) != GRASS) return ;
-
-	const double treeP = (*_treeMap)[z * CHUNK_SIZE + x];
-	if (treeP <= 0.85) return ;
-
-	// Poisson-like spacing: only plant if local maximum within radius
-	const int radius = 4;
-	std::unique_ptr<NoiseGenerator> noise;
-	for (int dz = -radius; dz <= radius; ++dz) {
-		int nz = z + dz;
-		for (int dx = -radius; dx <= radius; ++dx) {
-			int nx = x + dx;
-			if (dx == 0 && dz == 0) continue;
-			if (treeProbabilityAt(nx, nz, noise) > treeP) return; // not a local maximum
+		// Generate only this layer's slice, even when the crown crosses a layer
+		// boundary. The two rising boughs fork into a broad, rounded crown.
+		const int fork = height - 10;
+		const int signX = (hash & (1ull << 24)) ? 1 : -1;
+		const int signZ = (hash & (1ull << 25)) ? 1 : -1;
+		const int extent = radius / _resolution * _resolution;
+		for (int dz = -extent; dz <= extent; dz += _resolution)
+		for (int dx = -extent; dx <= extent; dx += _resolution) {
+			int px = cx + dx, pz = cz + dz;
+			if (px < 0 || pz < 0 || px >= CHUNK_SIZE || pz >= CHUNK_SIZE) continue;
+			if (dx * dx + dz * dz <= radius * radius) shade[pz * CHUNK_SIZE + px] = true;
+			int surface = int((*_heightMap)[pz * CHUNK_SIZE + px]);
+			for (int y = std::max(bottom, ground + _resolution); y < bottom + CHUNK_SIZE && y <= ground + height; y += _resolution) {
+				if (y <= surface) continue;
+				int h = y - ground, dy = h - (height - 5);
+				int branch = dx == 0 ? dz * signZ : dz == 0 ? dx * signX : 0;
+				if ((dx == 0 && dz == 0 && h <= height - 3) ||
+					(branch >= 1 && branch <= 3 && h >= fork + branch - 1 && h <= fork + branch))
+					setBlockInLayer(px, y - bottom, pz, OAK_LOG);
+				else if (4 * (dx*dx + dz*dz) + 3 * dy*dy <= 106 && h >= fork)
+					setBlockInLayer(px, y - bottom, pz, LEAF);
+			}
 		}
 	}
-
-	// base just above groundSnap
-	plantTree(x, yLocal + 1, z);
 }
 
 void SubChunk::markLoaded(bool loaded) {
@@ -649,6 +663,8 @@ void SubChunk::markLoaded(bool loaded) {
 void SubChunk::loadBiome(int prevResolution)
 {
 	(void)prevResolution;
+	std::array<bool, CHUNK_SIZE * CHUNK_SIZE> shade{};
+	loadPlainsOaks(shade);
 	for (int x = 0; x < CHUNK_SIZE ; x += _resolution)
 	{
 		for (int z = 0; z < CHUNK_SIZE ; z += _resolution)
@@ -672,7 +688,7 @@ void SubChunk::loadBiome(int prevResolution)
 			{
 				case PLAINS:
 					// Plains: clustered patches of grass/flowers + sparse singles
-					loadPlainsPatches(x, z, surfaceLevel);
+					loadPlainsPatches(x, z, surfaceLevel, shade[z * CHUNK_SIZE + x]);
 					break ;
 				case DESERT:
 					loadDesert(x, z, surfaceLevel);
@@ -684,8 +700,10 @@ void SubChunk::loadBiome(int prevResolution)
 					loadSnowy(x, z, surfaceLevel);
 					break;
 				case FOREST:
+					loadPlaine(x, z, surfaceLevel);
+					break;
 				case SNOW_FOREST:
-					loadForest(x, z, surfaceLevel, biome == SNOW_FOREST);
+					loadSnowForest(x, z, surfaceLevel);
 					break;
 				case STONE_PLATEAU:
 					break; // Base terrain already exposes stone here.
@@ -699,9 +717,6 @@ void SubChunk::loadBiome(int prevResolution)
 				default :
 					break;
 			}
-			// Default tree planting only for non-forest grasslands
-			if (biome == PLAINS)
-				loadTree(x, z);
 		}
 	}
 	// Cave water is isolated from the surface biome pass and regenerated at LOD 1.
@@ -842,7 +857,7 @@ void SubChunk::loadOres()
 // 			if (treeP <= 0.72) continue;
 
 // 			// base just above groundSnap
-// 			plantTree(x, yLocal + 1, z);
+// 			plantSpruce(x, yLocal + 1, z);
 // 		}
 // 	}
 // 	_isFullyLoaded = true;

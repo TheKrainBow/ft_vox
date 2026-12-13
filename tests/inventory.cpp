@@ -49,7 +49,10 @@ int main() {
 
 	// Craft: a log anywhere makes 4 planks; taking them uses the log.
 	inv = {};
-	inv.slots[0] = item(LOG, 2);
+	inv.craft[0] = item(OAK_LOG, 1);
+	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(PLANKS, 4) && empty(inv.craft[0]));
+	inv = {};
+	inv.slots[0] = item(SPRUCE_LOG, 2);
 	assert(click(inv, 0, LEFT, false) && click(inv, CRAFT_SLOT + 3, LEFT, false));
 	assert(craftResult(inv) == item(PLANKS, 4));
 	assert(click(inv, CRAFT_OUTPUT, LEFT, false) && inv.cursor == item(PLANKS, 4) && inv.craft[3] == item(LOG, 1));

@@ -55,7 +55,8 @@ int main()
 		ivec3 cell(snowyForest.x * CHUNK_SIZE + x, int(snowMap->heightMap[i]) + 1,
 			snowyForest.y * CHUNK_SIZE + z);
 		BlockType plant = loader.getBlock(snowyForest, cell);
-		if (plant == LOG) {
+		if (snowMap->biomeMap[i] == SNOW_FOREST) assert(plant != OAK_LOG);
+		if (plant == SPRUCE_LOG) {
 			assert(loader.getBlock(snowyForest, cell + ivec3(0,13,0)) == LEAF);
 			++trunks;
 		}
