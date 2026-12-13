@@ -4657,6 +4657,10 @@ bool StoneEngine::renderClouds()
 	glUniformMatrix4fv(glGetUniformLocation(resolve.program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
 	glUniformMatrix3fv(glGetUniformLocation(resolve.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	glUniformMatrix4fv(glGetUniformLocation(resolve.program, "prevViewProj"), 1, GL_FALSE, glm::value_ptr(_cloudPrevViewProj));
+	glBindTextureUnit(2, readFBO.depth); // the neighbourhood clamp keeps to one depth
+	glBindTextureUnit(3, liquidLayers[0].depth);
+	glUniform1i(glGetUniformLocation(resolve.program, "depthTexture"), 2);
+	glUniform1i(glGetUniformLocation(resolve.program, "liquidDepth"), 3);
 	glBindVertexArray(resolve.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	_cloudHistCur = next, _cloudHistValid = true;
