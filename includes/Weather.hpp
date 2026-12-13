@@ -39,7 +39,7 @@ inline const char *cloudName(CloudType t) {
 enum class Precip : uint8_t { DRY, RAINS, SNOWS }; // not NONE/RAIN/SNOW: define.hpp has block macros
 
 struct Clock {
-	uint64_t ticks = 0;          // weather time, forward only; stops with pauseTime
+	uint64_t ticks = 0;          // weather time; stops with pauseTime, follows time jumps either way
 	Force force = Force::AUTO;
 	uint64_t forceUntil = 0;     // ticks; 0: no end
 };

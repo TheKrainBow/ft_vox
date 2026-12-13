@@ -172,20 +172,20 @@ int main() {
 	// Paused: the next per-second Time is still 1000.
 	bob.got.clear();
 	assert(bob.waitFor<Time>(t) && t.value == 1000);
-	// Time jumps, an op's Time the shortest way: back they count in skippedTime (the moon
-	// phase), forward the weather clock runs on (6 units a tick); together they move by
-	// the jump.
+	// Time jumps, an op's Time the shortest way: the weather clock follows them either
+	// way (6 units a tick), skippedTime (the moon phase) takes the rest; together they
+	// move by the jump.
 	auto skippedTotal = [](const Time &x) { return int64_t(x.weatherTicks) * 6 + x.skippedTime; };
 	const int64_t skipped = skippedTotal(t);
 	const uint64_t ticks = t.weatherTicks;
 	bob.got.clear(); // only the answers to these jumps, not an earlier Time at the same value
 	alice.send(Time{900});
 	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value == 900; }) && skippedTotal(t) == skipped - 100);
-	assert(t.weatherTicks == ticks); // the weather never goes back
+	assert(t.weatherTicks == ticks - 16); // the weather goes back too
 	bob.got.clear();
 	alice.send(Time{1000});
 	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value == 1000; }) && skippedTotal(t) == skipped);
-	assert(t.weatherTicks == ticks + 16);
+	assert(t.weatherTicks == ticks);
 	Rules run; run.tickRate = 20;
 	alice.send(run);
 	bob.got.clear();
