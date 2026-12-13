@@ -47,7 +47,7 @@ private:
 	const HeldMesh *heldMesh(uint8_t id);
 	void drawHeld(uint8_t id, const glm::mat4 &model);
 	static glm::mat4 inHand(uint8_t id); // from the hand point to the item
-	void drawArmor(const Entity &e, const glm::mat4 &placement);
+	void drawArmor(const Entity &e, const glm::mat4 &placement, int onlyPart = -1);
 	struct ArmorBox { int part; glm::vec3 lo, hi; };
 	std::vector<ArmorBox> _armorBoxes[4]; // per piece, in model space, from the parts' sizes
 	std::unordered_map<uint8_t, GLuint> _armorTex; // per armour item, made from its icon's colours

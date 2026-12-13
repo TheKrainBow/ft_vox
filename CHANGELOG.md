@@ -8,7 +8,7 @@ Crafting
 • Tools wear out and break; the bar under a tool and its tooltip show how many uses are left; two worn tools of the same kind in the grid make one repaired tool
 • A tool belt in your inventory: one pickaxe, one axe and one shovel, taken out on their own when you break stone, wood or dirt, and hanging on your belt otherwise; a worn-out belt tool stays on the belt until you repair it; a bar left of the toolbar shows your belt tools and their wear
 • Your best sword is carried on your back
-• You see your arm holding the block or tool in first person, and other players see it in your hand
+• You see your arm holding the block or tool in first person, and other players see it in your hand (with your chestplate's sleeve; looking down you no longer see your model's arms)
 • Every block and item is in the creative inventory
 
 World

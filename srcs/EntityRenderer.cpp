@@ -2,6 +2,8 @@
 #include "Items.hpp"
 #include "stb_image.h"
 
+static bool isArm(const std::string &name) { return name == "arm_l" || name == "arm_r"; }
+
 static const char *MODEL_PATHS[] = {"models/player.ftm"}; // indexed by ModelId
 
 void EntityRenderer::init()
@@ -296,7 +298,8 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 		glBindTexture(GL_TEXTURE_2D, m->texture);
 		glBindVertexArray(m->vao);
 		for (size_t i = 0; i < m->data.parts.size(); ++i) {
-			if (e.hideHead && m->data.parts[i].name == "head") continue;
+			// First person: no head, and no arms (renderFirstPerson draws the right one).
+			if (e.hideHead && (m->data.parts[i].name == "head" || isArm(m->data.parts[i].name))) continue;
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[i]));
 			glDrawArrays(GL_TRIANGLES, m->data.parts[i].first, m->data.parts[i].count);
 		}
@@ -461,8 +464,10 @@ glm::mat4 EntityRenderer::inHand(uint8_t id)
 
 // Worn armour: a shell around the parts each piece covers, coloured from its icon.
 // Texture unit 1 active, the entity program in use. In first person the helmet is not drawn.
-void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement)
+// With onlyPart, just that part's boxes, placement then mapping the part's model-space positions.
+void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement, int onlyPart)
 {
+	const GpuModel *player = model(MODEL_PLAYER);
 	const GLint locModel = glGetUniformLocation(_program, "model");
 	bool any = false;
 	for (int piece = 0; piece < 4; ++piece) {
@@ -496,7 +501,8 @@ void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement)
 		glBindTexture(GL_TEXTURE_2D, tex);
 		glBindVertexArray(_cubeVao);
 		for (const ArmorBox &b : _armorBoxes[piece]) {
-			const glm::mat4 m = glm::scale(glm::translate(placement * _pose[size_t(b.part)], b.lo), b.hi - b.lo);
+			if (onlyPart >= 0 ? b.part != onlyPart : e.hideHead && player && isArm(player->data.parts[size_t(b.part)].name)) continue;
+			const glm::mat4 m = glm::scale(glm::translate(onlyPart >= 0 ? placement : placement * _pose[size_t(b.part)], b.lo), b.hi - b.lo);
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(m));
 			glDrawArrays(GL_TRIANGLES, 0, 36);
 		}
@@ -541,6 +547,7 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	glUniformMatrix4fv(glGetUniformLocation(_program, "model"), 1, GL_FALSE, glm::value_ptr(arm));
 	glDisable(GL_CULL_FACE);
 	glDrawArrays(GL_TRIANGLES, player->data.parts[size_t(_armR)].first, player->data.parts[size_t(_armR)].count);
+	drawArmor(e, arm, _armR); // the chestplate's sleeve
 	if (item)
 	{
 		if (isCube(item))

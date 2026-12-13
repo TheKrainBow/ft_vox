@@ -80,8 +80,8 @@ def tool(kind, colors):
         stick = handle(-11, 4)
     elif kind == "axe":
         head = set()
-        for a in range(1, 7):  # a blade on one side of the handle, widening outward
-            head |= diag(a, a, 9 - (a - 1) // 2, 14)
+        for a in range(1, 7):  # a blade below the handle, widening outward
+            head |= diag(a, a, 17, 22 + (a - 1) // 2)
         stick = handle(-11, 7)
     elif kind == "shovel":
         head = set()
