@@ -49,8 +49,8 @@ int main()
 	float last = 0.0f;
 	for (const Gatherer &g : gs) {
 		const float far = glm::length(glm::vec2(g.path.front().x - base.x, g.path.front().z - base.z));
-		assert(far >= 79.0f && far <= 201.0f && g.path.back() == base);
-		assert(g.start >= 0.0f && g.start <= 1.0f && g.arrive >= 0.94f * 2.0f && g.arrive <= 2.0f); // almost together
+		assert(far >= 39.0f && far <= 101.0f && g.path.back() == base);
+		assert(g.start >= 0.55f * 2.0f && g.start <= 0.8f * 2.0f && g.arrive >= 0.94f * 2.0f && g.arrive <= 2.0f); // almost together
 		assert(gathererTrail(g, g.start * 0.5f).empty() && !gathererTrail(g, (g.start + g.arrive) * 0.5f).empty());
 		assert(gathererTrail(g, g.arrive + 0.2f).empty());
 		last = std::max(last, g.arrive);

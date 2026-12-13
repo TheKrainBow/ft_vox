@@ -210,8 +210,8 @@ struct Gatherer {
 	float start = 0.0f, arrive = 0.0f;
 };
 
-// 5 to 9 sparks from 80 to 200 blocks around `top`, setting off over the first half
-// of the lead (the earlier, the slower) and arriving almost together, in its last 6 %;
+// 5 to 9 sparks from 40 to 100 blocks around `top`, setting off between 55 and 80 % of
+// the lead (the earlier, the slower) and arriving almost together, in its last 6 %;
 // the last when the bolt strikes.
 inline std::vector<Gatherer> gatherers(uint32_t seed, glm::vec3 top, float lead)
 {
@@ -219,7 +219,7 @@ inline std::vector<Gatherer> gatherers(uint32_t seed, glm::vec3 top, float lead)
 	const int count = 5 + int(unit(seed, 12000) * 5.0f);
 	uint32_t n = 13000;
 	for (int i = 0; i < count; ++i) {
-		const float angle = unit(seed, 12100 + i) * 6.2831853f, distance = 80.0f + 120.0f * unit(seed, 12200 + i);
+		const float angle = unit(seed, 12100 + i) * 6.2831853f, distance = 40.0f + 60.0f * unit(seed, 12200 + i);
 		const glm::vec3 from = top + glm::vec3(float(detmath::cos(angle)) * distance, 5.0f + 15.0f * unit(seed, 12300 + i),
 			float(detmath::sin(angle)) * distance);
 		Gatherer g;
@@ -229,7 +229,7 @@ inline std::vector<Gatherer> gatherers(uint32_t seed, glm::vec3 top, float lead)
 		for (glm::vec3 &p : g.path) // kept in the cloud
 			p.y = std::clamp(p.y, top.y - 4.0f, top.y + 25.0f);
 		g.arrive = i == count - 1 ? lead : lead * (0.94f + 0.06f * unit(seed, 12400 + i));
-		g.start = lead * 0.5f * unit(seed, 12500 + i);
+		g.start = lead * (0.55f + 0.25f * unit(seed, 12500 + i));
 		out.push_back(std::move(g));
 	}
 	return out;
