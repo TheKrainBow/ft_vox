@@ -1,4 +1,10 @@
 [next]
+Fixes
+• No more streaky walls of fog rising over valleys after playing a while
+• No more thin cloud sheets ramping from the valley fog up into the sky: each kind of cloud stays at its own height
+
+Graphics
+• Speeding time up or down with keypad + and − moves the clouds too
 
 [v1.8.0]
 Crafting
