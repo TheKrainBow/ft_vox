@@ -20,7 +20,7 @@ SubChunk::SubChunk(ivec3 position,
 {
 	_position = position;
 	_resolution = resolution;
-	_oaks = &perlinMap->oaks;
+	_broadleafSites = &perlinMap->broadleafSites;
 	_spruces = &perlinMap->spruces;
 	_heightMap = &perlinMap->heightMap;
 	_treeMap = &perlinMap->treeMap;
@@ -234,11 +234,16 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 		return;
 	}
 	if (shaded) return;
+	if ((*_biomeMap)[index] == SAVANNAH && draw(102) < 0.012) {
+		setBlock(x, y + 1, z, FLOWER_DEAD_BUSH);
+		return;
+	}
 
 	// Sparse singles lead into soft patch edges. Even the thickest patches
 	// leave gaps, and the broader flower map varies the mix between patches.
 	const double patch = glm::smoothstep(0.55, 0.66, grass);
-	const double density = 0.012 + (forest ? 0.38 : 0.48) * patch;
+	constexpr double singles = 0.012;
+	const double density = singles + (forest ? 0.38 : 0.48) * patch;
 	const double roll = draw(11);
 	if (roll >= 2.0 * density) return;
 	const double flowers = *_flowerMask ? (*_flowerMask)[index] : 0.5;
@@ -252,6 +257,11 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 	}
 
 	if (roll >= density * (1.0 + bloom)) return;
+	// Replace 60% of patch flowers with grass, preserving scattered singles.
+	if ((*_biomeMap)[index] == SAVANNAH && roll >= singles && draw(13) < 0.60) {
+		setBlock(x, y + 1, z, FLOWER_SHORT_GRASS);
+		return;
+	}
 	const double red = *_flowerR ? (*_flowerR)[index] : 0.33;
 	const double yellow = *_flowerY ? (*_flowerY)[index] : 0.33;
 	const double blue = *_flowerB ? (*_flowerB)[index] : 0.34;
@@ -373,15 +383,80 @@ void SubChunk::loadSnowForest(int x, int z, size_t ground)
 		setBlock(x, y + 1, z, SNOW_BUSH);
 }
 
-void SubChunk::loadOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
+// Build in local forward/side coordinates, then rotate the whole silhouette.
+// Each chunk draws only its own slice, including crowns rooted across a border.
+void SubChunk::loadSavannahTree(const TreeSite& site, std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
+{
+	const uint64_t shape = site.variant;
+	constexpr ivec2 directions[] = {{0,-1}, {1,0}, {0,1}, {-1,0}};
+	const ivec2 forward = directions[shape & 3];
+	const ivec2 side(-forward.y, forward.x);
+	const int fork = 3 + int((shape >> 2) % 3);
+	const int length = 3 + int((shape >> 5) % 3);
+	const int bend = (shape & 256) ? 1 : -1;
+	const int ground = site.ground.y - site.ground.y % _resolution;
+	const int bottom = _position.y * CHUNK_SIZE;
+	auto put = [&](int along, int across, int h, char block, bool requireLeafBelow = false) {
+		const ivec2 cell = ivec2(site.ground.x, site.ground.z) + along * forward + across * side;
+		if (cell.x < 0 || cell.y < 0 || cell.x >= CHUNK_SIZE || cell.y >= CHUNK_SIZE) return;
+		const int x = cell.x - cell.x % _resolution, z = cell.y - cell.y % _resolution;
+		const int index = z * CHUNK_SIZE + x;
+		const int lowest = ground + h - (requireLeafBelow ? 1 : 0);
+		if (lowest <= int((*_heightMap)[index])) return;
+		shade[index] = true;
+		setBlockInLayer(x, ground + h - bottom, z, block);
+	};
+	auto crown = [&](int along, int across, int h, int radius) {
+		for (int layer = 0; layer < 2; ++layer) {
+			const int r = radius - layer;
+			for (int dz = -r; dz <= r; ++dz)
+			for (int dx = -r; dx <= r; ++dx) {
+				const int d = dx*dx + dz*dz;
+				if (d > r*r + 1) continue;
+				const uint64_t edge = detmath::splitmix64(shape ^ uint64_t((dx+5)*32 + dz+5 + layer*512));
+				if (d > 1 && d >= r*r - 1 && (edge & 3) == 0) continue;
+				put(along + dx, across + dz + layer * bend, h + layer, SAVANNAH_LEAF);
+			}
+		}
+		// The center and its four direct neighbors always have leaves underneath.
+		const uint64_t cap = detmath::splitmix64(shape ^ uint64_t(along));
+		const int direction = cap & 3;
+		auto tip = [&](ivec2 offset) {
+			put(along + offset.x, across + bend + offset.y, h + 2, SAVANNAH_LEAF, true);
+		};
+		tip({0, 0});
+		tip(directions[direction]);
+		if (cap & 4) tip(directions[(direction + 1 + (cap >> 3) % 3) % 4]);
+	};
+	for (int h = 1; h <= fork; ++h) put(0, 0, h, SAVANNAH_LOG);
+	auto branch = [&](int direction, int reach, int rise, int drift, int radius) {
+		int h = fork, offset = 0;
+		for (int step = 1; step <= reach; ++step) {
+			const int along = direction * step;
+			put(along, offset, h, SAVANNAH_LOG);
+			if (step == 2 && drift) {
+				offset = drift;
+				put(along, offset, h, SAVANNAH_LOG);
+			}
+			const int next = fork + step * rise / reach;
+			while (h < next) put(along, offset, ++h, SAVANNAH_LOG);
+		}
+		crown(direction * reach, offset, h, radius);
+	};
+	const bool split = (shape >> 10) % 5 < 2;
+	branch(1, length, 3 + int((shape >> 14) & 1), (shape & 512) ? bend : 0, split ? 3 : 4);
+	if (split) branch(-1, 3 + int((shape >> 15) & 1), 2, -bend, 2 + int((shape >> 16) & 1));
+}
+
+void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 {
 	const int bottom = _position.y * CHUNK_SIZE;
-	for (const OakSite& oak : *_oaks) {
-		const int cx = oak.ground.x, cz = oak.ground.z;
-		const int ground = oak.ground.y - oak.ground.y % _resolution;
+	for (const TreeSite& site : *_broadleafSites) {
+		const int cx = site.ground.x, cz = site.ground.z;
+		const int ground = site.ground.y - site.ground.y % _resolution;
 		// Favor the original two exposed logs, with occasional shorter and taller oaks.
 		constexpr int exposedLogs[] = {1, 2, 2, 2, 2, 3, 3, 4};
-		const int height = exposedLogs[(oak.variant >> 16) % 8] + 4;
+		const int height = site.savannah ? 11 : exposedLogs[(site.variant >> 16) % 8] + 4;
 		if (bottom > ground + height || bottom + CHUNK_SIZE <= ground) continue;
 		if (CAVES && _resolution == 1) {
 			const auto column = _caveGen.prepareColumn(_position.x * CHUNK_SIZE + cx,
@@ -389,15 +464,20 @@ void SubChunk::loadOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 			if (_caveGen.classify(column, ground) != CaveKind::Solid) continue;
 		}
 
+		if (site.savannah) {
+			loadSavannahTree(site, shade);
+			continue;
+		}
+
 		// Half the crowns lose a single outer leaf on one of the three tiers.
-		const int clippedTier = (oak.variant & 1) ? 1 + int((oak.variant >> 1) % 3) : -1;
+		const int clippedTier = (site.variant & 1) ? 1 + int((site.variant >> 1) % 3) : -1;
 		constexpr ivec2 edges[] = {{1,0}, {-1,0}, {0,1}, {0,-1}};
-		const ivec2 edge = edges[(oak.variant >> 8) % 4];
+		const ivec2 edge = edges[(site.variant >> 8) % 4];
 		for (int h = 1; h <= height; ++h) {
 			const int y = ground + h - bottom;
 			if (y < 0 || y > CHUNK_SIZE || y % _resolution) continue;
 			const int belowTop = height - h;
-			const int radius = belowTop <= OakSite::radius ? belowTop : 0;
+			const int radius = belowTop <= TreeSite::oakRadius ? belowTop : 0;
 			for (int dz = -radius; dz <= radius; ++dz)
 			for (int dx = -radius; dx <= radius; ++dx) {
 				if (dx*dx + dz*dz > radius*radius + radius) continue;
@@ -421,16 +501,71 @@ void SubChunk::markLoaded(bool loaded) {
 }
 
 
+// A shallow basin fits inside a single column. Every vertical layer reconstructs
+// the same shoreline and waterline from the unmodified terrain.
+void SubChunk::loadSavannahPool(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& pool)
+{
+	if (_resolution != 1) return;
+	const uint64_t key = (uint64_t(uint32_t(_position.x)) << 32) | uint32_t(_position.z);
+	const uint64_t hash = detmath::splitmix64(key ^ _host.getCaveWaterGenerator().seed() ^ 0xb48f2319ULL);
+	if (hash % 12 != 0) return;
+	const int cx = 6 + int((hash >> 8) % (CHUNK_SIZE - 12));
+	const int cz = 6 + int((hash >> 16) % (CHUNK_SIZE - 12));
+	const int center = cz * CHUNK_SIZE + cx;
+	if ((*_biomeMap)[center] != SAVANNAH) return;
+	const int bottom = _position.y * CHUNK_SIZE;
+	const int height = int((*_heightMap)[center]);
+	if (height + 2 < bottom || height - 4 >= bottom + CHUNK_SIZE) return;
+	const int rx = 3 + int((hash >> 24) % 2);
+	const int rz = 2 + int((hash >> 32) % 3);
+	for (const TreeSite& tree : *_broadleafSites)
+		if (std::abs(tree.ground.x - cx) <= rx + 1 && std::abs(tree.ground.z - cz) <= rz + 1) return;
+
+	// Use the lowest bank as the waterline and reject steep sites or open caves.
+	int level = height, highest = height;
+	for (int z = cz - rz - 1; z <= cz + rz + 1; ++z)
+	for (int x = cx - rx - 1; x <= cx + rx + 1; ++x) {
+		const int i = z * CHUNK_SIZE + x;
+		if ((*_biomeMap)[i] != SAVANNAH) return;
+		level = std::min(level, int((*_heightMap)[i]));
+		highest = std::max(highest, int((*_heightMap)[i]));
+		if (highest - level > 2) return;
+	}
+	if (CAVES) {
+		for (int z = cz - rz - 1; z <= cz + rz + 1; ++z)
+		for (int x = cx - rx - 1; x <= cx + rx + 1; ++x) {
+			const auto& column = _chunk.caveColumn(x, z);
+			for (int y = level - 2; y <= column.surfaceY; ++y)
+				if (_caveGen.classify(column, y) != CaveKind::Solid) return;
+		}
+	}
+	for (int dz = -rz; dz <= rz; ++dz)
+	for (int dx = -rx; dx <= rx; ++dx) {
+		const int x = cx + dx, z = cz + dz, i = z * CHUNK_SIZE + x;
+		const double distance = double(dx*dx) / (rx*rx) + double(dz*dz) / (rz*rz);
+		const double edge = 0.85 + 0.03 * (detmath::splitmix64(hash ^ i) & 15);
+		if (distance > edge) continue;
+		pool[i] = true;
+		const int bed = level - (distance < 0.35 ? 2 : 1);
+		setBlockInLayer(x, bed - bottom, z, SAND);
+		for (int y = bed + 1; y <= int((*_heightMap)[i]); ++y)
+			setBlockInLayer(x, y - bottom, z, y <= level ? WATER : AIR);
+	}
+}
+
 void SubChunk::loadBiome(int prevResolution)
 {
 	(void)prevResolution;
 	std::array<bool, CHUNK_SIZE * CHUNK_SIZE> shade{};
-	loadOaks(shade);
+	loadBroadleafTrees(shade);
 	loadSpruces();
+	std::array<bool, CHUNK_SIZE * CHUNK_SIZE> pool{};
+	loadSavannahPool(pool);
 	for (int x = 0; x < CHUNK_SIZE ; x += _resolution)
 	{
 		for (int z = 0; z < CHUNK_SIZE ; z += _resolution)
 		{
+			if (pool[z * CHUNK_SIZE + x]) continue;
 			Biome biome = (*_biomeMap)[z * CHUNK_SIZE + x];
 			// Keep at least one seafloor cell above the bedrock cell, even for
 			// an unusually low height sample or a coarse LOD.
@@ -439,7 +574,7 @@ void SubChunk::loadBiome(int prevResolution)
 			int adjustOceanHeight = OCEAN_HEIGHT - (OCEAN_HEIGHT % _resolution);
 			// These biomes only touch their local cap (trees require local grass).
 			// Other layers would just query out-of-range AIR five or six times.
-			if (isPlains(biome) || biome == FOREST || isSnowForest(biome) || biome == MOUNTAINS || biome == SNOWY) {
+			if (isPlains(biome) || biome == SAVANNAH || biome == FOREST || isSnowForest(biome) || biome == MOUNTAINS || biome == SNOWY) {
 				int bottom = _position.y*CHUNK_SIZE;
 				if (surfaceLevel < bottom-(_resolution-1) || surfaceLevel-5*_resolution >= bottom+CHUNK_SIZE)
 					continue;
@@ -449,6 +584,7 @@ void SubChunk::loadBiome(int prevResolution)
 			switch (biome)
 			{
 				case PLAINS:
+				case SAVANNAH:
 				case FLOWER_PLAINS:
 				case FOREST:
 					loadGroundCover(x, z, surfaceLevel, shade[z * CHUNK_SIZE + x]);
@@ -854,7 +990,7 @@ void SubChunk::updateResolution(int resolution, PerlinMap *perlinMap)
 	markLoaded(false);
 
 	int prevResolution = _resolution;
-	_oaks = &perlinMap->oaks;
+	_broadleafSites = &perlinMap->broadleafSites;
 	_spruces = &perlinMap->spruces;
 	_heightMap = &perlinMap->heightMap;
 	_biomeMap  = &perlinMap->biomeMap;

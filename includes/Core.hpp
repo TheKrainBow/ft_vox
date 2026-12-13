@@ -119,7 +119,7 @@ inline bool isTransparent(char block)
 {
 	// Treat CACTUS like LOG for face-visibility decisions so ground caps render
 	// under the inset mesh (prevents a visible ring gap around the base).
-	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || isFlower(block);
+	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || isLeaf(block) || isFlower(block);
 }
 
 // Display logs only if sides. Inline: the mesher calls it for every face of every block.
@@ -127,7 +127,7 @@ inline bool faceDisplayCondition(char blockToDisplay, char neighborBlock, Direct
 {
 	// Common case first (stone against stone): an opaque neighbour hides an ordinary
 	// block. Same answer as the last line; liquids, leaves, logs and cacti have rules below.
-	if (!isTransparent(neighborBlock) && !isLiquid(blockToDisplay) && blockToDisplay != LEAF
+	if (!isTransparent(neighborBlock) && !isLiquid(blockToDisplay) && !isLeaf(blockToDisplay)
 		&& blockToDisplay != LOG && blockToDisplay != CACTUS)
 		return false;
 	if (isLava(blockToDisplay) && dir == UP) return !isLava(neighborBlock);
@@ -137,9 +137,9 @@ inline bool faceDisplayCondition(char blockToDisplay, char neighborBlock, Direct
 	// For leaves: always show faces, but if neighbor is also a leaf, only
 	// emit the face for positive-axis directions to avoid z-fighting between
 	// coincident quads (keep one of the two faces).
-	if (blockToDisplay == LEAF)
+	if (isLeaf(blockToDisplay))
 	{
-		if (neighborBlock == LEAF)
+		if (isLeaf(neighborBlock))
 		{
 			return (dir == EAST || dir == UP || dir == SOUTH);
 		}

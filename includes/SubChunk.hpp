@@ -24,7 +24,7 @@ class SubChunk
 		// leaves (a dense forest at render distance 127 took 25 ms of GPU).
 		bool solidLeaves() const;
 		bool showFace(char current, char neighbor, Direction dir) const {
-			if (current == LEAF && neighbor == LEAF && solidLeaves()) return false;
+			if (isLeaf(current) && isLeaf(neighbor) && solidLeaves()) return false;
 			return faceDisplayCondition(current, neighbor, dir);
 		}
 		// An ore block (or a coarse cell holding one) at its world position.
@@ -46,7 +46,7 @@ class SubChunk
 		uint8_t						_uniformBlock = 0;
 		double						**_heightMap;
 		Biome						**_biomeMap;
-		const std::vector<OakSite>* _oaks;
+		const std::vector<TreeSite>* _broadleafSites;
 		const std::vector<ivec3>* _spruces;
 		float						**_treeMap;
 		float						**_grassMap;
@@ -83,6 +83,7 @@ class SubChunk
 
 		CaveGenerator				&_caveGen;
 		void loadOres();
+		void loadSavannahPool(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& pool);
 	public:
 		SubChunk(ivec3 position, PerlinMap *perlinMap, CaveGenerator &caveGen, Chunk &chunk, GenerationHost &host, int resolution = 1);
 		~SubChunk();
@@ -102,7 +103,8 @@ class SubChunk
 		void loadSnowy(int x, int z, size_t ground);
 		void loadSnowForest(int x, int z, size_t ground);
 		void loadSpruces();
-		void loadOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
+		void loadSavannahTree(const TreeSite& site, std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
+		void loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
 		// Local cells of plants every `step` blocks, read under one lock.
@@ -127,7 +129,7 @@ class SubChunk
 		// depends on threads: log > leaf > plant, whatever came first. Players only place
 		// over air, liquids and plants, so their edits are never refused.
 		static char treeMerge(char current, char incoming) {
-			auto rank = [](char b) { return (b == SPRUCE_LOG || b == OAK_LOG) ? 3 : b == LEAF ? 2 : isFlower(b) ? 1 : 0; };
+			auto rank = [](char b) { return (b == SPRUCE_LOG || b == OAK_LOG || b == SAVANNAH_LOG) ? 3 : isLeaf(b) ? 2 : isFlower(b) ? 1 : 0; };
 			return rank(incoming) && rank(incoming) < rank(current) ? current : incoming;
 		}
 		void sendFacesToDisplay();
@@ -138,7 +140,7 @@ class SubChunk
 		void adoptResolution(SubChunk& generated, PerlinMap *map);
 		// Reads the column's shared map from now on (it holds the same values).
 		void adoptMap(PerlinMap *map) {
-			_oaks = &map->oaks;
+			_broadleafSites = &map->broadleafSites;
 			_spruces = &map->spruces;
 			_heightMap = &map->heightMap; _biomeMap = &map->biomeMap; _treeMap = &map->treeMap;
 		}

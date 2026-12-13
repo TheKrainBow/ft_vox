@@ -6,7 +6,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 11
+#define NB_BIOMES 12
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -18,7 +18,8 @@ enum Biome {
 	RIVER,
 	SNOW_FOREST,
 	DENSE_SNOW_FOREST,
-	FLOWER_PLAINS
+	FLOWER_PLAINS,
+	SAVANNAH
 };
 
 inline constexpr bool isPlains(int biome) {
@@ -45,6 +46,7 @@ inline constexpr BiomeWeather BIOME_WEATHER[NB_BIOMES] = {
 	{20.0, 6.0, -0.05, 0.4, -0.1, 1}, // BEACH
 	{}, {}, {}, // River and both snow forests
 	PLAINS_WEATHER, // FLOWER_PLAINS
+	{26.0, 17.0, -0.15, 0.25, 0.2, 1}, // SAVANNAH
 };
 
 struct NoiseData {
@@ -61,16 +63,18 @@ struct SplineData {
 	SplineInterpolator peaksValleysSpline;
 };
 
-struct OakSite {
-	static constexpr int radius = 3;
+struct TreeSite {
+	static constexpr int oakRadius = 3;
+	static constexpr int savannahReach = 9; // Five blocks of branch plus four of foliage.
 	ivec3 ground; // Local x/z, world elevation. Nearby crowns can reach into this column.
 	uint64_t variant;
+	bool savannah;
 };
 
 class NoiseGenerator {
 	public:
 		struct PerlinMap {
-			std::vector<OakSite> oaks;
+			std::vector<TreeSite> broadleafSites;
 			std::vector<ivec3> spruces; // Local x/z, world ground height
 			double *heightMap = nullptr;
 			float *treeMap = nullptr;
@@ -141,7 +145,8 @@ class NoiseGenerator {
 		double getGrassNoise(ivec2 pos);
 		double getFlowerBaseNoise(ivec2 pos);
 		double getFlowerClusterNoise(ivec2 pos, int channel);
-		void   buildOakSites(PerlinMap *map);
+		bool   savannahTreeFits(ivec2 root);
+		void   buildBroadleafSites(PerlinMap *map);
 		void   buildPlantMaps(PerlinMap* map, int resolution);
 
 		size_t _seed;

@@ -1094,6 +1094,8 @@ void StoneEngine::initTextures()
 		{T_COBBLE, "textures/cobble.ppm"},
 		{T_STONE, "textures/stone.ppm"},
 		{T_GRASS_SIDE, "textures/grass_block_side.ppm"},
+		{T_DRY_GRASS_SIDE, "textures/grass_block_side.ppm"},
+		{T_DRY_GRASS_TOP, "textures/grass_block_top_colored.ppm"},
 		{T_GRASS_TOP, "textures/grass_block_top_colored.ppm"},
 		{T_SAND, "textures/sand.ppm"},
 		{T_WATER, "textures/water.ppm"},
@@ -1102,6 +1104,9 @@ void StoneEngine::initTextures()
 		{T_LOG_SIDE, "textures/log_side.ppm"},
 		{T_LOG_TOP, "textures/log_top.ppm"},
 		{T_LEAF, "textures/leave.png"},
+		{T_SAVANNAH_SIDE, "textures/log_side.ppm"},
+		{T_SAVANNAH_TOP, "textures/log_top.ppm"},
+		{T_SAVANNAH_LEAF, "textures/leave.png"},
 		{T_CACTUS_SIDE, "textures/cactus_side.ppm"},
 		{T_CACTUS_TOP,  "textures/cactus_top.ppm"},
 		{T_COAL_ORE, "textures/coal_ore.ppm"},
@@ -1656,7 +1661,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -1670,7 +1675,7 @@ static const char *itemName(uint8_t block)
 	return "None";
 }
 static const char *const biomeNames[NB_BIOMES] = {
-	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Snow forest", "Dense snow forest", "Flower Plains"};
+	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Snow forest", "Dense snow forest", "Flower Plains", "Savannah"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
 
@@ -3275,13 +3280,17 @@ void StoneEngine::initFlowerResources()
 	glBindBuffer(GL_ARRAY_BUFFER, flowerInstanceVBO);
 	glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
 }
-int StoneEngine::plantLayer(BlockType block) const
+int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 {
 	switch (block) {
 		case FLOWER_POPPY: return _layerPoppy;
 		case FLOWER_DANDELION: return _layerDandelion;
 		case FLOWER_CYAN: return _layerCyan;
-		case FLOWER_SHORT_GRASS: return flowerShortGrassLayer;
+		case FLOWER_SHORT_GRASS:
+			// Bit 8 carries the dry tint separately from the texture layer.
+			if (_world->noise.getBiome({cell.x, cell.z}, cell.y - 1) == SAVANNAH)
+				return flowerShortGrassLayer | 256;
+			return flowerShortGrassLayer;
 		case FLOWER_DEAD_BUSH: return _layerDeadBush;
 		case RED_MUSHROOM: return _layerRedMushroom;
 		case BROWN_MUSHROOM: return _layerBrownMushroom;
@@ -3306,7 +3315,7 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 				const int subY = std::get<1>(t);
 				const glm::ivec3 cell = std::get<2>(t);
 				const BlockType bt = std::get<3>(t);
-				int typeId = std::max(plantLayer(bt), 0);
+				int typeId = std::max(plantLayer(bt, cell), 0);
 				glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
 				// Poppy can appear slightly above ground; nudge it down a bit
 				if (bt == FLOWER_POPPY)
@@ -3330,7 +3339,7 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 			removeFlowerAtCell(cell);
 			if (!isFlower(bt))
 				continue;
-			const int layer = plantLayer(bt);
+			const int layer = plantLayer(bt, cell);
 			glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
 			if (bt == FLOWER_POPPY)
 				center.y -= 0.1f;
@@ -6001,7 +6010,7 @@ void StoneEngine::updateAudio()
 			rain *= 0.35f;
 	}
 	_audio.setRain(rain);
-	_audio.setMusic(_biome == RIVER ? OCEAN : isSnowForest(_biome) ? SNOWY : isPlains(_biome) ? PLAINS : _biome, now);
+	_audio.setMusic(_biome == RIVER ? OCEAN : isSnowForest(_biome) ? SNOWY : (isPlains(_biome) || _biome == SAVANNAH) ? PLAINS : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
@@ -6328,7 +6337,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
 			if (!isFlower(selectedBlock))
 				removeFlowerAtCell(placedAt);
-			int typeId = plantLayer(selectedBlock);
+			int typeId = plantLayer(selectedBlock, placedAt);
 			if (typeId >= 0)
 			{
 				static std::mt19937 rng{std::random_device{}()};
@@ -6945,6 +6954,7 @@ static std::string iconPath(uint8_t id)
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {SPRUCE_LOG, "textures/log_side.ppm"}, {OAK_LOG, "textures/oak_log_side.ppm"},
+		{SAVANNAH_LOG, "textures/log_side.ppm"}, {SAVANNAH_LEAF, "textures/leave.png"},
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
 		{FLOWER_SHORT_GRASS, "textures/flowers/short_grass.png"}, {FLOWER_DEAD_BUSH, "textures/flowers/dead_bush.png"},
@@ -6960,26 +6970,32 @@ static std::string iconPath(uint8_t id)
 	return "";
 }
 
+static auto itemTint(uint8_t id, int face = 1) -> void (*)(unsigned char*, int, int)
+{
+	if (id == SAVANNAH_LOG) return face == 1 ? TextureManager::savannahBark : TextureManager::savannahRings;
+	if (id == SAVANNAH_LEAF) return TextureManager::savannahLeaves;
+	if (id == SPRUCE_PLANKS) return TextureManager::tintSprucePlanks;
+	return isFlower(BlockType(id)) ? carveBackground : nullptr;
+}
+
 // A held item's picture, 16x16 RGBA (EntityRenderer::itemImage): face 0 the icon or a
 // block's top, 1 its side, 2 its bottom.
 static std::vector<uint8_t> itemImage(uint8_t id, int face)
 {
 	std::string path = iconPath(id);
 	if (face == 0 && EntityRenderer::isCube(id))
-		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : id == uint8_t(SPRUCE_LOG) ? "textures/log_top.ppm"
+		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : (id == SPRUCE_LOG || id == SAVANNAH_LOG) ? "textures/log_top.ppm"
 			: id == uint8_t(OAK_LOG) ? "textures/oak_log_top.ppm"
 			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/crafting_table_top.png" : path;
 	if (face == 2)
-		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : id == uint8_t(SPRUCE_LOG) ? "textures/log_top.ppm"
+		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : (id == SPRUCE_LOG || id == SAVANNAH_LOG) ? "textures/log_top.ppm"
 			: id == uint8_t(OAK_LOG) ? "textures/oak_log_top.ppm"
 			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/planks.ppm" : path;
 	int w = 0, h = 0, ch = 0;
 	unsigned char *pixels = path.empty() ? nullptr : stbi_load(path.c_str(), &w, &h, &ch, 4);
 	if (!pixels)
 		return {};
-	if (isFlower(BlockType(id)))
-		carveBackground(pixels, w, h);
-	if (id == SPRUCE_PLANKS) TextureManager::tintSprucePlanks(pixels, w, h);
+	if (auto tint = itemTint(id, face)) tint(pixels, w, h);
 	if (id == uint8_t(FLOWER_SHORT_GRASS)) // greyscale, tinted like its icon (drawItem)
 		for (int i = 0; i < w * h; ++i)
 			for (int c = 0; c < 3; ++c)
@@ -7001,8 +7017,7 @@ void StoneEngine::loadItemIcons()
 	_itemIcons.clear();
 	for (uint8_t id : inventory::gridItems())
 		if (const std::string path = iconPath(id); !path.empty())
-			_itemIcons[id] = _ui.loadImage(path, id == SPRUCE_PLANKS ? TextureManager::tintSprucePlanks
-				: isFlower(BlockType(id)) ? carveBackground : nullptr);
+			_itemIcons[id] = _ui.loadImage(path, itemTint(id));
 	_entityRenderer.itemImage = itemImage;
 }
 

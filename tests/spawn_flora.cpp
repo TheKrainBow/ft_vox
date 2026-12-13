@@ -111,6 +111,66 @@ int main()
 	const int dense = countSpruces({54, 38}, DENSE_SNOW_FOREST);
 	std::cout << "Spruces in four chunks: " << regular << " regular, " << dense << " dense" << std::endl;
 	assert(regular > 0 && regular < dense);
+	// Seed 42: a north-facing savannah tree inside a desert, with a lower crown.
+	ivec2 savannah(-11, -30);
+	SpawnFloraTest::load(loader, savannah);
+	auto* dryMap = loader.getNoiseGenerator().getPerlinMap(savannah, 1);
+	const ivec3 root(-333, 128, -939);
+	assert(dryMap->biomeMap[21 * CHUNK_SIZE + 19] == SAVANNAH);
+	auto& climate = loader.getNoiseGenerator();
+	for (int z = -96; z <= 96; z += 8)
+	for (int x = -96; x <= 96; x += 8) {
+		const int distance2 = x*x + z*z;
+		if (distance2 > 96*96) continue;
+		const ivec2 pos(root.x + x, root.z + z);
+		const Biome biome = climate.getBiome(pos, climate.getHeight(pos));
+		assert(biome != MOUNTAINS && biome != SNOWY && !isSnowForest(biome));
+		if (distance2 <= 32*32) assert(biome == SAVANNAH || biome == DESERT);
+	}
+	assert(loader.getBlock(savannah, root + ivec3(0, 1, 0)) == SAVANNAH_LOG);
+	for (int direction : {-1, 1}) {
+		int logs = 0, leaves = 0, top = 0, tips = 0;
+		for (int h = 3; h <= 11; ++h)
+		for (int x = -5; x <= 5; ++x)
+		for (int z = 1; z <= 9; ++z) {
+			const auto block = loader.getBlock(savannah, root + ivec3(x, h, direction * z));
+			if (block == SAVANNAH_LOG) ++logs;
+			if (block == SAVANNAH_LEAF) {
+				++leaves;
+				if (h > top) {
+					top = h;
+					tips = 0;
+				}
+				++tips;
+			}
+		}
+		assert(logs >= 3 && leaves >= 10);
+		assert(tips == 2 || tips == 3);
+	}
+	// Seed 42: a shallow savannah pool with a sealed sandy bed.
+	ivec2 pondColumn(-101, -160);
+	SpawnFloraTest::load(loader, pondColumn);
+	auto* pondMap = loader.getNoiseGenerator().getPerlinMap(pondColumn, 1);
+	int poolCells = 0, deadBushes = 0, tufts = 0;
+	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) {
+		const int i = z * CHUNK_SIZE + x;
+		if (pondMap->biomeMap[i] != SAVANNAH) continue;
+		const ivec3 cell(pondColumn.x * CHUNK_SIZE + x, 134, pondColumn.y * CHUNK_SIZE + z);
+		const auto plant = loader.getBlock(pondColumn, {cell.x, int(pondMap->heightMap[i]) + 1, cell.z});
+		if (plant == FLOWER_DEAD_BUSH) ++deadBushes;
+		if (plant == FLOWER_SHORT_GRASS) ++tufts;
+		if (loader.getBlock(pondColumn, cell) != WATER) continue;
+		++poolCells;
+		assert(loader.getBlock(pondColumn, cell + ivec3(0,1,0)) == AIR);
+		ivec3 bed = cell - ivec3(0,1,0);
+		if (loader.getBlock(pondColumn, bed) == WATER) --bed.y;
+		assert(loader.getBlock(pondColumn, bed) == SAND);
+		for (const ivec3 step : {ivec3(1,0,0), ivec3(-1,0,0), ivec3(0,0,1), ivec3(0,0,-1)}) {
+			const auto neighbor = loader.getBlock(pondColumn, cell + step);
+			assert(neighbor == WATER || !waterReplaceable(neighbor));
+		}
+	}
+	assert(poolCells >= 10 && poolCells <= 81 && deadBushes > 0 && tufts > 0);
 	// Finish asynchronous builds before touching their staging queues.
 	pool.joinThreads();
 	// The splash polls readiness while workers remesh neighboring terrain.

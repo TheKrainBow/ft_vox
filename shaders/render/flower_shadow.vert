@@ -31,6 +31,6 @@ void main()
 	vec3 worldP = iPosRot.xyz + rotY * p;
 	gl_Position = lightSpaceMatrix * vec4(worldP, 1.0);
 	vUV = vec2(aUV.x, 1.0 - aUV.y);
-	vType = iType;
+	vType = iType & 255; // Strip the grass tint flag.
 }
 

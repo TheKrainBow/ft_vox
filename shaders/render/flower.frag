@@ -134,15 +134,16 @@ vec3 lavaRadiance(vec3 worldPos) {
 }
 
 void main() {
-	vec4 col = texture(flowerTex, vec3(vUV, float(vType)));
+	const int dryGrass = 256;
+	int layer = vType & 255;
+	vec4 col = texture(flowerTex, vec3(vUV, float(layer)));
 	// Harden alpha cutout a bit to eliminate fringe pixels from semi-transparent sources
 	if (col.a < 0.6) discard;
 
-	// If this is the short grass layer, tint grayscale to green
-	if (shortGrassLayer >= 0 && vType == shortGrassLayer) {
+	if (shortGrassLayer >= 0 && layer == shortGrassLayer) {
 		// Use the red channel as intensity (greyscale source)
 		float g = col.r;
-		vec3 grass = vec3(0.38, 0.76, 0.36); // pleasant grass green
+		vec3 grass = (vType & dryGrass) != 0 ? vec3(0.84, 0.73, 0.34) : vec3(0.38, 0.76, 0.36);
 		col.rgb = grass * g;
 	}
 

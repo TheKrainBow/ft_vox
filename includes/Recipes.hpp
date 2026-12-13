@@ -28,6 +28,7 @@ inline const std::vector<Recipe> &all()
 		std::vector<Recipe> r = {
 			{{"L"}, {{'L', uint8_t(SPRUCE_LOG)}}, uint8_t(SPRUCE_PLANKS), 4, true},
 			{{"L"}, {{'L', uint8_t(OAK_LOG)}}, uint8_t(OAK_PLANKS), 4, true},
+			{{"L"}, {{'L', uint8_t(SAVANNAH_LOG)}}, uint8_t(OAK_PLANKS), 4, true},
 			{{"P", "P"}, {{'P', uint8_t(PLANKS)}}, STICK, 4},
 			{{"PP", "PP"}, {{'P', uint8_t(PLANKS)}}, uint8_t(CRAFTING_TABLE), 1},
 		};

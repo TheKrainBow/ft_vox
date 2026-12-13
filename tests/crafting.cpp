@@ -29,6 +29,8 @@ int main()
 	}
 	assert(isBlock(uint8_t(CRAFTING_TABLE)) && isItem(uint8_t(CRAFTING_TABLE)) && isItem(DIAMOND));
 
+	assert(craftResult(grid("X        ", SAVANNAH_LOG)) == item(OAK_PLANKS, 4));
+
 	// Pickaxe: needs the table (3 wide); anywhere it fits, in any material.
 	const uint8_t PL = uint8_t(PLANKS);
 	assert(craftResult(grid("XXX S  S ", PL), true) == item(tool(WOOD, PICKAXE)));

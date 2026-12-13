@@ -39,6 +39,41 @@ unsigned char* loadTexturePPM(const std::string& filename, int& width, int& heig
 	return rgbaData;
 }
 
+// Preserve the spruce grain and ring contrast across the atlas, icons and held items.
+void TextureManager::savannahBark(unsigned char *rgba, int width, int height)
+{
+	for (int i = 0; i < width * height; ++i) {
+		auto* p = rgba + 4 * i;
+		const int gray = 48 + p[0];
+		p[0] = gray + 5;
+		p[1] = gray + 2;
+		p[2] = gray;
+	}
+}
+
+void TextureManager::savannahRings(unsigned char *rgba, int width, int height)
+{
+	for (int i = 0; i < width * height; ++i) {
+		auto* p = rgba + 4 * i;
+		const int grain = p[0];
+		p[0] = 62 + grain;
+		p[1] = 37 + grain * 3 / 4;
+		p[2] = 22 + grain / 2;
+	}
+}
+
+void TextureManager::savannahLeaves(unsigned char *rgba, int width, int height)
+{
+	for (int i = 0; i < width * height; ++i) {
+		auto* p = rgba + 4 * i;
+		if (!p[3]) continue;
+		const int green = p[1];
+		p[0] = std::min(255, 54 + green);
+		p[1] = std::min(255, 67 + green);
+		p[2] = 18 + green / 2;
+	}
+}
+
 void TextureManager::tintSprucePlanks(unsigned char *rgba, int width, int height)
 {
 	for (int i = 0; i < width * height; ++i) {
@@ -119,7 +154,7 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 		const int layer = blockTextureLayer(texture);
 
 		// Special case: Leaves color from full_leaves.ppm, alpha from leave.png
-		if (texture == T_LEAF) {
+		if (texture == T_LEAF || texture == T_SAVANNAH_LEAF) {
 			auto colorRGB = loadTextureGeneric("textures/full_leaves.ppm");
 			auto alphaPNG = loadTextureGeneric("textures/leave.png");
 			std::vector<unsigned char> out(TEXTURE_SIZE * TEXTURE_SIZE * 4, 0);
@@ -134,11 +169,22 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 				if (a == 0) { r = g = b = 0; }
 				out[4*pix+0]=r; out[4*pix+1]=g; out[4*pix+2]=b; out[4*pix+3]=a;
 			}
+			if (texture == T_SAVANNAH_LEAF) savannahLeaves(out.data(), TEXTURE_SIZE, TEXTURE_SIZE);
 			glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0,0,layer, TEXTURE_SIZE, TEXTURE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
 			continue;
 		}
 
 		auto tex = loadTextureGeneric(path);
+		if (tex && (texture == T_DRY_GRASS_TOP || texture == T_DRY_GRASS_SIDE)) {
+			for (int i = 0; i < TEXTURE_SIZE * TEXTURE_SIZE; ++i) {
+				auto* pixel = tex.get() + 4 * i;
+				if (pixel[1] <= pixel[0]) continue; // Keep the dirt on the sides.
+				pixel[0] = pixel[1] + 14;
+				pixel[2] = pixel[1] / 2;
+			}
+		}
+		if (tex && texture == T_SAVANNAH_SIDE) savannahBark(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
+		if (tex && texture == T_SAVANNAH_TOP) savannahRings(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
 		if (tex && texture == T_SPRUCE_PLANKS) tintSprucePlanks(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
 		if (!tex) {
 			// Fallback to a solid magenta checker on failure

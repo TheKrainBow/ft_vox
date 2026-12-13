@@ -632,9 +632,13 @@ void SubChunk::sendFacesToDisplay()
 					case DIAMOND_ORE:
 						addBlock(DIAMOND_ORE, ivec3(x, y, z), T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE);
 						break;
-					case GRASS:
-						addBlock(GRASS, ivec3(x, y, z), T_DIRT, T_GRASS_TOP, T_GRASS_SIDE, T_GRASS_SIDE, T_GRASS_SIDE, T_GRASS_SIDE);
+					case GRASS: {
+						const bool dry = *_biomeMap && (*_biomeMap)[z * CHUNK_SIZE + x] == SAVANNAH;
+						const auto side = dry ? T_DRY_GRASS_SIDE : T_GRASS_SIDE;
+						addBlock(GRASS, ivec3(x, y, z), T_DIRT, dry ? T_DRY_GRASS_TOP : T_GRASS_TOP,
+							side, side, side, side);
 						break;
+					}
 					case SAND:
 						addBlock(SAND, ivec3(x, y, z), T_SAND, T_SAND, T_SAND, T_SAND, T_SAND, T_SAND);
 						break;
@@ -664,6 +668,10 @@ void SubChunk::sendFacesToDisplay()
 					case SNOW:
 						addBlock(SNOW, ivec3(x, y, z), T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW);
 						break;
+					case SAVANNAH_LOG:
+						addBlock(block, ivec3(x, y, z), T_SAVANNAH_TOP, T_SAVANNAH_TOP,
+							T_SAVANNAH_SIDE, T_SAVANNAH_SIDE, T_SAVANNAH_SIDE, T_SAVANNAH_SIDE);
+						break;
 					case OAK_LOG:
 						addBlock(OAK_LOG, ivec3(x, y, z), T_OAK_LOG_TOP, T_OAK_LOG_TOP,
 							T_OAK_LOG_SIDE, T_OAK_LOG_SIDE, T_OAK_LOG_SIDE, T_OAK_LOG_SIDE);
@@ -672,10 +680,13 @@ void SubChunk::sendFacesToDisplay()
 						addBlock(SPRUCE_LOG, ivec3(x, y, z), T_LOG_TOP, T_LOG_TOP, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE);
 						break;
 					case LEAF:
+					case SAVANNAH_LEAF: {
 						// Solid leaves (SubChunk.hpp) go to the solid pass: drawn once, merged
 						// into big quads, and they hide what is behind them.
-						addBlock(LEAF, ivec3(x, y, z), T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, T_LEAF, !solidLeaves());
+						const TextureType leaf = block == LEAF ? T_LEAF : T_SAVANNAH_LEAF;
+						addBlock(block, ivec3(x, y, z), leaf, leaf, leaf, leaf, leaf, leaf, !solidLeaves());
 						break;
+					}
 					case CACTUS:
 						addBlock(CACTUS, ivec3(x, y, z), T_CACTUS_TOP, T_CACTUS_TOP, T_CACTUS_SIDE, T_CACTUS_SIDE, T_CACTUS_SIDE, T_CACTUS_SIDE);
 						break;
@@ -737,7 +748,7 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 	// direction is per draw, or for solid faces from the draw's header (terrain.vert).
 	newVertex |= (lengthX & 0x1F) << 15;
 	newVertex |= (lengthY & 0x1F) << 20;
-	const int material = vertexData == &_vertexData
+	const int material = vertexData == &_vertexData || face.texture == T_SAVANNAH_LEAF
 		? blockTextureLayer(face.texture) : textureID;
 	newVertex |= uint32_t(material) << 25;
 	vertexData->push_back(static_cast<int>(newVertex));

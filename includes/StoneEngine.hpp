@@ -120,7 +120,7 @@ class StoneEngine {
 		int _layerDeadBush = -1;
 		int _layerRedMushroom = -1, _layerBrownMushroom = -1;
 		int _layerSnowBush = -1;
-		int plantLayer(BlockType block) const;
+		int plantLayer(BlockType block, ivec3 cell) const;
 		using FlowerInstance = World::FlowerInstance;
 		// Rebuilt each frame for visible chunks
 

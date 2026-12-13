@@ -100,7 +100,7 @@ void main() {
 
 	vec3 worldPosition = ssboValue.xyz + basePos + instancePos;
 	// Slightly shrink leaves toward their block center like alpha.vert
-	if (textureID == 11) {
+	if (textureID == 11 || textureID == 26) {
 		const float LEAF_SCALE = 0.98;
 		vec3 blockCenter = ssboValue.xyz + instancePos + vec3(0.5 * res);
 		worldPosition = blockCenter + (worldPosition - blockCenter) * LEAF_SCALE;

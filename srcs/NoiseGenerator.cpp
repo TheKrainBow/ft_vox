@@ -246,16 +246,16 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 	}
 	if (shore) return BEACH;
 
-	// Climate-driven biomes
-	// Desert selection
-	// 1) High-temperature override tuned to observed range (max ~0.4)
-	//    Slightly hot (>=0.2) and moderately dry becomes desert
-	if (temp > 0.20) {
-		return Biome::DESERT;
-	}
-	// 2) Warm and dry also becomes desert (even if not very hot)
-	if (temp > 0.0 && humidity < -0.10) {
-		return Biome::DESERT;
+	// Savannah pockets belong to the interior of the desert climate.
+	// Leave a band of ordinary sand at the cooler, wetter margins.
+	if (temp > 0.20 || (temp > 0.0 && humidity < -0.10)) {
+		const bool interior = temp > 0.26 || (temp > 0.08 && humidity < -0.16);
+		if (interior && height < MOUNT_HEIGHT - 64) {
+			const double savannah = singleNoise(pos.x / 205.0 + 29.5, pos.y / 205.0 - 57.5)
+				+ 0.25 * singleNoise(pos.x / 65.0, pos.y / 65.0);
+			if (savannah > 0.15) return SAVANNAH;
+		}
+		return DESERT;
 	}
 
 	// Forest: raise humidity threshold so moderate climates become plains
@@ -387,7 +387,7 @@ void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution
 	// Rebuild downsampled plant maps for this resolution
 	buildTreeMap(map, newResolution);
 	buildPlantMaps(map, newResolution);
-	buildOakSites(map);
+	buildBroadleafSites(map);
 }
 
 
@@ -428,7 +428,7 @@ PerlinMap *NoiseGenerator::adoptPerlinMap(const PerlinMap &finer)
 	copyArray(map->flowerR, finer.flowerR);
 	copyArray(map->flowerY, finer.flowerY);
 	copyArray(map->flowerB, finer.flowerB);
-	map->oaks = finer.oaks;
+	map->broadleafSites = finer.broadleafSites;
 	map->spruces = finer.spruces;
 	map->position = finer.position;
 	map->size = finer.size;
@@ -474,7 +474,7 @@ PerlinMap *NoiseGenerator::buildPerlinMap(ivec2 pos, int size, int resolution)
 	}
 	buildTreeMap(map, resolution);
 	buildPlantMaps(map, resolution);
-	buildOakSites(map);
+	buildBroadleafSites(map);
 	return (map);
 }
 
@@ -756,23 +756,42 @@ void NoiseGenerator::buildPlantMaps(PerlinMap* map, int resolution)
 	}
 }
 
+// Sample the terrain directly so tree placement is independent of loaded chunks.
+bool NoiseGenerator::savannahTreeFits(ivec2 root)
+{
+	constexpr int step = CHUNK_SIZE / 2;
+	constexpr int range = 3 * CHUNK_SIZE;
+	for (int z = -range; z <= range; z += step)
+	for (int x = -range; x <= range; x += step) {
+		const int distance2 = x*x + z*z;
+		if (distance2 == 0 || distance2 > range*range) continue;
+		const ivec2 pos = root + ivec2(x, z);
+		const Biome biome = getBiome(pos, getHeight(pos));
+		if (biome == MOUNTAINS || biome == SNOWY || isSnowForest(biome)) return false;
+		if (distance2 <= CHUNK_SIZE*CHUNK_SIZE && biome != DESERT && biome != SAVANNAH) return false;
+	}
+	return true;
+}
+
 // Keep local maxima of a seeded world-space field. Every column considers the
 // same competitors across its borders, including trees rooted just outside it.
-void NoiseGenerator::buildOakSites(PerlinMap *map)
+void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 {
-	map->oaks.clear();
+	map->broadleafSites.clear();
 	if (map->resolution > 4) return;
 	auto priority = [this](int x, int z) {
 		const uint64_t key = (uint64_t(uint32_t(x)) << 32) | uint32_t(z);
 		return detmath::splitmix64(key ^ _seed);
 	};
-	auto wins = [&](ivec2 pos, uint64_t score, bool forest) {
+	auto wins = [&](ivec2 pos, uint64_t score, Biome biome) {
+		const bool forest = biome == FOREST;
 		// Broad changes in density form groves. A smaller field breaks them
 		// into groups. Seven blocks lets the outer leaves touch.
 		const double grove = singleNoise(pos.x / 96.0 + 37.5, pos.y / 96.0 - 14.5);
 		const double group = singleNoise(pos.x / 29.0 - 21.5, pos.y / 29.0 + 83.5);
 		const double variation = 6.0 * grove + 4.0 * group;
-		const int spacing = std::clamp(int((forest ? 8.5 : 10.0) + variation), 7, forest ? 11 : 14);
+		const int spacing = biome == SAVANNAH ? std::clamp(int(16 + variation), 13, 21)
+			: std::clamp(int((forest ? 8.5 : 10.0) + variation), 7, forest ? 11 : 14);
 		for (int dz = 1 - spacing; dz < spacing; ++dz)
 		for (int dx = 1 - spacing; dx < spacing; ++dx) {
 			if (dx*dx + dz*dz >= spacing*spacing) continue;
@@ -781,21 +800,24 @@ void NoiseGenerator::buildOakSites(PerlinMap *map)
 		return true;
 	};
 	const int size = map->size;
-	for (int z = -OakSite::radius; z < size + OakSite::radius; ++z)
-	for (int x = -OakSite::radius; x < size + OakSite::radius; ++x) {
+	for (int z = -TreeSite::savannahReach; z < size + TreeSite::savannahReach; ++z)
+	for (int x = -TreeSite::savannahReach; x < size + TreeSite::savannahReach; ++x) {
 		const ivec2 pos = map->position * size + ivec2(x, z);
 		const uint64_t score = priority(pos.x, pos.y);
 		// Only the highest 1/64 of samples compete for a trunk.
 		if ((score >> 58) != 63) continue;
 		const double height = getHeight(pos);
 		const Biome biome = getBiome(pos, height);
-		if (biome != FOREST && !isPlains(biome)) continue;
+		if (biome != SAVANNAH && biome != FOREST && !isPlains(biome)) continue;
+		const int reach = biome == SAVANNAH ? TreeSite::savannahReach : TreeSite::oakRadius;
+		if (x < -reach || z < -reach || x >= size + reach || z >= size + reach) continue;
 		if (isPlains(biome) && 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
-		if (!wins(pos, score, biome == FOREST)) continue;
+		if (!wins(pos, score, biome)) continue;
+		if (biome == SAVANNAH && !savannahTreeFits(pos)) continue;
 		// Thin only after spacing is resolved so forest trees keep their positions.
 		const uint64_t variant = detmath::splitmix64(score);
 		if (isPlains(biome) && detmath::splitmix64(variant) % 26 != 0) continue;
-		map->oaks.push_back({{x, int(height), z}, variant});
+		map->broadleafSites.push_back({{x, int(height), z}, variant, biome == SAVANNAH});
 	}
 }
 
