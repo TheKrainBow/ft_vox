@@ -1531,6 +1531,11 @@ void StoneEngine::initLiquidFramebuffers()
 		glNamedFramebufferTexture(layer.fbo, GL_COLOR_ATTACHMENT0, layer.texture, 0);
 		glCreateTextures(GL_TEXTURE_2D, 1, &layer.depth);
 		glTextureStorage2D(layer.depth, 1, GL_DEPTH_COMPONENT24, windowWidth, windowHeight);
+		// Nearest: the default linear filter blended a block's depth with the sky's where
+		// half-resolution passes (clouds) sample between pixels, so edges stopped the clouds
+		// short and the sky beside them showed undimmed (a bright outline).
+		glTextureParameteri(layer.depth, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTextureParameteri(layer.depth, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 		glNamedFramebufferTexture(layer.fbo, GL_DEPTH_ATTACHMENT, layer.depth, 0);
 		const GLenum status = glCheckNamedFramebufferStatus(layer.fbo, GL_FRAMEBUFFER);
 		if (status != GL_FRAMEBUFFER_COMPLETE)
