@@ -290,6 +290,7 @@ class StoneEngine {
 		glm::vec2 _holeWind{0.0f}; // wind in texels not yet applied
 		double _holeTime = -1.0;
 		std::unordered_map<uint32_t, glm::vec3> _flyerLast; // entity id -> last position
+		static constexpr double DAY_UNITS_PER_WEATHER_SECOND = 6.0 * weather::TICKS_PER_SECOND; // timeValue += 6 per tick
 		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
 		AtmosphereParams _atmosphere;
 		bool _skyTuning = false; // F3+T: the atmosphere sliders
