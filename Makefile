@@ -463,8 +463,10 @@ test-player-light:
 	/tmp/ft_vox-player-light-test
 	$(call expand_glsl,shaders/render/terrain.frag,/tmp/ft_vox-terrain.frag)
 	glslangValidator -l shaders/render/terrain.vert /tmp/ft_vox-terrain.frag
-	glslangValidator -l shaders/render/alpha.vert shaders/render/alpha.frag
-	glslangValidator -l shaders/render/flower.vert shaders/render/flower.frag
+	$(call expand_glsl,shaders/render/alpha.frag,/tmp/ft_vox-alpha.frag)
+	glslangValidator -l shaders/render/alpha.vert /tmp/ft_vox-alpha.frag
+	$(call expand_glsl,shaders/render/flower.frag,/tmp/ft_vox-flower.frag)
+	glslangValidator -l shaders/render/flower.vert /tmp/ft_vox-flower.frag
 	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
 
 .PHONY: test-spawn-flora
@@ -725,7 +727,7 @@ test: test-server-chunks
 .PHONY: test-server
 test-server: $(SERVER_NAME)
 	! ldd ./$(SERVER_NAME) | grep -iE 'libGL|glfw|X11'
-	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 3b4275567eaac074
+	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = a5d67f4723ebf62b
 	@echo "Server builds without GL and matches the golden hash passed"
 
 test: test-server
@@ -743,6 +745,13 @@ test-inventory: | deps
 	/tmp/ft_vox-inventory-test
 
 test: test-inventory
+
+.PHONY: test-crafting
+test-crafting: $(OBJ_PATH)WorldSave.o | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/crafting.cpp $^ -o /tmp/ft_vox-crafting-test
+	/tmp/ft_vox-crafting-test
+
+test: test-crafting
 
 .PHONY: test-server-list
 test-server-list: $(OBJ_PATH)Net.o

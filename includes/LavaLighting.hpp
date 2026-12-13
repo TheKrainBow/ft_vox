@@ -46,7 +46,7 @@ inline LavaLightGrid buildLavaLightGrid(const std::vector<LavaEmitter>& emitters
         }
     }
     size_t capacity=2;
-    while (capacity<nearest.size()*4) capacity*=2;
+    while (capacity<nearest.size()*2) capacity*=2; // half empty: probes stay short
     for (;;) {
         grid.cells.assign(capacity,{});
         bool fits=true;

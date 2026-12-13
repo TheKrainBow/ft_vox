@@ -55,6 +55,27 @@ int main() {
     assert(read({0,11,-1})==LAVA_FLOW_1);
     write({-1,15,-1},AIR); settle();
     for (auto cell:cells) assert(!isLava(cell.second));
+    // A wall spring pours into a one-cell depression at its mouth. Once full,
+    // the depression has no outlet; the fed cell on its rim can spread.
+    cells.clear();
+    WaterPos mouth{0,11,0}, pit{0,10,0}, spring{1,11,0};
+    cells[pit]=AIR;
+    for (auto d : WATER_SIDES)
+        if (d[0]!=-1) cells[waterOffset(mouth,d[0],0,d[2])]=STONE;
+    cells[spring]=LAVA;
+    for (auto d : WATER_SIDES)
+        if (d[0]!=-1) cells[waterOffset(spring,d[0],0,d[2])]=STONE;
+    auto walls=cells;
+    schedule(spring);
+    settle();
+    assert(read(mouth)==LAVA_FLOW_1 && read(pit)==LAVA_FALLING);
+    assert(read({-1,11,0})==LAVA_FLOW_2);
+    // With an outlet at the bottom, keep feeding it before spilling over the rim.
+    cells=walls;
+    cells[{-1,10,0}]=AIR;
+    schedule(spring);
+    settle();
+    assert(read({-1,10,0})==LAVA_FLOW_1 && read({-1,11,0})==AIR);
     // Each liquid blocks the other and lava never creates two-source infinities.
     cells.clear(); cells[source]=LAVA; cells[{0,11,-1}]=WATER;
     processLavaTick(read,write,source);

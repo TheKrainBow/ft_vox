@@ -16,13 +16,11 @@ static inline bool isPlantPlaceable(BlockType b) {
 
 static inline bool flowerPlaceCondition(BlockType support, BlockType placing)
 {
+	if (placing == SNOW_BUSH) return support == SNOW;
 	return (
 		// Flowers and grass on grass block and dirt
 		((support == GRASS || support == DIRT) &&
-			(placing == FLOWER_POPPY
-			|| placing == FLOWER_DANDELION
-			|| placing == FLOWER_CYAN
-			|| placing == FLOWER_SHORT_GRASS))
+			(isFlower(placing) && placing != FLOWER_DEAD_BUSH))
 		// Cactus and dead bush on sand
 		|| ((support == SAND) &&
 			(placing == FLOWER_DEAD_BUSH || placing == CACTUS))
@@ -195,7 +193,7 @@ bool Raycaster::raycastDeleteOne(const glm::vec3& originWorld,
 	if (_chunkLoader.serverLinked()) return true; // the server drops the plants it held up
 
 	// If the broken block was a support block, handle any plant sitting above
-	if (hitTypeBefore == SAND || hitTypeBefore == DIRT || hitTypeBefore == GRASS)
+	if (hitTypeBefore == SAND || hitTypeBefore == DIRT || hitTypeBefore == GRASS || hitTypeBefore == SNOW)
 	{
 		glm::ivec3 above = hit + glm::ivec3(0, 1, 0);
 		ivec2 aboveChunk(

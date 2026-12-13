@@ -231,7 +231,8 @@ uint64_t ServerChunks::areaHash(ivec2 center, int radius)
 void ServerChunks::spillBlock(ivec2 c, ivec3 p, BlockType block)
 {
 	std::lock_guard<std::mutex> lock(_mutex);
-	_spills[c][p] = block;
+	auto [spill, fresh] = _spills[c].try_emplace(p, block);
+	if (!fresh) spill->second = block = SubChunk::treeMerge(spill->second, block);
 	auto it = _columns.find(c);
 	if (it != _columns.end() && it->second.chunk && !it->second.edits.count(p))
 		write(*it->second.chunk, p, block);

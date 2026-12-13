@@ -1,11 +1,14 @@
 #pragma once
 
+#include <future>
+
 #include "ServerList.hpp"
 #include <optional>
 #include "SubChunk.hpp"
 #include "TextureManager.hpp"
 #include "UI.hpp"
 #include "ClientSettings.hpp"
+#include "Atmosphere.hpp"
 #include "define.hpp"
 #include "Chrono.hpp"
 #include "ChunkManager.hpp"
@@ -51,6 +54,12 @@ class StoneEngine {
 			UNDERWATER_FILTER = 4,
 			SKY_GRADIENT = 5,
 			LIQUID_COMPOSITE = 6,
+			SKY_VIEW = 7,
+			CLOUDS = 8,
+			CLOUD_COMPOSITE = 9,
+			CLOUD_SHADOW = 10,
+			GLARE = 11,
+			CLOUD_RESOLVE = 12,
 		} ShaderType;
 	private:
 		// Display
@@ -72,8 +81,13 @@ class StoneEngine {
 		GLuint shadowShaderProgram = 0;	// depth-only terrain pass
 		GLuint shadowFBO = 0;
 		GLuint shadowMap = 0;
-		// Covers SHADOW_DISTANCE_CHUNKS around the player at ~0.125 block per texel.
-		int shadowMapSize = 8192;
+		// Second map, built over a few frames while shadowMap is shown (renderShadowMap).
+		GLuint shadowBuildFBO = 0;
+		GLuint shadowBuildMap = 0;
+		// Covers SHADOW_DISTANCE_CHUNKS around the player at 0.5 block per texel. Each
+		// sun step (0.25°, ~2/s) redraws it whole: 8192² cost a ~7 ms frame each time.
+		static constexpr float REFLECTION_DISTANCE = 32.0f * CHUNK_SIZE; // blocks
+		int shadowMapSize = 4096;
 		glm::mat4 lightSpaceMatrix{1.0f};
 		glm::vec3 _shadowCenter{0.0f, 0.0f, 0.0f};
 		float _shadowTexelWorld = 0.0f;
@@ -83,6 +97,7 @@ class StoneEngine {
 		GLuint waterShaderProgram = 0;
 		GLuint waterNormalMap = 0;
 		GLuint _lavaLightCellsBuffer=0, _lavaEmittersBuffer=0;
+		GLsizeiptr _lavaCellsCapacity=0, _lavaEmittersCapacity=0; // bytes
 		int _lavaLightMask=0;
 
 		// Masked alpha pass (leaves)
@@ -101,6 +116,9 @@ class StoneEngine {
 		int _layerDandelion = -1;
 		int _layerCyan = -1;
 		int _layerDeadBush = -1;
+		int _layerRedMushroom = -1, _layerBrownMushroom = -1;
+		int _layerSnowBush = -1;
+		int plantLayer(BlockType block) const;
 		using FlowerInstance = World::FlowerInstance;
 		// Rebuilt each frame for visible chunks
 
@@ -109,7 +127,9 @@ class StoneEngine {
 		FBODatas msaaFBO{};
 		FBODatas readFBO{};
 		FBODatas writeFBO{};
-		FBODatas tmpFBO{};
+		FBODatas tmpFBO{}; // planar water reflection, at half the window size
+		int reflectionWidth() const { return std::max(1, windowWidth / 2); }
+		int reflectionHeight() const { return std::max(1, windowHeight / 2); }
 		FBODatas liquidLayers[2]{};
 
 		int windowHeight;
@@ -162,6 +182,7 @@ class StoneEngine {
 
 		// Time-acceleration tracking to throttle shadow updates
 		bool _timeAccelerating = false;
+		int64_t _moonSkippedTime = 0; // net::Time::skippedTime: moonPhase
 		int  _shadowUpdateDivider = 4;   // update shadows every Nth eligible frame while accelerating
 		int  _shadowUpdateCounter = 0;   // modulo counter used with divider
 		GridDebugMode _gridMode = GRID_OFF;
@@ -198,9 +219,80 @@ class StoneEngine {
 		// creative the creative grid with a tab to the survival one.
 		bool _inventoryOpen = false;
 		bool _survivalTab = false; // creative: the survival tab is shown
+		std::optional<glm::ivec3> _tableOpen; // the crafting table whose 3x3 screen is open
+		int _beltSlot = -1;      // the belt tool last used to break, shown in the hand...
+		double _beltUntil = 0.0; // ...until then (put back a moment after the last hit)
 		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
 		int _previewW = 0, _previewH = 0;
 		double _lastSpacePress = -1.0;   // double Space: creative flight
+		bool _f3Combo = false;           // F3 was used with another key: its release keeps the overlay
+		// Physical sky: the sky for every direction, drawn each frame into a small texture
+		// (shaders/postProcess/skyView.frag) that the sky and the fog sample.
+		static constexpr int SKY_VIEW_W = 256, SKY_VIEW_H = 128;
+		static constexpr GLenum SKY_VIEW_UNIT = 9;
+		static constexpr const char *SKY_FILE = "sky.cfg";
+		GLuint _skyViewFbo = 0, _skyViewTex = 0;
+		// The weather region map as two 16x16 RGBA32F textures (updateWeather):
+		// [0] cover, density, base y, top y; [1] cloud type, precipitation (< 0 snow), wind x, wind z.
+		GLuint _weatherTex[3] = {0, 0, 0}; // [2] fog, fog depth, mean ground
+		// Fog: the terrain's height (noise only, no edits) around the camera, made on a
+		// worker thread (updateTerrainHeights) whenever the camera leaves its middle.
+		static constexpr int TERRAIN_MAP = 128, TERRAIN_STEP = 8; // texels across, blocks per texel
+		GLuint _terrainTex = 0;
+		glm::ivec2 _terrainCorner{0}; // world xz of texel (0, 0)
+		int _terrainSeed = 0;
+		std::future<std::vector<float>> _terrainJob;
+		glm::ivec2 _terrainJobCorner{0};
+		// Clouds: 3D noise made once (cloud_noise.glsl), the cloud pass's target
+		// (half resolution below Ultra), the slab holding every cloud of the map.
+		GLuint _cloudNoise[2] = {0, 0}; // shape 128^3, detail 32^3
+		GLuint _cloudFbo = 0, _cloudTex = 0;
+		// Accumulated clouds (cloudResolve.frag), ping-ponged: [_cloudHistCur] is the latest.
+		GLuint _cloudHistFbo[2] = {0, 0}, _cloudHist[2] = {0, 0};
+		int _cloudHistCur = 0;
+		bool _cloudHistValid = false;
+		glm::mat4 _cloudPrevViewProj{1.0f};
+		uint32_t _cloudFrame = 0;
+		int _cloudW = 0, _cloudH = 0;
+		float _cloudLayerMin = 0.0f, _cloudLayerMax = 0.0f;
+		float _fogLayerMin = 0.0f, _fogLayerMax = 0.0f; // the ground fog's slab, kept apart: it can be turned off
+		bool _cloudsDrawn = false; // last frame's _cloudHist[_cloudHistCur] holds clouds (god rays read it)
+		// Cloud shadows: light left under the clouds, seen from the light (cloudShadow.frag).
+		static constexpr int CLOUD_SHADOW_SIZE = 256;
+		static constexpr float CLOUD_SHADOW_EXTENT = 2048.0f; // blocks across
+		static constexpr GLenum CLOUD_SHADOW_UNIT = 8;
+		GLuint _cloudShadowFbo = 0, _cloudShadowTex = 0;
+		bool _cloudShadowValid = false;
+		glm::vec2 _cloudShadowCorner{0.0f};
+		float _cloudShadowPlane = 0.0f;
+		glm::vec3 _cloudShadowDir{0.0f, 1.0f, 0.0f};
+		// Weather on the light, eased over a few seconds: overcast dims, rain thickens the fog.
+		float _weatherDimming = 0.0f, _weatherFog = 0.0f, _dimTarget = 0.0f, _rainTarget = 0.0f;
+		float _hereTemperature = 15.0f, _hereGround = 0.0f; // the camera's region, for the aurora
+		double _weatherEaseTime = 0.0;
+		// Rain and snow (precipitation.vert): drops from instance hashes, hidden under
+		// the roof map: the top solid or liquid block + 1 of each column, wrapped every
+		// ROOF_SIZE blocks, rescanned ROOF_ROWS_PER_FRAME rows a frame.
+		static constexpr int ROOF_SIZE = 64, ROOF_ROWS_PER_FRAME = 4;
+		GLuint _precipProgram = 0, _precipVao = 0, _roofTex = 0;
+		GLuint _moonProgram = 0; // moon.frag on sun.vert's billboard: phases, maria
+		std::vector<float> _roofHeights;
+		int _roofRow = 0;
+		// Local cloud simulation (cloud_holes.glsl): holes from fast flyers, ping-ponged.
+		static constexpr int HOLE_W = 128, HOLE_H = 32; // texels (x and z, y)
+		static constexpr float HOLE_CELL = 4.0f;        // blocks per texel
+		static constexpr float FAST_FLYER = 50.0f;      // blocks/s: half of sprint flight (x20 of 5)
+		static constexpr GLenum HOLE_UNIT = 10;
+		GLuint _holeTex[2] = {0, 0}, _holeProgram = 0;
+		int _holeCurrent = 0;
+		bool _holesValid = false;
+		glm::vec3 _holeOrigin{0.0f};
+		glm::vec2 _holeWind{0.0f}; // wind in texels not yet applied
+		double _holeTime = -1.0;
+		std::unordered_map<uint32_t, glm::vec3> _flyerLast; // entity id -> last position
+		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
+		AtmosphereParams _atmosphere;
+		bool _skyTuning = false; // F3+T: the atmosphere sliders
 		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
 		double _scrollAccum = 0.0;
 		std::unordered_map<uint8_t, GLuint> _itemIcons; // block code -> UI image
@@ -217,6 +309,7 @@ class StoneEngine {
 		// Third person (F5, per world): the view sits behind the eye, pulled in by
 		// terrain. Rendering uses _viewPos; physics, streaming and aiming use the eye.
 		bool _thirdPerson = false;
+		bool _frontView = false; // third person from the front
 		float _viewDistance = 0.0f; // from the eye
 		glm::vec3 _viewPos{0.0f};   // world
 		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
@@ -228,7 +321,7 @@ class StoneEngine {
 
 		// Menus
 		enum Screen { SCREEN_MAIN, SCREEN_WORLDS, SCREEN_CREATE, SCREEN_GAME, SCREEN_PAUSE, SCREEN_SETTINGS, SCREEN_JOIN, SCREEN_SERVER_EDIT };
-		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SIMULATION, TAB_AUDIO, TAB_SERVER, TAB_COUNT };
+		enum SettingsTab { TAB_VIDEO, TAB_CONTROLS, TAB_SHADERS, TAB_SKY, TAB_SIMULATION, TAB_AUDIO, TAB_SERVER, TAB_COUNT };
 		enum PendingAction { ACTION_NONE, ACTION_PLAY, ACTION_MENU, ACTION_JOIN };
 		static constexpr int DEFAULT_SEED = 42;
 		Screen _screen = SCREEN_MAIN;
@@ -398,13 +491,37 @@ class StoneEngine {
 		void renderLiquidLayers();
 		void renderSolidObjects();
 		void renderEntities();
+		fvec2 viewAngles();
 		glm::mat4 viewRotation();
 		void renderFlowers();
 		void resolveMsaaToFbo(FBODatas &destinationFBO, bool resolveDepth);
 		void prepareRenderPipeline();
 		void drawSkyGradient(const glm::mat4& viewRotation);
+		void renderSkyView();
+		void updateWeather();
+		void updateTerrainHeights();
+		void initCloudNoise();
+		void initCloudTarget();
+		bool renderClouds(); // false: nothing drawn
+		void renderCloudShadow();
+		float cloudDistanceBlocks() const;
+		void updateRoofMap();
+		void updateCloudSimulation();
+		void renderPrecipitation();
+		void postProcessGlare();
+		void setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog);
+		glm::vec3 cloudLightDir(float &intensity) const;
+		const weather::Region *weatherAt(glm::vec3 position) const;
+		std::string weatherDebugLine(bool clock) const;
+		void setAtmosphereUniforms(GLuint program);
+		void bindSkyView(GLuint program);
+		void drawSkyTuning();
 		void displayCelestialBodies(FBODatas &targetFBO);
-		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection);
+		float moonPhase() const;
+		float moonLight() const;
+		float auroraVisibility() const;
+		float eyeAirTemperature() const;
+		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth = 0);
 		void renderShadowMap();
 		void activateRenderShader();
 		size_t renderOres();
@@ -451,6 +568,7 @@ class StoneEngine {
 		void loadItemIcons();
 		void drawItem(uint8_t block, float x, float y, float size);
 		void drawSlot(const net::Slot &slot, float x, float y, float size, bool hovered);
+		void drawWear(const net::Slot &slot, float x, float y, float size);
 		void drawToolbar();
 		void drawInventory();
 		InventoryLayout inventoryLayout() const;
@@ -467,6 +585,8 @@ class StoneEngine {
 		void drawBreakOverlay();
 		void renderPlayerPreview();
 		void closeInventory();
+		void openTable(const glm::ivec3 &at);
+		void checkTable();
 		void toolbarChanged();
 		void selectSlot(int index);
 		void pickItem(BlockType block);

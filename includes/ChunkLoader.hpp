@@ -152,6 +152,11 @@ private:
 	std::atomic_bool _animateReveals{false};
 	std::atomic_bool _riseAnimation{true};
 	std::atomic_int _lodDistance{LOD_THRESHOLD};
+	// Columns within these rings mesh see-through leaves; the display worker
+	// remeshes those crossing the edge as the player moves (updateLeafColumns).
+	std::atomic_int _leafDistance{2};
+	std::unordered_set<ivec2, ivec2_hash> _fancyLeafColumns; // display build thread only
+	void updateLeafColumns();
 	std::unordered_map<glm::ivec2, uint32_t, ivec2_hash> _lastRevealMs; // under _sharedDrawDataMutex
 	std::thread _displayWorker;
 	std::atomic_bool _tearingDown{false}; // set first in the destructor
@@ -424,6 +429,7 @@ public:
 	// Rings at full detail before blocks double in size (0: LOD off); the next
 	// loading pass applies it. Columns already finer than asked keep their detail.
 	void	setLodDistance(int rings) { _lodDistance = rings; }
+	void	setLeafDistance(int rings) { _leafDistance = rings; }
 	void	setSimulationDistance(int rings) { _simulationDistance = rings; }
 	int		*getCurrentRenderPtr();
 	int		*getCachedChunksCountPtr();

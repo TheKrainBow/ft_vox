@@ -6,7 +6,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 7
+#define NB_BIOMES 10
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -14,7 +14,25 @@ enum Biome {
 	MOUNTAINS,
 	FOREST,
 	OCEAN,
-	BEACH
+	BEACH,
+	RIVER,
+	STONE_PLATEAU,
+	SNOW_FOREST
+};
+
+// What each biome gives the weather above it (Weather.hpp averages it over a region):
+// a mean temperature (C), how far the dew point sits below it (C: dry air is far),
+// extra cloud cover, how readily fronts rain, stability (> 0: convection, < 0: layers),
+// and what falls (0 nothing, 1 rain or snow when cold, 2 always snow).
+struct BiomeWeather { double temperature, dewSpread, coverBias, rainChance, stability; uint8_t precipitation; };
+inline constexpr BiomeWeather BIOME_WEATHER[NB_BIOMES] = {
+	{15.0, 8.0, 0.0, 0.5, 0.0, 1},    // PLAINS
+	{32.0, 25.0, -0.4, 0.05, 0.4, 0}, // DESERT: hot, dry, convective; rain evaporates
+	{-8.0, 5.0, 0.1, 0.5, -0.2, 2},   // SNOWY
+	{2.0, 6.0, 0.15, 0.6, 0.2, 1},    // MOUNTAINS: cold from height too (lapse rate)
+	{13.0, 6.0, 0.1, 0.6, 0.0, 1},    // FOREST
+	{17.0, 4.0, 0.05, 0.5, -0.3, 1},  // OCEAN: moist, stable: stratus and fog
+	{20.0, 6.0, -0.05, 0.4, -0.1, 1}, // BEACH
 };
 
 struct NoiseData {
@@ -95,6 +113,7 @@ class NoiseGenerator {
 		double lerp(double a, double b, double t) const;
 		double grad(int hash, double x, double y) const;
 		double getErosionNoise(ivec2 pos);
+		double plateauNoise(ivec2 pos) const;
 		double getOceanNoise(ivec2 pos);
 		double getPeaksValleysNoise(ivec2 pos);
 		double getTreeNoise(ivec2 pos);

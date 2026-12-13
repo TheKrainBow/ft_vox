@@ -1,5 +1,6 @@
 #include "Version.hpp"
 #include "WorldSave.hpp"
+#include "Lava.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -14,7 +15,8 @@ namespace save {
 
 namespace {
 
-constexpr char REGION_MAGIC[4] = {'F', 'V', 'R', '1'};
+constexpr char REGION_MAGIC[] = "FVR2";
+constexpr char LEGACY_REGION_MAGIC[] = "FVR1";
 
 bool readFile(const fs::path &path, std::string &out)
 {
@@ -107,6 +109,12 @@ bool readWorld(const std::string &dir, WorldInfo &out)
 	readNumber(keys, "generator", out.generator);
 	readNumber(keys, "time", out.time);
 	out.time = (out.time % 86400 + 86400) % 86400;
+	readNumber(keys, "weatherTicks", out.weatherTicks);
+	unsigned weather = out.weather;
+	readNumber(keys, "weather", weather);
+	out.weather = weather < 8 ? uint8_t(weather) : 0; // weather::Force::COUNT
+	readNumber(keys, "weatherUntil", out.weatherUntil);
+	readNumber(keys, "skippedTime", out.skippedTime);
 	int flag;
 	flag = out.rules.pauseTime; readNumber(keys, "pauseTime", flag); out.rules.pauseTime = flag != 0;
 	flag = out.rules.gravity; readNumber(keys, "gravity", flag); out.rules.gravity = flag != 0;
@@ -122,6 +130,10 @@ bool writeWorld(const std::string &dir, const WorldInfo &info)
 	out << "seed=" << info.seed << "\n"
 		<< "generator=" << info.generator << "\n"
 		<< "time=" << info.time << "\n"
+		<< "weatherTicks=" << info.weatherTicks << "\n"
+		<< "weather=" << unsigned(info.weather) << "\n"
+		<< "weatherUntil=" << info.weatherUntil << "\n"
+		<< "skippedTime=" << info.skippedTime << "\n"
 		<< "pauseTime=" << info.rules.pauseTime << "\n"
 		<< "gravity=" << info.rules.gravity << "\n"
 		<< "generation=" << info.rules.generation << "\n"
@@ -136,18 +148,31 @@ std::vector<net::Edits> readRegions(const std::string &dir)
 	for (const auto &entry : fs::directory_iterator(fs::path(dir) / "regions", ec)) {
 		if (entry.path().extension() != ".bin") continue;
 		std::string bytes;
-		if (!readFile(entry.path(), bytes) || bytes.size() < 4 || bytes.compare(0, 4, REGION_MAGIC, 4) != 0) {
+		if (!readFile(entry.path(), bytes) || bytes.size() < 4 || (bytes.compare(0, 4, REGION_MAGIC) != 0 && bytes.compare(0, 4, LEGACY_REGION_MAGIC) != 0)) {
 			std::cerr << "Skipping unreadable region " << entry.path().string() << std::endl;
 			continue;
 		}
 		std::vector<net::Edits> region;
 		net::Reader r{reinterpret_cast<const uint8_t *>(bytes.data()) + 4, reinterpret_cast<const uint8_t *>(bytes.data()) + bytes.size()};
+		// world.cfg can be newer than an untouched region. Each region needs
+		// its own terrain version before its simulated flow is safe to replay.
+		uint16_t generator = 0;
+		if (bytes.compare(0, 4, REGION_MAGIC) == 0) r(generator);
 		r(region);
 		if (!r.ok || r.p != r.end) {
 			std::cerr << "Skipping corrupt region " << entry.path().string() << std::endl;
 			continue;
 		}
-		columns.insert(columns.end(), region.begin(), region.end());
+		for (auto &column : region) {
+			if (generator != net::GENERATOR_VERSION) {
+				auto &cells = column.cells;
+				cells.erase(std::remove_if(cells.begin(), cells.end(), [](const net::Edits::Cell &cell) {
+					char b = char(cell.block);
+					return isLiquid(b) && b != WATER && b != LAVA;
+				}), cells.end());
+			}
+			columns.push_back(std::move(column));
+		}
 	}
 	return columns;
 }
@@ -156,6 +181,7 @@ bool writeRegion(const std::string &dir, int rx, int rz, const std::vector<net::
 {
 	net::Writer w;
 	std::vector<net::Edits> copy = columns; // Writer takes non-const vectors
+	w(net::GENERATOR_VERSION);
 	w(copy);
 	std::string bytes(REGION_MAGIC, 4);
 	bytes.append(w.bytes.begin(), w.bytes.end());
@@ -184,6 +210,24 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 		byte("slot" + std::to_string(i), p.inventory.slots[i].block);
 		byte("count" + std::to_string(i), p.inventory.slots[i].count);
 	}
+	// Wear and armour: saves older than crafting have none (new, nothing worn).
+	auto word = [&keys](const std::string &key, uint16_t &value) {
+		int v = value;
+		readNumber(keys, key.c_str(), v);
+		if (v >= 0 && v <= 65535) value = uint16_t(v);
+	};
+	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
+		word("damage" + std::to_string(i), p.inventory.slots[i].damage);
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i) {
+		byte("armor" + std::to_string(i), p.inventory.armor[i].block);
+		p.inventory.armor[i].count = p.inventory.armor[i].block ? 1 : 0;
+		word("armorDamage" + std::to_string(i), p.inventory.armor[i].damage);
+	}
+	for (int i = 0; i < net::BELT_SLOTS; ++i) {
+		byte("belt" + std::to_string(i), p.inventory.belt[i].block);
+		p.inventory.belt[i].count = p.inventory.belt[i].block ? 1 : 0;
+		word("beltDamage" + std::to_string(i), p.inventory.belt[i].damage);
+	}
 	byte("selected", p.inventory.selected);
 	if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) return std::nullopt;
 	return p;
@@ -196,7 +240,12 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
 		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\n";
 	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
-		out << "slot" << i << "=" << int(p.inventory.slots[i].block) << "\ncount" << i << "=" << int(p.inventory.slots[i].count) << "\n";
+		out << "slot" << i << "=" << int(p.inventory.slots[i].block) << "\ncount" << i << "=" << int(p.inventory.slots[i].count)
+			<< "\ndamage" << i << "=" << p.inventory.slots[i].damage << "\n";
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i)
+		out << "armor" << i << "=" << int(p.inventory.armor[i].block) << "\narmorDamage" << i << "=" << p.inventory.armor[i].damage << "\n";
+	for (int i = 0; i < net::BELT_SLOTS; ++i)
+		out << "belt" << i << "=" << int(p.inventory.belt[i].block) << "\nbeltDamage" << i << "=" << p.inventory.belt[i].damage << "\n";
 	out << "selected=" << int(p.inventory.selected) << "\n";
 	return writeFile((fs::path(dir) / "players" / (username + ".cfg")).string(), out.str());
 }

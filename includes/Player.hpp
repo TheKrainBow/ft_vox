@@ -40,7 +40,7 @@ private:
 	// Selected block for placement
 	BlockType	_selectedBlock;
 	bool _placing;
-	bool _flyForward = false; // fly mode: move along the look direction (middle button held)
+	bool _flyForward = false; // sprint flight: move along the look direction, fast (Ctrl held)
 
 	// Player actions cooldown
 	std::chrono::steady_clock::time_point _jumpCooldown;

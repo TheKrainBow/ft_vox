@@ -4,6 +4,7 @@
 #include "Core.hpp"
 #include "TextureType.hpp"
 #include "define.hpp"
+#include "Water.hpp"
 #include "Chrono.hpp"
 #include <atomic>
 #include <memory>
@@ -18,6 +19,14 @@ class GenerationHost;
 class SubChunk
 {
 	public:
+		// Away from the player (ChunkLoader::updateLeafColumns) and in coarse columns,
+		// a leaf canopy is one opaque shell in the solid pass: no face between two
+		// leaves (a dense forest at render distance 127 took 25 ms of GPU).
+		bool solidLeaves() const;
+		bool showFace(char current, char neighbor, Direction dir) const {
+			if (current == LEAF && neighbor == LEAF && solidLeaves()) return false;
+			return faceDisplayCondition(current, neighbor, dir);
+		}
 		// An ore block (or a coarse cell holding one) at its world position.
 		struct Ore { ivec3 position; int size; char block; };
 		typedef struct s_Face
@@ -82,7 +91,7 @@ class SubChunk
 		void addFace(ivec3 position, Direction dir, TextureType texture, bool isTransparent);
 		void loadHeight(int prevResolution);
 		void loadBiome(int prevResolution);
-		void loadOcean(int x, int z, size_t ground, size_t adjustedOceanHeight);
+		void loadOcean(int x, int z, int ground, int seaLevel);
 		void loadPlaine(int x, int z, size_t ground);
 		void loadPlainsRare(int x, int z, size_t ground);
 		void loadPlainsPatches(int x, int z, size_t ground);
@@ -90,12 +99,14 @@ class SubChunk
 		void loadDesert(int x, int z, size_t ground);
 		void loadBeach(int x, int z, size_t ground);
 		void loadSnowy(int x, int z, size_t ground);
-		void loadForest(int x, int z, size_t ground);
-		void plantTree(int x, int y, int z, double proba);
+		void loadForest(int x, int z, size_t ground, bool snowy);
+		void plantTree(int x, int y, int z);
 		void loadTree(int x, int z);
 		float treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
+		// Local cells of plants every `step` blocks, read under one lock.
+		void findFlowers(int step, std::vector<std::pair<ivec3, BlockType>>& out);
 		bool isNeighborTransparent(ivec3 position, Direction dir, char viewerBlock, int viewerResolution);
 		void setBlock(int x, int y, int z, char block);
 		void setBlockInLayer(int x, int y, int z, char block);
@@ -112,6 +123,13 @@ class SubChunk
 		void scanLiquids();
 		// Direct local write (coords in [0..CHUNK_SIZE)) used by ChunkLoader
 		void setBlockLocal(int x, int y, int z, char block);
+		// Trees and plants of neighbouring columns write the same blocks in an order that
+		// depends on threads: log > leaf > plant, whatever came first. Players only place
+		// over air, liquids and plants, so their edits are never refused.
+		static char treeMerge(char current, char incoming) {
+			auto rank = [](char b) { return b == LOG ? 3 : b == LEAF ? 2 : isFlower(b) ? 1 : 0; };
+			return rank(incoming) && rank(incoming) < rank(current) ? current : incoming;
+		}
 		void sendFacesToDisplay();
 		const std::vector<Ore> &ores() const { return _ores; }
 		ivec2 getBorderWarping(double x, double z,  NoiseGenerator &noise_gen) const;
@@ -142,7 +160,13 @@ class SubChunk
 		uint32_t waterCorners(ivec3 position, bool lava = false);
 		// On: this thread's getBlock on this subchunk reads a copy taken now (see SubChunk.cpp).
 		void setMeshSnapshot(bool on);
+		// While this layer meshes at full detail: its snapshot, read without calls or locks.
+		const uint8_t* _meshSnapshot = nullptr;
+		char meshRead(ivec3 p) {
+			return _meshSnapshot ? char(_meshSnapshot[p.x + p.z*CHUNK_SIZE + p.y*CHUNK_SIZE*CHUNK_SIZE]) : getBlock(p);
+		}
 		void processFaces(bool isTransparent);
+		void mergeOpaqueFaces(Direction dir, std::vector<Face>& faces, std::vector<int>& out);
 		void processUpVertex(std::vector<Face> *faces, std::vector<int> *vertexData);
 		void processDownVertex(std::vector<Face> *faces, std::vector<int> *vertexData);
 		void processNorthVertex(std::vector<Face> *faces, std::vector<int> *vertexData);

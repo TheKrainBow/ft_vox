@@ -184,40 +184,6 @@ float mapExpo(float x, float in_min, float in_max, float out_min, float out_max)
 	return out_min * std::pow(out_max / out_min, t); // exponential interpolation
 }
 
-bool isTransparent(char block)
-{
-	// Treat CACTUS like LOG for face-visibility decisions so ground caps render
-	// under the inset mesh (prevents a visible ring gap around the base).
-	return block == AIR || isLiquid(block) || block == LOG || block == CACTUS || block == LEAF || block == FLOWER_POPPY || block == FLOWER_DANDELION || block == FLOWER_CYAN || block == FLOWER_SHORT_GRASS || block == FLOWER_DEAD_BUSH;
-}
-
-// Display logs only if sides
-bool faceDisplayCondition(char blockToDisplay, char neighborBlock, Direction dir)
-{
-	if (isLava(blockToDisplay) && dir == UP) return !isLava(neighborBlock);
-	if (isLava(blockToDisplay) && isLava(neighborBlock)) return false;
-	if (isWater(blockToDisplay) && dir == UP) return !isWater(neighborBlock);
-	if (isWater(blockToDisplay) && isWater(neighborBlock)) return false;
-	// For leaves: always show faces, but if neighbor is also a leaf, only
-	// emit the face for positive-axis directions to avoid z-fighting between
-	// coincident quads (keep one of the two faces).
-	if (blockToDisplay == LEAF)
-	{
-		if (neighborBlock == LEAF)
-		{
-			return (dir == EAST || dir == UP || dir == SOUTH);
-		}
-		return true; // non-leaf neighbor: show the face regardless
-	}
-
-	// Apply the same neighboring-face rule used for logs to cactuses:
-	// always render side faces even when adjacent to the same block type.
-	const bool isLogOrCactus = (blockToDisplay == LOG || blockToDisplay == CACTUS);
-	if (isLogOrCactus && dir <= EAST)
-		return true;
-
-	return (isTransparent(neighborBlock) && blockToDisplay != neighborBlock);
-}
 
 static inline void glResetActiveTextureTo0()
 {
@@ -286,6 +252,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
 	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
 	_world->chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
+	_world->chunkMgr.loader().setLeafDistance(_settings.leafDistance);
 	_world->chunkMgr.setSimulationDistance(_settings.simulationDistance);
 	_world->lavaLightChunks = _settings.lavaLightDistance;
 	_world->chunkMgr.initGLBuffer();
@@ -295,9 +262,10 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
 	_inventoryOpen = false;
+	_tableOpen.reset();
 	_breakTarget.reset();
 	_oreCount = 0; // the last world's
-	_thirdPerson = false;
+	_thirdPerson = _frontView = false;
 	_viewDistance = 0.0f;
 	if (menuBackground)
 	{
@@ -357,6 +325,10 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 			{
 				config.rules = info.rules;
 				config.time = _world->timeValue = info.time;
+				config.weatherTicks = _world->weatherClock.ticks = info.weatherTicks;
+				config.weather = info.weather;
+				config.weatherUntil = info.weatherUntil;
+				config.skippedTime = _moonSkippedTime = info.skippedTime;
 				applyRules(info.rules);
 			}
 			if (auto player = save::readPlayer(config.saveDir, _settings.username))
@@ -671,7 +643,21 @@ void StoneEngine::pollServer()
 			if (sync.sequence != _world->clickSequence)
 				continue;
 			const uint8_t selected = _world->inventory.selected; // ours is newer (SelectSlot)
-			_world->inventory = inventory::sanitize(sync.inventory);
+			// shortcut: a tool that was one or two uses from breaking and is gone broke; a
+			// break message from the server would be exact if this ever misfires.
+			const net::Inventory synced = inventory::sanitize(sync.inventory);
+			for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
+			{
+				const net::Slot &was = _world->inventory.slots[i];
+				const uint16_t max = items::maxDamage(was.block);
+				if (items::isTool(was.block) && was.damage + 2 >= max && inventory::empty(synced.slots[i]))
+					_audio.toolBroken();
+			}
+			for (int i = 0; i < net::BELT_SLOTS; ++i) // a belt tool stays, worn out
+				if (!inventory::broken(_world->inventory.belt[i]) && inventory::broken(synced.belt[i])
+					&& synced.belt[i].block == _world->inventory.belt[i].block)
+					_audio.toolBroken();
+			_world->inventory = synced;
 			_world->inventory.selected = selected;
 			toolbarChanged();
 		}
@@ -692,8 +678,17 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::Rules && net::decode(payload, r))
 			applyRules(r);
-		else if (type == net::Msg::Time && net::decode(payload, time) && !_timeAccelerating)
-			_world->timeValue = time.value;
+		else if (type == net::Msg::Time && net::decode(payload, time))
+		{
+			if (!_timeAccelerating)
+			{
+				_world->timeValue = time.value;
+				_moonSkippedTime = time.skippedTime;
+			}
+			_world->weatherClock.ticks = time.weatherTicks;
+			_world->weatherClock.force = time.weather < uint8_t(weather::Force::COUNT) ? weather::Force(time.weather) : weather::Force::AUTO;
+			_world->weatherClock.forceUntil = time.weatherUntil;
+		}
 		else if (type == net::Msg::EntityState && net::decode(payload, state))
 		{
 			if (state.id == _world->playerId)
@@ -730,6 +725,7 @@ void StoneEngine::sendPlayerState()
 	s.headPitch = e.headPitch;
 	s.flags = (e.flying ? s.FLAG_FLYING : 0) | (e.swimming ? s.FLAG_SWIMMING : 0) | (e.crawling ? s.FLAG_CRAWLING : 0);
 	s.swing = e.swing;
+	s.beltInUse = e.beltInUse;
 	_world->link->send(net::encode(s));
 }
 
@@ -775,7 +771,7 @@ int StoneEngine::randomSeed()
 
 bool StoneEngine::wantCapture() const
 {
-	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle && !_chatOpen && !_inventoryOpen;
+	return _screen == SCREEN_GAME && _world && _world->shown && mouseCaptureToggle && !_chatOpen && !_inventoryOpen && !_skyTuning;
 }
 
 void StoneEngine::applyMouseCapture()
@@ -806,16 +802,21 @@ void StoneEngine::destroyWorld()
 {
 	if (!_world)
 		return;
+	quitStep("world: stopping the chunk thread");
 	// Stop world reads before destroying the chunk manager.
 	_world->stop();
+	quitStep("world: stopping the lava light worker");
 	_world->lavaLightWorker.reset();
 	if (_glReady)
 	{
+		quitStep("world: waiting for the GPU");
 		// Drain in-flight GPU work before deleting the world's GL buffers.
 		glFinish();
 		_world->chunkMgr.shutDownGL();
 	}
+	quitStep("world: destroying (link, server, chunks)");
 	_world.reset();
+	quitStep("world: destroyed");
 }
 
 StoneEngine::~StoneEngine()
@@ -835,6 +836,7 @@ StoneEngine::~StoneEngine()
 		return;
 	}
 
+	quitStep("engine: destroying");
 	_mouseCapture.release(_window);
 	// Ensure the GL context is current during teardown
 	glfwMakeContextCurrent(_window);
@@ -908,14 +910,10 @@ StoneEngine::~StoneEngine()
 	_hiz.destroy();
 
 	// Delete shadow map resources
-	if (shadowFBO) {
-		glDeleteFramebuffers(1, &shadowFBO);
-		shadowFBO = 0;
-	}
-	if (shadowMap) {
-		glDeleteTextures(1, &shadowMap);
-		shadowMap = 0;
-	}
+	for (GLuint *fbo : {&shadowFBO, &shadowBuildFBO})
+		if (*fbo) { glDeleteFramebuffers(1, fbo); *fbo = 0; }
+	for (GLuint *map : {&shadowMap, &shadowBuildMap})
+		if (*map) { glDeleteTextures(1, map); *map = 0; }
 
 	if (msaaFBO.fbo)
 		glDeleteFramebuffers(1, &msaaFBO.fbo);
@@ -938,8 +936,10 @@ StoneEngine::~StoneEngine()
 	glFlush();
 	glFinish();
 	// Terminate GLFW
+	quitStep("engine: closing the window");
 	glfwDestroyWindow(_window);
 	glfwTerminate();
+	quitStep("engine: window closed, audio and voice next");
 }
 
 bool StoneEngine::isInitialized() const
@@ -1028,6 +1028,7 @@ void StoneEngine::run()
 		hasPresentedFrame = true;
 	}
 	// Before the pool stops: world threads wait on pool tasks.
+	quitStep("main loop left");
 	destroyWorld();
 }
 
@@ -1101,6 +1102,8 @@ void StoneEngine::initTextures()
 		{T_GOLD_ORE, "textures/gold_ore.ppm"},
 		{T_DIAMOND_ORE, "textures/diamond_ore.ppm"},
 		{T_PLANKS, "textures/planks.ppm"},
+		{T_CRAFTING_TOP, "textures/crafting_table_top.png"},
+		{T_CRAFTING_SIDE, "textures/crafting_table_side.png"},
 	});
 
 	glGenTextures(1, &waterNormalMap);
@@ -1310,39 +1313,43 @@ void StoneEngine::rebuildShadowResources(int effectiveRender)
 		shadowMapSize = maxTex;
 	}
 
-	if (shadowFBO) {
-		glDeleteFramebuffers(1, &shadowFBO);
-		shadowFBO = 0;
-	}
-	if (shadowMap) {
-		glDeleteTextures(1, &shadowMap);
-		shadowMap = 0;
-	}
+	auto create = [&](GLuint &fbo, GLuint &map) {
+		if (fbo) {
+			glDeleteFramebuffers(1, &fbo);
+			fbo = 0;
+		}
+		if (map) {
+			glDeleteTextures(1, &map);
+			map = 0;
+		}
 
-	glGenFramebuffers(1, &shadowFBO);
-	glGenTextures(1, &shadowMap);
-	glBindTexture(GL_TEXTURE_2D, shadowMap);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
-			   shadowMapSize, shadowMapSize, 0,
-			   GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-	float borderColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+		glGenFramebuffers(1, &fbo);
+		glGenTextures(1, &map);
+		glBindTexture(GL_TEXTURE_2D, map);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24,
+				   shadowMapSize, shadowMapSize, 0,
+				   GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+		float borderColor[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+		glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
 
-	glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowMap, 0);
-	glDrawBuffer(GL_NONE);
-	glReadBuffer(GL_NONE);
-	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-	if (status != GL_FRAMEBUFFER_COMPLETE) {
-		std::cerr << "[Shadow] FBO incomplete: 0x" << std::hex << status << std::dec << std::endl;
-	}
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, map, 0);
+		glDrawBuffer(GL_NONE);
+		glReadBuffer(GL_NONE);
+		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		if (status != GL_FRAMEBUFFER_COMPLETE) {
+			std::cerr << "[Shadow] FBO incomplete: 0x" << std::hex << status << std::dec << std::endl;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	};
+	create(shadowFBO, shadowMap);
+	create(shadowBuildFBO, shadowBuildMap);
 }
 
 void StoneEngine::setShadowResolution(int newSize)
@@ -1351,8 +1358,44 @@ void StoneEngine::setShadowResolution(int newSize)
 	rebuildShadowResources(RENDER_DISTANCE);
 }
 
-void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection)
+// 0 new, 0.5 full: 8 days of the weather clock (a game day is 14400 ticks), plus the
+// server's skipped time (numpad, /time set), so everyone sees the same phase; a new
+// world starts at full moon.
+float StoneEngine::moonPhase() const
 {
+	const double days = double(_world->weatherClock.ticks) / 14400.0 + double(_moonSkippedTime) / 86400.0;
+	const double phase = std::fmod(days / 8.0 + 0.5, 1.0);
+	return float(phase < 0.0 ? phase + 1.0 : phase); // numpad - can go back past day 0
+}
+
+// Soft moonlight on surfaces, by the lit fraction of the disc: a new moon still
+// leaves 70 % (starlight, airglow), enough to see around you.
+float StoneEngine::moonLight() const
+{
+	const float lit = 0.5f - 0.5f * std::cos(moonPhase() * 6.2831853f);
+	return MOON_LIGHT_STRENGTH * (0.7f + 0.3f * lit);
+}
+
+// The camera region's temperature carried up to the camera at 6.5 C per km (C).
+float StoneEngine::eyeAirTemperature() const
+{
+	const float eyeY = _world->camera.getWorldPosition().y;
+	return _hereTemperature - 6.5f * (eyeY - _hereGround) / float(weather::HEIGHT_RATIO) / 1000.0f;
+}
+
+// Northern lights: on clear nights, full from mountain tops (MOUNT_HEIGHT + 10) in
+// freezing air, gone below the mountains or above 6 C.
+float StoneEngine::auroraVisibility() const
+{
+	const float night = cycleSmooth(0.0f, 0.2f, -dayNightCycle(_world->timeValue).sunDirection[1]);
+	const float eyeY = _world->camera.getWorldPosition().y;
+	return night * (1.0f - _weatherDimming) * cycleSmooth(MOUNT_HEIGHT - 40.0f, MOUNT_HEIGHT + 10.0f, eyeY)
+		* cycleSmooth(6.0f, 0.0f, eyeAirTemperature());
+}
+
+void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth)
+{
+	const auto dir = [](const std::array<float, 3> &d) { return glm::vec3(d[0], d[1], d[2]); };
 	const auto cycle = dayNightCycle(_world->timeValue);
 	glUseProgram(sunShaderProgram);
 	glUniformMatrix4fv(glGetUniformLocation(sunShaderProgram,"view"),1,GL_FALSE,glm::value_ptr(view));
@@ -1368,10 +1411,31 @@ void StoneEngine::drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat
 		bool moon = body == 1;
 		float visible = moon ? cycle.moonVisibility : cycle.sunVisibility;
 		if (visible <= 0.0f) continue;
+		if (moon)
+		{
+			const glm::vec3 position = cameraPos + glm::vec3(dir(cycle.moonDirection)) * 6000.0f;
+			glUseProgram(_moonProgram);
+			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"view"),1,GL_FALSE,glm::value_ptr(view));
+			glUniformMatrix4fv(glGetUniformLocation(_moonProgram,"projection"),1,GL_FALSE,glm::value_ptr(projection));
+			glUniform3fv(glGetUniformLocation(_moonProgram,"sunPosition"),1,glm::value_ptr(position));
+			glUniform1f(glGetUniformLocation(_moonProgram,"discScale"),0.45f); // about the size of the sun and its glow
+			glUniform1f(glGetUniformLocation(_moonProgram,"phase"),moonPhase());
+			glUniform1f(glGetUniformLocation(_moonProgram,"intensity"),visible);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D,sceneDepth);
+			glUniform1i(glGetUniformLocation(_moonProgram,"sceneDepth"),0);
+			glUniform1i(glGetUniformLocation(_moonProgram,"useSceneDepth"),sceneDepth != 0);
+			glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA); // premultiplied: the disc hides the stars
+			glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+			glBlendFunc(GL_ONE,GL_ONE);
+			glUseProgram(sunShaderProgram);
+			continue;
+		}
 		const auto& dir = moon ? cycle.moonDirection : cycle.sunDirection;
 		glm::vec3 position = cameraPos + glm::vec3(dir[0],dir[1],dir[2])*6000.0f;
+		// The sun: orange near the horizon, warm white high up (its core clips to white).
 		glm::vec3 color = moon ? glm::vec3(0.32f,0.52f,1.0f) :
-			glm::mix(glm::vec3(1.0f,0.45f,0.08f),glm::vec3(1.0f,0.78f,0.25f),std::max(0.0f,dir[1]));
+			glm::mix(glm::vec3(1.0f,0.45f,0.08f),glm::vec3(1.0f,0.9f,0.7f),glm::smoothstep(0.0f,0.5f,dir[1]));
 		glUniform3fv(glGetUniformLocation(sunShaderProgram,"sunPosition"),1,glm::value_ptr(position));
 		glUniform3fv(glGetUniformLocation(sunShaderProgram,"sunColor"),1,glm::value_ptr(color));
 		glUniform1f(glGetUniformLocation(sunShaderProgram,"intensity"),(moon ? 0.32f : 1.0f)*visible);
@@ -1390,10 +1454,10 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	if (showTriangleMesh) return;
 	glBindFramebuffer(GL_FRAMEBUFFER,targetFBO.fbo);
 	glm::mat4 view(1.0f);
-	view = glm::rotate(view,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
-	view = glm::rotate(view,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
+	view = glm::rotate(view,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
+	view = glm::rotate(view,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
 	view = glm::translate(view,-_viewPos);
-	drawCelestialBodies(_viewPos,view,projectionMatrix);
+	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth); // callers blit writeFBO's depth into readFBO first
 }
 
 void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
@@ -1467,6 +1531,11 @@ void StoneEngine::initLiquidFramebuffers()
 		glNamedFramebufferTexture(layer.fbo, GL_COLOR_ATTACHMENT0, layer.texture, 0);
 		glCreateTextures(GL_TEXTURE_2D, 1, &layer.depth);
 		glTextureStorage2D(layer.depth, 1, GL_DEPTH_COMPONENT24, windowWidth, windowHeight);
+		// Nearest: the default linear filter blended a block's depth with the sky's where
+		// half-resolution passes (clouds) sample between pixels, so edges stopped the clouds
+		// short and the sky beside them showed undimmed (a bright outline).
+		glTextureParameteri(layer.depth, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTextureParameteri(layer.depth, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 		glNamedFramebufferTexture(layer.fbo, GL_DEPTH_ATTACHMENT, layer.depth, 0);
 		const GLenum status = glCheckNamedFramebufferStatus(layer.fbo, GL_FRAMEBUFFER);
 		if (status != GL_FRAMEBUFFER_COMPLETE)
@@ -1512,7 +1581,7 @@ void StoneEngine::initFboShaders()
 {
 	initFramebuffers(readFBO, windowWidth, windowHeight);
 	initFramebuffers(writeFBO, windowWidth, windowHeight);
-	initFramebuffers(tmpFBO, windowWidth, windowHeight);
+	initFramebuffers(tmpFBO, reflectionWidth(), reflectionHeight());
 	initMsaaFramebuffers(msaaFBO, windowWidth, windowHeight);
 	initLiquidFramebuffers();
 	createPostProcessShader(postProcessShaders[LIQUID_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/liquidComposite.frag");
@@ -1521,6 +1590,50 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[UNDERWATER_FILTER], "shaders/postProcess/postProcess.vert", "shaders/postProcess/underwater.frag");
 	createPostProcessShader(postProcessShaders[SKY_GRADIENT], "shaders/postProcess/postProcess.vert", "shaders/postProcess/skyGradient.frag");
 	createPostProcessShader(postProcessShaders[GODRAYS], "shaders/postProcess/postProcess.vert", "shaders/postProcess/lightshafts.frag");
+	createPostProcessShader(postProcessShaders[SKY_VIEW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/skyView.frag");
+	glGenTextures(1, &_skyViewTex);
+	glBindTexture(GL_TEXTURE_2D, _skyViewTex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, SKY_VIEW_W, SKY_VIEW_H, 0, GL_RGBA, GL_FLOAT, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT); // azimuth wraps
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glGenFramebuffers(1, &_skyViewFbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, _skyViewFbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _skyViewTex, 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	_atmosphere.load(version::dataPath(SKY_FILE));
+	createPostProcessShader(postProcessShaders[CLOUDS], "shaders/postProcess/postProcess.vert", "shaders/postProcess/clouds.frag");
+	createPostProcessShader(postProcessShaders[CLOUD_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudComposite.frag");
+	createPostProcessShader(postProcessShaders[CLOUD_SHADOW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudShadow.frag");
+	createPostProcessShader(postProcessShaders[GLARE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/glare.frag");
+	createPostProcessShader(postProcessShaders[CLOUD_RESOLVE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudResolve.frag");
+	initCloudNoise();
+	initCloudTarget();
+	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
+	_holeProgram = compileComputeShader("shaders/compute/cloud_holes.glsl");
+	_moonProgram = createShaderProgram("shaders/render/sun.vert", "shaders/render/moon.frag");
+	for (GLuint &tex : _holeTex)
+	{
+		glGenTextures(1, &tex);
+		glBindTexture(GL_TEXTURE_3D, tex);
+		glTexStorage3D(GL_TEXTURE_3D, 1, GL_R16F, HOLE_W, HOLE_H, HOLE_W);
+		const std::vector<float> zero(size_t(HOLE_W * HOLE_H * HOLE_W), 0.0f);
+		glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, HOLE_W, HOLE_H, HOLE_W, GL_RED, GL_FLOAT, zero.data());
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		for (GLenum wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+			glTexParameteri(GL_TEXTURE_3D, wrap, GL_REPEAT);
+	}
+	glBindTexture(GL_TEXTURE_3D, 0);
+	glGenVertexArrays(1, &_precipVao); // empty: the vertex shader makes everything
+	glGenTextures(1, &_roofTex);
+	glBindTexture(GL_TEXTURE_2D, _roofTex);
+	_roofHeights.assign(size_t(ROOF_SIZE * ROOF_SIZE), 1e9f); // unknown: no drops until scanned
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, ROOF_SIZE, ROOF_SIZE, 0, GL_RED, GL_FLOAT, _roofHeights.data());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glBindTexture(GL_TEXTURE_2D, 0);
 	createPostProcessShader(
 		postProcessShaders[CROSSHAIR],
 		"shaders/postProcess/postProcess.vert",
@@ -1532,21 +1645,30 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
 static const char *itemName(uint8_t block)
 {
+	if (const items::Info *info = items::info(block))
+		return info->name;
 	for (int i = 0; i < NB_BLOCKS; ++i)
 		if (uint8_t(blockDebugTab[i].correspondance) == block)
 			return blockNames[blockDebugTab[i].block];
 	return "None";
 }
 static const char *const biomeNames[NB_BIOMES] = {
-	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach"};
+	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Stone plateau", "Snow forest"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
+
+static std::string fixed2(double value)
+{
+	std::ostringstream oss;
+	oss << std::fixed << std::setprecision(2) << value;
+	return oss.str();
+}
 
 static std::string fixed1(double value)
 {
@@ -1596,6 +1718,8 @@ std::vector<std::string> StoneEngine::debugLines()
 		"time: " + std::to_string(_world->timeValue.load()),
 		std::string("Facing: ") + directionNames[std::clamp(int(*cam.getDirectionPtr()), 0, 7)],
 		std::string("Biome: ") + biomeNames[std::clamp(_biome, 0, NB_BIOMES - 1)],
+		weatherDebugLine(false),
+		weatherDebugLine(true),
 		"Temperature: " + fixed1(_temperature),
 		"Humidity: " + fixed1(_humidity),
 		std::string("Selected block: ") + itemName(_world->inventory.slots[_world->inventory.selected].block),
@@ -1615,13 +1739,16 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("Ctrl:  Sprinting ") + onoff(_world->player.isSprinting()),
 		"",
 		std::string("F3:     Debug Overlay ") + onoff(showDebugInfo),
+		"F3+S:   Reload shaders",
+		std::string("F3+T:   Sky tuning ") + onoff(_skyTuning),
 		std::string("H:      Help / Keybinds ") + onoff(showHelp),
 		std::string("F1:     UI ") + onoff(showUI),
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
-		"F5:     Third person view",
+		"F5:     Third person view (press again: from the front)",
 		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
 		std::string("Space x2: Fly (creative) ") + onoff(!_world->player.hasGravity()),
+		"Ctrl held while flying: fly where you look, fast",
 		"E:      Inventory",
 		"1-9 / Wheel: Toolbar slot",
 		"Enter:  Chat (/ for server commands, ops)",
@@ -1632,7 +1759,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		"",
 		"Mouse Left:  Hold to break blocks",
 		"Mouse Right: Place block",
-		"Mouse Middle: Pick block; flying: hold to fly where you look",
+		"Mouse Middle: Pick block",
 		"Z (hold):    Zoom",
 	};
 }
@@ -1955,11 +2082,12 @@ void StoneEngine::drawSettings()
 	ClientSettings &p = _pendingSettings;
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
-	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Simulation", "Audio", "Server"};
+	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Sky", "Simulation", "Audio", "Server"};
 	const int tabCount = serverTabVisible() ? TAB_COUNT : TAB_SERVER; // Server: ops of a played world only
 	if (_settingsTab >= tabCount)
 		_settingsTab = TAB_VIDEO; // deopped while on it
-	const float tabW = 240.0f * s, tabGap = 20.0f * s, tabH = 60.0f * s;
+	const float tabGap = 20.0f * s, tabH = 60.0f * s;
+	const float tabW = std::min(240.0f * s, (_ui.width() * 0.96f - (tabCount - 1) * tabGap) / tabCount);
 	const float tabsX = cx - (tabCount * tabW + (tabCount - 1) * tabGap) * 0.5f + tabW * 0.5f;
 	for (int i = 0; i < tabCount; ++i)
 		if (_ui.button(std::string("settings.tab.") + TAB_NAMES[i], TAB_NAMES[i], tabsX + i * (tabW + tabGap), y(290.0f), tabW, tabH))
@@ -2046,6 +2174,32 @@ void StoneEngine::drawSettings()
 		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, cx, row(3), colW * 2 + colGap, rowH))
 			p.msaa = samples[selected];
 	}
+	else if (_settingsTab == TAB_SKY)
+	{
+		// What the weather looks like here; everyone has the same weather.
+		const float colW = 420.0f * s, colGap = 20.0f * s, fullW = colW * 2 + colGap;
+		const float left = cx - (colW + colGap) * 0.5f, right = cx + (colW + colGap) * 0.5f;
+		struct Toggle { const char *id, *name; bool &value; } toggles[] = {
+			{"settings.cloudShadows", "Cloud shadows", p.cloudShadows},
+			{"settings.volumetricFog", "Volumetric fog", p.volumetricFog},
+			{"settings.precipitation", "Rain & snow", p.precipitation},
+			{"settings.cloudSimulation", "Cloud simulation", p.cloudSimulation},
+		};
+		for (int i = 0; i < 4; ++i)
+			if (_ui.button(toggles[i].id, std::string(toggles[i].name) + ": " + onoff(toggles[i].value),
+				i % 2 ? right : left, row(1 + i / 2), colW, rowH))
+				toggles[i].value = !toggles[i].value;
+		if (_ui.button("settings.physicalSky", std::string("Sky: ") + (p.physicalSky ? "Physical" : "Simple"), left, row(3), colW, rowH))
+			p.physicalSky = !p.physicalSky;
+		if (_ui.button("settings.lowEnd", "Low-end PC", right, row(3), colW, rowH))
+		{
+			// Everything at its cheapest; the weather itself (dimming, rain fog) stays.
+			p.clouds = 1, p.cloudShadows = false, p.volumetricFog = false, p.cloudSimulation = false, p.physicalSky = false;
+		}
+		// Its list opens downward over the toggles.
+		static const std::vector<std::string> CLOUDS = {"Off", "Low", "Fast", "Fancy", "Ultra"};
+		_ui.dropdown("settings.clouds", "Clouds", p.clouds, CLOUDS, cx, row(0), fullW, rowH);
+	}
 	else if (_settingsTab == TAB_SIMULATION)
 	{
 		// Rings around the player; fewer is faster.
@@ -2053,8 +2207,9 @@ void StoneEngine::drawSettings()
 			{"settings.simulation", "Liquids flow", p.simulationDistance, ClientSettings::MIN_SIMULATION_DISTANCE, ClientSettings::MAX_SIMULATION_DISTANCE},
 			{"settings.lavaLight", "Lava light", p.lavaLightDistance, ClientSettings::MIN_LAVA_LIGHT_DISTANCE, ClientSettings::MAX_LAVA_LIGHT_DISTANCE},
 			{"settings.flowers", "Flowers & grass", p.flowerDistance, ClientSettings::MIN_FLOWER_DISTANCE, ClientSettings::MAX_FLOWER_DISTANCE},
+			{"settings.leaves", "See-through leaves", p.leafDistance, ClientSettings::MIN_LEAF_DISTANCE, ClientSettings::MAX_LEAF_DISTANCE},
 		};
-		for (int i = 0; i < 3; ++i)
+		for (int i = 0; i < 4; ++i)
 		{
 			float value = float(distances[i].value);
 			const std::string name = distances[i].name;
@@ -2063,8 +2218,13 @@ void StoneEngine::drawSettings()
 				cx, row(i), rowW, rowH);
 			distances[i].value = int(std::lround(value));
 		}
+		float clouds = float(p.cloudDistance);
+		_ui.slider("settings.cloudDistance", clouds, 0.0f, float(ClientSettings::MAX_CLOUD_DISTANCE), 1.0f,
+			[](float v) { return v < 0.5f ? std::string("Clouds: farthest") : "Clouds: " + std::to_string(int(std::lround(v))) + " chunks"; },
+			cx, row(3), rowW, rowH);
+		p.cloudDistance = int(std::lround(clouds));
 		if (perf::enabled()) // started with log: ft_voxDebug.exe or FT_VOX_PERF=1
-			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(3), rowW, rowH))
+			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(4), rowW, rowH))
 				p.sendDebugLogs = !p.sendDebugLogs;
 	}
 	else if (_settingsTab == TAB_AUDIO)
@@ -2182,6 +2342,8 @@ void StoneEngine::applySettings(const ClientSettings &next)
 	}
 	if (next.simulationDistance != old.simulationDistance && _world)
 		_world->chunkMgr.setSimulationDistance(next.simulationDistance);
+	if (next.leafDistance != old.leafDistance && _world)
+		_world->chunkMgr.loader().setLeafDistance(next.leafDistance);
 	if (next.lavaLightDistance != old.lavaLightDistance && _world)
 	{
 		_world->lavaLightChunks = next.lavaLightDistance;
@@ -2205,6 +2367,8 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		glfwSwapInterval(next.vsync ? 1 : 0);
 	if (next.riseAnimation != old.riseAnimation && _world)
 		_world->chunkMgr.setRiseAnimation(next.riseAnimation);
+	if ((next.clouds >= 4) != (old.clouds >= 4))
+		initCloudTarget(); // Ultra draws them at full resolution
 	if (std::min(next.msaa, int(_maxSamples)) != std::min(old.msaa, int(_maxSamples)))
 	{
 		resetFrameBuffers();
@@ -2286,15 +2450,25 @@ void StoneEngine::updateLavaLighting()
 	// Bind valid empty storage while the first background snapshot is pending.
 	if (!nextGrid) nextGrid=std::make_shared<LavaLightGrid>(buildLavaLightGrid({}));
 	if (nextGrid==_world->uploadedLavaGrid) return;
+	// Any lava change in the loaded world (a chunk with cave lava loading, a far
+	// flow) rebuilds the grid: the same emitters need no new upload (5-15 ms frames).
+	if (_world->uploadedLavaGrid && _lavaLightCellsBuffer && nextGrid->emitters==_world->uploadedLavaGrid->emitters) {
+		_world->uploadedLavaGrid=std::move(nextGrid);
+		return;
+	}
 	const auto& grid=*nextGrid;
 	if (!_lavaLightCellsBuffer) {
 		glGenBuffers(1,&_lavaLightCellsBuffer);
 		glGenBuffers(1,&_lavaEmittersBuffer);
 	}
-	glBindBuffer(GL_SHADER_STORAGE_BUFFER,_lavaLightCellsBuffer);
-	glBufferData(GL_SHADER_STORAGE_BUFFER,grid.cells.size()*sizeof(LavaLightCell),grid.cells.data(),GL_DYNAMIC_DRAW);
-	glBindBuffer(GL_SHADER_STORAGE_BUFFER,_lavaEmittersBuffer);
-	glBufferData(GL_SHADER_STORAGE_BUFFER,grid.emitters.size()*sizeof(LavaEmitter),grid.emitters.data(),GL_DYNAMIC_DRAW);
+	// Reuse the storage while it is big enough: no reallocation per change.
+	auto upload=[](GLuint buffer, GLsizeiptr& capacity, GLsizeiptr bytes, const void* data) {
+		glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffer);
+		if (bytes>capacity) { glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,data,GL_DYNAMIC_DRAW); capacity=bytes; }
+		else glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bytes,data);
+	};
+	upload(_lavaLightCellsBuffer,_lavaCellsCapacity,GLsizeiptr(grid.cells.size()*sizeof(LavaLightCell)),grid.cells.data());
+	upload(_lavaEmittersBuffer,_lavaEmittersCapacity,GLsizeiptr(grid.emitters.size()*sizeof(LavaEmitter)),grid.emitters.data());
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER,0);
 	_lavaLightMask=grid.mask;
 	_world->uploadedLavaGrid=std::move(nextGrid);
@@ -2320,13 +2494,26 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform1f(glGetUniformLocation(program, "shadowBiasConstant"), _shadowBiasConstant);
 	glm::vec3 sunDir = computeSunDirection(_world->timeValue);
 	glUniform3fv(glGetUniformLocation(program, "sunDir"), 1, glm::value_ptr(sunDir));
-	glUniform1f(glGetUniformLocation(program,"moonLightStrength"),MOON_LIGHT_STRENGTH);
+	glUniform1f(glGetUniformLocation(program,"moonLightStrength"),moonLight());
+	// The aurora's soft green from the whole sky: about the full moon's sky fill.
+	const glm::vec3 aurora = glm::vec3(0.2f, 1.0f, 0.6f) * 0.1f * auroraVisibility();
+	glUniform3fv(glGetUniformLocation(program, "auroraLight"), 1, glm::value_ptr(aurora));
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
 	glUniform3f(glGetUniformLocation(program,"skyColor"),sky[0],sky[1],sky[2]);
 	glUniform1i(glGetUniformLocation(program,"timeValue"),_world->timeValue);
 	glActiveTexture(GL_TEXTURE5);
 	glBindTexture(GL_TEXTURE_2D, shadowMap);
 	glUniform1i(glGetUniformLocation(program, "shadowMap"), 5);
+	// The weather (weather_light.glsl): cloud shadows, overcast.
+	glActiveTexture(GL_TEXTURE0 + CLOUD_SHADOW_UNIT);
+	glBindTexture(GL_TEXTURE_2D, _cloudShadowTex);
+	glUniform1i(glGetUniformLocation(program, "cloudShadowMap"), CLOUD_SHADOW_UNIT);
+	glUniform1i(glGetUniformLocation(program, "cloudShadowsEnabled"), _cloudShadowValid);
+	glUniform2fv(glGetUniformLocation(program, "cloudShadowCorner"), 1, glm::value_ptr(_cloudShadowCorner));
+	glUniform1f(glGetUniformLocation(program, "cloudShadowExtent"), CLOUD_SHADOW_EXTENT);
+	glUniform1f(glGetUniformLocation(program, "cloudShadowPlane"), _cloudShadowPlane);
+	glUniform3fv(glGetUniformLocation(program, "cloudShadowDir"), 1, glm::value_ptr(_cloudShadowDir));
+	glUniform1f(glGetUniformLocation(program, "weatherDimming"), _weatherDimming);
 	_entityRenderer.setShadowUniforms(program);
 }
 
@@ -2364,8 +2551,8 @@ void StoneEngine::activateRenderShader()
 {
 	mat4 modelMatrix = mat4(1.0f);
 	float radY, radX;
-	radX = _world->camera.getAngles().x * (M_PI / 180.0);
-	radY = _world->camera.getAngles().y * (M_PI / 180.0);
+	radX = viewAngles().x * (M_PI / 180.0);
+	radY = viewAngles().y * (M_PI / 180.0);
 
 	// Build rotation-only view
 	mat4 viewRot = mat4(1.0f);
@@ -2503,60 +2690,163 @@ void StoneEngine::renderShadowMap()
 	bool newMeshes = staged && (urgentMesh
 		|| revealClockDiff(nowMs, lastRevealShadowMs) >= int32_t(REVEAL_SHADOW_INTERVAL_MS));
 
-	if (inited && !centerMoved && degDelta < SUN_ANGLE_EPS && !newMeshes) {
+	int &buildStep = cache.buildStep;
+	const bool lightChanged = centerMoved || degDelta >= SUN_ANGLE_EPS;
+	if (inited && !lightChanged && !newMeshes && buildStep < 0) {
 		// Reuse previous shadow map contents without rebuilding this frame.
 		return;
 	}
-	if (staged) _world->chunkMgr.updateDrawData();
+	std::vector<glm::ivec2> dirtyColumns;
+	bool dirtyAll = false;
+	if (staged) {
+		_world->chunkMgr.updateDrawData();
+		shadowedReveal = _world->chunkMgr.drawnRevealRevision();
+		lastRevealShadowMs = nowMs;
+	}
+	_world->chunkMgr.takeShadowDirty(dirtyColumns, dirtyAll);
 
-	// Commit stabilized parameters
-	shadowedReveal     = _world->chunkMgr.drawnRevealRevision();
-	lastRevealShadowMs = nowMs;
-	inited             = true;
-	cachedCenter       = center;
-	prevSunDir         = sunDir;
-	_shadowCenter      = center;
-	lightSpaceMatrix   = newLightSpace;
-	_shadowTexelWorld  = newTexelWorld;
+	// Draws everything the given light-space frustum holds into the bound map.
+	auto drawCasters = [&](const glm::mat4 &cullView, const glm::mat4 &cullProj) {
+		_world->chunkMgr.setViewProj(cullView, cullProj, false);
+		// Solid geometry: cull FRONT faces in shadow pass as well
+		glEnable(GL_CULL_FACE);
+		glCullFace(GL_FRONT);
+		glFrontFace(GL_CCW);
+		glEnable(GL_POLYGON_OFFSET_FILL);
+		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 1);
+		_world->chunkMgr.renderSolidBlocks();
+		glDisable(GL_POLYGON_OFFSET_FILL);
+		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
+		_world->chunkMgr.renderTransparentBlocksForShadow();
+	};
+	auto beginPass = [&](GLuint fbo, const glm::mat4 &lightSpace) {
+		glUseProgram(shadowShaderProgram);
+		glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpace));
+		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+		glEnable(GL_DEPTH_TEST);
+		glPolygonOffset(3.0f, 6.0f);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
+		glUniform1i(glGetUniformLocation(shadowShaderProgram, "textureArray"), 0);
+		_world->chunkMgr.setRendererSyncMode(true);
+		glViewport(0, 0, shadowMapSize, shadowMapSize);
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	};
+	auto endPass = [&]() {
+		_world->chunkMgr.setRendererSyncMode(false);
+		glDisable(GL_POLYGON_OFFSET_FILL);
+		glDisable(GL_SCISSOR_TEST);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glViewport(0, 0, windowWidth, windowHeight);
+		glUseProgram(0);
+	};
+	struct Rect { int x0, y0, x1, y1; };
+	// Clears and redraws texel rectangles of a map, each culled to its own area.
+	auto drawRects = [&](GLuint fbo, const glm::mat4 &lightSpace, const std::vector<Rect> &rects) {
+		beginPass(fbo, lightSpace);
+		glEnable(GL_SCISSOR_TEST);
+		const float size = float(shadowMapSize);
+		for (const Rect &r : rects) {
+			glScissor(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+			glClear(GL_DEPTH_BUFFER_BIT);
+			// Cull to the rectangle: map its NDC range onto [-1, 1].
+			const glm::vec2 n0(r.x0 / size * 2.0f - 1.0f, r.y0 / size * 2.0f - 1.0f);
+			const glm::vec2 n1(r.x1 / size * 2.0f - 1.0f, r.y1 / size * 2.0f - 1.0f);
+			glm::mat4 crop(1.0f);
+			crop[0][0] = 2.0f / (n1.x - n0.x);
+			crop[1][1] = 2.0f / (n1.y - n0.y);
+			crop[3][0] = -(n1.x + n0.x) / (n1.x - n0.x);
+			crop[3][1] = -(n1.y + n0.y) / (n1.y - n0.y);
+			drawCasters(glm::mat4(1.0f), crop * lightSpace);
+		}
+		endPass();
+	};
+	// The texels changed columns cover in a map, merged into at most a few
+	// rectangles; false when a whole redraw is cheaper.
+	auto dirtyRects = [&](const glm::mat4 &lightSpace, std::vector<Rect> &rects) {
+		rects.clear();
+		for (const glm::ivec2 &column : dirtyColumns) {
+			// shortcut: columns are taken 0..1024 blocks tall (no world height limit
+			// is defined); a build above that would keep its old shadow.
+			glm::vec2 low(1e9f), high(-1e9f);
+			for (int corner = 0; corner < 8; ++corner) {
+				glm::vec4 p = lightSpace * glm::vec4(float(column.x + (corner & 1)) * CHUNK_SIZE,
+					(corner & 2) ? 1024.0f : 0.0f, float(column.y + ((corner >> 2) & 1)) * CHUNK_SIZE, 1.0f);
+				glm::vec2 texel = (glm::vec2(p) * 0.5f + 0.5f) * float(shadowMapSize);
+				low = glm::min(low, texel);
+				high = glm::max(high, texel);
+			}
+			Rect r{std::max(0, int(std::floor(low.x)) - 2), std::max(0, int(std::floor(low.y)) - 2),
+				std::min(shadowMapSize, int(std::ceil(high.x)) + 2), std::min(shadowMapSize, int(std::ceil(high.y)) + 2)};
+			if (r.x0 < r.x1 && r.y0 < r.y1) rects.push_back(r);
+		}
+		// Merge rectangles that touch (within 64 texels) until none do.
+		for (bool merged = true; merged;) {
+			merged = false;
+			for (size_t i = 0; i < rects.size() && !merged; ++i)
+				for (size_t j = i + 1; j < rects.size(); ++j) {
+					const Rect &a = rects[i], &b = rects[j];
+					if (a.x0 > b.x1 + 64 || b.x0 > a.x1 + 64 || a.y0 > b.y1 + 64 || b.y0 > a.y1 + 64) continue;
+					rects[i] = {std::min(a.x0, b.x0), std::min(a.y0, b.y0), std::max(a.x1, b.x1), std::max(a.y1, b.y1)};
+					rects.erase(rects.begin() + long(j));
+					merged = true;
+					break;
+				}
+		}
+		long long area = 0;
+		for (const Rect &r : rects) area += (long long)(r.x1 - r.x0) * (r.y1 - r.y0);
+		return rects.size() <= 8 && area * 2 <= (long long)shadowMapSize * shadowMapSize;
+	};
+	auto commit = [&](const glm::vec3 &c, const glm::vec3 &sun, const glm::mat4 &lightSpace, float texelWorld) {
+		inited = true;
+		cachedCenter = c;
+		prevSunDir = sun;
+		_shadowCenter = c;
+		lightSpaceMatrix = lightSpace;
+		_shadowTexelWorld = texelWorld;
+	};
+	// The whole shown map at once: first frame, or more changed than rectangles cover.
+	auto drawWhole = [&]() {
+		commit(center, sunDir, newLightSpace, newTexelWorld);
+		buildStep = -1;
+		beginPass(shadowFBO, lightSpaceMatrix);
+		glClear(GL_DEPTH_BUFFER_BIT);
+		drawCasters(lightView, lightProj);
+		endPass();
+	};
 
-	// ---------- Render the single shadow map ----------
-	glUseProgram(shadowShaderProgram);
-	glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
-	glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-	glEnable(GL_DEPTH_TEST);
-	glEnable(GL_POLYGON_OFFSET_FILL);
-	glPolygonOffset(3.0f, 6.0f);
-
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
-	glUniform1i(glGetUniformLocation(shadowShaderProgram, "textureArray"), 0);
-
-	_world->chunkMgr.setRendererSyncMode(true);
-
-	glViewport(0, 0, shadowMapSize, shadowMapSize);
-	glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
-	glClear(GL_DEPTH_BUFFER_BIT);
-
-	_world->chunkMgr.setViewProj(lightView, lightProj, false);
-
-	// Solid geometry: cull FRONT faces in shadow pass as well
-	glEnable(GL_CULL_FACE);
-	glCullFace(GL_FRONT);
-	glFrontFace(GL_CCW);
-	glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 1);
-	_world->chunkMgr.renderSolidBlocks();
-	glDisable(GL_POLYGON_OFFSET_FILL);
-	glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
-	_world->chunkMgr.renderTransparentBlocksNoCullForShadow();
-
-	_world->chunkMgr.setRendererSyncMode(false);
-
-	// ---------- Restore state ----------
-	glDisable(GL_POLYGON_OFFSET_FILL);
-	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	glViewport(0, 0, windowWidth, windowHeight);
-	glUseProgram(0);
+	std::vector<Rect> rects;
+	if (!inited || dirtyAll) { drawWhole(); return; }
+	if (!dirtyColumns.empty()) {
+		// Changed meshes go into the shown map now, and into the one being built.
+		if (!dirtyRects(lightSpaceMatrix, rects)) { drawWhole(); return; }
+		if (!rects.empty()) drawRects(shadowFBO, lightSpaceMatrix, rects);
+		if (buildStep >= 0) {
+			if (!dirtyRects(cache.pendingLightSpace, rects)) buildStep = 0; // start the build over
+			else if (!rects.empty()) drawRects(shadowBuildFBO, cache.pendingLightSpace, rects);
+		}
+	}
+	// A new light: build its map a strip per frame (4096² in 4 strips: ~0.5 ms each
+	// on an RTX 3060 instead of a ~2 ms frame), then show it.
+	constexpr int BUILD_STRIPS = 4;
+	if (buildStep < 0 && lightChanged) {
+		buildStep = 0;
+		cache.pendingCenter = center;
+		cache.pendingSunDir = sunDir;
+		cache.pendingLightSpace = newLightSpace;
+		cache.pendingTexelWorld = newTexelWorld;
+	}
+	if (buildStep >= 0) {
+		const int y0 = shadowMapSize * buildStep / BUILD_STRIPS, y1 = shadowMapSize * (buildStep + 1) / BUILD_STRIPS;
+		drawRects(shadowBuildFBO, cache.pendingLightSpace, {Rect{0, y0, shadowMapSize, y1}});
+		if (++buildStep == BUILD_STRIPS) {
+			std::swap(shadowFBO, shadowBuildFBO);
+			std::swap(shadowMap, shadowBuildMap);
+			commit(cache.pendingCenter, cache.pendingSunDir, cache.pendingLightSpace, cache.pendingTexelWorld);
+			buildStep = -1;
+		}
+	}
 }
 
 void StoneEngine::renderChunkGrid()
@@ -2579,8 +2869,8 @@ void StoneEngine::renderChunkGrid()
 	glLineWidth(1.0f);
 
 	// rotation-only view (same as terrain)
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1, 0, 0));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0, -1, 0));
@@ -2644,8 +2934,8 @@ void StoneEngine::activateTransparentShader()
 	mat4 modelMatrix = mat4(1.0f);
 
 	float radY, radX;
-	radX = _world->camera.getAngles().x * (M_PI / 180.0);
-	radY = _world->camera.getAngles().y * (M_PI / 180.0);
+	radX = viewAngles().x * (M_PI / 180.0);
+	radY = viewAngles().y * (M_PI / 180.0);
 
 	// Rotation-only for rendering
 	mat4 viewRot = mat4(1.0f);
@@ -2686,8 +2976,8 @@ void StoneEngine::activateTransparentShader()
 	// --- Planar reflection source (tmpFBO) ---
 	{
 		const float waterY = OCEAN_HEIGHT + 2.0f;
-		float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-		float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+		float radY = viewAngles().y * (M_PI / 180.0f);
+		float radX = viewAngles().x * (M_PI / 180.0f);
 
 		glm::mat4 viewRotMirror(1.0f);
 		viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
@@ -2845,7 +3135,10 @@ void StoneEngine::initFlowerResources()
 		"textures/flowers/dandelion.png",
 		"textures/flowers/cyan_flower.png",
 		"textures/flowers/short_grass.png",
-		"textures/flowers/dead_bush.png"};
+		"textures/flowers/dead_bush.png",
+		"textures/flowers/red_mushroom.png",
+		"textures/flowers/brown_mushroom.png",
+		"textures/flowers/snow_bush.png"};
 	// Keep only files that exist
 	std::vector<std::string> files;
 	for (const auto &f : fileList)
@@ -2929,7 +3222,7 @@ void StoneEngine::initFlowerResources()
 		// Record layer indices by filename (robust to missing files)
 		flowerShortGrassLayer = -1;
 		_layerPoppy = _layerDandelion = _layerCyan = -1;
-		_layerDeadBush = -1;
+		_layerDeadBush = _layerRedMushroom = _layerBrownMushroom = _layerSnowBush = -1;
 		for (int i = 0; i < nfiles; ++i)
 		{
 			const std::string &nm = files[i];
@@ -2943,6 +3236,12 @@ void StoneEngine::initFlowerResources()
 				_layerCyan = i;
 			else if (nm.find("dead_bush") != std::string::npos)
 				_layerDeadBush = i;
+			else if (nm.find("red_mushroom") != std::string::npos)
+				_layerRedMushroom = i;
+			else if (nm.find("brown_mushroom") != std::string::npos)
+				_layerBrownMushroom = i;
+			else if (nm.find("snow_bush") != std::string::npos)
+				_layerSnowBush = i;
 		}
 	}
 	else
@@ -2955,6 +3254,21 @@ void StoneEngine::initFlowerResources()
 	glBindBuffer(GL_ARRAY_BUFFER, flowerInstanceVBO);
 	glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
 }
+int StoneEngine::plantLayer(BlockType block) const
+{
+	switch (block) {
+		case FLOWER_POPPY: return _layerPoppy;
+		case FLOWER_DANDELION: return _layerDandelion;
+		case FLOWER_CYAN: return _layerCyan;
+		case FLOWER_SHORT_GRASS: return flowerShortGrassLayer;
+		case FLOWER_DEAD_BUSH: return _layerDeadBush;
+		case RED_MUSHROOM: return _layerRedMushroom;
+		case BROWN_MUSHROOM: return _layerBrownMushroom;
+		case SNOW_BUSH: return _layerSnowBush;
+		default: return -1;
+	}
+}
+
 void StoneEngine::rebuildVisibleFlowersVBO()
 {
 	{
@@ -2971,17 +3285,7 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 				const int subY = std::get<1>(t);
 				const glm::ivec3 cell = std::get<2>(t);
 				const BlockType bt = std::get<3>(t);
-				int typeId = (_layerPoppy >= 0) ? _layerPoppy : 0;
-				if (bt == FLOWER_POPPY && _layerPoppy >= 0)
-					typeId = _layerPoppy;
-				else if (bt == FLOWER_DANDELION && _layerDandelion >= 0)
-					typeId = _layerDandelion;
-				else if (bt == FLOWER_CYAN && _layerCyan >= 0)
-					typeId = _layerCyan;
-				else if (bt == FLOWER_SHORT_GRASS && flowerShortGrassLayer >= 0)
-					typeId = flowerShortGrassLayer;
-				else if (bt == FLOWER_DEAD_BUSH && _layerDeadBush >= 0)
-					typeId = _layerDeadBush;
+				int typeId = std::max(plantLayer(bt), 0);
 				glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
 				// Poppy can appear slightly above ground; nudge it down a bit
 				if (bt == FLOWER_POPPY)
@@ -3005,8 +3309,7 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 			removeFlowerAtCell(cell);
 			if (!isFlower(bt))
 				continue;
-			const int layer = bt == FLOWER_POPPY ? _layerPoppy : bt == FLOWER_DANDELION ? _layerDandelion
-				: bt == FLOWER_CYAN ? _layerCyan : bt == FLOWER_SHORT_GRASS ? flowerShortGrassLayer : _layerDeadBush;
+			const int layer = plantLayer(bt);
 			glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
 			if (bt == FLOWER_POPPY)
 				center.y -= 0.1f;
@@ -3084,8 +3387,8 @@ void StoneEngine::renderFlowers()
 	setLightingUniforms(flowerProgram);
 
 	// Build rotation-only view (same convention as terrain/water)
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3231,6 +3534,8 @@ void StoneEngine::display()
 	updateLavaLighting();
 	perf::mark("lava");
 
+	updateCloudSimulation();
+	renderCloudShadow();
 	// Pass 0: shadow map
 	renderShadowMap();
 	if (_settings.shadows)
@@ -3255,10 +3560,11 @@ void StoneEngine::display()
 
 	// Refresh immersion after movement so the filter follows this frame’s _world->camera.
 	_world->player.updateWaterImmersion();
+	renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
-	skyView = glm::rotate(skyView,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
-	skyView = glm::rotate(skyView,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
+	skyView = glm::rotate(skyView,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
+	skyView = glm::rotate(skyView,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
 	if (!showTriangleMesh) drawSkyGradient(skyView);
 
 	renderSolidObjects(); // -> msaaFBO
@@ -3317,6 +3623,19 @@ void StoneEngine::display()
 
 	displayCelestialBodies(writeFBO);
 	blitColor(writeFBO, readFBO);
+
+	_cloudsDrawn = _settings.clouds && !showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava()
+		&& renderClouds();
+	if (_cloudsDrawn)
+		blitColor(writeFBO, readFBO);
+	if (_settings.precipitation && !showTriangleMesh && !_menuWorld)
+	{
+		renderPrecipitation();
+		blitColor(writeFBO, readFBO);
+	}
+	if (!showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava())
+		postProcessGlare();
+	perf::mark("clouds");
 
 	// Apply the immersion filter after sun/moon compositing, before the UI.
 	if ((_world->player.isUnderWater() || _world->player.isUnderLava()) && !showTriangleMesh) {
@@ -3491,9 +3810,7 @@ void StoneEngine::renderAimHighlight()
 	}
 	// Decorative plants (flowers/short grass) render as X-cross quads of width ~0.70m.
 	// Adapt the aim highlight to their smaller footprint so the wireframe hugs the plant.
-	else if (hitBlock == FLOWER_POPPY || hitBlock == FLOWER_DANDELION ||
-			 hitBlock == FLOWER_CYAN  || hitBlock == FLOWER_SHORT_GRASS ||
-			 hitBlock == FLOWER_DEAD_BUSH)
+	else if (isFlower(hitBlock))
 	{
 		// Base mesh half-width W = 0.35 (see initFlowerResources), so baseline total ~0.70.
 		// Cyan sprite is visually slimmer; match poppy/dandelion to cyan width.
@@ -3514,6 +3831,9 @@ void StoneEngine::renderAimHighlight()
 			bboxScale.y = 0.65f;
 		}
 		// Short grass: make wireframe almost a full block tall for visibility
+		if (hitBlock == SNOW_BUSH) bboxScale.y = 0.75f;
+		if (hitBlock == RED_MUSHROOM || hitBlock == BROWN_MUSHROOM)
+			bboxScale.y = 0.5f;
 		if (hitBlock == FLOWER_SHORT_GRASS)
 		{
 			// Make the wireframe almost a full block tall for visibility
@@ -3529,8 +3849,8 @@ void StoneEngine::renderAimHighlight()
 	glLineWidth(2.0f);
 
 	// Same transforms as terrain: projection + rotation-only view
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3566,15 +3886,15 @@ void StoneEngine::drawBreakOverlay()
 	std::unordered_map<ivec3, uint8_t, ivec3_hash> stages = _world->breakStages;
 	if (_breakTarget)
 	{
-		const float seconds = inventory::breakSeconds(_breakTargetBlock);
+		const float seconds = inventory::breakSeconds(_breakTargetBlock, inventory::toolIdFor(_world->inventory, _breakTargetBlock));
 		const int own = seconds > 0.0f ? int((glfwGetTime() - _breakStart) / seconds * net::BreakProgress::STAGES) : 0;
 		uint8_t &stage = stages.try_emplace(*_breakTarget, uint8_t(0)).first->second;
 		stage = uint8_t(std::clamp(std::max<int>(stage, own), 0, net::BreakProgress::STAGES - 1));
 	}
 	if (stages.empty())
 		return;
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3667,6 +3987,8 @@ void StoneEngine::postProcessFog()
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
 	glUniform1i(glGetUniformLocation(shader.program, "depthTexture"), 1);
+	glBindTextureUnit(2, liquidLayers[0].depth);
+	glUniform1i(glGetUniformLocation(shader.program, "liquidDepth"), 2);
 
 	glUniform1f(glGetUniformLocation(shader.program, "nearPlane"), NEAR_PLANE);
 	glUniform1f(glGetUniformLocation(shader.program, "farPlane"), FAR_PLANE);
@@ -3686,6 +4008,13 @@ void StoneEngine::postProcessFog()
 	const glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "inverseProjection"),
 		1, GL_FALSE, glm::value_ptr(inverseProjection));
+	glm::mat4 viewRotation(1.0f);
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
+	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
+	glUniformMatrix3fv(glGetUniformLocation(shader.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
+	bindSkyView(shader.program);
+	glUniform1f(glGetUniformLocation(shader.program, "weatherFog"), _weatherFog);
 
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -3748,8 +4077,8 @@ void StoneEngine::postProcessGodRays()
 
 	// View matrix built from camera
 	glm::mat4 viewMatrix = glm::mat4(1.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
 	viewMatrix = glm::rotate(viewMatrix, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewMatrix = glm::rotate(viewMatrix, radX, glm::vec3(0.0f, -1.0f, 0.0f));
 	viewMatrix = glm::translate(viewMatrix, -_viewPos);
@@ -3768,9 +4097,26 @@ void StoneEngine::postProcessGodRays()
 	// Intensity scales with sun altitude and underwater state
 	float sunHeight = glm::clamp((sunPos.y - camPos.y) / 6000.0f, 0.0f, 1.0f);
 	// Boost underwater so rays are more visible while submerged, avoid overexposure
-	float baseIntensity = _world->player.isUnderWater() ? 1.25f : 0.60f;
-	float rayIntensity = baseIntensity * sunHeight;
+	float rayIntensity = 1.25f * sunHeight;
+	if (!_world->player.isUnderWater())
+	{
+		// Above water the shafts are crepuscular rays: strongest with a low sun, as the light
+		// crosses more air (they only show through gaps in clouds and trees).
+		const float y = computeSunDirection(_world->timeValue).y;
+		rayIntensity = 0.4f * glm::smoothstep(-0.03f, 0.03f, y) * (0.5f + 0.5f * (1.0f - glm::smoothstep(0.05f, 0.45f, y)));
+	}
 	glUniform1f(glGetUniformLocation(shader.program, "rayIntensity"), rayIntensity);
+	{
+		const float y = std::max(0.0f, computeSunDirection(_world->timeValue).y);
+		const glm::vec3 tint = glm::mix(glm::vec3(1.0f, 0.5f, 0.15f), glm::vec3(1.0f, 0.95f, 0.85f), glm::smoothstep(0.0f, 0.4f, y));
+		glUniform3fv(glGetUniformLocation(shader.program, "rayTint"), 1, glm::value_ptr(tint));
+	}
+	// Shafts come through gaps in the clouds: last frame's cloud coverage masks the sky.
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
+	glUniform1i(glGetUniformLocation(shader.program, "cloudCoverage"), 2);
+	glUniform1i(glGetUniformLocation(shader.program, "hasClouds"), _cloudsDrawn);
+	glActiveTexture(GL_TEXTURE0);
 
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -3797,11 +4143,11 @@ void StoneEngine::renderPlanarReflection()
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
 	glClearColor(sky[0],sky[1],sky[2],1.0f);
 	glBindFramebuffer(GL_FRAMEBUFFER, tmpFBO.fbo);
-	glViewport(0, 0, windowWidth, windowHeight);
+	glViewport(0, 0, reflectionWidth(), reflectionHeight());
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 
 	glm::mat4 viewRotMirror(1.0f);
 	viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
@@ -3829,12 +4175,16 @@ void StoneEngine::renderPlanarReflection()
 	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
 	glUniform1i(glGetUniformLocation(shaderProgram, "textureArray"), 0);
 
+	// The mirrored camera is a plain rotation (no reflection matrix), so its
+	// winding is the main view's: cull like the terrain pass.
 	GLboolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
-	if (cullWasEnabled)
-		glDisable(GL_CULL_FACE);
+	glEnable(GL_CULL_FACE);
+	glCullFace(GL_FRONT);
+	glFrontFace(GL_CCW);
 
 	glm::mat4 prevView = this->viewMatrix;
-	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, false); // <- use oblique for culling too
+	// Far terrain in a reflection is fog and sky colour: draw it only out to REFLECTION_DISTANCE.
+	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, false, REFLECTION_DISTANCE);
 	_world->chunkMgr.renderSolidBlocks();
 
 	// Also render masked alpha (leaves) into planar reflection
@@ -3864,7 +4214,10 @@ void StoneEngine::renderPlanarReflection()
 
 	if (cullWasEnabled)
 		glEnable(GL_CULL_FACE);
+	else
+		glDisable(GL_CULL_FACE);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, windowWidth, windowHeight);
 }
 
 void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
@@ -3878,6 +4231,13 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	glUniformMatrix3fv(glGetUniformLocation(shader.program,"invViewRot"),1,GL_FALSE,glm::value_ptr(invViewRot));
 	glUniform3fv(glGetUniformLocation(shader.program,"skyTopColor"),1,cycle.skyTopColor.data());
 	glUniform3fv(glGetUniformLocation(shader.program,"skyHorizonColor"),1,cycle.skyHorizonColor.data());
+	bindSkyView(shader.program);
+	// Stars: on clear nights, turning with the sun's circle.
+	const float night = cycleSmooth(0.0f, 0.2f, -cycle.sunDirection[1]);
+	glUniform1f(glGetUniformLocation(shader.program, "starVisibility"), night * (1.0f - _weatherDimming));
+	glUniform1f(glGetUniformLocation(shader.program, "skyAngle"), std::atan2(cycle.sunDirection[1], cycle.sunDirection[0]));
+	glUniform1f(glGetUniformLocation(shader.program, "auroraVisibility"), auroraVisibility());
+	glUniform1f(glGetUniformLocation(shader.program, "auroraTime"), float(std::fmod(std::max(_cloudTime, 0.0), 100000.0)));
 	GLboolean wasCulling = glIsEnabled(GL_CULL_FACE);
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_BLEND);
@@ -3889,6 +4249,718 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	glDepthMask(GL_TRUE);
 	glEnable(GL_DEPTH_TEST);
 	if (wasCulling) glEnable(GL_CULL_FACE);
+}
+
+// The atmosphere's constants (AtmosphereParams) as atmosphere.glsl's uniforms.
+void StoneEngine::setAtmosphereUniforms(GLuint program)
+{
+	const AtmosphereParams &a = _atmosphere;
+	const glm::vec3 rayleigh = glm::vec3(5.802e-3f, 13.558e-3f, 33.1e-3f) * a.rayleighScale;
+	const glm::vec3 ozone = glm::vec3(0.650e-3f, 1.881e-3f, 0.085e-3f) * a.ozoneScale;
+	glUniform3fv(glGetUniformLocation(program, "rayleighScattering"), 1, glm::value_ptr(rayleigh));
+	glUniform1f(glGetUniformLocation(program, "rayleighHeight"), a.rayleighHeight);
+	glUniform1f(glGetUniformLocation(program, "mieScattering"), 3.996e-3f * a.mieScale);
+	glUniform1f(glGetUniformLocation(program, "mieAbsorption"), 4.4e-3f * a.mieScale);
+	glUniform1f(glGetUniformLocation(program, "mieHeight"), a.mieHeight);
+	glUniform1f(glGetUniformLocation(program, "mieG"), a.mieG);
+	glUniform3fv(glGetUniformLocation(program, "ozoneAbsorption"), 1, glm::value_ptr(ozone));
+	glUniform1f(glGetUniformLocation(program, "multiScatter"), a.multiScatter);
+	const float aboveSea = std::max(0.0f, _world->camera.getWorldPosition().y - float(OCEAN_HEIGHT));
+	glUniform1f(glGetUniformLocation(program, "viewerAltitude"), a.altitude + aboveSea * a.altitudeScale / 1000.0f);
+}
+
+// Draws the physical sky for every direction into _skyViewTex (a few hundred
+// microseconds: 32k texels); the sky pass, the reflection and the fog sample it.
+void StoneEngine::renderSkyView()
+{
+	if (!_settings.physicalSky && !_settings.clouds) // clouds take their ambient light from it
+		return;
+	const auto cycle = dayNightCycle(_world->timeValue);
+	const PostProcessShader &shader = postProcessShaders[SKY_VIEW];
+	glBindFramebuffer(GL_FRAMEBUFFER, _skyViewFbo);
+	glViewport(0, 0, SKY_VIEW_W, SKY_VIEW_H);
+	glUseProgram(shader.program);
+	glUniform3fv(glGetUniformLocation(shader.program, "sunDir"), 1, cycle.sunDirection.data());
+	glUniform3fv(glGetUniformLocation(shader.program, "moonDir"), 1, cycle.moonDirection.data());
+	glUniform1f(glGetUniformLocation(shader.program, "sunIntensity"), _atmosphere.sunIntensity);
+	glUniform1f(glGetUniformLocation(shader.program, "moonIntensity"), _atmosphere.moonIntensity);
+	glUniform1f(glGetUniformLocation(shader.program, "exposure"), _atmosphere.exposure);
+	// The old night colours (DayNightCycle.hpp) as a floor.
+	const glm::vec3 nightTop = glm::vec3(0.006f, 0.010f, 0.025f) * _atmosphere.nightFloor;
+	const glm::vec3 nightHorizon = glm::vec3(0.012f, 0.020f, 0.050f) * _atmosphere.nightFloor;
+	glUniform3fv(glGetUniformLocation(shader.program, "nightTop"), 1, glm::value_ptr(nightTop));
+	glUniform3fv(glGetUniformLocation(shader.program, "nightHorizon"), 1, glm::value_ptr(nightHorizon));
+	glUniform1f(glGetUniformLocation(shader.program, "overcast"), _weatherDimming);
+	glUniform1f(glGetUniformLocation(shader.program, "twilight"), _atmosphere.twilight);
+	setAtmosphereUniforms(shader.program);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_FALSE);
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glDepthMask(GL_TRUE);
+	glEnable(GL_DEPTH_TEST);
+	glViewport(0, 0, windowWidth, windowHeight);
+}
+
+// The weather region map around the camera, rebuilt when the camera enters another
+// region, every RECOMPUTE_TICKS of the weather clock, and when /weather changes it;
+// uploaded for the clouds. Biome climates are cached per region (Weather.hpp), so a
+// rebuild is only noise.
+void StoneEngine::updateWeather()
+{
+	World &w = *_world;
+	updateTerrainHeights();
+	// Weather seconds, smoothed between the clock's ticks so the clouds' drift does not stutter.
+	const double now = glfwGetTime();
+	const double seconds = weather::seconds(w.weatherClock.ticks);
+	if (_cloudTime < 0.0 || std::abs(_cloudTime - seconds) > 2.0)
+		_cloudTime = seconds;
+	else if (!w.pauseTime)
+		_cloudTime += (now - _cloudFrameTime) + (seconds - _cloudTime) * 0.02;
+	_cloudFrameTime = now;
+	// Dimming and rain fog follow the map's targets over about 5 s (the map moves in 10 s steps).
+	const float ease = float(std::min(1.0, (now - _weatherEaseTime) / 5.0));
+	_weatherEaseTime = now;
+	_weatherDimming += (_dimTarget - _weatherDimming) * ease;
+	_weatherFog += (_rainTarget - _weatherFog) * ease;
+	if (!w.weatherMap)
+		w.weatherMap = std::make_unique<weather::RegionMap>(w.seed);
+	const glm::vec3 eye = w.camera.getWorldPosition();
+	int64_t ox, oz;
+	weather::RegionMap::originAround(eye.x, eye.z, ox, oz);
+	const uint64_t step = w.weatherClock.ticks / weather::RECOMPUTE_TICKS;
+	const bool rebuild = ox != w.weatherOriginX || oz != w.weatherOriginZ || step != w.weatherBuiltStep
+		|| w.weatherClock.force != w.weatherBuiltForce || w.weatherRegions.empty();
+	if (rebuild)
+	{
+		weather::Clock clock = w.weatherClock;
+		clock.ticks = step * weather::RECOMPUTE_TICKS;
+		w.weatherMap->build(ox, oz, clock, w.weatherRegions);
+		w.weatherOriginX = ox, w.weatherOriginZ = oz, w.weatherBuiltStep = step, w.weatherBuiltForce = clock.force;
+	}
+	// Overcast within about 1 km dims the light; rain or snow here thickens the fog. Only
+	// the clouds above the camera count: climbing through a layer clears the sky (every
+	// frame, as the camera's height changes).
+	const auto above = [&](const weather::Region &r) {
+		return 1.0f - glm::smoothstep(r.base, std::max(r.top, r.base + 1.0f), eye.y);
+	};
+	float cover = 0.0f;
+	int counted = 0;
+	for (int z = weather::MAP_SIZE / 2 - 4; z <= weather::MAP_SIZE / 2 + 4; ++z)
+		for (int x = weather::MAP_SIZE / 2 - 4; x <= weather::MAP_SIZE / 2 + 4; ++x, ++counted)
+		{
+			const weather::Region &r = w.weatherRegions[size_t(z * weather::MAP_SIZE + x)];
+			cover += (r.type == weather::CloudType::CIRRUS ? r.cover * 0.2f : r.cover) * above(r); // veils barely dim
+		}
+	const weather::Region &here = w.weatherRegions[size_t((weather::MAP_SIZE / 2) * weather::MAP_SIZE + weather::MAP_SIZE / 2)];
+	_rainTarget = here.precipitation * above(here);
+	_hereTemperature = here.temperature, _hereGround = here.ground;
+	_dimTarget = std::clamp(0.55f * cover / float(counted) + 0.25f * _rainTarget, 0.0f, 0.8f);
+	if (!rebuild)
+		return;
+	_cloudLayerMin = _fogLayerMin = 1e9f, _cloudLayerMax = _fogLayerMax = -1e9f;
+	for (const weather::Region &r : w.weatherRegions)
+	{
+		if (r.cover > 0.01f)
+			_cloudLayerMin = std::min(_cloudLayerMin, r.base), _cloudLayerMax = std::max(_cloudLayerMax, r.top);
+		if (r.fog > 0.01f) // valleys go below the mean ground; the fog's flat top is mean ground + depth
+			_fogLayerMin = std::min(_fogLayerMin, r.ground - 80.0f), _fogLayerMax = std::max(_fogLayerMax, r.ground + r.fogDepth);
+	}
+
+	std::vector<glm::vec4> a, b, c;
+	for (const weather::Region &r : w.weatherRegions)
+	{
+		a.push_back({r.cover, r.density, r.base, r.top});
+		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation, r.windX, r.windZ});
+		c.push_back({r.fog, r.fogDepth, r.ground, 0.0f});
+	}
+	const std::vector<glm::vec4> *data[3] = {&a, &b, &c};
+	for (int i = 0; i < 3; ++i)
+	{
+		if (!_weatherTex[i])
+		{
+			glGenTextures(1, &_weatherTex[i]);
+			glBindTexture(GL_TEXTURE_2D, _weatherTex[i]);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, weather::MAP_SIZE, weather::MAP_SIZE, 0, GL_RGBA, GL_FLOAT, nullptr);
+			// Linear on [0] blends cover and heights across region borders; [1] holds a type: nearest.
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i == 1 ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i == 1 ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		}
+		glBindTexture(GL_TEXTURE_2D, _weatherTex[i]);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, weather::MAP_SIZE, weather::MAP_SIZE, GL_RGBA, GL_FLOAT, data[i]->data());
+	}
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// The terrain's surface height (noise, never under the sea) on a TERRAIN_MAP grid
+// around the camera, for the ground fog; computed on a thread with its own
+// NoiseGenerator (getHeight is not thread-safe), asked again when the camera is
+// a quarter of the map from its middle.
+void StoneEngine::updateTerrainHeights()
+{
+	const int extent = TERRAIN_MAP * TERRAIN_STEP;
+	if (_terrainJob.valid() && _terrainJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+	{
+		const std::vector<float> heights = _terrainJob.get();
+		if (!_terrainTex)
+		{
+			glGenTextures(1, &_terrainTex);
+			glBindTexture(GL_TEXTURE_2D, _terrainTex);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, TERRAIN_MAP, TERRAIN_MAP, 0, GL_RED, GL_FLOAT, nullptr);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		}
+		glBindTexture(GL_TEXTURE_2D, _terrainTex);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, TERRAIN_MAP, TERRAIN_MAP, GL_RED, GL_FLOAT, heights.data());
+		glBindTexture(GL_TEXTURE_2D, 0);
+		_terrainCorner = _terrainJobCorner;
+	}
+	if (_terrainJob.valid())
+		return; // one at a time
+	const glm::vec3 eye = _world->camera.getWorldPosition();
+	const glm::ivec2 centre = glm::ivec2(glm::floor(glm::vec2(eye.x, eye.z) / float(TERRAIN_STEP))) * TERRAIN_STEP;
+	const glm::ivec2 offset = centre - (_terrainCorner + extent / 2);
+	if (_terrainTex && _terrainSeed == _world->seed && std::max(std::abs(offset.x), std::abs(offset.y)) < extent / 4)
+		return;
+	_terrainSeed = _world->seed;
+	_terrainJobCorner = centre - extent / 2;
+	const int seed = _world->seed;
+	const glm::ivec2 corner = _terrainJobCorner;
+	_terrainJob = std::async(std::launch::async, [seed, corner] {
+		NoiseGenerator noise{size_t(seed)};
+		std::vector<float> heights(size_t(TERRAIN_MAP * TERRAIN_MAP));
+		for (int z = 0; z < TERRAIN_MAP; ++z)
+			for (int x = 0; x < TERRAIN_MAP; ++x)
+				heights[size_t(z * TERRAIN_MAP + x)] = float(std::max(double(OCEAN_HEIGHT),
+					noise.getHeight({corner.x + x * TERRAIN_STEP, corner.y + z * TERRAIN_STEP})));
+		return heights;
+	});
+}
+
+const weather::Region *StoneEngine::weatherAt(glm::vec3 position) const
+{
+	const int64_t x = weather::regionOf(position.x) - _world->weatherOriginX;
+	const int64_t z = weather::regionOf(position.z) - _world->weatherOriginZ;
+	if (x < 0 || z < 0 || x >= weather::MAP_SIZE || z >= weather::MAP_SIZE || _world->weatherRegions.empty())
+		return nullptr;
+	return &_world->weatherRegions[size_t(z * weather::MAP_SIZE + x)];
+}
+
+std::string StoneEngine::weatherDebugLine(bool clock) const
+{
+	const weather::Clock &c = _world->weatherClock;
+	if (clock)
+	{
+		std::string line = "Weather clock: " + std::to_string(c.ticks / weather::TICKS_PER_SECOND) + " s, "
+			+ weather::forceName(c.force);
+		if (c.force != weather::Force::AUTO && c.forceUntil > c.ticks)
+			line += " (" + std::to_string((c.forceUntil - c.ticks) / weather::TICKS_PER_SECOND) + " s left)";
+		if (const weather::Region *r = weatherAt(_world->camera.getWorldPosition()))
+			line += ", wind " + fixed1(r->windX) + " " + fixed1(r->windZ) + " b/s";
+		return line;
+	}
+	const weather::Region *r = weatherAt(_world->camera.getWorldPosition());
+	return (r ? "Weather: " + weather::describe(*r) : "Weather: -")
+		+ ", air " + fixed1(eyeAirTemperature()) + " C, aurora " + std::to_string(int(std::lround(auroraVisibility() * 100.0f))) + " %";
+}
+
+// The clouds' tiling noise, once: 128^3 shape and 32^3 detail (cloud_noise.glsl).
+void StoneEngine::initCloudNoise()
+{
+	const GLuint program = compileComputeShader("shaders/compute/cloud_noise.glsl");
+	glUseProgram(program);
+	for (int i = 0; i < 2; ++i)
+	{
+		const int size = i ? 32 : 128;
+		glGenTextures(1, &_cloudNoise[i]);
+		glBindTexture(GL_TEXTURE_3D, _cloudNoise[i]);
+		glTexStorage3D(GL_TEXTURE_3D, 1, GL_RGBA8, size, size, size);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		for (GLenum wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
+			glTexParameteri(GL_TEXTURE_3D, wrap, GL_REPEAT);
+		glBindImageTexture(0, _cloudNoise[i], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_RGBA8);
+		glUniform1i(glGetUniformLocation(program, "size"), size);
+		glUniform1i(glGetUniformLocation(program, "detail"), i);
+		glDispatchCompute(GLuint(size / 4), GLuint(size / 4), GLuint(size / 4));
+	}
+	glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+	glBindTexture(GL_TEXTURE_3D, 0);
+	glUseProgram(0);
+	// Kept (not deleted) so F3+S can rebuild it from the file; it only runs here.
+}
+
+// The cloud pass's target: half the window below Ultra.
+void StoneEngine::initCloudTarget()
+{
+	GLuint *fbos[3] = {&_cloudFbo, &_cloudHistFbo[0], &_cloudHistFbo[1]};
+	GLuint *texs[3] = {&_cloudTex, &_cloudHist[0], &_cloudHist[1]};
+	const int divisor = _settings.clouds >= 4 ? 1 : 2;
+	_cloudW = std::max(1, windowWidth / divisor), _cloudH = std::max(1, windowHeight / divisor);
+	for (int i = 0; i < 3; ++i)
+	{
+		if (*fbos[i])
+		{
+			glDeleteFramebuffers(1, fbos[i]);
+			glDeleteTextures(1, texs[i]);
+		}
+		glGenTextures(1, texs[i]);
+		glBindTexture(GL_TEXTURE_2D, *texs[i]);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, _cloudW, _cloudH, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glGenFramebuffers(1, fbos[i]);
+		glBindFramebuffer(GL_FRAMEBUFFER, *fbos[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *texs[i], 0);
+	}
+	_cloudHistValid = false;
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// Settings > Simulation > Clouds: blocks to the farthest clouds, at most (and by
+// default) the weather map's half width. The cost is in the steps, not the distance.
+float StoneEngine::cloudDistanceBlocks() const
+{
+	const float most = float(weather::MAP_SIZE * weather::REGION_SIZE / 2);
+	return _settings.cloudDistance ? std::clamp(float(_settings.cloudDistance * CHUNK_SIZE), 64.0f, most) : most;
+}
+
+// Raymarches the clouds into _cloudTex, then composites them over readFBO into writeFBO.
+// The uniforms of clouds_density.glsl (clouds and their shadows), textures on units 2-7.
+void StoneEngine::setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog)
+{
+	const AtmosphereParams &a = _atmosphere;
+	double dx, dz;
+	weather::drift(uint64_t(_world->seed), _cloudTime, dx, dz);
+	// The noise tiles, so its offset wraps: floats keep their precision after hours of wind.
+	const glm::vec3 shapeOffset(-std::fmod(dx, double(a.cloudScale)), std::fmod(_cloudTime * 0.3, double(a.cloudScale)),
+		-std::fmod(dz, double(a.cloudScale)));
+	const glm::vec3 detailOffset(-std::fmod(dx * 1.2, double(a.cloudDetail)), std::fmod(_cloudTime, double(a.cloudDetail)),
+		-std::fmod(dz * 1.2, double(a.cloudDetail)));
+	const GLuint textures[6] = {_weatherTex[0], _weatherTex[1], _cloudNoise[0], _cloudNoise[1], _weatherTex[2], _terrainTex};
+	const GLenum targets[6] = {GL_TEXTURE_2D, GL_TEXTURE_2D, GL_TEXTURE_3D, GL_TEXTURE_3D, GL_TEXTURE_2D, GL_TEXTURE_2D};
+	const char *names[6] = {"weatherA", "weatherB", "shapeNoise", "detailNoise", "weatherC", "terrainHeight"};
+	for (int i = 0; i < 6; ++i)
+	{
+		glActiveTexture(GL_TEXTURE2 + i);
+		glBindTexture(targets[i], textures[i]);
+		glUniform1i(glGetUniformLocation(program, names[i]), 2 + i);
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glUniform2f(glGetUniformLocation(program, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE),
+		float(_world->weatherOriginZ * weather::REGION_SIZE));
+	glUniform1f(glGetUniformLocation(program, "regionSize"), float(weather::REGION_SIZE));
+	glUniform1f(glGetUniformLocation(program, "mapSize"), float(weather::MAP_SIZE));
+	glUniform1f(glGetUniformLocation(program, "layerMin"), layerMin);
+	glUniform1f(glGetUniformLocation(program, "layerMax"), layerMax);
+	glUniform1i(glGetUniformLocation(program, "fogEnabled"), fog);
+	glUniform2f(glGetUniformLocation(program, "terrainCorner"), float(_terrainCorner.x), float(_terrainCorner.y));
+	glUniform1f(glGetUniformLocation(program, "terrainExtent"), float(TERRAIN_MAP * TERRAIN_STEP));
+	glUniform1f(glGetUniformLocation(program, "fogDensity"), a.fogDensity);
+	glUniform3fv(glGetUniformLocation(program, "shapeOffset"), 1, glm::value_ptr(shapeOffset));
+	glUniform3fv(glGetUniformLocation(program, "detailOffset"), 1, glm::value_ptr(detailOffset));
+	glUniform1f(glGetUniformLocation(program, "shapeScale"), a.cloudScale);
+	glUniform1f(glGetUniformLocation(program, "detailScale"), a.cloudDetail);
+	glUniform1f(glGetUniformLocation(program, "densityScale"), a.cloudDensity);
+	glUniform1f(glGetUniformLocation(program, "absorption"), a.cloudAbsorption);
+	glUniform1f(glGetUniformLocation(program, "ambientStrength"), a.cloudAmbient);
+	glActiveTexture(GL_TEXTURE0 + HOLE_UNIT);
+	glBindTexture(GL_TEXTURE_3D, _holeTex[_holeCurrent]);
+	glActiveTexture(GL_TEXTURE0);
+	glUniform1i(glGetUniformLocation(program, "holes"), HOLE_UNIT);
+	glUniform1i(glGetUniformLocation(program, "holesEnabled"), _holesValid);
+	glUniform3fv(glGetUniformLocation(program, "holeOrigin"), 1, glm::value_ptr(_holeOrigin));
+	glUniform3f(glGetUniformLocation(program, "holeExtent"), HOLE_W * HOLE_CELL, HOLE_H * HOLE_CELL, HOLE_W * HOLE_CELL);
+	glUniform1f(glGetUniformLocation(program, "simTime"),
+		_settings.cloudSimulation ? float(std::fmod(_cloudTime, 3600.0)) : 0.0f);
+}
+
+// The light the clouds are lit by and cast shadows from: the sun until it is 3
+// degrees under the horizon, then the moon.
+glm::vec3 StoneEngine::cloudLightDir(float &intensity) const
+{
+	const auto cycle = dayNightCycle(_world->timeValue);
+	const bool day = cycle.sunDirection[1] > -0.05f;
+	const auto &d = day ? cycle.sunDirection : cycle.moonDirection;
+	intensity = (day ? _atmosphere.sunIntensity : _atmosphere.moonIntensity) * _atmosphere.cloudLight;
+	return glm::vec3(d[0], d[1], d[2]);
+}
+
+// Raymarches the clouds into _cloudTex, then composites them over readFBO into writeFBO.
+bool StoneEngine::renderClouds()
+{
+	const bool fog = _settings.volumetricFog && _fogLayerMax > _fogLayerMin && _terrainTex;
+	const float layerMin = fog ? std::min(_cloudLayerMin, _fogLayerMin) : _cloudLayerMin;
+	const float layerMax = fog ? std::max(_cloudLayerMax, _fogLayerMax) : _cloudLayerMax;
+	if (_world->weatherRegions.empty() || layerMax <= layerMin)
+		return false;
+	const AtmosphereParams &a = _atmosphere;
+	const PostProcessShader &shader = postProcessShaders[CLOUDS];
+	const GLuint program = shader.program;
+	glBindFramebuffer(GL_FRAMEBUFFER, _cloudFbo);
+	glViewport(0, 0, _cloudW, _cloudH);
+	glUseProgram(program);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_FALSE);
+
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
+	glUniform1i(glGetUniformLocation(program, "depthTexture"), 1);
+	glBindTextureUnit(11, liquidLayers[0].depth); // 2-10 hold the cloud textures
+	glUniform1i(glGetUniformLocation(program, "liquidDepth"), 11);
+	setCloudDensityUniforms(program, layerMin, layerMax, fog);
+	bindSkyView(program);
+	setAtmosphereUniforms(program);
+
+	const glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
+	glUniformMatrix4fv(glGetUniformLocation(program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
+	glm::mat4 viewRotation(1.0f);
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
+	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
+	glUniformMatrix3fv(glGetUniformLocation(program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
+	glUniform3fv(glGetUniformLocation(program, "cameraPos"), 1, glm::value_ptr(_viewPos));
+
+	float intensity = 0.0f;
+	const glm::vec3 lightDir = cloudLightDir(intensity);
+	glUniform3fv(glGetUniformLocation(program, "lightDir"), 1, glm::value_ptr(lightDir));
+	glUniform1f(glGetUniformLocation(program, "lightIntensity"), intensity);
+	glUniform1f(glGetUniformLocation(program, "exposure"), a.exposure);
+	glUniform1f(glGetUniformLocation(program, "auroraVisibility"), auroraVisibility());
+	// Quality: Low is one flat layer; Fast and Fancy at half resolution, Ultra at full.
+	static const int STEPS[5] = {0, 1, 48, 80, 128}, LIGHT_STEPS[5] = {0, 0, 4, 6, 6};
+	const int q = std::clamp(_settings.clouds, 1, 4);
+	glUniform1i(glGetUniformLocation(program, "quality"), q);
+	glUniform1i(glGetUniformLocation(program, "steps"), STEPS[q]);
+	glUniform1i(glGetUniformLocation(program, "lightSteps"), LIGHT_STEPS[q]);
+	glUniform1f(glGetUniformLocation(program, "maxDistance"), cloudDistanceBlocks());
+	glUniform1ui(glGetUniformLocation(program, "frame"), _cloudFrame++); // a new jitter each frame: the resolve averages them
+
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+
+	// Into the history (cloudResolve.frag): the grain of the jitter averages out.
+	const PostProcessShader &resolve = postProcessShaders[CLOUD_RESOLVE];
+	const int next = _cloudHistCur ^ 1;
+	glBindFramebuffer(GL_FRAMEBUFFER, _cloudHistFbo[next]);
+	glUseProgram(resolve.program);
+	glBindTextureUnit(0, _cloudTex);
+	glBindTextureUnit(1, _cloudHist[_cloudHistCur]);
+	glUniform1i(glGetUniformLocation(resolve.program, "current"), 0);
+	glUniform1i(glGetUniformLocation(resolve.program, "history"), 1);
+	glUniform1i(glGetUniformLocation(resolve.program, "historyValid"), _cloudHistValid && _cloudsDrawn);
+	glUniformMatrix4fv(glGetUniformLocation(resolve.program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
+	glUniformMatrix3fv(glGetUniformLocation(resolve.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
+	glUniformMatrix4fv(glGetUniformLocation(resolve.program, "prevViewProj"), 1, GL_FALSE, glm::value_ptr(_cloudPrevViewProj));
+	glBindVertexArray(resolve.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	_cloudHistCur = next, _cloudHistValid = true;
+	_cloudPrevViewProj = projectionMatrix * viewRotation;
+
+	// Over the frame.
+	const PostProcessShader &composite = postProcessShaders[CLOUD_COMPOSITE];
+	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glViewport(0, 0, windowWidth, windowHeight);
+	glUseProgram(composite.program);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
+	glUniform1i(glGetUniformLocation(composite.program, "screenTexture"), 0);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
+	glUniform1i(glGetUniformLocation(composite.program, "cloudTexture"), 1);
+	glBindVertexArray(composite.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glDepthMask(GL_TRUE);
+	glEnable(GL_DEPTH_TEST);
+	for (int unit : {4, 5})
+	{
+		glActiveTexture(GL_TEXTURE0 + unit);
+		glBindTexture(GL_TEXTURE_3D, 0);
+	}
+	glCleanupTextureState();
+	return true;
+}
+
+// Before the scene: the light left under the clouds on a 2048-block square around
+// the camera, seen from the light (cloudShadow.frag); setLightingUniforms binds it.
+void StoneEngine::renderCloudShadow()
+{
+	float intensity = 0.0f;
+	_cloudShadowDir = cloudLightDir(intensity);
+	_cloudShadowValid = _settings.cloudShadows && _settings.clouds && !_world->weatherRegions.empty()
+		&& _cloudLayerMax > _cloudLayerMin && _cloudShadowDir.y > 0.05f;
+	if (!_cloudShadowValid)
+		return;
+	if (!_cloudShadowFbo)
+	{
+		glGenTextures(1, &_cloudShadowTex);
+		glBindTexture(GL_TEXTURE_2D, _cloudShadowTex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SIZE, 0, GL_RED, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glGenFramebuffers(1, &_cloudShadowFbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, _cloudShadowFbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _cloudShadowTex, 0);
+	}
+	// Snapped to whole texels so the shadows do not shimmer as the camera moves.
+	const float texel = CLOUD_SHADOW_EXTENT / CLOUD_SHADOW_SIZE;
+	_cloudShadowCorner = glm::floor(glm::vec2(_viewPos.x, _viewPos.z) / texel) * texel - CLOUD_SHADOW_EXTENT * 0.5f;
+	_cloudShadowPlane = _cloudLayerMin;
+	const PostProcessShader &shader = postProcessShaders[CLOUD_SHADOW];
+	glBindFramebuffer(GL_FRAMEBUFFER, _cloudShadowFbo);
+	glViewport(0, 0, CLOUD_SHADOW_SIZE, CLOUD_SHADOW_SIZE);
+	glUseProgram(shader.program);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_FALSE);
+	setCloudDensityUniforms(shader.program, _cloudLayerMin, _cloudLayerMax, false);
+	glUniform2fv(glGetUniformLocation(shader.program, "shadowCorner"), 1, glm::value_ptr(_cloudShadowCorner));
+	glUniform1f(glGetUniformLocation(shader.program, "shadowExtent"), CLOUD_SHADOW_EXTENT);
+	glUniform3fv(glGetUniformLocation(shader.program, "lightDir"), 1, glm::value_ptr(_cloudShadowDir));
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glDepthMask(GL_TRUE);
+	glEnable(GL_DEPTH_TEST);
+	for (int unit : {4, 5})
+	{
+		glActiveTexture(GL_TEXTURE0 + unit);
+		glBindTexture(GL_TEXTURE_3D, 0);
+	}
+	glCleanupTextureState();
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glViewport(0, 0, windowWidth, windowHeight);
+}
+
+// One step of the local cloud simulation (cloud_holes.glsl): flyers faster than
+// FAST_FLYER punch holes along their path since the last frame; the wind carries
+// them; they heal in 30 s. The window follows the camera in x/z and sits on the
+// cloud layer of the camera's region in y.
+void StoneEngine::updateCloudSimulation()
+{
+	const double now = glfwGetTime();
+	const float dt = _holeTime < 0.0 ? 0.0f : float(std::min(0.25, now - _holeTime));
+	_holeTime = now;
+	const weather::Region *here = weatherAt(_viewPos);
+	_holesValid = _settings.cloudSimulation && _settings.clouds >= 2 && here;
+	if (!_holesValid)
+	{
+		_flyerLast.clear();
+		return;
+	}
+	const glm::vec3 extent(HOLE_W * HOLE_CELL, HOLE_H * HOLE_CELL, HOLE_W * HOLE_CELL);
+	const glm::vec3 centre(_viewPos.x, 0.5f * (here->base + here->top), _viewPos.z);
+	_holeOrigin = glm::floor((centre - extent * 0.5f) / HOLE_CELL) * HOLE_CELL;
+
+	std::vector<glm::vec4> from;
+	std::vector<glm::vec3> to;
+	std::unordered_map<uint32_t, glm::vec3> seen;
+	for (const Entity &e : _world->entities)
+	{
+		const glm::vec3 body = e.position + glm::vec3(0.0f, 1.0f, 0.0f);
+		const float speed = glm::length(e.velocity);
+		auto last = _flyerLast.find(e.id);
+		if (e.flying && speed > FAST_FLYER && from.size() < 16)
+		{
+			const glm::vec3 start = last != _flyerLast.end() && glm::distance(last->second, body) < 200.0f ? last->second : body;
+			from.push_back(glm::vec4(start, 6.0f + speed * 0.04f));
+			to.push_back(body);
+		}
+		seen[e.id] = body;
+	}
+	_flyerLast.swap(seen);
+
+	// The wind moves holes in whole texels; the rest waits for the next frames.
+	_holeWind += glm::vec2(here->windX, here->windZ) * dt / HOLE_CELL;
+	const glm::ivec2 shift = glm::ivec2(glm::trunc(_holeWind));
+	_holeWind -= glm::vec2(shift);
+
+	glUseProgram(_holeProgram);
+	glBindImageTexture(0, _holeTex[_holeCurrent], 0, GL_TRUE, 0, GL_READ_ONLY, GL_R16F);
+	glBindImageTexture(1, _holeTex[1 - _holeCurrent], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_R16F);
+	glUniform3i(glGetUniformLocation(_holeProgram, "size"), HOLE_W, HOLE_H, HOLE_W);
+	glUniform1f(glGetUniformLocation(_holeProgram, "cell"), HOLE_CELL);
+	glUniform3fv(glGetUniformLocation(_holeProgram, "origin"), 1, glm::value_ptr(_holeOrigin));
+	glUniform1f(glGetUniformLocation(_holeProgram, "dt"), _world->pauseTime ? 0.0f : dt);
+	glUniform2i(glGetUniformLocation(_holeProgram, "windShift"), shift.x, shift.y);
+	glUniform1i(glGetUniformLocation(_holeProgram, "flyerCount"), int(from.size()));
+	if (!from.empty())
+	{
+		glUniform4fv(glGetUniformLocation(_holeProgram, "flyerFrom"), GLsizei(from.size()), glm::value_ptr(from[0]));
+		glUniform3fv(glGetUniformLocation(_holeProgram, "flyerTo"), GLsizei(to.size()), glm::value_ptr(to[0]));
+	}
+	glDispatchCompute(HOLE_W / 8, HOLE_H / 4, HOLE_W / 8);
+	glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+	_holeCurrent = 1 - _holeCurrent;
+	glUseProgram(0);
+}
+
+// Dazzled when looking toward the sun: glare.frag over the finished frame (clouds
+// included), as much as the sun's disc is visible.
+void StoneEngine::postProcessGlare()
+{
+	const glm::vec3 sunDir = computeSunDirection(_world->timeValue);
+	glm::mat4 view(1.0f);
+	view = glm::rotate(view, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	view = glm::rotate(view, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
+	const glm::vec3 forward = -glm::vec3(view[0][2], view[1][2], view[2][2]);
+	const glm::vec4 clip = projectionMatrix * view * glm::vec4(sunDir * 6000.0f, 1.0f);
+	const float facing = glm::dot(forward, sunDir);
+	const float strength = glm::smoothstep(0.8f, 1.0f, facing) * glm::smoothstep(-0.02f, 0.1f, sunDir.y) * (1.0f - 0.6f * _weatherDimming);
+	if (clip.w <= 0.0f || strength <= 0.001f)
+		return;
+	const glm::vec2 sunScreen = glm::vec2(clip) / clip.w * 0.5f + 0.5f;
+	const glm::vec3 tint = glm::mix(glm::vec3(1.0f, 0.55f, 0.2f), glm::vec3(1.0f, 0.95f, 0.85f), glm::smoothstep(0.0f, 0.4f, sunDir.y));
+
+	const PostProcessShader &shader = postProcessShaders[GLARE];
+	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glUseProgram(shader.program);
+	glDisable(GL_DEPTH_TEST);
+	glDepthMask(GL_FALSE);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
+	glUniform1i(glGetUniformLocation(shader.program, "screenTexture"), 0);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
+	glUniform1i(glGetUniformLocation(shader.program, "depthTexture"), 1);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
+	glUniform1i(glGetUniformLocation(shader.program, "cloudTexture"), 2);
+	glUniform1i(glGetUniformLocation(shader.program, "hasClouds"), _cloudsDrawn);
+	glUniform2fv(glGetUniformLocation(shader.program, "sunScreen"), 1, glm::value_ptr(sunScreen));
+	glUniform1f(glGetUniformLocation(shader.program, "strength"), strength);
+	glUniform3fv(glGetUniformLocation(shader.program, "tint"), 1, glm::value_ptr(tint));
+	glBindVertexArray(shader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glBindVertexArray(0);
+	glDepthMask(GL_TRUE);
+	glEnable(GL_DEPTH_TEST);
+	glCleanupTextureState();
+	blitColor(writeFBO, readFBO);
+}
+
+// A few rows of the roof map a frame: each texel is the world column around the
+// camera whose x and z match it modulo ROOF_SIZE.
+void StoneEngine::updateRoofMap()
+{
+	const glm::ivec3 eye = glm::ivec3(glm::floor(_viewPos));
+	const auto wrap = [](int v) { return ((v % ROOF_SIZE) + ROOF_SIZE) % ROOF_SIZE; };
+	const int x0 = eye.x - ROOF_SIZE / 2, z0 = eye.z - ROOF_SIZE / 2;
+	for (int r = 0; r < ROOF_ROWS_PER_FRAME; ++r, _roofRow = (_roofRow + 1) % ROOF_SIZE)
+	{
+		const int z = z0 + wrap(_roofRow - z0);
+		for (int i = 0; i < ROOF_SIZE; ++i)
+		{
+			const int x = x0 + i;
+			const glm::ivec2 chunk(int(std::floor(float(x) / CHUNK_SIZE)), int(std::floor(float(z) / CHUNK_SIZE)));
+			const TopBlock top = _world->chunkMgr.loader().findTopBlockY(chunk, {x, z}, true);
+			_roofHeights[size_t(_roofRow * ROOF_SIZE + wrap(x))] = top.type ? float(top.height + 1) : 1e9f;
+		}
+		glBindTexture(GL_TEXTURE_2D, _roofTex);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, _roofRow, ROOF_SIZE, 1, GL_RED, GL_FLOAT, &_roofHeights[size_t(_roofRow * ROOF_SIZE)]);
+	}
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// Rain and snow over the frame (writeFBO, depth-tested against the scene).
+void StoneEngine::renderPrecipitation()
+{
+	updateRoofMap();
+	const weather::Region *here = weatherAt(_viewPos);
+	bool any = false;
+	for (const weather::Region &r : _world->weatherRegions)
+		any = any || r.precipitation > 0.0f;
+	if (!here || !any)
+		return;
+	static const int DROPS[5] = {3000, 3000, 6000, 12000, 20000};
+	const int drops = DROPS[std::clamp(_settings.clouds, 0, 4)];
+	glm::mat4 viewRot(1.0f);
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
+	const auto cycle = dayNightCycle(_world->timeValue);
+	const float light = (0.15f + 0.85f * cycle.sunVisibility) * (1.0f - 0.5f * _weatherDimming);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glViewport(0, 0, windowWidth, windowHeight);
+	glUseProgram(_precipProgram);
+	glUniformMatrix4fv(glGetUniformLocation(_precipProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
+	glUniformMatrix4fv(glGetUniformLocation(_precipProgram, "viewRot"), 1, GL_FALSE, glm::value_ptr(viewRot));
+	glUniform3fv(glGetUniformLocation(_precipProgram, "cameraPos"), 1, glm::value_ptr(_viewPos));
+	glUniform1f(glGetUniformLocation(_precipProgram, "time"), float(std::fmod(glfwGetTime(), 3600.0)));
+	glUniform3f(glGetUniformLocation(_precipProgram, "boxSize"), 48.0f, 40.0f, 48.0f);
+	glUniform2f(glGetUniformLocation(_precipProgram, "wind"), here->windX, here->windZ);
+	glUniform2f(glGetUniformLocation(_precipProgram, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE),
+		float(_world->weatherOriginZ * weather::REGION_SIZE));
+	glUniform1f(glGetUniformLocation(_precipProgram, "weatherExtent"), float(weather::REGION_SIZE * weather::MAP_SIZE));
+	glUniform1i(glGetUniformLocation(_precipProgram, "roofSize"), ROOF_SIZE);
+	glUniform1f(glGetUniformLocation(_precipProgram, "lightLevel"), light);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, _weatherTex[1]);
+	glUniform1i(glGetUniformLocation(_precipProgram, "weatherB"), 0);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, _roofTex);
+	glUniform1i(glGetUniformLocation(_precipProgram, "roofMap"), 1);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, _weatherTex[0]);
+	glUniform1i(glGetUniformLocation(_precipProgram, "weatherA"), 2);
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_LESS);
+	glDepthMask(GL_FALSE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDisable(GL_CULL_FACE);
+	glBindVertexArray(_precipVao);
+	glDrawArraysInstanced(GL_TRIANGLES, 0, 6, drops);
+	glBindVertexArray(0);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_TRUE);
+	glCleanupTextureState();
+}
+
+void StoneEngine::bindSkyView(GLuint program)
+{
+	glUniform1i(glGetUniformLocation(program, "physicalSky"), _settings.physicalSky);
+	glActiveTexture(GL_TEXTURE0 + SKY_VIEW_UNIT);
+	glBindTexture(GL_TEXTURE_2D, _skyViewTex);
+	glUniform1i(glGetUniformLocation(program, "skyView"), SKY_VIEW_UNIT);
+	glActiveTexture(GL_TEXTURE0);
+}
+
+// F3+T: a slider per atmosphere constant, live; Save writes sky.cfg.
+void StoneEngine::drawSkyTuning()
+{
+	const float k = _ui.scale(), w = 420.0f * k, rowH = 34.0f * k;
+	const auto &fields = AtmosphereParams::fields();
+	const float x = _ui.width() - w - 20.0f * k, top = 80.0f * k;
+	_ui.rect(x - 10.0f * k, top - 50.0f * k, w + 20.0f * k, rowH * (fields.size() + 3) + 30.0f * k, glm::vec4(0, 0, 0, 0.6f));
+	_ui.text("Sky tuning (F3+T closes, F3+S reloads shaders)", x, top - 30.0f * k, UI::BOLD, 18.0f * k, glm::vec4(1));
+	float y = top;
+	for (const AtmosphereParams::Field &f : fields)
+	{
+		float &value = _atmosphere.*f.value;
+		const std::string key = f.key;
+		_ui.slider(std::string("sky.") + f.key, value, f.min, f.max, f.step,
+			[&key](float v) { return key + ": " + fixed2(v); }, x + w / 2, y + rowH / 2, w, rowH * 0.85f);
+		y += rowH;
+	}
+	y += rowH * 0.5f;
+	if (_ui.button("sky.save", "Save", x + w * 0.25f, y, w * 0.45f, rowH * 0.9f))
+		_ui.toast(_atmosphere.save(version::dataPath(SKY_FILE)) ? "Saved sky.cfg" : "Could not save sky.cfg");
+	if (_ui.button("sky.reset", "Defaults", x + w * 0.75f, y, w * 0.45f, rowH * 0.9f))
+		_atmosphere = AtmosphereParams();
 }
 
 void StoneEngine::prepareRenderPipeline()
@@ -3952,9 +5024,16 @@ void StoneEngine::renderSolidObjects()
 	glCleanupTextureState();
 }
 
+// The camera's angles, turned round in the front view to look back at the player.
+fvec2 StoneEngine::viewAngles()
+{
+	const fvec2 a = _world->camera.getAngles();
+	return _frontView && _thirdPerson && !_menuWorld ? fvec2{a.x + 180.0f, -a.y} : a;
+}
+
 glm::mat4 StoneEngine::viewRotation()
 {
-	const fvec2 angles = _world->camera.getAngles();
+	const fvec2 angles = viewAngles();
 	mat4 view = rotate(mat4(1.0f), radians(angles.y), vec3(-1.0f, 0.0f, 0.0f));
 	return rotate(view, radians(angles.x), vec3(0.0f, -1.0f, 0.0f));
 }
@@ -3967,6 +5046,8 @@ void StoneEngine::renderEntities()
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos, glfwGetTime());
+	if (!_thirdPerson)
+		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _viewPos);
 }
 
 void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)
@@ -4017,8 +5098,8 @@ void StoneEngine::renderTransparentObjects()
 		// Activate alpha shader and draw only leaves (shader filters by TextureID)
 		mat4 modelMatrix = mat4(1.0f);
 		float radY, radX;
-		radX = _world->camera.getAngles().x * (M_PI / 180.0);
-		radY = _world->camera.getAngles().y * (M_PI / 180.0);
+		radX = viewAngles().x * (M_PI / 180.0);
+		radY = viewAngles().y * (M_PI / 180.0);
 		mat4 viewRot = mat4(1.0f);
 		viewRot = rotate(viewRot, radY, vec3(-1.0f, 0.0f, 0.0f));
 		viewRot = rotate(viewRot, radX, vec3(0.0f, -1.0f, 0.0f));
@@ -4171,7 +5252,13 @@ void StoneEngine::renderOverlayAndUI()
 		drawVoiceHud();
 	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _inventoryOpen)
-		drawInventory();
+	{
+		checkTable();
+		if (_inventoryOpen)
+			drawInventory();
+	}
+	if (!_menuWorld && _screen == SCREEN_GAME && _skyTuning)
+		drawSkyTuning();
 	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
 		drawPlayerList();
 	drawLoadingCover();
@@ -4496,6 +5583,16 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.crawling = _world->player.isCrawling();
 	e.hideHead = !_thirdPerson;
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
+	const net::Inventory &inv = _world->inventory;
+	e.held = inv.slots[inv.selected].block;
+	for (int i = 0; i < net::BELT_SLOTS; ++i)
+		e.belt[i] = inv.belt[i].block;
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i)
+		e.armor[i] = inv.armor[i].block;
+	const int sword = inventory::bestSword(inv);
+	e.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
+	const bool beltOut = _world->gamemode == net::GameMode::SURVIVAL && _beltSlot >= 0 && glfwGetTime() < _beltUntil;
+	e.beltInUse = beltOut ? uint8_t(_beltSlot + 1) : 0;
 	// A camera pulled in close to the head would only show the inside of the model.
 	e.visible = !_thirdPerson || _viewDistance > THIRD_PERSON_HIDE_DISTANCE;
 	animateEntity(e, dt);
@@ -4511,13 +5608,21 @@ void StoneEngine::updateViewPosition(float dt)
 		return;
 	}
 	// Pulled in at once when terrain gets between the eye and the camera, eased back out.
-	// shortcut: one ray from the eye, so a corner can still clip the view's edges; cast
-	// a few rays around it if that shows.
-	const glm::vec3 back = -_world->camera.getDirection();
+	// Plants and liquids do not count. shortcut: one ray from the eye, sampled every
+	// 5 cm, so a corner can still clip the view's edges; cast a few rays if that shows.
+	// Behind the player, or in front of it facing it (the second F5).
+	const glm::vec3 back = _frontView ? _world->camera.getDirection() : -_world->camera.getDirection();
 	float target = THIRD_PERSON_DISTANCE;
-	glm::ivec3 hit;
-	if (_world->chunkMgr.raycastHit(eye, back, THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP, hit))
-		target = std::max(0.0f, rayEntryDistance(eye, back, hit) - THIRD_PERSON_WALL_GAP);
+	for (float d = 0.0f; d < THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP; d += 0.05f)
+	{
+		const glm::ivec3 p(glm::floor(eye + back * d));
+		const BlockType b = _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
+		if (b != AIR && !isFlower(b) && !isLiquid(b))
+		{
+			target = std::max(0.0f, rayEntryDistance(eye, back, p) - THIRD_PERSON_WALL_GAP);
+			break;
+		}
+	}
 	_viewDistance = followDistance(_viewDistance, target, dt);
 	_viewPos = eye + back * _viewDistance;
 }
@@ -4526,7 +5631,10 @@ void StoneEngine::updateGameTick()
 {
 	_world->chunkMgr.updateWaterTick();
 	if (!_world->pauseTime)
+	{
 		_world->timeValue += 6; // Increment time value per game tick
+		++_world->weatherClock.ticks; // the server's Time corrects it every second
+	}
 	// std::cout << "timeValue: " << _world->timeValue << std::endl;
 	// _world->chunkMgr.printSizes(); Debug container sizes
 	int cycleTime = _world->timeValue.load();
@@ -4549,7 +5657,7 @@ void StoneEngine::updateAudio()
 		_audio.setMusic(Audio::MENU_TRACK, now);
 		return;
 	}
-	_audio.setMusic(_biome, now);
+	_audio.setMusic(_biome == RIVER ? OCEAN : _biome == STONE_PLATEAU ? MOUNTAINS : _biome == SNOW_FOREST ? SNOWY : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
@@ -4606,8 +5714,9 @@ void StoneEngine::update()
 	perf::mark("mouse");
 	// Time acceleration (numeric keypad + / -)
 	_timeAccelerating = (accelPlus || accelMinus);
-	if (accelPlus)  { _world->timeValue += 50; }
-	if (accelMinus) { _world->timeValue -= 50; }
+	// The server counts the same steps in skippedTime; meanwhile the moon follows at once.
+	if (accelPlus)  { _world->timeValue += 50; _moonSkippedTime += 50; }
+	if (accelMinus) { _world->timeValue -= 50; _moonSkippedTime -= 50; }
 	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
 	pollServer();
 
@@ -4661,8 +5770,9 @@ void StoneEngine::update()
 	if (_world->player.isPlacing())
 		startSwing(_world->entities[0], false); // keeps swinging while held
 	_world->player.updatePlayerDirection();
-	_world->player.setFlyForward(!gravity && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-		&& glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
+	// Sprint flight: Ctrl held while flying goes where you look, fast.
+	_world->player.setFlyForward(!_world->player.hasGravity() && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
+		&& glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS);
 	perf::mark("placing");
 	_world->player.updateMovement();
 	updateViewPosition(float(delta.count()) / 1000.0f);
@@ -4675,6 +5785,7 @@ void StoneEngine::update()
 	sendDebugLogs();
 	perf::mark("movement");
 	updateBiomeData();
+	updateWeather();
 	perf::mark("biome");
 	updateBlockBreaking();
 	perf::mark("breaking");
@@ -4702,10 +5813,11 @@ void StoneEngine::resetFrameBuffers()
 
 	// Init second time
 	initFramebuffers(readFBO, windowWidth, windowHeight);
-	initFramebuffers(tmpFBO, windowWidth, windowHeight);
+	initFramebuffers(tmpFBO, reflectionWidth(), reflectionHeight());
 	initFramebuffers(writeFBO, windowWidth, windowHeight);
 	initMsaaFramebuffers(msaaFBO, windowWidth, windowHeight);
 	initLiquidFramebuffers();
+	initCloudTarget();
 }
 
 void StoneEngine::updateBlockBreaking()
@@ -4740,6 +5852,13 @@ void StoneEngine::updateBlockBreaking()
 			return stop();
 		}
 		startSwing(_world->entities[0], false);
+		int belt;
+		inventory::toolFor(_world->inventory, block, belt);
+		if (belt >= 0)
+		{
+			_beltSlot = belt;
+			_beltUntil = now + 1.0; // stays out while mining a row of blocks
+		}
 		if (_breakTarget != hit)
 		{
 			_breakTarget = hit;
@@ -4772,10 +5891,10 @@ void StoneEngine::breakTargetedBlock()
 	// Pre-fetch the block about to be deleted
 	glm::ivec3 peek;
 	BlockType toDelete = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, peek);
-	// If deleting dirt/grass/sand, prefetch above cell type for flower instance cleanup
+	// Remember the plant above its support for immediate sprite cleanup.
 	glm::ivec3 abovePeek = {peek.x, peek.y + 1, peek.z};
 	BlockType aboveBefore = AIR;
-	if (toDelete == DIRT || toDelete == GRASS || toDelete == SAND)
+	if (toDelete == DIRT || toDelete == GRASS || toDelete == SAND || toDelete == SNOW)
 	{
 		glm::ivec2 aboveChunkPos(
 			(int)std::floor((float)abovePeek.x / (float)CHUNK_SIZE),
@@ -4787,15 +5906,11 @@ void StoneEngine::breakTargetedBlock()
 	if (deleted)
 	{
 		_audio.blockBroken(peek, toDelete);
-		if (toDelete == FLOWER_POPPY || toDelete == FLOWER_DANDELION || toDelete == FLOWER_CYAN || toDelete == FLOWER_SHORT_GRASS || toDelete == FLOWER_DEAD_BUSH)
+		if (isFlower(toDelete))
 		{
 			removeFlowerAtCell(peek);
 		}
-		// If the broken block is dirt/grass/sand and there was a flower above, remove its instance as well
-		if ((toDelete == DIRT || toDelete == GRASS || toDelete == SAND) &&
-			(aboveBefore == FLOWER_POPPY || aboveBefore == FLOWER_DANDELION ||
-			 aboveBefore == FLOWER_CYAN  || aboveBefore == FLOWER_SHORT_GRASS ||
-			 aboveBefore == FLOWER_DEAD_BUSH))
+		if (isFlower(aboveBefore))
 		{
 			removeFlowerAtCell(abovePeek);
 		}
@@ -4819,6 +5934,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	BlockType selectedBlock = _world->player.getSelectedBlock();
 
 	const bool survival = _world->gamemode == net::GameMode::SURVIVAL;
+	glm::ivec3 tableHit;
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
 	{
 		_breakingBlocks = true;
@@ -4829,6 +5945,12 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		if (!survival) // survival hits until the server breaks it (updateBlockBreaking)
 			breakTargetedBlock();
 		startSwing(_world->entities[0]);
+	}
+	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && !(mods & GLFW_MOD_SHIFT)
+		&& _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, tableHit) == CRAFTING_TABLE)
+	{
+		startSwing(_world->entities[0]);
+		openTable(tableHit); // shift + right click places against it instead
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
 	{
@@ -4844,23 +5966,9 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			_audio.blockPlaced(placedAt, selectedBlock);
 			consumeHeld();
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
-			if (!(selectedBlock == FLOWER_POPPY || selectedBlock == FLOWER_DANDELION ||
-				  selectedBlock == FLOWER_CYAN  || selectedBlock == FLOWER_SHORT_GRASS))
-			{
+			if (!isFlower(selectedBlock))
 				removeFlowerAtCell(placedAt);
-			}
-			// If placing a flower, spawn a render instance too
-			int typeId = -1;
-			if (selectedBlock == FLOWER_POPPY)
-				typeId = (_layerPoppy >= 0) ? _layerPoppy : 0;
-			else if (selectedBlock == FLOWER_DANDELION)
-				typeId = (_layerDandelion >= 0) ? _layerDandelion : 0;
-			else if (selectedBlock == FLOWER_CYAN)
-				typeId = (_layerCyan >= 0) ? _layerCyan : 0;
-			else if (selectedBlock == FLOWER_SHORT_GRASS)
-				typeId = (flowerShortGrassLayer >= 0) ? flowerShortGrassLayer : 0;
-			else if (selectedBlock == FLOWER_DEAD_BUSH)
-				typeId = (_layerDeadBush >= 0) ? _layerDeadBush : 0;
+			int typeId = plantLayer(selectedBlock);
 			if (typeId >= 0)
 			{
 				static std::mt19937 rng{std::random_device{}()};
@@ -4880,7 +5988,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE)
 		_world->player.setPlacing(false); // even with an empty hand: the last block may have just gone
-	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && gravity && !survival) // flying: held to fly forward (update)
+	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && !survival)
 	{
 		// Ray origin and direction in WORLD space
 		glm::vec3 origin = _world->camera.getWorldPosition();
@@ -5040,7 +6148,28 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		_world->shadowCache.inited = false;
 		_ui.toast(enabled ? "Ores-only view on" : "Ores-only view off");
 	}
+	// F3+letter: the letter the layout types (A on AZERTY is GLFW_KEY_Q), as UI::onKey does.
+	const char *keyName = glfwGetKeyName(key, scancode);
+	const char letter = keyName && keyName[0] && !keyName[1] ? char(std::tolower((unsigned char)keyName[0])) : 0;
+	if (action == GLFW_PRESS && (letter == 's' || letter == 't') && glfwGetKey(_window, GLFW_KEY_F3) == GLFW_PRESS)
+	{
+		_f3Combo = true;
+		if (letter == 's')
+		{
+			const int failed = reloadShaderPrograms();
+			_ui.toast(failed ? std::to_string(failed) + " shader(s) failed: see the console" : "Shaders reloaded");
+		}
+		else
+		{
+			_skyTuning = !_skyTuning;
+			applyMouseCapture();
+		}
+		return; // not a move key
+	}
 	if (action == GLFW_PRESS && key == GLFW_KEY_F3)
+		_f3Combo = false;
+	// On release, like Minecraft, so F3+key leaves the overlay as it was.
+	if (action == GLFW_RELEASE && key == GLFW_KEY_F3 && !_f3Combo)
 	{
 		showDebugInfo = !showDebugInfo;
 		if (showDebugInfo)
@@ -5057,7 +6186,10 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		mouseCaptureToggle = !mouseCaptureToggle;
 		applyMouseCapture();
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_F5) _thirdPerson = !_thirdPerson;
+	if (action == GLFW_PRESS && key == GLFW_KEY_F5) { // first person, behind, in front, first person
+		_frontView = _thirdPerson && !_frontView;
+		_thirdPerson = _frontView || !_thirdPerson;
+	}
 	if (action == GLFW_PRESS && (key == GLFW_KEY_P))
 	{
 		net::Rules r = rules();
@@ -5067,7 +6199,7 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	if (action == GLFW_PRESS && key == GLFW_KEY_F6) {
 		_gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_LEFT_CONTROL)
+	if (action == GLFW_PRESS && key == GLFW_KEY_LEFT_CONTROL && _world->player.hasGravity()) // flying: held (sprint flight)
 		_world->player.toggleSprint();
 	if (action == GLFW_PRESS && key == GLFW_KEY_KP_ADD)
 		accelPlus = true;
@@ -5435,35 +6567,78 @@ static void carveBackground(unsigned char *data, int w, int h)
 }
 
 namespace {
-constexpr int GRID_ROWS = 3;
+const int GRID_ROWS = int(inventory::gridItems().size() + net::TOOLBAR_SLOTS - 1) / net::TOOLBAR_SLOTS;
 
 net::Slot gridSlot(int cell)
 {
-	const auto &items = inventory::creativeItems();
-	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[cell]) : net::Slot{};
+	const auto &items = inventory::gridItems();
+	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[size_t(cell)]) : net::Slot{};
 }
 }
 
-void StoneEngine::loadItemIcons()
+// The UI icon of a block or item (its side for blocks); null: none (lava is painted).
+static std::string iconPath(uint8_t id)
 {
-	// Lava has no texture file (its shader draws it): drawItem paints it.
-	const std::pair<BlockType, const char *> files[] = {
+	if (const items::Info *info = items::info(id))
+		return std::string("textures/items/") + info->icon + ".png";
+	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {LOG, "textures/log_side.ppm"},
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
 		{FLOWER_SHORT_GRASS, "textures/flowers/short_grass.png"}, {FLOWER_DEAD_BUSH, "textures/flowers/dead_bush.png"},
+		{RED_MUSHROOM, "textures/flowers/red_mushroom.png"}, {BROWN_MUSHROOM, "textures/flowers/brown_mushroom.png"},
+		{SNOW_BUSH, "textures/flowers/snow_bush.png"},
 		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
 		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
-		{PLANKS, "textures/planks.ppm"}};
+		{PLANKS, "textures/planks.ppm"}, {CRAFTING_TABLE, "textures/crafting_table_side.png"}};
+	for (const auto &[block, path] : files)
+		if (uint8_t(block) == id)
+			return path;
+	return "";
+}
+
+// A held item's picture, 16x16 RGBA (EntityRenderer::itemImage): face 0 the icon or a
+// block's top, 1 its side, 2 its bottom.
+static std::vector<uint8_t> itemImage(uint8_t id, int face)
+{
+	std::string path = iconPath(id);
+	if (face == 0 && EntityRenderer::isCube(id))
+		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/crafting_table_top.png" : path;
+	if (face == 2)
+		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/planks.ppm" : path;
+	int w = 0, h = 0, ch = 0;
+	unsigned char *pixels = path.empty() ? nullptr : stbi_load(path.c_str(), &w, &h, &ch, 4);
+	if (!pixels)
+		return {};
+	if (isFlower(BlockType(id)))
+		carveBackground(pixels, w, h);
+	if (id == uint8_t(FLOWER_SHORT_GRASS)) // greyscale, tinted like its icon (drawItem)
+		for (int i = 0; i < w * h; ++i)
+			for (int c = 0; c < 3; ++c)
+				pixels[i * 4 + c] = uint8_t(pixels[i * 4 + c] * (c == 0 ? 0.38f : c == 1 ? 0.76f : 0.36f));
+	std::vector<uint8_t> out(16 * 16 * 4);
+	for (int y = 0; y < 16; ++y) // nearest: the flowers are bigger than 16x16
+		for (int x = 0; x < 16; ++x)
+			std::copy_n(pixels + ((y * h / 16) * w + x * w / 16) * 4, 4, &out[size_t((y * 16 + x) * 4)]);
+	stbi_image_free(pixels);
+	return out;
+}
+
+void StoneEngine::loadItemIcons()
+{
 	_heartIcon = _ui.loadImage("textures/ui/heart.png");
 	_speakerIcon = _ui.loadImage("textures/ui/speaker.png");
 	_broadcastIcon = _ui.loadImage("textures/ui/broadcast.png");
 	_bubbleIcon = _ui.loadImage("textures/ui/bubble.png");
 	_itemIcons.clear();
-	for (const auto &[block, path] : files)
-		_itemIcons[uint8_t(block)] = _ui.loadImage(path, isFlower(block) ? carveBackground : nullptr);
+	for (uint8_t id : inventory::gridItems())
+		if (const std::string path = iconPath(id); !path.empty())
+			_itemIcons[id] = _ui.loadImage(path, isFlower(BlockType(id)) ? carveBackground : nullptr);
+	_entityRenderer.itemImage = itemImage;
 }
 
 void StoneEngine::drawItem(uint8_t block, float x, float y, float size)
@@ -5486,8 +6661,22 @@ void StoneEngine::drawSlot(const net::Slot &slot, float x, float y, float size, 
 	_ui.rect(x, y, size, size, glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	_ui.frame(x, y, size, size, std::max(1.0f, 2.0f * s), glm::vec4(0.55f, 0.55f, 0.55f, 0.9f));
 	drawItem(slot.block, x, y, size);
+	drawWear(slot, x, y, size);
 	if (hovered)
 		_ui.rect(x, y, size, size, glm::vec4(1.0f, 1.0f, 1.0f, 0.25f));
+}
+
+// A worn tool or armour piece: a bar under the icon, green when new to red.
+void StoneEngine::drawWear(const net::Slot &slot, float x, float y, float size)
+{
+	const uint16_t max = items::maxDamage(slot.block);
+	if (inventory::empty(slot) || !max || !slot.damage)
+		return;
+	const float left = 1.0f - float(slot.damage) / float(max);
+	const float pad = size * 0.14f, h = std::max(2.0f, size * 0.06f), w = size - 2.0f * pad;
+	const float by = y + size - pad - h;
+	_ui.rect(x + pad, by, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	_ui.rect(x + pad, by, std::max(1.0f, w * left), h * 0.5f, glm::vec4(1.0f - left, left, 0.0f, 1.0f));
 }
 
 // The stack size at the bottom right of a slot, from 2.
@@ -5515,6 +6704,15 @@ void StoneEngine::drawToolbar()
 		drawCount(inv.slots[i], x0 + i * size, y, size);
 	}
 	_ui.frame(x0 + inv.selected * size - 3.0f * s, y - 3.0f * s, size + 6.0f * s, size + 6.0f * s, 4.0f * s, glm::vec4(1.0f));
+	// The belt, left of the toolbar: its tools and their wear, once any is on it.
+	if (std::any_of(std::begin(inv.belt), std::end(inv.belt), [](const net::Slot &b) { return !inventory::empty(b); }))
+		for (int i = 0; i < net::BELT_SLOTS; ++i)
+		{
+			const float bx = x0 - 16.0f * s - (net::BELT_SLOTS - i) * size;
+			drawSlot(inv.belt[i], bx, y, size, false);
+			if (inventory::broken(inv.belt[i])) // worn out: greyed until repaired
+				_ui.rect(bx, y, size, size, glm::vec4(0.3f, 0.0f, 0.0f, 0.45f));
+		}
 	const double age = glfwGetTime() - _toolbarNameTime;
 	const uint8_t block = inv.slots[inv.selected].block;
 	if (age < 2.0 && block != uint8_t(AIR))
@@ -5558,8 +6756,8 @@ void StoneEngine::updateBreath(float dt)
 StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 {
 	InventoryLayout l{};
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
-	const bool survivalScreen = !creative || _survivalTab;
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
+	const bool survivalScreen = !creative || _survivalTab || _tableOpen;
 	const float s = _ui.scale(), pad = 20.0f * s, title = 40.0f * s, gap = 24.0f * s;
 	l.size = 64.0f * s;
 	const float top = survivalScreen ? 4.0f * l.size + gap : title + GRID_ROWS * l.size + gap;
@@ -5572,7 +6770,16 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 	l.tabY = l.y - 44.0f * s;
 	const float x0 = l.x + pad, y0 = l.y + pad;
 	auto box = [&](float col, float row, int id) { l.boxes.push_back({x0 + col * l.size, y0 + row * l.size, id}); };
-	if (survivalScreen)
+	if (_tableOpen)
+	{
+		// Crafting table: the 3x3 grid and its result.
+		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
+			box(1.5f + float(i % 3), 0.5f + float(i / 3), inventory::CRAFT_SLOT + i);
+		box(6.5f, 1.5f, inventory::CRAFT_OUTPUT);
+		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
+			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
+	}
+	else if (survivalScreen)
 	{
 		for (int i = 0; i < 4; ++i)
 			box(0.0f, float(i), inventory::ARMOR_SLOT + i);
@@ -5580,9 +6787,11 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 		l.previewY = y0;
 		l.previewW = 3.0f * l.size;
 		l.previewH = 4.0f * l.size;
-		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
-			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + i);
+		for (int i = 0; i < 4; ++i) // the 2x2: cells 0, 1, 3, 4 of the grid
+			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + (i % 2) + 3 * (i / 2));
 		box(8.0f, 1.5f, inventory::CRAFT_OUTPUT);
+		for (int i = 0; i < net::BELT_SLOTS; ++i) // the belt, under the craft
+			box(5.0f + float(i), 3.0f, inventory::BELT_SLOT + i);
 		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
 			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
 	}
@@ -5608,7 +6817,7 @@ int StoneEngine::inventoryHit() const
 // Creative: 0 the creative tab, 1 the survival tab, -1 neither.
 int StoneEngine::inventoryTabHit() const
 {
-	if (_world->gamemode != net::GameMode::CREATIVE)
+	if (_world->gamemode != net::GameMode::CREATIVE || _tableOpen)
 		return -1;
 	const glm::vec2 c = cursorPixels();
 	const InventoryLayout l = inventoryLayout();
@@ -5623,12 +6832,16 @@ net::Slot StoneEngine::inventorySlot(int id) const
 	if (id >= inventory::GRID_SLOT)
 		return gridSlot(id - inventory::GRID_SLOT);
 	if (id == inventory::CRAFT_OUTPUT)
-		return inventory::craftResult(inv);
+		return inventory::craftResult(inv, _tableOpen.has_value());
 	if (id >= inventory::CRAFT_SLOT && id < inventory::CRAFT_SLOT + net::CRAFT_SLOTS)
 		return inv.craft[id - inventory::CRAFT_SLOT];
+	if (id >= inventory::ARMOR_SLOT && id < inventory::ARMOR_SLOT + net::ARMOR_SLOTS)
+		return inv.armor[id - inventory::ARMOR_SLOT];
+	if (id >= inventory::BELT_SLOT && id < inventory::BELT_SLOT + net::BELT_SLOTS)
+		return inv.belt[id - inventory::BELT_SLOT];
 	if (id >= 0 && id < net::INVENTORY_SLOTS)
 		return inv.slots[id];
-	return {}; // armor
+	return {};
 }
 
 void StoneEngine::drawInventory()
@@ -5636,7 +6849,7 @@ void StoneEngine::drawInventory()
 	const InventoryLayout l = inventoryLayout();
 	const float s = _ui.scale(), pad = 20.0f * s;
 	const int hit = inventoryHit();
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
 	const bool survivalScreen = !creative || _survivalTab;
 	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	if (creative)
@@ -5653,12 +6866,18 @@ void StoneEngine::drawInventory()
 	}
 	_ui.rect(l.x, l.y, l.w, l.h, glm::vec4(0.16f, 0.16f, 0.18f, 0.95f));
 	_ui.frame(l.x, l.y, l.w, l.h, 3.0f * s, glm::vec4(0.45f, 0.45f, 0.5f, 1.0f));
-	if (survivalScreen)
+	if (_tableOpen)
+	{
+		_ui.text("Crafting Table", l.x + pad, l.y + pad + 0.25f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("->", l.x + pad + 5.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
+	}
+	else if (survivalScreen)
 	{
 		_ui.rect(l.previewX, l.previewY, l.previewW, l.previewH, glm::vec4(0.0f, 0.0f, 0.0f, 0.6f));
 		if (_previewTex)
 			_ui.image(l.previewX, l.previewY, l.previewW, l.previewH, _previewTex);
 		_ui.text("Crafting", l.x + pad + 5.0f * l.size, l.y + pad + 0.6f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("Tools", l.x + pad + 8.15f * l.size, l.y + pad + 3.5f * l.size, UI::BOLD, 20.0f * s, glm::vec4(0.85f));
 		_ui.text("->", l.x + pad + 7.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
 	}
 	else
@@ -5667,6 +6886,14 @@ void StoneEngine::drawInventory()
 	{
 		const net::Slot slot = inventorySlot(b.id);
 		drawSlot(slot, b.x, b.y, l.size, hit == b.id);
+		if (b.id >= inventory::BELT_SLOT && b.id < inventory::BELT_SLOT + net::BELT_SLOTS && inventory::empty(slot))
+		{
+			// An empty belt slot shows a faint outline of the tool it takes.
+			const auto icon = _itemIcons.find(items::tool(items::WOOD, items::ToolKind(b.id - inventory::BELT_SLOT)));
+			const float pad = l.size * 0.14f;
+			if (icon != _itemIcons.end())
+				_ui.image(b.x + pad, b.y + pad, l.size - 2.0f * pad, l.size - 2.0f * pad, icon->second, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
+		}
 		if (b.id < inventory::GRID_SLOT)
 			drawCount(slot, b.x, b.y, l.size);
 	}
@@ -5679,15 +6906,22 @@ void StoneEngine::drawInventory()
 	}
 	else if (hit >= 0)
 	{
-		const uint8_t block = inventorySlot(hit).block;
-		if (block != uint8_t(AIR))
+		const net::Slot slot = inventorySlot(hit);
+		if (!inventory::empty(slot))
 		{
-			const std::string name = itemName(block);
-			const float px = 24.0f * s, w = _ui.textWidth(name, UI::REGULAR, px) + 16.0f * s, h = 36.0f * s;
+			// The name, and for a worn tool or armour piece its uses left.
+			const std::string name = itemName(slot.block);
+			const uint16_t max = items::maxDamage(slot.block);
+			const std::string uses = max && slot.damage ? "Durability: " + std::to_string(max - slot.damage) + " / " + std::to_string(max) : "";
+			const float px = 24.0f * s, line = 30.0f * s;
+			const float w = std::max(_ui.textWidth(name, UI::REGULAR, px), _ui.textWidth(uses, UI::REGULAR, px * 0.85f)) + 16.0f * s;
+			const float h = 36.0f * s + (uses.empty() ? 0.0f : line);
 			const float x = c.x + 16.0f * s, y = c.y - h - 4.0f * s;
 			_ui.rect(x, y, w, h, glm::vec4(0.08f, 0.02f, 0.12f, 0.92f));
 			_ui.frame(x, y, w, h, 2.0f * s, glm::vec4(0.3f, 0.1f, 0.6f, 1.0f));
-			_ui.text(name, x + 8.0f * s, y + h * 0.5f, UI::REGULAR, px, glm::vec4(1.0f));
+			_ui.text(name, x + 8.0f * s, y + 18.0f * s, UI::REGULAR, px, glm::vec4(1.0f));
+			if (!uses.empty())
+				_ui.text(uses, x + 8.0f * s, y + 18.0f * s + line, UI::REGULAR, px * 0.85f, glm::vec4(0.75f, 0.75f, 0.75f, 1.0f));
 		}
 	}
 }
@@ -5696,7 +6930,7 @@ void StoneEngine::drawInventory()
 // the inventory it gets.
 void StoneEngine::inventoryAction(uint8_t slot, uint8_t action)
 {
-	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE))
+	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE, _tableOpen.has_value()))
 		return;
 	_world->link->send(net::encode(net::InventoryClick{slot, action, ++_world->clickSequence}));
 	toolbarChanged();
@@ -5735,7 +6969,33 @@ void StoneEngine::closeInventory()
 {
 	inventoryAction(0, inventory::CLOSE);
 	_inventoryOpen = false;
+	_tableOpen.reset();
 	applyMouseCapture();
+}
+
+// Right click on a crafting table: its 3x3 screen (the server checks the table at each click).
+void StoneEngine::openTable(const glm::ivec3 &at)
+{
+	if (!_world->link)
+		return;
+	_world->link->send(net::encode(net::OpenTable{at.x, at.y, at.z}));
+	_tableOpen = at;
+	_inventoryOpen = true;
+	_world->player.releaseKeys();
+	_breakingBlocks = false;
+	applyMouseCapture();
+}
+
+// The table broke or we walked away from it: the screen closes.
+void StoneEngine::checkTable()
+{
+	if (!_tableOpen || !_inventoryOpen)
+		return;
+	const glm::ivec3 t = *_tableOpen;
+	const glm::ivec2 chunk = glm::floor(glm::dvec2(t.x, t.z) / double(CHUNK_SIZE));
+	const glm::vec3 eye = _world->camera.getWorldPosition();
+	if (_world->chunkMgr.getBlock(chunk, t) != CRAFTING_TABLE || glm::length(glm::vec3(t) + 0.5f - eye) > 6.0f)
+		closeInventory();
 }
 
 // Survival: a block placed uses one of the selected slot (the server does the same).
@@ -5752,7 +7012,8 @@ void StoneEngine::consumeHeld()
 void StoneEngine::toolbarChanged()
 {
 	const net::Inventory &inv = _world->inventory;
-	_world->player.setSelectedBlock(BlockType(inv.slots[inv.selected].block));
+	const uint8_t held = inv.slots[inv.selected].block;
+	_world->player.setSelectedBlock(inventory::isBlock(held) ? BlockType(held) : AIR); // items are never placed
 	if (_world->player.getSelectedBlock() == AIR)
 		_world->player.setPlacing(false); // the held stack ran out (or an empty slot): nothing left to place
 }

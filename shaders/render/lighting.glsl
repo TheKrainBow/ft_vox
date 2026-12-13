@@ -1,6 +1,7 @@
 // Scene lighting shared by terrain.frag and entity.frag (pulled in with #include,
 // Shader.cpp). StoneEngine::setLightingUniforms sets these uniforms.
 uniform vec3 lightColor;
+uniform vec3 auroraLight; // the northern lights' green fill from the sky, 0 without them
 uniform int  timeValue;
 uniform vec3 cameraPos;
 uniform sampler2DShadow shadowMap;
@@ -19,6 +20,7 @@ layout(binding = 6) uniform sampler2DShadow entityShadowMap; // own unit: unit 0
 uniform mat4 entityLightSpaceMatrix;
 uniform bool entityShadowsEnabled;
 
+// Needs weather_light.glsl included before it (one include level: the Makefile's expand_glsl).
 uniform vec3 playerLightPos;
 uniform float playerLightRadius;
 uniform bool playerLightEnabled;
@@ -145,16 +147,19 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength) {
 	// Occlusion affects the sky fill as well as diffuse/specular sunlight.
 	// The remaining ambient floor is deliberately faint in caves and at night.
 	float visibility = 1.0 - shadow;
-	float skyFill = mix(0.008, ambient * 0.6 + 0.1, sunAmt) + 0.15 * moonAmt;
+	float skyFill = (mix(0.008, ambient * 0.6 + 0.1, sunAmt) + 0.15 * moonAmt) * weatherSkyLight();
+	float cloudLight = cloudSunLight(fragPos);
+	diffuse *= cloudLight;
+	specular *= cloudLight;
 	// A little scattered daylight softens surface shadows. Probe above low
 	// occluders; a cave roof still blocks this fill. Direct sun stays shadowed.
 	float surfaceFill = 0.0;
 	if (visibility < 0.999 && sunAmt > 0.0) {
 		float openSky = 1.0 - computeShadow(fragPos + vec3(0,12,0),vec3(0,1,0),lightDir);
-		surfaceFill = 0.14 * sunAmt * (1.0-visibility) * openSky;
+		surfaceFill = 0.14 * sunAmt * (1.0-visibility) * openSky * cloudLight;
 	}
 	float totalLight = clamp(0.015 + surfaceFill + visibility * (skyFill +
 		diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
 
-	return totalLight * lightColor + lavaRadiance(fragPos);
+	return totalLight * lightColor + visibility * auroraLight + lavaRadiance(fragPos);
 }

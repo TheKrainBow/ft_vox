@@ -38,7 +38,7 @@ std::vector<CaveWaterPos> LavaGenerator::caves(CaveWaterPos min,CaveWaterPos max
     if (max.y<=m_settings.caveMinY || min.y>=m_settings.caveMaxY || m_settings.caveFrequency<=0) return {};
     // Include every water feature that could touch a lava analysis volume. This
     // reservation is reconstructed from world geometry, including unloaded chunks.
-    std::unordered_set<CaveWaterPos,CaveWaterPosHash> reserved;
+    CaveWaterGrid reserved;
     bool reservationsReady = false;
     auto reserveWater = [&] {
         // Cover complete lava analysis regions, not just the requested subchunk.
@@ -53,7 +53,7 @@ std::vector<CaveWaterPos> LavaGenerator::caves(CaveWaterPos min,CaveWaterPos max
             (floorDiv(max.z-1,size)+1)*size+12};
         auto wet = water.generate(low,high,sample,cacheFeatures);
         for (auto p:wet) for (int z=-2;z<=2;++z) for (int y=-2;y<=2;++y) for (int x=-2;x<=2;++x)
-            reserved.insert({p.x+x,p.y+y,p.z+z});
+            reserved.set({p.x+x,p.y+y,p.z+z}, 1);
         // Recessed water springs can spill to a landing below their source.
         // Keep lava away from that runoff corridor and its horizontal reach too.
         for (auto p:wet) {
@@ -66,13 +66,13 @@ std::vector<CaveWaterPos> LavaGenerator::caves(CaveWaterPos min,CaveWaterPos max
                 if (drop>16) continue;
                 for (int y=mouth.y-drop;y<=mouth.y+2;++y)
                 for (int z=-9;z<=9;++z) for (int x=-9;x<=9;++x)
-                    if (std::abs(x)+std::abs(z)<=9) reserved.insert({mouth.x+x,y,mouth.z+z});
+                    if (std::abs(x)+std::abs(z)<=9) reserved.set({mouth.x+x,y,mouth.z+z}, 1);
             }
         }
     };
     return m_caves.generate(min,max,[&](CaveWaterPos p) {
         // Cached/rejected lava features need no new water reservation analysis.
         if (!reservationsReady) { reserveWater(); reservationsReady = true; }
-        return reserved.count({p.x,p.y,p.z}) ? CaveWaterVoxel::Protected : sample(p);
+        return reserved.get(p) ? CaveWaterVoxel::Protected : sample(p);
     },cacheFeatures);
 }

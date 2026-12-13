@@ -28,9 +28,16 @@ void main()
 			float leftDepth		= texture(depthTexture, texCoords + vec2(-texelSize.x, 0.0)).r;
 			float rightDepth	= texture(depthTexture, texCoords + vec2( texelSize.x, 0.0)).r;
 
-			float bDepth	= (upDepth + downDepth + leftDepth + rightDepth) / 4;
+			// Only a crack: geometry on both sides along an axis. A pixel just outside a
+			// silhouette has it on one side; giving it a depth made it "not sky" for the
+			// fog and clouds while its colour stayed sky (a bright line around blocks
+			// against clouds, an aurora behind).
+			bool vertical = upDepth < depthSkyThreshold && downDepth < depthSkyThreshold;
+			bool horizontal = leftDepth < depthSkyThreshold && rightDepth < depthSkyThreshold;
 			finalColor = currentColor; // keep existing color (which may include god rays)
-			finalDepth = bDepth;
+			if (vertical && horizontal) finalDepth = (upDepth + downDepth + leftDepth + rightDepth) / 4;
+			else if (vertical) finalDepth = (upDepth + downDepth) / 2;
+			else if (horizontal) finalDepth = (leftDepth + rightDepth) / 2;
 		}
 	else
 	{

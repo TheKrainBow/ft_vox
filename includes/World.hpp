@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Weather.hpp"
+
 #include "Camera.hpp"
 #include "Entity.hpp"
 #include "Chrono.hpp"
@@ -36,6 +38,13 @@ public:
 		int freezeFrames = 0;
 		uint64_t shadowedReveal = 0;
 		uint32_t lastRevealShadowMs = 0;
+		// A new light (sun step, grid move) is drawn into the second map a strip per
+		// frame, then the maps swap: -1 when none is being built.
+		int buildStep = -1;
+		glm::vec3 pendingCenter{0.0f};
+		glm::vec3 pendingSunDir{0.0f};
+		glm::mat4 pendingLightSpace{1.0f};
+		float pendingTexelWorld = 0.0f;
 	};
 
 	World(int seed, ThreadPool &pool, Chrono &chrono);
@@ -69,6 +78,14 @@ public:
 	std::vector<Entity> entities{Entity{}};
 
 	std::atomic_int timeValue{52000};
+	// The shared weather (Weather.hpp): the clock from the server's Time, stepped
+	// each game tick between them; the region map around the camera (updateWeather).
+	weather::Clock weatherClock;
+	std::unique_ptr<weather::RegionMap> weatherMap;
+	std::vector<weather::Region> weatherRegions;
+	int64_t weatherOriginX = 0, weatherOriginZ = 0; // first region of weatherRegions
+	uint64_t weatherBuiltStep = ~0ull;              // clock / RECOMPUTE_TICKS it was built for
+	weather::Force weatherBuiltForce = weather::Force::AUTO;
 	// Server rules of this world (Settings > Server for the host; never saved).
 	static constexpr int MIN_TICK_RATE = 1, MAX_TICK_RATE = 100;
 	bool pauseTime = false;

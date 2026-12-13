@@ -37,7 +37,7 @@ bool placeable(BlockType b)
 {
 	switch (b) {
 	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case WATER: case LAVA:
-	case SNOW: case LOG: case LEAF: case CACTUS: case PLANKS: return true;
+	case SNOW: case LOG: case LEAF: case CACTUS: case PLANKS: case CRAFTING_TABLE: return true;
 	default: return isFlower(b) || isOre(b);
 	}
 }
@@ -81,7 +81,8 @@ void ServerCore::load()
 void ServerCore::save()
 {
 	if (_config.saveDir.empty()) return;
-	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time});
+	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time,
+		_config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime});
 	std::unordered_set<ivec2, ivec2_hash> regions;
 	for (ivec2 c : _unsaved) regions.insert({regionOf(c.x), regionOf(c.y)});
 	_unsaved.clear();
@@ -229,9 +230,9 @@ void ServerCore::run()
 			for (const Teleport &t : _teleports) doTeleport(t, nullptr);
 			_teleports.clear();
 			if (_setTime) {
-				_config.time = (*_setTime % 86400 + 86400) % 86400;
+				jumpTime(*_setTime, true);
 				_setTime.reset();
-				broadcast(encode(Time{_config.time}));
+				broadcast(encode(timeMessage()));
 				log("Time set to " + std::to_string(_config.time));
 			}
 		}
@@ -273,12 +274,20 @@ void ServerCore::run()
 			nextSave = Clock::now() + SAVE_INTERVAL;
 		}
 
-		if (!_config.rules.pauseTime)
+		if (!_config.rules.pauseTime) {
 			_config.time = (_config.time + 6) % 86400; // the client's day cycle step per tick
+			++_config.weatherTicks;
+		}
+		if (_config.weather && _config.weatherUntil && _config.weatherTicks >= _config.weatherUntil) {
+			_config.weather = 0;
+			_config.weatherUntil = 0;
+			broadcast(encode(timeMessage()));
+			log("The forced weather ended");
+		}
 		_time = _config.time;
 		const auto now = Clock::now();
 		if (now >= nextSecond || _clients.size() != before) {
-			broadcast(encode(Time{_config.time}));
+			broadcast(encode(timeMessage()));
 			const PlayerList list = playerList();
 			broadcast(encode(list));
 			{
@@ -342,8 +351,8 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		Time time;
 		if (!decode(payload, time)) return false;
 		if (client.op) {
-			_config.time = (time.value % 86400 + 86400) % 86400;
-			broadcast(encode(Time{_config.time}));
+			jumpTime(time.value, false); // the numpad: small steps either way
+			broadcast(encode(timeMessage()));
 		}
 		return true;
 	}
@@ -396,7 +405,8 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::InventoryClick: {
 		InventoryClick m;
 		if (!decode(payload, m)) return false;
-		inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE);
+		inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE, atTable(client));
+		if (m.action == inventory::CLOSE) client.table.reset();
 		client.clickSequence = m.sequence;
 		syncInventory(client); // also when refused: the client's guess is replaced
 		return true;
@@ -409,6 +419,12 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 			client.breaking = p;
 			client.breakingSince = _tick;
 		}
+		return true;
+	}
+	case Msg::OpenTable: {
+		OpenTable m;
+		if (!decode(payload, m)) return false;
+		client.table = ivec3{m.x, m.y, m.z}; // checked at each click (atTable)
 		return true;
 	}
 	case Msg::BreakStop: {
@@ -477,7 +493,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.conn->send(encode(welcome));
 	if (client.op) client.conn->send(encode(Op{true}));
 	client.conn->send(encode(_config.rules));
-	client.conn->send(encode(Time{_config.time}));
+	client.conn->send(encode(timeMessage()));
 	std::random_device random;
 	client.voiceToken = (uint64_t(random()) << 32) ^ random();
 	sendVoiceSetup(client);
@@ -489,10 +505,25 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	return true;
 }
 
+// The crafting table it opened is still there and in reach.
+bool ServerCore::atTable(const Client &client) const
+{
+	if (!client.table || !client.hasState || !_world->isReady(columnOf(*client.table))) return false;
+	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+	return _world->getBlock(*client.table) == CRAFTING_TABLE && glm::length(glm::vec3(*client.table) + 0.5f - eye) <= REACH;
+}
+
 void ServerCore::onState(Client &client, EntityState state)
 {
 	state.id = client.id;
 	state.type = 0;
+	const Inventory &inv = client.inventory;
+	state.held = inv.slots[inv.selected].block;
+	for (int i = 0; i < BELT_SLOTS; ++i) state.belt[i] = inv.belt[i].block;
+	for (int i = 0; i < ARMOR_SLOTS; ++i) state.armor[i] = inv.armor[i].block;
+	const int sword = inventory::bestSword(inv);
+	state.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
+	if (state.beltInUse > BELT_SLOTS) state.beltInUse = 0;
 	const auto now = Clock::now();
 	if (client.hasState) {
 		const float dt = std::chrono::duration<float>(now - client.stateTime).count();
@@ -542,7 +573,8 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	const bool creative = client.gamemode == GameMode::CREATIVE;
 	Slot &held = client.inventory.slots[client.inventory.selected];
 	// Survival places what the selected slot holds and breaks only by hitting (BreakStart).
-	const bool owned = creative || (block != AIR && held.block == m.block && !inventory::empty(held));
+	const bool owned = (creative || (block != AIR && held.block == m.block && !inventory::empty(held)))
+		&& (block == AIR || inventory::isBlock(m.block)); // items are never placed
 	auto use = [&] {
 		if (creative || block == AIR) return;
 		if (--held.count == 0) held = {};
@@ -611,8 +643,11 @@ void ServerCore::stepBreaks()
 		const BlockType block = _world->getBlock(p);
 		Break &b = _breaks[p];
 		if (b.block != block) b = {block, 0.0f, BreakProgress::NONE};
-		const float seconds = inventory::breakSeconds(block);
-		b.progress += seconds <= 0.0f ? 1.0f : float(who.size()) / (seconds * std::max<int>(1, _config.rules.tickRate));
+		// Each hitter adds what its own tool gives.
+		for (const Client *c : who) {
+			const float seconds = inventory::breakSeconds(block, inventory::toolIdFor(c->inventory, block));
+			b.progress += seconds <= 0.0f ? 1.0f : 1.0f / (seconds * std::max<int>(1, _config.rules.tickRate));
+		}
 		if (b.progress < 1.0f) {
 			const uint8_t stage = uint8_t(std::min<int>(BreakProgress::STAGES - 1, int(b.progress * BreakProgress::STAGES)));
 			if (stage != b.stage) progress(p, b.stage = stage);
@@ -625,10 +660,16 @@ void ServerCore::stepBreaks()
 		Client *first = *std::min_element(who.begin(), who.end(),
 			[](const Client *a, const Client *b) { return a->breakingSince < b->breakingSince; });
 		for (Client *c : who) c->breaking.reset(); // each starts the next block itself
-		if (const uint8_t drop = inventory::dropOf(block); drop != uint8_t(AIR)) {
+		// The first hitter's tool (in the hand or from the belt) decides the drop and wears.
+		int belt;
+		Slot &tool = inventory::toolFor(first->inventory, block, belt);
+		const uint8_t id = inventory::usable(tool);
+		const uint8_t drop = inventory::canHarvest(block, id) ? inventory::dropOf(block) : uint8_t(AIR);
+		const int uses = inventory::wearOf(block, id);
+		inventory::wear(tool, uses, belt >= 0);
+		if (drop != uint8_t(AIR))
 			inventory::add(first->inventory, drop, 1); // full: lost
-			syncInventory(*first);
-		}
+		if (drop != uint8_t(AIR) || uses) syncInventory(*first);
 	}
 }
 
@@ -839,11 +880,36 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		else if (arg == "night") t = 21000;
 		else if (arg.size() <= 5 && arg.find_first_not_of("0123456789") == std::string::npos) t = std::stoi(arg);
 		if (t < 0 || t >= 86400) return reply(from, "Usage: time set day|night|<0-86399>");
-		_config.time = t;
+		jumpTime(t, true);
 		_time = t;
-		broadcast(encode(Time{t}));
+		broadcast(encode(timeMessage()));
 		log("Time set to " + std::to_string(t) + " by " + by);
 		if (from) reply(from, "Time set to " + std::to_string(t));
+	} else if (cmd == "weather" && words.size() == 1) {
+		std::string line = "Weather " + std::string(weather::forceName(weather::Force(_config.weather)));
+		if (_config.weather && _config.weatherUntil)
+			line += " for " + std::to_string((_config.weatherUntil - _config.weatherTicks) / (60 * weather::TICKS_PER_SECOND) + 1) + " more min";
+		line += ", clock " + std::to_string(_config.weatherTicks / weather::TICKS_PER_SECOND) + " s";
+		if (from && from->hasState) {
+			if (!_weatherMap) _weatherMap = std::make_unique<weather::RegionMap>(_config.seed);
+			const weather::Clock clock{_config.weatherTicks, weather::Force(_config.weather), _config.weatherUntil};
+			const glm::vec3 p = from->state.position;
+			line += "; here: " + weather::describe(_weatherMap->at(weather::regionOf(p.x), weather::regionOf(p.z), clock));
+		}
+		reply(from, line);
+	} else if (cmd == "weather" && (words.size() == 2 || words.size() == 3)) {
+		int force = -1;
+		for (int f = 0; f < int(weather::Force::COUNT); ++f)
+			if (words[1] == weather::forceName(weather::Force(f))) force = f;
+		float minutes = 0.0f;
+		if (force < 0 || (words.size() == 3 && (force == 0 || !number(words[2], minutes) || minutes <= 0.0f || minutes > 100000.0f)))
+			return reply(from, "Usage: weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto]");
+		_config.weather = uint8_t(force);
+		_config.weatherUntil = words.size() == 3 ? _config.weatherTicks + uint64_t(minutes * 60.0f * weather::TICKS_PER_SECOND) : 0;
+		broadcast(encode(timeMessage()));
+		const std::string what = force ? std::string(words[1]) + (words.size() == 3 ? " for " + words[2] + " min" : "") : "auto";
+		log("Weather set to " + what + " by " + by);
+		if (from) reply(from, "Weather set to " + what);
 	} else if (cmd == "tp" && words.size() == 3) {
 		doTeleport({words[1], words[2], {}}, from);
 	} else if (cmd == "tp" && words.size() == 5) {
@@ -863,6 +929,22 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		reply(from, cmd == "stop" ? "Stopping the server" : "Reloading server.cfg");
 	} else
 		reply(from, "Commands: " + std::string(COMMANDS));
+}
+
+net::Time ServerCore::timeMessage() const
+{
+	return Time{_config.time, _config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime};
+}
+
+// forward: to the next such time (/time set day skips to the coming morning);
+// otherwise the shortest way, back or forth.
+void ServerCore::jumpTime(int32_t to, bool forward)
+{
+	to = (to % 86400 + 86400) % 86400;
+	int32_t jump = ((to - _config.time) % 86400 + 86400) % 86400;
+	if (!forward && jump >= 43200) jump -= 86400;
+	_config.skippedTime += jump;
+	_config.time = to;
 }
 
 void ServerCore::doTeleport(const Teleport &t, Client *from)

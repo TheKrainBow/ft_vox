@@ -30,7 +30,7 @@ static int chunkOf(int block) { return int(std::floor(float(block) / float(CHUNK
 
 static bool passable(BlockType b)
 {
-	return b == AIR || isLiquid(b) || b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH;
+	return b == AIR || isLiquid(b) || isFlower(b);
 }
 
 // True if no solid block overlaps the hitbox standing at feet.
@@ -253,7 +253,7 @@ void Player::findMoveRotationSpeed()
 	_lastSpeedTime = currentTime;
 
 	// Apply delta to rotation and movespeed (legacy scheme)
-	if (!_gravity && (keyStates[GLFW_KEY_LEFT_CONTROL] || _flyForward)) // flying where you look is always fast
+	if (!_gravity && _flyForward) // sprint flight: Ctrl held, where you look
 		_moveSpeed = (MOVEMENT_SPEED * ((20.0 * !_gravity) + (2 * _gravity))) * _deltaTime;
 	else if (_gravity && _sprinting)
 	{

@@ -1,4 +1,65 @@
 [next]
+Crafting
+• Crafting: the 2x2 grid in your inventory and a 3x3 grid at the new crafting table (4 planks; right click to open it, shift + right click to place a block against it)
+• Sticks, and wooden, stone, iron, golden and diamond pickaxes, axes, shovels and swords
+• Iron, golden and diamond helmets, chestplates, leggings and boots: wear them in the armour slots and other players see them on you
+• Ores drop coal, iron ingots, gold ingots and diamonds, no furnace needed
+• Breaking works like Minecraft survival: the right tool is faster, better tools are faster still, and stone and ores drop nothing without a good enough pickaxe
+• Tools wear out and break; the bar under a tool and its tooltip show how many uses are left; two worn tools of the same kind in the grid make one repaired tool
+• A tool belt in your inventory: one pickaxe, one axe and one shovel, taken out on their own when you break stone, wood or dirt, and hanging on your belt otherwise; a worn-out belt tool stays on the belt until you repair it; a bar left of the toolbar shows your belt tools and their wear
+• Your best sword is carried on your back
+• Helmets are open at the front, so faces still show
+• You see your arm holding the block or tool in first person (with your chestplate's sleeve; none when your hand is empty), and other players see it in your hand
+• Every block and item is in the creative inventory
+
+World
+• Faster world generation: the world loads in about half the time
+• Caves have slightly new shapes: in existing worlds your builds stay, the caves around them may move a little
+
+Graphics
+• Higher FPS near water: reflections cost about half as much
+• Fewer hitches while water flows: shadows only redraw around the blocks that changed
+• No more small hitch twice a second as the sun moves: shadows are a bit softer
+• Fewer stutters while flying or exploring: the game no longer re-sends the whole world to the graphics card at once
+• Higher FPS around water and forests: water and leaves you cannot see are no longer drawn
+• Higher FPS near water at long render distances: reflections show the world up to 32 chunks away
+• Fewer hitches near lava: its light only updates when nearby lava changes
+• Lava is opaque: you no longer see through it
+• Much higher FPS in forests: leaves more than 2 chunks away are drawn solid (Settings > Simulation > See-through leaves)
+• Press F5 a second time for a third person view from the front, facing your character (good for screenshots)
+• The third person camera no longer gets stuck against grass, flowers or water
+
+Weather
+• Settings > Sky: Clouds (Off, Low, Fast, Fancy, Ultra), cloud shadows, volumetric fog, rain & snow, physical or simple sky, cloud simulation, and a Low-end PC button; Settings > Simulation: how far clouds show
+• Flying fast through a cloud leaves a hole behind you that the wind carries away and that closes in about 30 seconds; fog slides down the slopes into the valleys
+• Ground fog lies flat in the valleys, with mountains rising out of it
+• Rain and snow fall where the weather brings them, blown by the wind; roofs and trees keep you dry
+• Clouds cast moving shadows on the ground, as dark as they are thick; light shafts shine through the gaps
+• Grey skies dim the day, and rain or snow thickens the distant fog
+• Fog that lies in the valleys on humid, calm nights and mornings, and clouds that come down to the ground
+• Volumetric clouds that follow the weather: cumulus, layers, storm towers, high veils; lit by the sun (red at sunset) and the moon, carried by the wind
+• Clouds are smooth instead of grainy, and blend from one kind of weather to the next instead of ending in tall straight walls
+• The weather: every player sees the same weather, coming from the climate of each biome, fronts carried by the wind and the time of day (F3 shows it)
+• /weather clear, cloudy, rain, storm, cumulus, stratus or altocumulus [minutes], and /weather auto (ops)
+Sky
+• Sunrises and sunsets glow orange and pink, from an orange horizon to a deep blue sky, and the clouds catch the colours
+• Moonlight softly lights the night, bright at full moon and faint at new moon; the moon is smaller
+• A brighter sun with a white-hot disc; looking toward it dazzles you, unless clouds or mountains hide it
+• Sun rays fan out through the gaps in the clouds, golden at sunrise and sunset
+• Stars on clear nights, turning with the sky, and a moon with phases (a full cycle every 8 days); skipping time moves the phase too, the same for every player
+• Nights without a moon stay dark but you can still see around you
+• Northern lights on clear, freezing nights high in the mountains: green curtains that glow on the snow and on the clouds below
+• Above the clouds the storm stays below you: no rain, a clear sky and sunlit cloud tops
+• A physically based sky: the blue of the day, sunsets and twilight come from light scattering in the air, and the distant fog takes the colour of the sky behind it
+Controls
+• Flying: hold Ctrl to fly fast where you look; the middle mouse button only picks blocks now
+
+Fixes
+• No more bright outline around blocks seen against the sky
+• Overlapping trees no longer look different from one player to another on the same server
+• Quitting the game on Windows no longer crashes or hangs
+• Falling water and lava in front of the sky no longer look washed out
+• Launcher: a snapshot pushed again on the same branch shows "Install and play" (tagged "update available") so you get the new build
 
 [v1.7.6]
 Launcher

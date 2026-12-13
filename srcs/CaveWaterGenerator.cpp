@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <unordered_set>
 #ifdef DEBUG_CAVE_WATER
 #include <iostream>
@@ -26,9 +27,18 @@ std::vector<CaveWaterPos> pool(CaveWaterPos floor, int radius, int depth, int bu
 	int level = floor.y + depth - 1;
 	std::vector<CaveWaterPos> queue;
 	queue.reserve(std::min(budget, 256));
-	std::unordered_set<CaveWaterPos,Hash> visited;
+	// Visited cells stay within radius of the floor in x/z, between floor and level in y.
+	const int side = 2*radius+1;
+	std::vector<uint64_t> visited((size_t(side)*side*std::max(depth,1) + 63)/64, 0);
+	auto visit = [&](CaveWaterPos p) { // true the first time
+		const size_t i = (size_t(p.y-floor.y)*side + p.z-floor.z+radius)*side + p.x-floor.x+radius;
+		const uint64_t bit = uint64_t(1) << (i % 64);
+		if (visited[i/64] & bit) return false;
+		visited[i/64] |= bit;
+		return true;
+	};
 	queue.push_back(floor);
-	visited.insert(floor);
+	visit(floor);
 	for (size_t i = 0; i < queue.size(); ++i) {
 		for (auto d : sides) {
 			auto p = add(queue[i], d);
@@ -38,7 +48,7 @@ std::vector<CaveWaterPos> pool(CaveWaterPos floor, int radius, int depth, int bu
 			if (voxel == CaveWaterVoxel::Solid) continue;
 			if (std::abs(p.x-floor.x) > radius || std::abs(p.z-floor.z) > radius ||
 				p.y < floor.y) return {};
-			if (visited.insert(p).second) {
+			if (visit(p)) {
 				if (int(queue.size()) >= budget) return {};
 				queue.push_back(p);
 			}
@@ -56,30 +66,63 @@ std::vector<CaveWaterPos> pool(CaveWaterPos floor, int radius, int depth, int bu
 
 // Carve only a tiny water-filled cavity. Every wet face must remain sealed;
 // the existing cave may expose its dry rim from above, never a draining side.
+// The pocket's shape depends only on (radius, depth, hash), not on where it is
+// tried (hundreds of candidate cells per attempt): built once, as offsets from the
+// centre in the original order, plus a mask over its box for membership tests.
+struct PocketShape {
+	int radius = -1, depth = -1;
+	uint64_t hash = 0;
+	std::vector<CaveWaterPos> offsets;
+	std::vector<uint8_t> mask; // [(y*side + z+radius)*side + x+radius], side = 2*radius+1
+	bool contains(CaveWaterPos d) const {
+		const int side = 2*radius+1;
+		if (d.x < -radius || d.x > radius || d.z < -radius || d.z > radius || -d.y < 0 || -d.y >= depth) return false;
+		return mask[(size_t(-d.y)*side + d.z+radius)*side + d.x+radius];
+	}
+};
+// Shared, never modified once built: lava's sampler can generate water (another
+// shape) while a lava pocket still uses its own.
+std::shared_ptr<const PocketShape> pocketShape(int radius, int depth, uint64_t hash) {
+	static thread_local auto& last = *new std::shared_ptr<const PocketShape>; // never freed: see TLS_NO_DTOR in Core.hpp
+	if (last && last->radius == radius && last->depth == depth && last->hash == hash) return last;
+	auto built = std::make_shared<PocketShape>();
+	PocketShape& shape = *built;
+	shape.radius = radius; shape.depth = depth; shape.hash = hash;
+	const int side = 2*radius+1;
+	shape.offsets.clear();
+	shape.mask.assign(size_t(side)*side*std::max(depth,0), 0);
+	for (int z=-radius; z<=radius; ++z) for (int x=-radius; x<=radius; ++x)
+	for (int y=0; y<depth; ++y) {
+		float dx = x + 0.22f*detmath::sinf(z*1.7f + float(hash%31));
+		float dz = z + 0.22f*detmath::sinf(x*1.3f + float(hash%23));
+		float taper = 1.0f - 0.25f * float(y) / depth;
+		if ((dx*dx + dz*dz) > radius*radius*taper) continue;
+		shape.offsets.push_back({x, -y, z});
+		shape.mask[(size_t(y)*side + z+radius)*side + x+radius] = 1;
+	}
+	last = built;
+	return built;
+}
+
+// Carve only a tiny water-filled cavity. Every wet face must remain sealed;
+// the existing cave may expose its dry rim from above, never a draining side.
 std::vector<CaveWaterPos> pocket(CaveWaterPos air, int radius, int depth, uint64_t hash,
 	const CaveWaterGenerator::Sample& sample) {
+	const auto held = pocketShape(radius, depth, hash);
+	const PocketShape& shape = *held;
 	for (int dir = 0; dir < 4; ++dir) {
 		auto d = sides[(dir + int(hash % 4)) % 4];
 		if (sample(add(air,d)) != CaveWaterVoxel::Solid) continue;
 		CaveWaterPos center = {air.x + d.x*(radius-1), air.y-1, air.z + d.z*(radius-1)};
 		std::vector<CaveWaterPos> water;
-		std::unordered_set<CaveWaterPos,Hash> shape;
-		for (int z=-radius; z<=radius; ++z) for (int x=-radius; x<=radius; ++x)
-		for (int y=0; y<depth; ++y) {
-			float dx = x + 0.22f*detmath::sinf(z*1.7f + float(hash%31));
-			float dz = z + 0.22f*detmath::sinf(x*1.3f + float(hash%23));
-			float taper = 1.0f - 0.25f * float(y) / depth;
-			if ((dx*dx + dz*dz) > radius*radius*taper) continue;
-			auto p = CaveWaterPos{center.x+x, center.y-y, center.z+z};
-			shape.insert(p);
-			water.push_back(p);
-		}
+		water.reserve(shape.offsets.size());
+		for (auto o : shape.offsets) water.push_back(add(center, o));
 		bool valid = !water.empty(), nearCave = false;
 		for (auto p : water) {
 			if (sample(p) != CaveWaterVoxel::Solid) { valid = false; break; }
 			for (auto step : sides) {
 				auto q = add(p, step);
-				if (shape.count(q)) continue;
+				if (shape.contains({q.x-center.x, q.y-center.y, q.z-center.z})) continue;
 				auto v = sample(q);
 				if (v == CaveWaterVoxel::Protected) valid = false;
 				if (v == CaveWaterVoxel::Air) {
@@ -179,9 +222,9 @@ std::vector<CaveWaterPos> CaveWaterGenerator::generate(CaveWaterPos min, CaveWat
 		uint64_t regionHash = mix(m_seed ^ mix(uint32_t(rx)) ^ mix(uint64_t(uint32_t(ry))+71) ^ mix(uint64_t(uint32_t(rz))+139));
 		auto analyse = [&]() {
 			std::vector<CaveWaterPos> plan;
-			std::unordered_set<CaveWaterPos,Hash> reserved;
+			CaveWaterGrid reserved;
 			auto featureSample = [&](CaveWaterPos p) {
-				return reserved.count(p) ? CaveWaterVoxel::Protected : sample(p);
+				return !reserved.empty() && reserved.get(p) ? CaveWaterVoxel::Protected : sample(p);
 			};
 			for (int attempt = 0; attempt < 4 && attempt < frequency; ++attempt) {
 				uint64_t h = attempt == 0 ? regionHash : mix(regionHash+uint64_t(attempt)*0x9e3779b97f4a7c15ULL);
@@ -241,8 +284,8 @@ std::vector<CaveWaterPos> CaveWaterGenerator::generate(CaveWaterPos min, CaveWat
 				// Later attempts must preserve the wet volume and every supporting
 				// face of earlier features, including recessed spring walls.
 				for (auto p:water) {
-					reserved.insert(p);
-					for (auto d:sides) reserved.insert(add(p,d));
+					reserved.set(p, 1);
+					for (auto d:sides) reserved.set(add(p,d), 1);
 				}
 			}
 			return plan;

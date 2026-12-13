@@ -70,7 +70,9 @@ ChunkLoader::~ChunkLoader()
 		_displayStop = true;
 	}
 	_displayWake.notify_one();
+	quitStep("chunks: waiting for the display worker");
 	_displayWorker.join();
+	quitStep("chunks: freeing columns");
 	std::lock_guard<std::mutex> lock(_chunksMutex);
 	for (auto it = _chunks.begin(); it != _chunks.end(); it++)
 	{
@@ -851,6 +853,7 @@ void ChunkLoader::updateFillData(bool incremental)
 		auto* chunk=getChunk(pos);
 		if (chunk && !chunk->isBuilding()) applyPendingFor(pos);
 	}
+	updateLeafColumns();
 	bool urgent = flushDirtyChunks(incremental);
 	if (_oreView)
 		collectOres();
@@ -954,6 +957,7 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 	const ivec2 camChunk = _camera.getChunkPosition(CHUNK_SIZE);
 	const uint64_t build = ++_displayBuilds;
 	bool full = !reuse || _solidArena.capacity == 0 || _transparentArena.capacity == 0;
+	fillData->allColumnsChanged = !reuse;
 	if (!reuse) _columnMeshes.clear();
 	std::vector<std::pair<Chunk*, ColumnMesh*>> shown;
 	shown.reserve(snapshot.size());
@@ -977,6 +981,12 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 		if (reveal && revealClockDiff(now, reveal) >= int32_t(REVEAL_RISE_MS))
 			c->revealMs = reveal = 0; // risen: later remeshes never replay it
 		nextRevealMs[c->getPosition()] = reveal;
+		if (reuse) {
+			auto known = _columnMeshes.find(c->getPosition());
+			if (known == _columnMeshes.end() || known->second.revision != c->meshRevision()
+				|| known->second.revision == 0 || reveal != 0)
+				fillData->changedColumns.push_back(c->getPosition());
+		}
 		const ivec2 offset = c->getPosition() - camChunk;
 		if (std::max(std::abs(offset.x), std::abs(offset.y)) <= LOADING_RADIUS)
 			++coverage.nearShown;
@@ -991,23 +1001,35 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 	// Columns no longer shown free their slots.
 	for (auto it = _columnMeshes.begin(); it != _columnMeshes.end();) {
 		if (it->second.build == build) { ++it; continue; }
+		fillData->changedColumns.push_back(it->first);
 		_solidArena.release(it->second.solid);
 		_transparentArena.release(it->second.transparent);
 		it = _columnMeshes.erase(it);
 	}
-	// Remeshed columns keep their slot if they still fit; a full buffer (or one
-	// mostly dead space) is rebuilt whole, which needs every column's instances.
+	// Remeshed columns keep their slot if they still fit. A full buffer grows and
+	// one mostly dead space is packed: both are GPU copies, so only remeshed
+	// columns leave the CPU (a full rebuild re-sent ~100 MB in one frame).
 	if (!full) {
-		for (auto& [chunk, mesh] : shown)
-			if (mesh->fresh && (!_solidArena.place(mesh->solid, uint32_t(mesh->solidVerts.size()))
-				|| !_transparentArena.place(mesh->transparent, uint32_t(mesh->transparentVerts.size())))) {
-				full = true;
-				break;
+		auto place = [](InstanceArena& arena, InstanceArena::Slot& slot, uint32_t count) {
+			if (!arena.place(slot, count)) {
+				arena.grow(InstanceArena::slotSize(count));
+				arena.place(slot, count);
 			}
-		full = full || _solidArena.fragmented() || _transparentArena.fragmented();
-		if (full)
+		};
+		for (auto& [chunk, mesh] : shown)
+			if (mesh->fresh) {
+				place(_solidArena, mesh->solid, uint32_t(mesh->solidVerts.size()));
+				place(_transparentArena, mesh->transparent, uint32_t(mesh->transparentVerts.size()));
+			}
+		auto compact = [&](InstanceArena& arena, InstanceArena::Slot ColumnMesh::*member, DisplayData* out) {
+			if (!arena.fragmented()) return;
+			std::vector<InstanceArena::Slot*> slots;
 			for (auto& [chunk, mesh] : shown)
-				if (!mesh->fresh) { snapshotColumn(chunk, *mesh); mesh->fresh = true; }
+				if ((mesh->*member).capacity) slots.push_back(&(mesh->*member));
+			out->moves = arena.compact(std::move(slots));
+		};
+		compact(_solidArena, &ColumnMesh::solid, fillData);
+		compact(_transparentArena, &ColumnMesh::transparent, transparentFillData);
 	}
 	if (full) {
 		uint32_t solidEnd = 0, transparentEnd = 0;
@@ -1023,6 +1045,8 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 		transparentFillData->vertexData.assign(_transparentArena.capacity, 0);
 	}
 	fillData->fullInstances = transparentFillData->fullInstances = full;
+	fillData->instanceCapacity = _solidArena.capacity;
+	transparentFillData->instanceCapacity = _transparentArena.capacity;
 	auto place = [full](DisplayData* out, const InstanceArena::Slot& slot, std::vector<int>& verts) {
 		if (full) std::copy(verts.begin(), verts.end(), out->vertexData.begin() + slot.offset);
 		else if (!verts.empty()) {
@@ -1246,6 +1270,25 @@ bool ChunkLoader::flushDirtyChunks(bool incremental) {
 	while (work->done.load() < work->jobs.size()) std::this_thread::yield();
 	if (incremental && more) scheduleDisplayUpdate();
 	return urgent;
+}
+
+// See-through leaves cost every pass a face between each pair of leaves: only
+// the rings near the player have them. A column crossing the edge is remeshed.
+void ChunkLoader::updateLeafColumns() {
+	const int rings = _leafDistance.load();
+	const ivec2 center = _camera.getChunkPosition(CHUNK_SIZE);
+	std::unordered_set<ivec2, ivec2_hash> wanted;
+	for (int dz = -rings; rings > 0 && dz <= rings; ++dz)
+		for (int dx = -rings; dx <= rings; ++dx) wanted.insert(center + ivec2(dx, dz));
+	auto set = [&](ivec2 pos, bool fancy) {
+		Chunk* chunk = getChunk(pos);
+		if (!chunk || chunk->fancyLeaves.exchange(fancy) == fancy) return;
+		if (chunk->hasBlockData()) markChunkDirty(pos); // otherwise its first mesh reads the flag
+	};
+	for (ivec2 pos : wanted) set(pos, true);
+	for (ivec2 pos : _fancyLeafColumns)
+		if (!wanted.count(pos)) set(pos, false);
+	_fancyLeafColumns = std::move(wanted);
 }
 
 void ChunkLoader::markChunkDirty(const ivec2& pos) {
@@ -1708,25 +1751,11 @@ void ChunkLoader::scanAndRecordFlowersFor(const glm::ivec2& cpos, int subY, SubC
 		_flowersScannedKeys.insert(key);
 	}
 
-	// Iterate the subchunk cells at its resolution and record any FLOWER blocks
+	// Record any plant cells, in world coordinates
 	std::vector<std::pair<glm::ivec3, BlockType>> flowers;
-	flowers.reserve(8);
-	for (int z = 0; z < CHUNK_SIZE; z += resolution) {
-		for (int y = 0; y < CHUNK_SIZE; y += resolution) {
-			for (int x = 0; x < CHUNK_SIZE; x += resolution) {
-				BlockType b = sc->getBlock({x, y, z});
-				if (b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH) {
-					// Convert to absolute world cell
-					glm::ivec3 cell(
-						x + cpos.x * CHUNK_SIZE,
-						y + subY   * CHUNK_SIZE,
-						z + cpos.y * CHUNK_SIZE
-					);
-					flowers.emplace_back(cell, b);
-				}
-			}
-		}
-	}
+	sc->findFlowers(resolution, flowers);
+	for (auto& flower : flowers)
+		flower.first += glm::ivec3(cpos.x * CHUNK_SIZE, subY * CHUNK_SIZE, cpos.y * CHUNK_SIZE);
 	if (!flowers.empty()) {
 		std::lock_guard<std::mutex> lk(_flowersMutex);
 		auto &bySub = _discoveredFlowers[cpos];

@@ -4,6 +4,7 @@
 #include <future>
 #include <iostream>
 #include <optional>
+#include <vector>
 
 static uint64_t fingerprint(const CaveGenerator& caves, bool reverse = false) {
 	// XOR indexed values so visiting the same volume in either order agrees.
@@ -26,7 +27,9 @@ int main() {
 	for (int step : {2,4}) for (unsigned seed : {42,1337,98765}) {
 		CaveGenerationSettings settings;
 		settings.noiseSampleStep = step;
-		CaveGenerator exact(seed), sampled(seed,settings);
+		CaveGenerationSettings exactSettings;
+		exactSettings.noiseSampleStep = 1;
+		CaveGenerator exact(seed,exactSettings), sampled(seed,settings);
 		size_t changed = 0, noodles = 0, retainedNoodles = 0;
 		std::array<size_t,5> counts{};
 		for (int z = -32; z < 32; ++z) for (int x = -64; x < 64; ++x) {
@@ -61,5 +64,26 @@ int main() {
 		assert(fingerprint(*reused,true) == warpedExpected);
 		std::cout << "Seed " << seed << ", sampling " << step << ": " << changed
 			<< " changed voxels, " << retainedNoodles << '/' << noodles << " noodle voxels retained\n";
+	}
+	// A whole block at once gives the per-voxel answer bit for bit, at every step,
+	// across negative coordinates, varied surfaces and blocks above the surface.
+	for (int step : {1,2,4}) {
+		CaveGenerationSettings settings;
+		settings.noiseSampleStep = step;
+		CaveGenerator caves(42,settings);
+		std::vector<CaveGenerator::Column> columns(32*32);
+		std::vector<CaveKind> block(32*32*32);
+		size_t air = 0;
+		for (int oy : {0,32,64,96,128,160}) for (int oz : {-64,0}) for (int ox : {-32,32}) {
+			for (int z = 0; z < 32; ++z) for (int x = 0; x < 32; ++x)
+				columns[z*32+x] = caves.prepareColumn(ox+x,oz+z,100+(x*7+z*3)%60);
+			caves.classifyBlock(ox,oy,oz,columns.data(),32,block.data());
+			for (int i = 0; i < 32*32; ++i) for (int y = 0; y < 32; ++y) {
+				assert(block[size_t(i)*32+y] == caves.classify(columns[i],oy+y));
+				air += block[size_t(i)*32+y] != CaveKind::Solid;
+			}
+		}
+		assert(air > 0);
+		std::cout << "Block classification matches voxels at step " << step << '\n';
 	}
 }

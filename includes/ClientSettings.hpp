@@ -19,6 +19,7 @@ struct ClientSettings {
 	static constexpr int MIN_SIMULATION_DISTANCE = 2, MAX_SIMULATION_DISTANCE = 16;
 	static constexpr int MIN_LAVA_LIGHT_DISTANCE = 1, MAX_LAVA_LIGHT_DISTANCE = 16;
 	static constexpr int MIN_FLOWER_DISTANCE = 2, MAX_FLOWER_DISTANCE = 32;
+	static constexpr int MIN_LEAF_DISTANCE = 0, MAX_LEAF_DISTANCE = 8;
 
 	// Video
 	int renderDistance = 15; // chunks across, odd
@@ -31,6 +32,7 @@ struct ClientSettings {
 	int simulationDistance = 8; // rings around the player where water and lava flow
 	int lavaLightDistance = 4; // rings around the player whose lava lights blocks
 	int flowerDistance = 12; // rings around the player where flowers and grass show
+	int leafDistance = 2; // rings around the player with see-through leaves; solid beyond (0: solid everywhere)
 	// Controls
 	float mouseSensitivity = 1.0f;
 	// Audio (0..1)
@@ -50,6 +52,15 @@ struct ClientSettings {
 	bool foliageSway = true;
 	bool riseAnimation = true;
 	int msaa = 8; // samples, 0 = off; capped by the GPU
+	// Sky
+	bool physicalSky = true; // else the old two-colour gradient
+	int clouds = 2; // 0 off, 1 low (flat layer), 2 fast, 3 fancy, 4 ultra
+	bool volumetricFog = true; // ground and valley fog in the cloud raymarch
+	bool cloudShadows = true;
+	bool precipitation = true; // rain and snow particles
+	bool cloudSimulation = true; // holes from fast flyers, fog flowing downhill
+	static constexpr int MAX_CLOUD_DISTANCE = 64; // chunks: the weather map's half width (2048 blocks)
+	int cloudDistance = 0; // chunks to the farthest clouds; 0: as far as the weather map goes
 	// Debug (log mode only)
 	bool sendDebugLogs = false; // console output and a machine/settings snapshot to the server
 	// Multiplayer (not on the Settings screen)
@@ -58,13 +69,13 @@ struct ClientSettings {
 
 	bool operator==(const ClientSettings &o) const {
 		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
-			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && mouseSensitivity == o.mouseSensitivity
+			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && leafDistance == o.leafDistance && mouseSensitivity == o.mouseSensitivity
 			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume
 			&& voiceVolume == o.voiceVolume && micEnabled == o.micEnabled && pushToTalk == o.pushToTalk
 			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
-			&& sendDebugLogs == o.sendDebugLogs;
+			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && precipitation == o.precipitation && cloudSimulation == o.cloudSimulation && cloudDistance == o.cloudDistance;
 	}
 	bool operator!=(const ClientSettings &o) const { return !(*this == o); }
 
@@ -89,6 +100,7 @@ struct ClientSettings {
 			else if (key == "simulationDistance") readInt(value, simulationDistance, MIN_SIMULATION_DISTANCE, MAX_SIMULATION_DISTANCE);
 			else if (key == "lavaLightDistance") readInt(value, lavaLightDistance, MIN_LAVA_LIGHT_DISTANCE, MAX_LAVA_LIGHT_DISTANCE);
 			else if (key == "flowerDistance") readInt(value, flowerDistance, MIN_FLOWER_DISTANCE, MAX_FLOWER_DISTANCE);
+			else if (key == "leafDistance") readInt(value, leafDistance, MIN_LEAF_DISTANCE, MAX_LEAF_DISTANCE);
 			else if (key == "mouseSensitivity") readFloat(value, mouseSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY);
 			else if (key == "masterVolume") readFloat(value, masterVolume, 0.0f, 1.0f);
 			else if (key == "musicVolume") readFloat(value, musicVolume, 0.0f, 1.0f);
@@ -105,6 +117,13 @@ struct ClientSettings {
 			else if (key == "foliageSway") readBool(value, foliageSway);
 			else if (key == "riseAnimation") readBool(value, riseAnimation);
 			else if (key == "sendDebugLogs") readBool(value, sendDebugLogs);
+			else if (key == "physicalSky") readBool(value, physicalSky);
+			else if (key == "clouds") readInt(value, clouds, 0, 4);
+			else if (key == "volumetricFog") readBool(value, volumetricFog);
+			else if (key == "cloudShadows") readBool(value, cloudShadows);
+			else if (key == "precipitation") readBool(value, precipitation);
+			else if (key == "cloudSimulation") readBool(value, cloudSimulation);
+			else if (key == "cloudDistance") readInt(value, cloudDistance, 0, MAX_CLOUD_DISTANCE);
 			else if (key == "username") { if (net::validUsername(value)) username = value; }
 			else if (key == "lastServer") { if (value.size() <= 255) lastServer = value; }
 			else if (key == "msaa") {
@@ -126,6 +145,7 @@ struct ClientSettings {
 			<< "simulationDistance=" << simulationDistance << "\n"
 			<< "lavaLightDistance=" << lavaLightDistance << "\n"
 			<< "flowerDistance=" << flowerDistance << "\n"
+			<< "leafDistance=" << leafDistance << "\n"
 			<< "mouseSensitivity=" << mouseSensitivity << "\n"
 			<< "masterVolume=" << masterVolume << "\n"
 			<< "musicVolume=" << musicVolume << "\n"
@@ -143,6 +163,13 @@ struct ClientSettings {
 			<< "riseAnimation=" << riseAnimation << "\n"
 			<< "msaa=" << msaa << "\n"
 			<< "sendDebugLogs=" << sendDebugLogs << "\n"
+			<< "physicalSky=" << physicalSky << "\n"
+			<< "clouds=" << clouds << "\n"
+			<< "volumetricFog=" << volumetricFog << "\n"
+			<< "cloudShadows=" << cloudShadows << "\n"
+			<< "precipitation=" << precipitation << "\n"
+			<< "cloudSimulation=" << cloudSimulation << "\n"
+			<< "cloudDistance=" << cloudDistance << "\n"
 			<< "username=" << username << "\n"
 			<< "lastServer=" << lastServer << "\n";
 	}

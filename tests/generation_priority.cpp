@@ -127,7 +127,9 @@ struct WaterIntegrationTest {
             bool visible=false;
             for (auto origin:loader._solidStagedDataQueue.back()->ssboData)
                 visible=visible || (origin.x==64 && origin.y==64 && origin.z==0);
-            assert(visible); // Display a completed cave layer before its column completes.
+            // A completed cave layer stays hidden until every layer from the column's
+            // surface down has meshed: columns are revealed whole (Reveal.hpp).
+            assert(!visible);
         }
         // A liquid above an unfinished vertical neighbor must wait for terrain,
         // rather than treating missing data as air and creating that layer.

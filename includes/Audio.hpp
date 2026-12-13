@@ -42,6 +42,7 @@ public:
 	void blockHit(const glm::ivec3 &cell, BlockType block);
 	void click(); // a menu button, slider or list entry
 	void swing(const glm::vec3 &at); // a punch into the air
+	void toolBroken(); // the held tool wore out
 
 	// Steps, swim strokes, splashes, wind and remote punches from what the entities do
 	// this frame. entities[0] is the local player: its own wind is not placed in space.

@@ -105,10 +105,20 @@ std::array<bool, 4> waterSpreadDirections(Read& read, WaterPos p) {
     return {scores[0] == best, scores[1] == best, scores[2] == best, scores[3] == best};
 }
 
+// A filled one-block pit cannot carry any more lava away from its rim.
+template<class Read>
+bool filledLavaPit(Read& read, WaterPos below) {
+    // The lava adapter exposes falling lava as WATER_FALLING.
+    if (read(below) != WATER_FALLING || waterHole(read, below)) return false;
+    for (int d = 0; d < 4; ++d)
+        if (canWaterPass(read, below, waterSide(below, d))) return false;
+    return true;
+}
+
 // Only existing water ticks. Empty cells are created by selected spread routes,
 // never by indiscriminately recomputing every empty neighbor of a source.
 template<class Read, class Write>
-void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion = true) {
+void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion = true, bool lava = false) {
     char current = read(p);
     if (!isWater(current)) return;
     if (current != WATER) {
@@ -118,7 +128,8 @@ void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion
         if (!isWater(current)) return;
     }
     auto below = waterOffset(p, 0,-1,0);
-    bool down = canWaterPass(read, p, below) && read(below) != WATER;
+    bool hole = waterHole(read, p) && !(lava && filledLavaPit(read, below));
+    bool down = hole && read(below) != WATER;
     if (down) {
         char next = computeWaterStateAt(read, below, sourceConversion);
         if (next != read(below)) write(below, next);
@@ -127,7 +138,7 @@ void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion
     for (int d = 0; d < 4; ++d) sources += read(waterSide(p, d)) == WATER;
     // Pouring cells spread sideways only with three source neighbors. When
     // downward replacement is blocked, sources may still feed their banks.
-    if (down ? sources < 3 : (current != WATER && waterHole(read, p))) return;
+    if (down ? sources < 3 : (current != WATER && hole)) return;
     if (waterAmount(current) <= 1) return;
     auto directions = waterSpreadDirections(read, p);
     for (int d = 0; d < 4; ++d) if (directions[d]) {
@@ -150,5 +161,5 @@ void processLavaTick(Read& read, Write write, WaterPos p) {
         return isWater(b) ? char(STONE) : lavaAsWater(b);
     };
     auto lavaWrite = [&](WaterPos q, char b) { write(q, waterAsLava(b)); };
-    processWaterTick(lavaRead, lavaWrite, p, false);
+    processWaterTick(lavaRead, lavaWrite, p, /*sourceConversion=*/false, /*lava=*/true);
 }

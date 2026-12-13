@@ -88,6 +88,7 @@ class Chunk
 		void appendOres(std::vector<SubChunk::Ore> &out); // of the current meshes (F8 view)
 		void loadBlocks();
 		const CaveGenerator::Column& caveColumn(int x, int z);
+		const CaveGenerator::Column* caveColumns(); // CHUNK_SIZE^2, index z*CHUNK_SIZE+x
 		bool surfaceCave(int x, int z);
 		int maxGenerationLayer() const;
 		int lowestSurfaceLayer() const; // layer holding the column's lowest surface point
@@ -97,6 +98,8 @@ class Chunk
 		// this column, cleared when it leaves the displayed set. revealMs is the
 		// rise start on revealClockMs(), 0 for no animation.
 		std::atomic_bool revealed{false};
+		// See-through leaves (near the player, ChunkLoader::updateLeafColumns); solid otherwise.
+		std::atomic_bool fancyLeaves{false};
 		std::atomic<uint32_t> revealMs{0};
 		std::unique_ptr<SubChunk> generateLayer(int layer);
 		// LOD upgrade through the generation queue: beginUpgrade (before any job),

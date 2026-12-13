@@ -112,7 +112,7 @@ static void accents(UI &ui)
 		for (unsigned c : chars)
 			ui.onChar(c);
 		for (int i = 0; i < backspaces; ++i)
-			ui.onKey(GLFW_KEY_BACKSPACE, GLFW_PRESS);
+			ui.onKey(GLFW_KEY_BACKSPACE, 0, GLFW_PRESS, 0);
 		ui.beginFrame(1920, 1080, 0, 0);
 		ui.textField(id, value, 960, 540, 600, 60, 200, accept);
 		ui.endFrame();
