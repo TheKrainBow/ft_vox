@@ -1,7 +1,7 @@
 #version 430 core
 // Temporal accumulation of the clouds: each frame's raymarch (clouds.frag, jittered
 // per frame) blends into the history, reprojected for the camera's rotation. The
-// history is clamped to the new frame's 3x3 neighbourhood (5x5 if sparse), so it cannot ghost. Only
+// history is clamped to the new frame's 3x3 neighbourhood, so it cannot ghost. Only
 // neighbours at about this texel's depth count: at a block's (or the held item's)
 // edge the block's clear air widened the range, so a sky texel kept the "no cloud"
 // it had while the edge covered it, the bright sky showing as an outline.
@@ -30,21 +30,24 @@ void main()
 	if (!historyValid) { FragColor = c; return; }
 	vec2 texel = 1.0 / vec2(textureSize(current, 0));
 	float here = viewDistance(texCoords);
-	// Too few such neighbours (right at a silhouette): the range shrank to this frame's
-	// own noisy raymarch and showed as specks; then the 5x5 counts too.
-	vec4 lo = c, hi = c;
-	int found = 0;
-	for (int ring = 1; ring <= 2 && found < 4; ++ring)
-		for (int y = -ring; y <= ring; ++y)
-			for (int x = -ring; x <= ring; ++x) {
-				if (max(abs(x), abs(y)) != ring) continue; // this ring only
-				vec2 uv = texCoords + vec2(x, y) * texel;
-				float d = viewDistance(uv);
-				if (abs(d - here) / min(d, here) > 0.1) continue;
-				vec4 s = texture(current, uv);
-				lo = min(lo, s), hi = max(hi, s);
-				++found;
-			}
+	// At a silhouette (a neighbour at another depth) no history: reprojected for
+	// rotation only, it may hold the block's clear air from where the edge was, and the
+	// clamp range of the noisy raymarch let it through as specks. There the frame's own
+	// texels at this depth in the 5x5 are averaged instead.
+	vec4 lo = c, hi = c, sum = vec4(0.0);
+	int same = 0;
+	bool edge = false;
+	for (int y = -2; y <= 2; ++y)
+		for (int x = -2; x <= 2; ++x) {
+			vec2 uv = texCoords + vec2(x, y) * texel;
+			float d = viewDistance(uv);
+			bool near = abs(x) <= 1 && abs(y) <= 1;
+			if (abs(d - here) / min(d, here) > 0.1) { edge = edge || near; continue; }
+			vec4 s = texture(current, uv);
+			sum += s, ++same;
+			if (near) lo = min(lo, s), hi = max(hi, s);
+		}
+	if (edge) { FragColor = sum / float(same); return; }
 	vec4 v = inverseProjection * vec4(texCoords * 2.0 - 1.0, 1.0, 1.0);
 	vec3 dir = invViewRot * (v.xyz / v.w);
 	vec4 clip = prevViewProj * vec4(dir, 0.0);
