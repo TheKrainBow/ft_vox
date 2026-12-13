@@ -52,6 +52,7 @@ float lightTransmittance(vec3 p, int n)
 		if (p.y > cloudTop) break;
 		vec2 uv = weatherUV(p);
 		if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+		sampleStep = step;
 		sum += cloudDensity(p, uv, true) * step;
 		step *= 1.8;
 	}
@@ -123,7 +124,7 @@ void main()
 			float shape = clamp(remap(n.r, 0.4, 0.9, 0.0, 1.0), 0.0, 1.0); // the noise's 2%..98%
 			float d = clamp(remap(shape, 1.0 - a.x, 1.0, 0.0, 1.0), 0.0, 1.0) * clamp(a.y * 2.0, 0.0, 1.0);
 			transmittance = 1.0 - d;
-			radiance = (light * (0.6 + 0.4 * phase) * 0.5 + ambient) * d;
+			radiance = (light * (0.6 + 0.4 * phase) * 0.5 + ambient + (flashCount > 0 ? flashLight(p) * 0.3 : vec3(0.0))) * d;
 			weightedT = t, weightSum = 1.0;
 		}
 	} else {
@@ -138,6 +139,7 @@ void main()
 		for (int i = 0; i < 3 * steps && samples < steps && t < t1 && transmittance > 0.01; ++i) {
 			vec3 p = cameraPos + dir * t;
 			float dt = clamp(t * stepGrow, minStep, 64.0);
+			sampleStep = dt;
 			if (coarse) {
 				float run = emptyRun(p, dir, fogEnabled);
 				if (run > 0.0) { t += run + j * dt; continue; }
@@ -150,6 +152,7 @@ void main()
 			float ts = t;
 			t += dt;
 			detailFade = 1.0 - smoothstep(0.5, 0.8, ts / maxDistance);
+			sampleStep = dt;
 			float d = density(p, false);
 			if (d <= 0.0) {
 				coarse = ++misses >= 4;

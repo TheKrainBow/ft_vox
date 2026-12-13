@@ -17,6 +17,7 @@ void main()
 	float length = (layerMax - layerMin) / max(lightDir.y, 0.05);
 	const int STEPS = 16;
 	float dt = length / float(STEPS), sum = 0.0;
+	sampleStep = dt;
 	for (int i = 0; i < STEPS; ++i) {
 		vec3 q = p + lightDir * (float(i) + 0.5) * dt;
 		sum += cloudDensity(q, weatherUV(q), true) * dt;

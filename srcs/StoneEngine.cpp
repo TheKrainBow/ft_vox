@@ -4500,8 +4500,9 @@ void StoneEngine::initCloudNoise()
 		const int size = i ? 32 : 128;
 		glGenTextures(1, &_cloudNoise[i]);
 		glBindTexture(GL_TEXTURE_3D, _cloudNoise[i]);
-		glTexStorage3D(GL_TEXTURE_3D, 1, GL_RGBA8, size, size, size);
-		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		// Mip levels: far samples read coarser ones (clouds_density.glsl noiseLod).
+		glTexStorage3D(GL_TEXTURE_3D, int(std::log2(size)) + 1, GL_RGBA8, size, size, size);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		for (GLenum wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
 			glTexParameteri(GL_TEXTURE_3D, wrap, GL_REPEAT);
@@ -4510,7 +4511,9 @@ void StoneEngine::initCloudNoise()
 		glUniform1i(glGetUniformLocation(program, "detail"), i);
 		glDispatchCompute(GLuint(size / 4), GLuint(size / 4), GLuint(size / 4));
 	}
-	glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
+	glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
+	for (GLuint tex : _cloudNoise)
+		glGenerateTextureMipmap(tex);
 	glBindTexture(GL_TEXTURE_3D, 0);
 	glUseProgram(0);
 	// Kept (not deleted) so F3+S can rebuild it from the file; it only runs here.

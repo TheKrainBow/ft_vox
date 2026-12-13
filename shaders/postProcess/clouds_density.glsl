@@ -27,6 +27,11 @@ uniform float simTime;         // seconds, wrapped: fog flowing down the slopes
 uniform sampler2D weatherD;    // low clouds min/max y, ground fog min/max y
 uniform sampler2D weatherE;    // altocumulus min/max y, cirrus min/max y
 float detailFade = 1.0;        // 0 skips the detail erosion (far samples: too small to see)
+// Blocks between the samples of the current ray: the noise is read from the mip level
+// whose texels are about half that (far and light samples: coarser, cache-friendly,
+// no shimmer). 0: the full texture.
+float sampleStep = 0.0;
+float noiseLod(float texelBlocks) { return max(0.0, log2(max(sampleStep, 1e-3) / texelBlocks) - 1.0); }
 float stormShade = 0.0;        // set by cloudDensity: how much of it is storm cloud (cumulonimbus 1, nimbostratus 0.6)
 
 float remap(float v, float a, float b, float c, float d) { return c + (v - a) / max(b - a, 1e-5) * (d - c); }
@@ -90,7 +95,7 @@ float groundFog(vec3 p, vec2 uv)
 	vec3 q = p + shapeOffset * 0.5;
 	float n;
 	if (simTime <= 0.0) // Flowing fog off: still wisps, no slope to read
-		n = texture(shapeNoise, q / (shapeScale * 0.5)).g;
+		n = textureLod(shapeNoise, q / (shapeScale * 0.5), noiseLod(shapeScale / 256.0)).g;
 	else {
 		// Cold fog slides down the slopes: its wisps stream along the downhill direction.
 		vec2 texel = 1.0 / vec2(textureSize(terrainHeight, 0));
@@ -103,8 +108,9 @@ float groundFog(vec3 p, vec2 uv)
 		const float PERIOD = 10.0; // seconds: at most 20 blocks of drift per sample
 		float phase0 = fract(simTime / PERIOD), phase1 = fract(simTime / PERIOD + 0.5);
 		vec3 drift = vec3(flow.x, 0.0, flow.y) * PERIOD;
-		n = mix(texture(shapeNoise, (q - drift * phase0) / (shapeScale * 0.5)).g, // slow wisps
-			texture(shapeNoise, (q - drift * phase1) / (shapeScale * 0.5)).g, abs(2.0 * phase0 - 1.0));
+		float lod = noiseLod(shapeScale / 256.0);
+		n = mix(textureLod(shapeNoise, (q - drift * phase0) / (shapeScale * 0.5), lod).g, // slow wisps
+			textureLod(shapeNoise, (q - drift * phase1) / (shapeScale * 0.5), lod).g, abs(2.0 * phase0 - 1.0));
 	}
 	// Thins over the top third of the layer, with a wavy surface from the noise.
 	return c.x * (1.0 - smoothstep(top - c.y * 0.6, top, p.y + (n - 0.5) * c.y * 0.4)) * mix(0.5, 1.0, n) * fogDensity;
@@ -150,8 +156,9 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	// The cumulonimbus anvil spreads under its top.
 	cover = min(1.0, cover + 0.4 * anvil);
 	// Cirrus: streaks, from stretched noise (a second sample on its borders only).
-	vec4 n = cirrus < 1.0 ? texture(shapeNoise, q / shapeScale) : vec4(0.0);
-	if (cirrus > 0.0) n = mix(n, texture(shapeNoise, vec3(q.x * 0.35, q.y, q.z * 1.5) / shapeScale), cirrus);
+	float lod = noiseLod(shapeScale / 128.0);
+	vec4 n = cirrus < 1.0 ? textureLod(shapeNoise, q / shapeScale, lod) : vec4(0.0);
+	if (cirrus > 0.0) n = mix(n, textureLod(shapeNoise, vec3(q.x * 0.35, q.y, q.z * 1.5) / shapeScale, lod), cirrus);
 	float fbm = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
 	float shape = remap(n.r, fbm - 1.0, 1.0, 0.0, 1.0);
 	shape = clamp(remap(shape, 0.55, 0.95, 0.0, 1.0), 0.0, 1.0); // the noise's 2%..98%: spread it over 0..1
@@ -160,7 +167,7 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	float d = clamp(remap(shape * shapeH, 1.0 - cover * 0.85, 1.0, 0.0, 1.0), 0.0, 1.0);
 	if (d <= 0.0) return 0.0;
 	if (!cheap && detailFade > 0.0) {
-		vec3 e = texture(detailNoise, (p + detailOffset) / detailScale).rgb;
+		vec3 e = textureLod(detailNoise, (p + detailOffset) / detailScale, noiseLod(detailScale / 32.0)).rgb;
 		float erosion = e.r * 0.625 + e.g * 0.25 + e.b * 0.125;
 		erosion = mix(erosion, 1.0 - erosion, clamp(h * 4.0, 0.0, 1.0)); // wispy bottoms, billowy tops
 		d = clamp(remap(d, erosion * 0.35 * detailFade, 1.0, 0.0, 1.0), 0.0, 1.0);
