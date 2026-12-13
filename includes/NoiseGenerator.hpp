@@ -6,7 +6,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 10
+#define NB_BIOMES 11
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -17,8 +17,13 @@ enum Biome {
 	BEACH,
 	RIVER,
 	STONE_PLATEAU,
-	SNOW_FOREST
+	SNOW_FOREST,
+	DENSE_SNOW_FOREST
 };
+
+inline constexpr bool isSnowForest(int biome) {
+	return biome == SNOW_FOREST || biome == DENSE_SNOW_FOREST;
+}
 
 // What each biome gives the weather above it (Weather.hpp averages it over a region):
 // a mean temperature (C), how far the dew point sits below it (C: dry air is far),
@@ -49,9 +54,17 @@ struct SplineData {
 	SplineInterpolator peaksValleysSpline;
 };
 
+struct OakSite {
+	static constexpr int radius = 3;
+	ivec3 ground; // Local x/z, world elevation. Nearby crowns can reach into this column.
+	uint64_t variant;
+};
+
 class NoiseGenerator {
 	public:
 		struct PerlinMap {
+			std::vector<OakSite> oaks;
+			std::vector<ivec3> spruces; // Local x/z, world ground height
 			double *heightMap = nullptr;
 			float *treeMap = nullptr;
 			float *grassMap = nullptr;           // probability for short grass
@@ -122,6 +135,7 @@ class NoiseGenerator {
 		double getGrassNoise(ivec2 pos);
 		double getFlowerBaseNoise(ivec2 pos);
 		double getFlowerClusterNoise(ivec2 pos, int channel);
+		void   buildOakSites(PerlinMap *map);
 		void   buildPlantMaps(PerlinMap* map, int resolution);
 
 		size_t _seed;

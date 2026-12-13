@@ -46,6 +46,8 @@ class SubChunk
 		uint8_t						_uniformBlock = 0;
 		double						**_heightMap;
 		Biome						**_biomeMap;
+		const std::vector<OakSite>* _oaks;
+		const std::vector<ivec3>* _spruces;
 		float						**_treeMap;
 		float						**_grassMap;
 		float						**_flowerMask;
@@ -92,17 +94,15 @@ class SubChunk
 		void loadHeight(int prevResolution);
 		void loadBiome(int prevResolution);
 		void loadOcean(int x, int z, int ground, int seaLevel);
-		void loadPlaine(int x, int z, size_t ground);
 		void loadPlainsRare(int x, int z, size_t ground);
-		void loadPlainsPatches(int x, int z, size_t ground, bool shaded);
+		void loadGroundCover(int x, int z, int ground, bool shaded);
 		void loadMountain(int x, int z, size_t ground);
 		void loadDesert(int x, int z, size_t ground);
 		void loadBeach(int x, int z, size_t ground);
 		void loadSnowy(int x, int z, size_t ground);
 		void loadSnowForest(int x, int z, size_t ground);
-		void plantSpruce(int x, int y, int z);
+		void loadSpruces();
 		void loadPlainsOaks(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
-		float treeProbabilityAt(int x, int z, std::unique_ptr<NoiseGenerator>& noise);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);
 		// Local cells of plants every `step` blocks, read under one lock.
@@ -138,6 +138,8 @@ class SubChunk
 		void adoptResolution(SubChunk& generated, PerlinMap *map);
 		// Reads the column's shared map from now on (it holds the same values).
 		void adoptMap(PerlinMap *map) {
+			_oaks = &map->oaks;
+			_spruces = &map->spruces;
 			_heightMap = &map->heightMap; _biomeMap = &map->biomeMap; _treeMap = &map->treeMap;
 		}
 		void clearFaces();

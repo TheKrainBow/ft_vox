@@ -1,7 +1,4 @@
-// Columns upgraded from LOD 2 to full detail must grow the same trees as columns
-// loaded at full detail. The upgrade generates finer layers beside the shown
-// coarse ones: tree tops that spill into another layer or column, and the
-// free-space check before planting, must not go through the coarse blocks.
+// Upgrading a coarse column must restore every oak trunk and crown at its original position.
 #include "World.hpp"
 #include <cassert>
 #include <iostream>
@@ -18,15 +15,81 @@ static bool allFullDetail(World& world) {
 	return true;
 }
 
-static size_t countLogs(World& world, ivec2 center) {
-	size_t logs = 0;
-	for (int cz = center.y - 5; cz <= center.y + 5; ++cz) for (int cx = center.x - 5; cx <= center.x + 5; ++cx)
-	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) for (int y = 0; y < 320; ++y)
-		logs += world.chunkMgr.getBlock({cx, cz}, {cx * CHUNK_SIZE + x, y, cz * CHUNK_SIZE + z}) == OAK_LOG;
-	return logs;
+static std::vector<ivec3> oakBlocks(World& world, ivec2 center) {
+	std::vector<ivec3> blocks;
+	int complete = 0, clipped = 0, crossing = 0;
+	std::vector<ivec3> roots;
+	for (int cz = center.y - 5; cz <= center.y + 5; ++cz)
+	for (int cx = center.x - 5; cx <= center.x + 5; ++cx) {
+		ivec2 column(cx, cz);
+		auto* map = world.chunkMgr._chunkLoader.getNoiseGenerator().getPerlinMap(column, 1);
+		for (int z = 0; z < CHUNK_SIZE; ++z)
+		for (int x = 0; x < CHUNK_SIZE; ++x) {
+			const int index = z * CHUNK_SIZE + x;
+			const ivec3 ground(cx * CHUNK_SIZE + x, int(map->heightMap[index]), cz * CHUNK_SIZE + z);
+			auto at = [&](int height) {
+				return world.chunkMgr.getBlock(column, ground + ivec3(0, height, 0));
+			};
+			if (at(1) != OAK_LOG) continue;
+			assert(map->biomeMap[index] == PLAINS && at(0) == GRASS);
+			for (int h = 1; h <= 6; ++h) {
+				assert(at(h) == (h <= 4 ? OAK_LOG : LEAF));
+				blocks.push_back(ground + ivec3(0, h, 0));
+			}
+
+			// Check the silhouette on both axes, including across chunk seams.
+			int missing = 0;
+			bool clear = true;
+			for (int h = 3; h <= 5; ++h)
+			for (const ivec3 dir : {ivec3(1,0,0), ivec3(-1,0,0), ivec3(0,0,1), ivec3(0,0,-1)})
+			for (int distance = 1; distance <= 7 - h; ++distance) {
+				const ivec3 cell = ground + ivec3(0,h,0) + dir * distance;
+				const ivec2 owner = glm::floor(glm::dvec2(cell.x, cell.z) / double(CHUNK_SIZE));
+				if (std::abs(owner.x - center.x) > 5 || std::abs(owner.y - center.y) > 5) {
+					clear = false;
+					continue;
+				}
+				const auto block = world.chunkMgr.getBlock(owner, cell);
+				if (distance == 7 - h) {
+					assert(block != LEAF);
+					continue;
+				}
+				if (block == LEAF) {
+					blocks.push_back(cell);
+					if (owner != column) ++crossing;
+				} else if (block == AIR) {
+					assert(distance == 6 - h);
+					++missing;
+				} else clear = false; // hillside
+			}
+			if (clear) {
+				assert(missing <= 1);
+				if (missing) ++clipped;
+				else ++complete;
+			}
+			roots.push_back(ground);
+		}
+	}
+	assert(complete > 0 && clipped > 0 && crossing > 0);
+	int grouped = 0, isolated = 0;
+	for (const auto& root : roots) {
+		int nearest = INT_MAX;
+		for (const auto& other : roots) {
+			if (&root == &other) continue;
+			const int dx = root.x - other.x, dz = root.z - other.z;
+			nearest = std::min(nearest, dx * dx + dz * dz);
+		}
+		assert(nearest >= 8 * 8);
+		if (nearest < 12 * 12) ++grouped;
+		if (nearest >= 18 * 18) ++isolated;
+	}
+	assert(grouped > 0 && isolated > 0);
+	std::cout << roots.size() << " oaks, " << grouped << " with a neighbor closer than 12 blocks, "
+		<< isolated << " with at least 18 blocks of space in the sample\n";
+	return blocks;
 }
 
-static size_t load(ThreadPool& pool, Chrono& chrono, bool upgrade) {
+static std::vector<ivec3> load(ThreadPool& pool, Chrono& chrono, bool upgrade) {
 	World world(42, pool, chrono);
 	world.chunkMgr.setRenderDistance(12);
 	world.chunkMgr.setLodDistance(upgrade ? 2 : 0);
@@ -44,18 +107,16 @@ static size_t load(ThreadPool& pool, Chrono& chrono, bool upgrade) {
 	wait([&] { return allFullDetail(world); });
 	assert(allFullDetail(world));
 	std::this_thread::sleep_for(std::chrono::seconds(1)); // last remeshes and replays
-	return countLogs(world, world.camera.getChunkPosition(CHUNK_SIZE));
+	return oakBlocks(world, world.camera.getChunkPosition(CHUNK_SIZE));
 }
 
 static void run() {
 	ThreadPool pool(std::max(2u, std::thread::hardware_concurrency() - 1));
 	Chrono chrono;
-	const size_t direct = load(pool, chrono, false);
-	const size_t upgraded = load(pool, chrono, true);
-	std::cout << "logs near spawn: " << direct << " loaded at full detail, " << upgraded << " after the LOD upgrade" << std::endl;
-	assert(direct > 0);
-	// Generation is not bit-exact between runs; the upgrade used to lose about 40%.
-	assert(upgraded * 10 >= direct * 9 && upgraded * 10 <= direct * 11);
+	const auto direct = load(pool, chrono, false);
+	const auto upgraded = load(pool, chrono, true);
+	assert(direct == upgraded);
+	std::cout << direct.size() << " oak trunk and crown blocks matched after the LOD upgrade" << std::endl;
 }
 };
 

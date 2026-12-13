@@ -243,8 +243,13 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 	temp = std::clamp(temp + tempBias, -1.0, 1.0);
 	humidity = std::clamp(humidity + humidBias, -1.0, 1.0);
 
-	if (temp <= -0.2)
-		return !shore && humidity > 0.43 ? SNOW_FOREST : SNOWY;
+	if (temp <= -0.2) {
+		if (shore || humidity <= 0.43) return SNOWY;
+		// Blend broad stands with smaller breaks along their boundaries.
+		const double density = singleNoise(pos.x / 240.0 + 51.5, pos.y / 240.0 - 17.5)
+			+ 0.3 * singleNoise(pos.x / 70.0, pos.y / 70.0);
+		return density > 0.0 ? DENSE_SNOW_FOREST : SNOW_FOREST;
+	}
 	if (shore) return BEACH;
 
 	// Climate-driven biomes
@@ -390,6 +395,7 @@ void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution
 	// Rebuild downsampled plant maps for this resolution
 	buildTreeMap(map, newResolution);
 	buildPlantMaps(map, newResolution);
+	buildOakSites(map);
 }
 
 
@@ -430,6 +436,8 @@ PerlinMap *NoiseGenerator::adoptPerlinMap(const PerlinMap &finer)
 	copyArray(map->flowerR, finer.flowerR);
 	copyArray(map->flowerY, finer.flowerY);
 	copyArray(map->flowerB, finer.flowerB);
+	map->oaks = finer.oaks;
+	map->spruces = finer.spruces;
 	map->position = finer.position;
 	map->size = finer.size;
 	map->heighest = finer.heighest;
@@ -474,6 +482,7 @@ PerlinMap *NoiseGenerator::buildPerlinMap(ivec2 pos, int size, int resolution)
 	}
 	buildTreeMap(map, resolution);
 	buildPlantMaps(map, resolution);
+	buildOakSites(map);
 	return (map);
 }
 
@@ -604,6 +613,51 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 							map->position.y * map->size + z };
 		map->treeMap[z * map->size + x] = getTreeProbability(worldXZ);
 	}
+
+	// Include roots up to two blocks outside the column. Each layer builds
+	// its own crown slice without waiting for any neighboring chunk.
+	map->spruces.clear();
+	const int size = map->size;
+	const ivec2 origin = map->position * size;
+	auto cached = [&](int x, int z) {
+		return x >= 0 && x < size && z >= 0 && z < size && x % resolution == 0 && z % resolution == 0;
+	};
+	auto probability = [&](int x, int z) {
+		if (cached(x, z)) return map->treeMap[z * size + x];
+		return float(getTreeProbability(origin + ivec2(x, z)));
+	};
+	auto elevation = [&](int x, int z) {
+		if (cached(x, z)) return map->heightMap[z * size + x];
+		return getHeight(origin + ivec2(x, z));
+	};
+	auto fits = [&](int x, int z, float score, int ground) {
+		for (int dz = -2; dz <= 2; ++dz)
+		for (int dx = -2; dx <= 2; ++dx) {
+			if (probability(x + dx, z + dz) > score + 0.02) return false;
+		}
+		// Check the lowest leaf at each distance against the terrain.
+		for (int dz = -2; dz <= 2; ++dz)
+		for (int dx = -2; dx <= 2; ++dx) {
+			const int distance = std::abs(dx) + std::abs(dz);
+			if (distance == 0 || distance > 2) continue;
+			if (int(elevation(x + dx, z + dz)) >= ground + 4 + distance) return false;
+		}
+		return true;
+	};
+	for (int z = -2; z < size + 2; ++z)
+	for (int x = -2; x < size + 2; ++x) {
+		if (x % resolution || z % resolution) continue;
+		const float score = probability(x, z);
+		if (score <= 0.64) continue;
+		const ivec2 pos = origin + ivec2(x, z);
+		const double height = elevation(x, z);
+		const Biome biome = cached(x, z) ? map->biomeMap[z * size + x] : getBiome(pos, height);
+		if (!isSnowForest(biome)) continue;
+		const uint64_t cell = (uint64_t(uint32_t(pos.x)) << 32) | uint32_t(pos.y);
+		if (biome == SNOW_FOREST && (detmath::splitmix64(cell ^ _seed) & 1)) continue;
+		const int ground = int(height) / resolution * resolution;
+		if (fits(x, z, score, ground)) map->spruces.push_back({x, ground, z});
+	}
 }
 
 double NoiseGenerator::getGrassNoise(ivec2 pos)
@@ -695,6 +749,42 @@ void NoiseGenerator::buildPlantMaps(PerlinMap* map, int resolution)
 			map->flowerY[idx]    = y;
 			map->flowerB[idx]    = b;
 		}
+	}
+}
+
+// Keep local maxima of a seeded world-space field. Every column considers the
+// same competitors across its borders, including trees rooted just outside it.
+void NoiseGenerator::buildOakSites(PerlinMap *map)
+{
+	map->oaks.clear();
+	if (map->resolution > 4) return;
+	auto priority = [this](int x, int z) {
+		const uint64_t key = (uint64_t(uint32_t(x)) << 32) | uint32_t(z);
+		return detmath::splitmix64(key ^ _seed);
+	};
+	auto wins = [&](ivec2 pos, uint64_t score) {
+		// Broad changes in density form groves. A smaller field breaks them
+		// into groups, with an eight-block minimum between seven-wide crowns.
+		const double grove = singleNoise(pos.x / 96.0 + 37.5, pos.y / 96.0 - 14.5);
+		const double group = singleNoise(pos.x / 29.0 - 21.5, pos.y / 29.0 + 83.5);
+		const int spacing = std::clamp(int(13.0 + 10.0 * grove + 6.0 * group), 8, 19);
+		for (int dz = 1 - spacing; dz < spacing; ++dz)
+		for (int dx = 1 - spacing; dx < spacing; ++dx) {
+			if (dx*dx + dz*dz >= spacing*spacing) continue;
+			if (priority(pos.x + dx, pos.y + dz) > score) return false;
+		}
+		return true;
+	};
+	const int size = map->size;
+	for (int z = -OakSite::radius; z < size + OakSite::radius; ++z)
+	for (int x = -OakSite::radius; x < size + OakSite::radius; ++x) {
+		const ivec2 pos = map->position * size + ivec2(x, z);
+		const uint64_t score = priority(pos.x, pos.y);
+		// Only the highest 1/64 of samples compete for a trunk.
+		if ((score >> 58) != 63 || !wins(pos, score)) continue;
+		const double height = getHeight(pos);
+		if (getBiome(pos, height) != PLAINS || 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
+		map->oaks.push_back({{x, int(height), z}, detmath::splitmix64(score)});
 	}
 }
 

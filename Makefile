@@ -742,7 +742,7 @@ test: test-server-chunks
 .PHONY: test-server
 test-server: $(SERVER_NAME)
 	! ldd ./$(SERVER_NAME) | grep -iE 'libGL|glfw|X11'
-	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 3e1a1ddf465d2cd4
+	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 09011b0be4360101
 	@echo "Server builds without GL and matches the golden hash passed"
 
 test: test-server

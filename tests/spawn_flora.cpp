@@ -55,18 +55,54 @@ int main()
 		ivec3 cell(snowyForest.x * CHUNK_SIZE + x, int(snowMap->heightMap[i]) + 1,
 			snowyForest.y * CHUNK_SIZE + z);
 		BlockType plant = loader.getBlock(snowyForest, cell);
-		if (snowMap->biomeMap[i] == SNOW_FOREST) assert(plant != OAK_LOG);
+		if (isSnowForest(snowMap->biomeMap[i])) assert(plant != OAK_LOG);
 		if (plant == SPRUCE_LOG) {
 			assert(loader.getBlock(snowyForest, cell + ivec3(0,13,0)) == LEAF);
 			++trunks;
 		}
 		if (plant == SNOW_BUSH) {
-			assert(snowMap->biomeMap[i] == SNOW_FOREST);
+			assert(isSnowForest(snowMap->biomeMap[i]));
 			assert(loader.getBlock(snowyForest, cell - ivec3(0,1,0)) == SNOW);
 			++snowBushes;
 		}
 	}
 	assert(trunks > 0 && snowBushes > 0 && snowBushes < CHUNK_SIZE);
+	// Compare two 2x2 stands fully inside their respective seed 42 biomes.
+	auto countSpruces = [&](ivec2 start, Biome biome) {
+		int count = 0, borderLeaves = 0;
+		for (int dz = 0; dz < 2; ++dz) for (int dx = 0; dx < 2; ++dx) {
+			ivec2 column = start + ivec2(dx, dz);
+			SpawnFloraTest::load(loader, column);
+			auto* terrain = loader.getNoiseGenerator().getPerlinMap(column, 1);
+			for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) {
+				const int i = z * CHUNK_SIZE + x;
+				assert(terrain->biomeMap[i] == biome);
+				ivec3 cell(column.x * CHUNK_SIZE + x, int(terrain->heightMap[i]) + 1,
+					column.y * CHUNK_SIZE + z);
+				if (loader.getBlock(column, cell) != SPRUCE_LOG) continue;
+				++count;
+				// Rebuild the far side of the crown in isolation. No queued
+				// writes from the trunk column can fill missing leaves here.
+				for (ivec3 offset : {ivec3(2,0,0), ivec3(-2,0,0), ivec3(0,0,2), ivec3(0,0,-2)}) {
+					const ivec3 leaf = cell + offset + ivec3(0,6,0);
+					ivec2 pos(leaf.x / CHUNK_SIZE, leaf.z / CHUNK_SIZE);
+					if (pos == column) continue;
+					auto* adjacent = loader.getNoiseGenerator().getPerlinMap(pos, 1);
+					Chunk rebuilt(pos, adjacent, caves, loader, pool, 1);
+					auto layer = rebuilt.generateLayer(leaf.y / CHUNK_SIZE);
+					const char block = layer->getBlock(leaf % CHUNK_SIZE);
+					assert(block == LEAF || block == SPRUCE_LOG);
+					++borderLeaves;
+				}
+			}
+		}
+		assert(borderLeaves > 0);
+		return count;
+	};
+	const int regular = countSpruces({55, 43}, SNOW_FOREST);
+	const int dense = countSpruces({54, 38}, DENSE_SNOW_FOREST);
+	std::cout << "Spruces in four chunks: " << regular << " regular, " << dense << " dense" << std::endl;
+	assert(regular > 0 && regular < dense);
 	// Finish asynchronous builds before touching their staging queues.
 	pool.joinThreads();
 	// The splash polls readiness while workers remesh neighboring terrain.
