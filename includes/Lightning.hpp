@@ -210,8 +210,9 @@ struct Gatherer {
 	float start = 0.0f, arrive = 0.0f;
 };
 
-// 5 to 9 sparks from 80 to 200 blocks around `top`, arriving one after another; the
-// last at the end of the lead, when the bolt strikes.
+// 5 to 9 sparks from 80 to 200 blocks around `top`, setting off over the first half
+// of the lead (the earlier, the slower) and arriving almost together, in its last 6 %;
+// the last when the bolt strikes.
 inline std::vector<Gatherer> gatherers(uint32_t seed, glm::vec3 top, float lead)
 {
 	std::vector<Gatherer> out;
@@ -227,8 +228,8 @@ inline std::vector<Gatherer> gatherers(uint32_t seed, glm::vec3 top, float lead)
 		subdivide(seed, n, from, top, 4, 1.0f, pieces, &g.path);
 		for (glm::vec3 &p : g.path) // kept in the cloud
 			p.y = std::clamp(p.y, top.y - 4.0f, top.y + 25.0f);
-		g.arrive = i == count - 1 ? lead : lead * (0.4f + 0.55f * unit(seed, 12400 + i));
-		g.start = std::max(0.0f, g.arrive - distance / (100.0f + 100.0f * unit(seed, 12500 + i)));
+		g.arrive = i == count - 1 ? lead : lead * (0.94f + 0.06f * unit(seed, 12400 + i));
+		g.start = lead * 0.5f * unit(seed, 12500 + i);
 		out.push_back(std::move(g));
 	}
 	return out;
@@ -252,15 +253,18 @@ inline std::vector<Segment> gathererTrail(const Gatherer &g, float t)
 	return out;
 }
 
-// How much of the charge has reached the point (0..1): the share of gatherers arrived.
+// How much charge the point over the spot holds (0..1): it grows as the gatherers close
+// in (their mean progress, squared: slow, then fast), full when the last one arrives.
 inline float gathered(const std::vector<Gatherer> &gs, float t)
 {
 	if (gs.empty())
 		return 0.0f;
-	int arrived = 0;
-	for (const Gatherer &g : gs)
-		arrived += t >= g.arrive;
-	return float(arrived) / float(gs.size());
+	float sum = 0.0f;
+	for (const Gatherer &g : gs) {
+		const float p = std::clamp((t - g.start) / std::max(0.01f, g.arrive - g.start), 0.0f, 1.0f);
+		sum += p * p;
+	}
+	return sum / float(gs.size());
 }
 
 // Seconds after the message when nothing of it shows any more.

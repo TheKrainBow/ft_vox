@@ -50,12 +50,14 @@ int main()
 	for (const Gatherer &g : gs) {
 		const float far = glm::length(glm::vec2(g.path.front().x - base.x, g.path.front().z - base.z));
 		assert(far >= 79.0f && far <= 201.0f && g.path.back() == base);
-		assert(g.start >= 0.0f && g.start < g.arrive && g.arrive <= 2.0f);
+		assert(g.start >= 0.0f && g.start <= 1.0f && g.arrive >= 0.94f * 2.0f && g.arrive <= 2.0f); // almost together
 		assert(gathererTrail(g, g.start * 0.5f).empty() && !gathererTrail(g, (g.start + g.arrive) * 0.5f).empty());
 		assert(gathererTrail(g, g.arrive + 0.2f).empty());
 		last = std::max(last, g.arrive);
 	}
 	assert(last == 2.0f && gathered(gs, 0.0f) == 0.0f && gathered(gs, 1.99f) < 1.0f && gathered(gs, 2.0f) == 1.0f);
+	for (float t = 0.05f; t <= 2.0f; t += 0.05f)
+		assert(gathered(gs, t) >= gathered(gs, t - 0.05f)); // the point only grows
 	assert(afterglow(0.5f, lead) == 0.0f && afterglow(lead, lead) > 0.29f && afterglow(lead + 3.0f, lead) < 0.01f);
 
 	// The lightning command's aim: the first block on the ray, through cells in order.
