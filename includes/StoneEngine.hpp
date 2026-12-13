@@ -271,6 +271,7 @@ class StoneEngine {
 		static constexpr GLenum CLOUD_SHADOW_UNIT = 8;
 		GLuint _cloudShadowFbo = 0, _cloudShadowTex = 0;
 		bool _cloudShadowValid = false;
+		int _cloudShadowAge = 0; // frames since it was drawn
 		glm::vec2 _cloudShadowCorner{0.0f};
 		float _cloudShadowPlane = 0.0f;
 		glm::vec3 _cloudShadowDir{0.0f, 1.0f, 0.0f};

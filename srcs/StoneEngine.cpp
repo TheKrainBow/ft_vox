@@ -4733,11 +4733,20 @@ bool StoneEngine::renderClouds()
 void StoneEngine::renderCloudShadow()
 {
 	float intensity = 0.0f;
-	_cloudShadowDir = cloudLightDir(intensity);
+	const glm::vec3 dir = cloudLightDir(intensity);
+	const bool wasValid = _cloudShadowValid;
 	_cloudShadowValid = _settings.cloudShadows && _settings.clouds && !_world->weatherRegions.empty()
-		&& _cloudLayerMax > _cloudLayerMin && _cloudShadowDir.y > 0.05f;
+		&& _cloudLayerMax > _cloudLayerMin && dir.y > 0.05f;
 	if (!_cloudShadowValid)
 		return;
+	// Clouds drift a few blocks a second and the map's texels are 8: every 4th frame is
+	// enough, unless the camera moved the square or the layer changed.
+	const float texelSize = CLOUD_SHADOW_EXTENT / CLOUD_SHADOW_SIZE;
+	const glm::vec2 corner = glm::floor(glm::vec2(_viewPos.x, _viewPos.z) / texelSize) * texelSize - CLOUD_SHADOW_EXTENT * 0.5f;
+	if (wasValid && ++_cloudShadowAge < 4 && corner == _cloudShadowCorner && _cloudShadowPlane == _cloudLayerMin)
+		return;
+	_cloudShadowAge = 0;
+	_cloudShadowDir = dir;
 	if (!_cloudShadowFbo)
 	{
 		glGenTextures(1, &_cloudShadowTex);
@@ -4752,8 +4761,7 @@ void StoneEngine::renderCloudShadow()
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _cloudShadowTex, 0);
 	}
 	// Snapped to whole texels so the shadows do not shimmer as the camera moves.
-	const float texel = CLOUD_SHADOW_EXTENT / CLOUD_SHADOW_SIZE;
-	_cloudShadowCorner = glm::floor(glm::vec2(_viewPos.x, _viewPos.z) / texel) * texel - CLOUD_SHADOW_EXTENT * 0.5f;
+	_cloudShadowCorner = corner;
 	_cloudShadowPlane = _cloudLayerMin;
 	const PostProcessShader &shader = postProcessShaders[CLOUD_SHADOW];
 	glBindFramebuffer(GL_FRAMEBUFFER, _cloudShadowFbo);

@@ -86,19 +86,25 @@ float groundFog(vec3 p, vec2 uv)
 	if (p.y < ground - 4.0) return 0.0; // under the surface: caves stay clear
 	float top = c.z + c.y;
 	if (p.y > top) return 0.0;
-	// Cold fog slides down the slopes: its wisps stream along the downhill direction.
-	vec2 texel = 1.0 / vec2(textureSize(terrainHeight, 0));
-	vec2 slope = vec2(texture(terrainHeight, tuv + vec2(texel.x, 0.0)).r - texture(terrainHeight, tuv - vec2(texel.x, 0.0)).r,
-		texture(terrainHeight, tuv + vec2(0.0, texel.y)).r - texture(terrainHeight, tuv - vec2(0.0, texel.y)).r);
-	vec2 flow = -slope / max(length(slope), 1.0) * 2.0; // up to 2 blocks a second
-	// Flow map: two samples, each drifting for one period then restarting, cross-faded
-	// half a period apart. flow * simTime alone stretched the noise without bound where
-	// the flow turns (ridges, valley floors): streaky walls after a minute of play.
-	const float PERIOD = 10.0; // seconds: at most 20 blocks of drift per sample
-	float phase0 = fract(simTime / PERIOD), phase1 = fract(simTime / PERIOD + 0.5);
-	vec3 q = p + shapeOffset * 0.5, drift = vec3(flow.x, 0.0, flow.y) * PERIOD;
-	float n = mix(texture(shapeNoise, (q - drift * phase0) / (shapeScale * 0.5)).g, // slow wisps
-		texture(shapeNoise, (q - drift * phase1) / (shapeScale * 0.5)).g, abs(2.0 * phase0 - 1.0));
+	vec3 q = p + shapeOffset * 0.5;
+	float n;
+	if (simTime <= 0.0) // Flowing fog off: still wisps, no slope to read
+		n = texture(shapeNoise, q / (shapeScale * 0.5)).g;
+	else {
+		// Cold fog slides down the slopes: its wisps stream along the downhill direction.
+		vec2 texel = 1.0 / vec2(textureSize(terrainHeight, 0));
+		vec2 slope = vec2(texture(terrainHeight, tuv + vec2(texel.x, 0.0)).r - texture(terrainHeight, tuv - vec2(texel.x, 0.0)).r,
+			texture(terrainHeight, tuv + vec2(0.0, texel.y)).r - texture(terrainHeight, tuv - vec2(0.0, texel.y)).r);
+		vec2 flow = -slope / max(length(slope), 1.0) * 2.0; // up to 2 blocks a second
+		// Flow map: two samples, each drifting for one period then restarting, cross-faded
+		// half a period apart. flow * simTime alone stretched the noise without bound where
+		// the flow turns (ridges, valley floors): streaky walls after a minute of play.
+		const float PERIOD = 10.0; // seconds: at most 20 blocks of drift per sample
+		float phase0 = fract(simTime / PERIOD), phase1 = fract(simTime / PERIOD + 0.5);
+		vec3 drift = vec3(flow.x, 0.0, flow.y) * PERIOD;
+		n = mix(texture(shapeNoise, (q - drift * phase0) / (shapeScale * 0.5)).g, // slow wisps
+			texture(shapeNoise, (q - drift * phase1) / (shapeScale * 0.5)).g, abs(2.0 * phase0 - 1.0));
+	}
 	// Thins over the top third of the layer, with a wavy surface from the noise.
 	return c.x * (1.0 - smoothstep(top - c.y * 0.6, top, p.y + (n - 0.5) * c.y * 0.4)) * mix(0.5, 1.0, n) * fogDensity;
 }
