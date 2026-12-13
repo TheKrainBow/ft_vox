@@ -21,8 +21,22 @@ constexpr int STORM_RADIUS = 4;            // regions around a player whose stor
 constexpr float SEND_DISTANCE = 2500.0f;   // blocks: players this close are told
 constexpr float SOUND_SPEED = 343.0f;      // blocks are metres: thunder comes 3 s per km late
 constexpr uint16_t MAX_LEAD_MS = 3000;     // the cloud's flicker before the bolt, at most
+constexpr float NEAR_PLAYER_REGIONS = 1.5f; // a storm cell this close to a player flashes around them
+constexpr float DIRECT_HIT_SHARE = 0.05f;  // of the ground strikes around a player, those on them
 constexpr uint16_t COMMAND_LEAD_MS = 2000; // the lightning command's gathering: long enough to watch
 constexpr float AIM_DISTANCE = 256.0f;     // blocks: how far the lightning command finds the aimed block
+
+// How likely a storm cell is to be the active one, `regions` away from the nearest
+// player: 1 over them, 1/2 one region away, 1/17 at the edge (STORM_RADIUS).
+inline float cellWeight(float regions) { return 1.0f / (1.0f + regions * regions); }
+
+// A flash point around a player (u1, u2 in [0, 1)): 20 to 400 blocks away, most of
+// them close (a third within 60 blocks, half within 115).
+inline glm::vec2 nearPoint(glm::vec2 player, float u1, float u2)
+{
+	const float r = 20.0f + 380.0f * u1 * u1, angle = u2 * 6.2831853f;
+	return player + r * glm::vec2(float(detmath::cos(angle)), float(detmath::sin(angle)));
+}
 
 // A hash of (seed, n) in [0, 1).
 inline float unit(uint32_t seed, uint32_t n)

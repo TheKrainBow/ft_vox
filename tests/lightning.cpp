@@ -60,6 +60,16 @@ int main()
 	auto wall = [](int x, int, int) { return x == 5 ? 1 : 0; };
 	assert(aimedBlock(wall, {0.2f, 70.5f, 0.5f}, glm::normalize(glm::vec3(1.0f, 0.3f, 0.2f)), 256.0f, hit) && hit.x == 5);
 
+	// Storms near the players: the cell over them is picked most, flashes fall close.
+	assert(cellWeight(0.0f) == 1.0f && cellWeight(1.0f) == 0.5f && cellWeight(4.0f) < 0.06f);
+	int close = 0;
+	for (int i = 0; i < 1000; ++i) {
+		const float d = glm::distance(nearPoint({100.0f, -50.0f}, unit(5u, uint32_t(i)), unit(6u, uint32_t(i))), glm::vec2(100.0f, -50.0f));
+		assert(d >= 19.9f && d <= 400.1f);
+		close += d < 60.0f;
+	}
+	assert(close > 250 && close < 420); // about a third
+
 	// What the client accepts from the network.
 	net::Lightning m;
 	m.kind = net::Lightning::GROUND, m.x = 10, m.y = 70, m.z = 20, m.cloudBase = 300.0f, m.leadMs = 800, m.seed = 7;

@@ -1073,15 +1073,46 @@ void ServerCore::stepLightning()
 				}
 		}
 	}
-	if (_storms.empty())
+	std::vector<glm::vec2> players;
+	for (const auto &c : _clients)
+		if (c->joined && !c->conn->closed())
+			players.push_back({c->state.position.x, c->state.position.z});
+	if (_storms.empty() || players.empty())
 		return;
-	// One storm cell flashes at a time, another every STORM_CELL_SECONDS.
+	const float regionSize = float(weather::REGION_SIZE);
+	// The player nearest a storm cell's centre, and how many regions away.
+	auto nearest = [&](const Storm &s, glm::vec2 &player) {
+		const glm::vec2 centre = (glm::vec2(float(s.rx), float(s.rz)) + 0.5f) * regionSize;
+		float best = INFINITY;
+		for (const glm::vec2 &p : players)
+			if (glm::distance(p, centre) < best)
+				best = glm::distance(p, centre), player = p;
+		return best / regionSize;
+	};
+	glm::vec2 player = players[0];
+	// One storm cell flashes at a time, for STORM_CELL_SECONDS; the cells over the
+	// players are picked most.
 	// shortcut: one cell for the whole server, so players far apart share it; one per player group if that shows.
-	const Storm &s = _storms[size_t(_tick / (uint64_t(rate) * uint64_t(lightning::STORM_CELL_SECONDS))) % _storms.size()];
+	auto active = std::find_if(_storms.begin(), _storms.end(), [&](const Storm &s) { return s.rx == _cellX && s.rz == _cellZ; });
+	if (active == _storms.end() || _tick >= _cellUntil) {
+		std::vector<float> weights;
+		for (const Storm &s : _storms)
+			weights.push_back(lightning::cellWeight(nearest(s, player)));
+		active = _storms.begin() + std::discrete_distribution<size_t>(weights.begin(), weights.end())(_lightningRandom);
+		_cellX = active->rx, _cellZ = active->rz;
+		_cellUntil = _tick + uint64_t(rate) * uint64_t(lightning::STORM_CELL_SECONDS);
+	}
 	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
-	if (unit(_lightningRandom) < 1.0f / (lightning::MEAN_FLASH_SECONDS * float(rate)))
-		flash(s, unit(_lightningRandom) < lightning::GROUND_SHARE,
-			(float(s.rx) + unit(_lightningRandom)) * weather::REGION_SIZE, (float(s.rz) + unit(_lightningRandom)) * weather::REGION_SIZE);
+	if (unit(_lightningRandom) >= 1.0f / (lightning::MEAN_FLASH_SECONDS * float(rate)))
+		return;
+	const Storm &s = *active;
+	const bool ground = unit(_lightningRandom) < lightning::GROUND_SHARE;
+	glm::vec2 at = (glm::vec2(float(s.rx), float(s.rz)) + glm::vec2(unit(_lightningRandom), unit(_lightningRandom))) * regionSize;
+	if (nearest(s, player) < lightning::NEAR_PLAYER_REGIONS) { // around the player under it, now and then on them
+		const float u1 = unit(_lightningRandom), u2 = unit(_lightningRandom);
+		at = ground && unit(_lightningRandom) < lightning::DIRECT_HIT_SHARE ? player : lightning::nearPoint(player, u1, u2);
+	}
+	flash(s, ground, at.x, at.y);
 }
 
 void ServerCore::commandStrike(glm::ivec3 block)

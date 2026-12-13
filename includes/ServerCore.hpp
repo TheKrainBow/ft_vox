@@ -182,6 +182,8 @@ private:
 	// again each second; each flashes now and then.
 	struct Storm { int64_t rx = 0, rz = 0; float base = 0, top = 0, ground = 0; };
 	std::vector<Storm> _storms;
+	int64_t _cellX = 0, _cellZ = 0; // the storm cell that flashes now
+	uint64_t _cellUntil = 0;        // tick when another cell is picked
 	std::minstd_rand _lightningRandom{std::random_device{}()};
 	weather::RegionMap &weatherMap();
 	void stepLightning();
