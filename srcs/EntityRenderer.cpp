@@ -349,7 +349,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 // turned in toward the middle and pitched forward from hanging down.
 // A flat item is also stood up in the fist and turned to show its face (a block is not).
 static const glm::vec3 FP_SHOULDER(0.62f, -0.34f, -0.32f);
-static constexpr float FP_YAW = 20.0f, FP_PITCH = 70.0f, FP_ROLL = -10.0f, FP_TILT = 90.0f, FP_TURN = 60.0f;
+static constexpr float FP_YAW = 20.0f, FP_PITCH = 70.0f, FP_ROLL = -10.0f, FP_TOOL_SCALE = 0.7f;
 
 // Blocks are held as small cubes; plants, liquids and items as their icon, pushed out.
 bool EntityRenderer::isCube(uint8_t id)
@@ -530,7 +530,9 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	arm = glm::rotate(arm, glm::radians(FP_PITCH - 40.0f * swing), glm::vec3(1, 0, 0)); // and chops down
 	arm = glm::rotate(arm, glm::radians(FP_ROLL), glm::vec3(0, 0, 1));
 	arm = glm::rotate(arm, glm::radians(180.0f), glm::vec3(0, 1, 0)); // the model's front (+Z) away from us
-	arm = glm::inverse(viewRot) * glm::translate(arm, -_armJoint);
+	arm = glm::translate(arm, -_armJoint);
+	const glm::vec3 grip(arm * glm::vec4(_hand, 1.0f)); // the hand, in view space
+	arm = glm::inverse(viewRot) * arm;
 	// Over the world: the depth it writes is kept in the nearest sliver, so it never goes into walls.
 	glDepthRange(0.0, 0.02);
 	glActiveTexture(GL_TEXTURE1);
@@ -541,10 +543,13 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	glDrawArrays(GL_TRIANGLES, player->data.parts[size_t(_armR)].first, player->data.parts[size_t(_armR)].count);
 	if (item)
 	{
-		glm::mat4 hand = glm::translate(arm, _hand);
-		if (!isCube(item))
-			hand = glm::rotate(glm::rotate(hand, glm::radians(FP_TILT), glm::vec3(1, 0, 0)), glm::radians(FP_TURN), glm::vec3(0, 1, 0));
-		drawHeld(item, hand * inHand(item));
+		if (isCube(item))
+			drawHeld(item, glm::translate(arm, _hand) * inHand(item));
+		else { // at the hand but turned in view space: its tip ahead toward the middle, its thickness showing
+			glm::mat4 m = glm::rotate(glm::translate(glm::mat4(1.0f), grip), glm::radians(-55.0f * swing), glm::vec3(1, 0, 0));
+			m = glm::scale(glm::rotate(m, glm::radians(110.0f), glm::vec3(0, 1, 0)), glm::vec3(FP_TOOL_SCALE));
+			drawHeld(item, glm::inverse(viewRot) * glm::translate(m, glm::vec3(0.3f, 0.3f, 0.0f)));
+		}
 	}
 	glDepthRange(0.0, 1.0);
 	glBindVertexArray(0);
