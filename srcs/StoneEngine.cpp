@@ -920,7 +920,7 @@ StoneEngine::~StoneEngine()
 	if (msaaFBO.texture)
 		glDeleteRenderbuffers(1, &msaaFBO.texture);
 	if (msaaFBO.depth)
-		glDeleteRenderbuffers(1, &msaaFBO.depth);
+		deleteMsaaDepth();
 	destroyLiquidFramebuffers();
 
 	glDeleteTextures(1, &readFBO.texture);
@@ -1460,6 +1460,13 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth); // callers blit writeFBO's depth into readFBO first
 }
 
+void StoneEngine::deleteMsaaDepth()
+{
+	if (_msaaDepthTexture) glDeleteTextures(1, &msaaFBO.depth);
+	else glDeleteRenderbuffers(1, &msaaFBO.depth);
+	msaaFBO.depth = 0;
+}
+
 void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
 {
 	// std::cout << "Samples available for MSAA: " << _maxSamples << std::endl;
@@ -1473,11 +1480,24 @@ void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
 	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_RGB8, width, height);
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, fboData.texture);
 
-	// Depth renderbuffer
-	glGenRenderbuffers(1, &fboData.depth);
-	glBindRenderbuffer(GL_RENDERBUFFER, fboData.depth);
-	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_DEPTH_COMPONENT24, width, height);
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, fboData.depth);
+	// Depth: with MSAA a multisample texture, so the cloud composite can count a
+	// pixel's samples that saw the sky (cloudComposite.frag); else a renderbuffer.
+	_msaaDepthTexture = msaaSamples() > 1;
+	if (_msaaDepthTexture)
+	{
+		glGenTextures(1, &fboData.depth);
+		glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, fboData.depth);
+		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, msaaSamples(), GL_DEPTH_COMPONENT24, width, height, GL_TRUE);
+		glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D_MULTISAMPLE, fboData.depth, 0);
+	}
+	else
+	{
+		glGenRenderbuffers(1, &fboData.depth);
+		glBindRenderbuffer(GL_RENDERBUFFER, fboData.depth);
+		glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_DEPTH_COMPONENT24, width, height);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, fboData.depth);
+	}
 
 	GLuint fboStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 	if (fboStatus != GL_FRAMEBUFFER_COMPLETE)
@@ -4687,6 +4707,10 @@ bool StoneEngine::renderClouds()
 	glUniform1i(glGetUniformLocation(composite.program, "depthTexture"), 2);
 	glUniform1i(glGetUniformLocation(composite.program, "liquidDepth"), 3);
 	glUniformMatrix4fv(glGetUniformLocation(composite.program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
+	glUniform1i(glGetUniformLocation(composite.program, "msaaSamples"), _msaaDepthTexture ? msaaSamples() : 0);
+	glActiveTexture(GL_TEXTURE4); // bound either way: a sampler2DMS must not read a unit holding a 2D texture
+	glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, _msaaDepthTexture ? msaaFBO.depth : 0);
+	glUniform1i(glGetUniformLocation(composite.program, "msDepth"), 4);
 	glBindVertexArray(composite.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	glBindVertexArray(0);
@@ -5817,7 +5841,7 @@ void StoneEngine::resetFrameBuffers()
 	// Msaa renderbuffers and framebuffer memory free
 	glDeleteFramebuffers(1, &msaaFBO.fbo);
 	glDeleteRenderbuffers(1, &msaaFBO.texture);
-	glDeleteRenderbuffers(1, &msaaFBO.depth);
+	deleteMsaaDepth();
 	destroyLiquidFramebuffers();
 
 	// Init second time

@@ -4,6 +4,10 @@
 // block's edge against the sky), plain bilinear filtering mixed sky clouds into the
 // block and the block's clear air into the sky, a light outline around blocks. There
 // the texel whose depth is nearest this pixel's is taken alone.
+// With MSAA an edge pixel is part sky but its resolved depth is one sample: one that
+// says "block" left the sky share without cloud (a bright line, an aurora behind).
+// The share f is counted in the multisample depth; that share takes the sky's cloud
+// (its raw sky colour from a sky pixel beside it), the rest the block's.
 in vec2 texCoords;
 out vec4 FragColor;
 uniform sampler2D screenTexture;
@@ -11,6 +15,8 @@ uniform sampler2D cloudTexture; // premultiplied colour, coverage
 uniform sampler2D depthTexture;
 uniform sampler2D liquidDepth;  // as clouds.frag reads it
 uniform mat4 inverseProjection;
+uniform sampler2DMS msDepth;
+uniform int msaaSamples; // 0: no multisample depth
 
 const float SKY = 1e9;
 
@@ -46,6 +52,23 @@ void main()
 {
 	vec3 scene = texture(screenTexture, texCoords).rgb;
 	float here = viewDistance(texCoords);
-	vec4 cloud = cloudAt(texCoords, here);
-	FragColor = vec4(scene * (1.0 - cloud.a) + cloud.rgb, 1.0);
+	int sky = 0;
+	for (int i = 0; i < msaaSamples; ++i)
+		sky += texelFetch(msDepth, ivec2(gl_FragCoord.xy), i).r >= 0.99999 ? 1 : 0;
+	if (sky == 0 || sky == msaaSamples) {
+		vec4 cloud = cloudAt(texCoords, here);
+		FragColor = vec4(scene * (1.0 - cloud.a) + cloud.rgb, 1.0);
+		return;
+	}
+	float f = float(sky) / float(msaaSamples);
+	vec3 skyColour = scene;
+	vec2 px = 1.0 / vec2(textureSize(screenTexture, 0));
+	for (int y = -1; y <= 1; ++y)
+		for (int x = -1; x <= 1; ++x) {
+			vec2 uv = texCoords + vec2(x, y) * px;
+			if (skyColour == scene && viewDistance(uv) == SKY) skyColour = texture(screenTexture, uv).rgb;
+		}
+	vec4 blockCloud = here < SKY ? cloudAt(texCoords, here) : vec4(0.0);
+	vec4 skyCloud = cloudAt(texCoords, SKY);
+	FragColor = vec4(max(scene * (1.0 - blockCloud.a) + blockCloud.rgb + f * (skyCloud.rgb - skyCloud.a * skyColour), vec3(0.0)), 1.0);
 }
