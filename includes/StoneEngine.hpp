@@ -270,6 +270,7 @@ class StoneEngine {
 		static constexpr int CLOUD_SHADOW_SIZE = 256;
 		static constexpr float CLOUD_SHADOW_EXTENT = 2048.0f; // blocks across
 		static constexpr GLenum CLOUD_SHADOW_UNIT = 8;
+		static constexpr GLenum LIGHTNING_GROUND_UNIT = 11; // weather_light.glsl: the terrain heights
 		GLuint _cloudShadowFbo = 0, _cloudShadowTex = 0;
 		bool _cloudShadowValid = false;
 		int _cloudShadowAge = 0; // frames since it was drawn
@@ -296,6 +297,8 @@ class StoneEngine {
 		fvec2 _shake{0.0f, 0.0f};      // degrees added to the view, a strike close by
 		double _lightningTime = 0.0;   // when updateLightning last ran
 		double _impactUntil = 0.0;     // glfwGetTime until which the impact frame shows
+		glm::vec4 _strikeLight{0.0f};  // the brightest channel now: struck point, light (weather_light.glsl)
+		float _strikeTop = 0.0f;       // its top
 		GLuint _boltProgram = 0, _boltVao = 0, _boltVbo = 0;
 		std::vector<float> _boltVertices;
 		std::vector<float> _roofHeights;

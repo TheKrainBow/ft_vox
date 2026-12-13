@@ -186,7 +186,7 @@ void main() {
 	float diffuseFactor = 0.2 * (sun+moonAmt);
 
 	float visibility = 1.0 - computeShadow(FragPos,Normal,lightDir);
-	float skyFill = (mix(0.008,ambient * ambientWeight + 0.1,sun) + 0.15 * moonAmt) * weatherSkyLight() + lightningFill();
+	float skyFill = (mix(0.008,ambient * ambientWeight + 0.1,sun) + 0.15 * moonAmt) * weatherSkyLight();
 	float cloudLight = cloudSunLight(FragPos);
 	diffuse *= cloudLight;
 	specular *= cloudLight;
@@ -200,6 +200,6 @@ void main() {
 	float totalLight = clamp(0.015 + surfaceFill + visibility * (skyFill +
 		diffuse * diffuseWeight * diffuseFactor + specular * specularWeight * (sun+moonAmt)),0.0,1.0) + calculatePlayerLight(FragPos);
 
-	vec3 result = (totalLight * lightColor + visibility * auroraLight + lavaRadiance(FragPos)) * texColor.rgb;
+	vec3 result = (totalLight * lightColor + visibility * auroraLight + lavaRadiance(FragPos) + lightningLight(FragPos, normalize(Normal))) * texColor.rgb;
 	FragColor = vec4(result, 1.0);
 }

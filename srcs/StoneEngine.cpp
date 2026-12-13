@@ -2523,6 +2523,13 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform3fv(glGetUniformLocation(program, "cloudShadowDir"), 1, glm::value_ptr(_cloudShadowDir));
 	glUniform1f(glGetUniformLocation(program, "weatherDimming"), _weatherDimming);
 	glUniform1f(glGetUniformLocation(program, "lightningFlash"), _lightningFlash);
+	glBindTextureUnit(LIGHTNING_GROUND_UNIT, _terrainTex);
+	glUniform1i(glGetUniformLocation(program, "lightningGround"), LIGHTNING_GROUND_UNIT);
+	glUniform2f(glGetUniformLocation(program, "lightningGroundCorner"), float(_terrainCorner.x), float(_terrainCorner.y));
+	// No map yet: an empty extent puts every point outside it (open sky).
+	glUniform1f(glGetUniformLocation(program, "lightningGroundExtent"), _terrainTex ? float(TERRAIN_MAP * TERRAIN_STEP) : 0.0f);
+	glUniform4fv(glGetUniformLocation(program, "lightningStrike"), 1, glm::value_ptr(_strikeLight));
+	glUniform1f(glGetUniformLocation(program, "lightningTop"), _strikeTop);
 	_entityRenderer.setShadowUniforms(program);
 }
 
@@ -4979,6 +4986,7 @@ void StoneEngine::updateLightning()
 	std::vector<glm::vec4> glows;
 	float flash = 0.0f, shake = 0.0f;
 	_strikeFlash = 0.0f;
+	_strikeLight = glm::vec4(0.0f);
 	for (lightning::Bolt &b : _world->bolts)
 	{
 		const float t = float(now - b.received);
@@ -5008,6 +5016,13 @@ void StoneEngine::updateLightning()
 		// The land lights up under a strike a few hundred blocks away; a flash in the cloud, less.
 		const float light = b.ground() ? lightning::boltBrightness(b.flash.seed, t, b.lead) : 0.3f * glow;
 		flash = std::max(flash, std::min(1.5f, 1.5f * light / (1.0f + distance / 150.0f)));
+		// The channel itself lights the land around it (the brightest strike only).
+		const float channel = b.ground() ? 3.0f * std::max(lightning::boltBrightness(b.flash.seed, t, b.lead), lightning::afterglow(t, b.lead)) : 0.0f;
+		if (channel > _strikeLight.w)
+		{
+			_strikeLight = glm::vec4(b.strikePoint(), channel);
+			_strikeTop = b.flash.cloudBase;
+		}
 		if (b.ground() && t >= b.lead)
 		{
 			_strikeFlash = std::max(_strikeFlash, light * std::clamp(1.0f - distance / 80.0f, 0.0f, 1.0f));
