@@ -23,6 +23,9 @@ constexpr float SOUND_SPEED = 343.0f;      // blocks are metres: thunder comes 3
 constexpr uint16_t MAX_LEAD_MS = 3000;     // the cloud's flicker before the bolt, at most
 constexpr float NEAR_PLAYER_REGIONS = 1.5f; // a storm cell this close to a player flashes around them
 constexpr float DIRECT_HIT_SHARE = 0.05f;  // of the ground strikes around a player, those on them
+constexpr float BLAST_DISTANCE = 60.0f;    // blocks: a strike this close is a blast, not crack and thunder
+constexpr float IMPACT_DISTANCE = 120.0f;  // blocks: a strike this close and on screen cuts to an impact frame
+constexpr float IMPACT_SECONDS = 0.12f;    // the impact frame, both halves
 constexpr uint16_t COMMAND_LEAD_MS = 2000; // the lightning command's gathering: long enough to watch
 constexpr float AIM_DISTANCE = 256.0f;     // blocks: how far the lightning command finds the aimed block
 

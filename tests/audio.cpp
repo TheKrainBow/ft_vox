@@ -42,6 +42,10 @@ int main()
 	audio.setMusic(1, 2.0);  // a new biome waits a few seconds
 	audio.setMusic(1, 6.0);
 	audio.setMusic(-1, 7.0);
+	audio.lightningBlast({5, 70, 5});
+	for (int frame = 0; frame < 200; ++frame) // rain starts, then stops and frees its loop
+		audio.setRain(frame < 100 ? 1.0f : 0.0f);
+	audio.setRain(0.8f);                       // and starts again; stopEntities frees it below
 
 	// A walking local player, a remote one flying fast, one swimming.
 	std::vector<Entity> entities(3);

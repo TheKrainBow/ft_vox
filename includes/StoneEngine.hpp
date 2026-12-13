@@ -61,6 +61,7 @@ class StoneEngine {
 			GLARE = 11,
 			CLOUD_RESOLVE = 12,
 			CLOUD_LIGHT = 13,
+			IMPACT = 14,
 		} ShaderType;
 	private:
 		// Display
@@ -294,6 +295,7 @@ class StoneEngine {
 		float _strikeFlash = 0.0f;     // 0..1: white over the screen, a strike right here
 		fvec2 _shake{0.0f, 0.0f};      // degrees added to the view, a strike close by
 		double _lightningTime = 0.0;   // when updateLightning last ran
+		double _impactUntil = 0.0;     // glfwGetTime until which the impact frame shows
 		GLuint _boltProgram = 0, _boltVao = 0, _boltVbo = 0;
 		std::vector<float> _boltVertices;
 		std::vector<float> _roofHeights;
@@ -552,6 +554,8 @@ class StoneEngine {
 		void postProcessGreedyFix();
 		void postProcessFog();
 		void postProcessUnderwaterFilter();
+		void postProcessImpactFrame();
+		bool boltOnScreen(const lightning::Bolt &bolt);
 		void postProcessGodRays();
 		void sendPostProcessFBOToDispay(const FBODatas &sourceFBO);
 	

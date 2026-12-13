@@ -119,6 +119,7 @@ struct Audio::Impl {
 		bool swimming = false, seen = false;
 		std::unique_ptr<ma_sound> wind;
 	};
+	std::unique_ptr<ma_sound> rain;
 	std::unordered_map<uint32_t, Tracked> entities;
 	std::vector<std::pair<glm::vec3, double>> blockActions; // recent hits, breaks and places
 	double now = 0.0;
@@ -210,9 +211,9 @@ struct Audio::Impl {
 		return false;
 	}
 
-	std::unique_ptr<ma_sound> startWind(bool spatial)
+	std::unique_ptr<ma_sound> startLoop(const std::string &folder, bool spatial)
 	{
-		const auto *list = find("wind");
+		const auto *list = find(folder);
 		if (!list) return nullptr;
 		auto sound = std::make_unique<ma_sound>();
 		if (ma_sound_init_copy(&engine, list->front().get(), 0, &effects, sound.get()) != MA_SUCCESS) return nullptr;
@@ -230,6 +231,8 @@ struct Audio::Impl {
 		for (auto &[id, t] : entities)
 			if (t.wind) ma_sound_uninit(t.wind.get());
 		entities.clear();
+		if (rain) ma_sound_uninit(rain.get());
+		rain.reset();
 	}
 };
 
@@ -291,7 +294,7 @@ bool Audio::init(bool nullDevice)
 	for (const char *kind : {"step", "break", "place", "hit"})
 		for (const char *family : FAMILY_NAMES)
 			a.loadFolder(std::string(kind) + "/" + family);
-	for (const char *folder : {"swing", "splash", "stroke", "wind", "click", "toolbreak", "thunder/buzz", "thunder/crack", "thunder/near", "thunder/far"})
+	for (const char *folder : {"swing", "splash", "stroke", "wind", "click", "toolbreak", "thunder/buzz", "thunder/crack", "thunder/near", "thunder/far", "thunder/blast", "rain"})
 		a.loadFolder(folder);
 	std::error_code error;
 	for (const auto &entry : std::filesystem::directory_iterator("sounds/music", error))
@@ -390,6 +393,27 @@ void Audio::lightningCrack(const glm::vec3 &at, float distance)
 	_impl->play({"thunder/crack"}, &at, std::clamp(1.0f - distance / 400.0f, 0.0f, 1.0f), 0.08f, true);
 }
 
+void Audio::lightningBlast(const glm::vec3 &at)
+{
+	_impl->play({"thunder/blast", "thunder/near"}, &at, 1.0f, 0.05f, true);
+}
+
+void Audio::setRain(float level)
+{
+	Impl &a = *_impl;
+	if (!a.ready) return;
+	if (level > 0.0f && !a.rain)
+		a.rain = a.startLoop("rain", false);
+	if (!a.rain) return;
+	const float gain = ma_sound_get_volume(a.rain.get());
+	const float next = gain + (0.6f * level - gain) * 0.02f; // eased over frames: no jump at a region edge or a roof
+	ma_sound_set_volume(a.rain.get(), next);
+	if (level <= 0.0f && next < 0.005f) {
+		ma_sound_uninit(a.rain.get());
+		a.rain.reset();
+	}
+}
+
 void Audio::thunder(const glm::vec3 &at, float distance)
 {
 	// Air absorbs the highs: near thunder claps, far thunder rumbles, and fades.
@@ -441,7 +465,7 @@ void Audio::updateEntities(const std::vector<Entity> &entities, const std::funct
 		// Wind: flying or falling fast; others' is placed on them, with Doppler.
 		const float level = (e.flying || e.velocity.y < -8.0f) ? windLevel(speed) : 0.0f;
 		if (level > 0.0f && !t.wind)
-			t.wind = a.startWind(!local);
+			t.wind = a.startLoop("wind", !local);
 		if (t.wind) {
 			const float gain = ma_sound_get_volume(t.wind.get());
 			ma_sound_set_volume(t.wind.get(), gain + (level - gain) * 0.1f); // smoothed: no clicks

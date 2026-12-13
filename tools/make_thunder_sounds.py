@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Synthesizes the thunderstorm sounds into sounds/thunder/ (placeholders, CC0: made
-here from noise, no samples). Run from the repo root: python3 tools/make_thunder_sounds.py
+"""Synthesizes the thunderstorm sounds into sounds/thunder/ and sounds/rain/ (placeholders,
+CC0: made here from noise, no samples). Run from the repo root: python3 tools/make_thunder_sounds.py
 
 - buzz/:  the charge crackling and humming where a bolt is about to strike (~1.6 s, rising)
 - crack/: the bolt's crack, heard close (~1 s)
 - near/:  a clap and its rumble (~6 s)
 - far/:   a distant rumble, highs absorbed by the air (~7 s)
+- blast/: a strike right next to you: a crack, a saturated boom and its rumble (~5 s)
+- rain/:  steady rain, a seamless loop (6 s)
 Pure Python (no numpy); deterministic: the same files every run.
 """
 import math
@@ -102,6 +104,47 @@ def buzz(rng, rate, length=1.6):
     return out
 
 
+def blast(rng, rate, length=5.0):
+    n = int(length * rate)
+    noise = [rng.uniform(-1, 1) for _ in range(n)]
+    sharp = highpass(noise, 2000, rate)
+    body = lowpass(noise, 150, rate, 2)
+    tail = rumble(rng, rate, length, 220.0, 4, False)
+    out, phase = [], 0.0
+    for k in range(n):
+        t = k / rate
+        phase += 2 * math.pi * (30.0 + 45.0 * math.exp(-t / 0.25)) / rate  # the boom drops 75 -> 30 Hz
+        boom = math.sin(phase) * math.exp(-t / 0.45)
+        snap = sharp[k] * math.exp(-t / 0.015) * 3.0  # the first few ms: everything at once
+        roar = body[k] * math.exp(-t / 0.9) * 10.0
+        x = 2.5 * boom + snap + roar + 0.6 * tail[k] * min(1.0, t / 0.3)
+        out.append(math.tanh(1.8 * x))  # driven into saturation: it is louder than the speakers
+    fade = int(0.5 * rate)
+    for k in range(fade):
+        out[n - 1 - k] *= k / fade
+    return out
+
+
+def rain(rng, rate, length=6.0, overlap=0.5):
+    n, m = int(length * rate), int(overlap * rate)
+    total = n + m
+    hiss = lowpass(highpass([rng.uniform(-1, 1) for _ in range(total)], 500, rate), 5000, rate)
+    out = [0.0] * total
+    for k in range(total):
+        t = k / rate
+        out[k] = hiss[k] * (0.8 + 0.2 * math.sin(2 * math.pi * 0.23 * t) * math.sin(2 * math.pi * 0.07 * t + 1.0))
+    for _ in range(int(350 * total / rate)):  # drops on leaves and ground: short taps, a few loud
+        at, size = rng.randrange(total), 0.15 + 0.85 * rng.random() ** 4
+        decay, tone = rate * (0.002 + 0.004 * rng.random()), 1.0 if rng.random() < 0.5 else -1.0
+        for k in range(at, min(total, at + int(decay * 5))):
+            out[k] += size * tone * rng.uniform(0.2, 1.0) * math.exp(-(k - at) / decay)
+    # The extra `overlap` at the end fades into the start: the loop has no seam.
+    for k in range(m):
+        w = k / m
+        out[k] = out[k] * w + out[n + k] * (1.0 - w)
+    return out[:n]
+
+
 def main():
     rng = random.Random(20261213)
     for i in range(1, 3):
@@ -112,6 +155,9 @@ def main():
         write("sounds/thunder/near/near%d.wav" % i, rumble(rng, 22050, 6.0, 260.0, 5, True), 22050)
     for i in range(1, 4):
         write("sounds/thunder/far/far%d.wav" % i, rumble(rng, 11025, 7.0, 110.0, 6, False), 11025)
+    for i in range(1, 3):
+        write("sounds/thunder/blast/blast%d.wav" % i, blast(rng, 22050), 22050)
+    write("sounds/rain/rain_loop.wav", rain(rng, 22050), 22050)
 
 
 if __name__ == "__main__":

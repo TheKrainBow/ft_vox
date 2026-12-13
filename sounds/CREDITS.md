@@ -18,7 +18,7 @@ The others are placeholders until our own sounds replace them: drop files into a
 | `splash`, `stroke` | `splash_*.ogg` | [40 CC0 water / splash / slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) (rubberduck) |
 | `wind` | `wind_woosh_loop.ogg` | [wind whoosh loop](https://opengameart.org/content/wind-whoosh-loop) (SketchMan3) |
 | `toolbreak` | `toolbreak1.wav` | Generated for ft_vox (noise and two decaying tones), no third-party source |
-| `thunder/buzz`, `thunder/crack`, `thunder/near`, `thunder/far` | `*.wav` | Generated for ft_vox from noise by `tools/make_thunder_sounds.py`, no third-party source |
+| `thunder/buzz`, `thunder/crack`, `thunder/near`, `thunder/far`, `thunder/blast`, `rain` | `*.wav` | Generated for ft_vox from noise by `tools/make_thunder_sounds.py`, no third-party source |
 | `music/plains.ogg` | Lost in the meadows | [OpenGameArt](https://opengameart.org/content/lost-in-the-meadows) (HaelDB, CC0 option of a dual licence) |
 | `music/desert.ogg` | Desert theme (caravan) | [OpenGameArt](https://opengameart.org/content/desert-theme) (yd) |
 | `music/snowy.ogg` | Snow Globe (expanded) | [OpenGameArt](https://opengameart.org/content/snow-globe) (Bobjt) |

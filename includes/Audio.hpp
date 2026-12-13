@@ -48,6 +48,9 @@ public:
 	void lightningBuzz(const glm::vec3 &at);
 	void lightningCrack(const glm::vec3 &at, float distance);
 	void thunder(const glm::vec3 &at, float distance);
+	void lightningBlast(const glm::vec3 &at); // a strike right next to the player: instead of crack and thunder
+	// Rain around the player, 0 (none) to 1 (a downpour), each frame; eased, looped.
+	void setRain(float level);
 
 	// Steps, swim strokes, splashes, wind and remote punches from what the entities do
 	// this frame. entities[0] is the local player: its own wind is not placed in space.

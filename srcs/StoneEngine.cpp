@@ -1595,6 +1595,7 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[GREEDYFIX], "shaders/postProcess/postProcess.vert", "shaders/postProcess/greedyMeshing.frag");
 	createPostProcessShader(postProcessShaders[FOG], "shaders/postProcess/postProcess.vert", "shaders/postProcess/fog.frag");
 	createPostProcessShader(postProcessShaders[UNDERWATER_FILTER], "shaders/postProcess/postProcess.vert", "shaders/postProcess/underwater.frag");
+	createPostProcessShader(postProcessShaders[IMPACT], "shaders/postProcess/postProcess.vert", "shaders/postProcess/impact.frag");
 	createPostProcessShader(postProcessShaders[SKY_GRADIENT], "shaders/postProcess/postProcess.vert", "shaders/postProcess/skyGradient.frag");
 	createPostProcessShader(postProcessShaders[GODRAYS], "shaders/postProcess/postProcess.vert", "shaders/postProcess/lightshafts.frag");
 	createPostProcessShader(postProcessShaders[SKY_VIEW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/skyView.frag");
@@ -3644,6 +3645,11 @@ void StoneEngine::display()
 	{
 		renderLightning();
 		blitColor(writeFBO, readFBO);
+		if (glfwGetTime() < _impactUntil)
+		{
+			postProcessImpactFrame();
+			blitColor(writeFBO, readFBO);
+		}
 	}
 	if (!showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava())
 		postProcessGlare();
@@ -3974,6 +3980,24 @@ void StoneEngine::postProcessUnderwaterFilter()
 	glUniform1i(glGetUniformLocation(shader.program, "screenTexture"), 0);
 	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _world->player.isUnderWater());
 	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_world->player.isUnderLava());
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+	glDepthMask(GL_TRUE);
+	glCleanupTextureState();
+}
+
+void StoneEngine::postProcessImpactFrame()
+{
+	PostProcessShader &shader = postProcessShaders[IMPACT];
+	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glUseProgram(shader.program);
+	glBindVertexArray(shader.vao);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_FALSE);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
+	glUniform1i(glGetUniformLocation(shader.program, "screenTexture"), 0);
+	glUniform1i(glGetUniformLocation(shader.program, "inverted"), _impactUntil - glfwGetTime() > lightning::IMPACT_SECONDS * 0.5);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	glDepthMask(GL_TRUE);
 	glCleanupTextureState();
@@ -4979,8 +5003,15 @@ void StoneEngine::updateLightning()
 		if (b.ground() && !b.cracked && t >= b.lead)
 		{
 			b.cracked = true;
-			if (distance < 400.0f)
+			if (distance < lightning::BLAST_DISTANCE)
+			{
+				_audio.lightningBlast(at);
+				b.thundered = true; // the blast carries its own rumble
+			}
+			else if (distance < 400.0f)
 				_audio.lightningCrack(at, distance);
+			if (distance < lightning::IMPACT_DISTANCE && boltOnScreen(b))
+				_impactUntil = now + lightning::IMPACT_SECONDS;
 		}
 		if (!b.thundered && t >= b.lead + distance / lightning::SOUND_SPEED)
 		{
@@ -4999,6 +5030,19 @@ void StoneEngine::updateLightning()
 	_cloudFlashCount = int(std::min<size_t>(glows.size(), MAX_CLOUD_FLASHES));
 	for (int i = 0; i < _cloudFlashCount; ++i)
 		_cloudFlashes[i] = glows[size_t(i)];
+}
+
+// Whether any point of the bolt's channel is in the view (hills in front are not checked).
+bool StoneEngine::boltOnScreen(const lightning::Bolt &bolt)
+{
+	const glm::mat4 viewProj = projectionMatrix * viewRotation();
+	for (const lightning::Segment &s : bolt.path)
+	{
+		const glm::vec4 p = viewProj * glm::vec4(s.b - _viewPos, 1.0f);
+		if (p.w > 0.0f && std::abs(p.x) <= p.w && std::abs(p.y) <= p.w)
+			return true;
+	}
+	return false;
 }
 
 // The bolts striking now: each piece of the channel a camera-facing quad, a thin
@@ -5377,7 +5421,7 @@ void StoneEngine::renderOverlayAndUI()
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
 	beginUIFrame();
-	if (_strikeFlash > 0.01f && !_menuWorld) // a strike right here whites out the screen
+	if (_strikeFlash > 0.01f && !_menuWorld && glfwGetTime() >= _impactUntil) // a strike right here whites out the screen, after its impact frame
 		_ui.rect(0.0f, 0.0f, float(windowWidth), float(windowHeight), glm::vec4(1.0f, 1.0f, 1.0f, 0.8f * std::min(1.0f, _strikeFlash)));
 	if (_menuWorld)
 		; // the menu's background world has no HUD
@@ -5812,8 +5856,20 @@ void StoneEngine::updateAudio()
 	if (_menuWorld)
 	{
 		_audio.setMusic(Audio::MENU_TRACK, now);
+		_audio.setRain(0.0f);
 		return;
 	}
+	// Rain (not snow) at the player, quieter under a roof.
+	const weather::Region *here = weatherAt(_viewPos);
+	float rain = here ? std::clamp(here->precipitation, 0.0f, 1.0f) : 0.0f;
+	if (rain > 0.0f)
+	{
+		const glm::ivec2 column(int(std::floor(_viewPos.x)), int(std::floor(_viewPos.z)));
+		const TopBlock top = _world->chunkMgr.loader().findTopBlockY(glm::ivec2(glm::floor(glm::vec2(column) / float(CHUNK_SIZE))), column, true);
+		if (top.type && float(top.height) + 1.0f > _viewPos.y)
+			rain *= 0.35f;
+	}
+	_audio.setRain(rain);
 	_audio.setMusic(_biome == RIVER ? OCEAN : _biome == STONE_PLATEAU ? MOUNTAINS : _biome == SNOW_FOREST ? SNOWY : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
