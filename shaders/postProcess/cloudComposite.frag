@@ -51,8 +51,10 @@ void main()
 	vec3 result = scene * (1.0 - cloud.a) + cloud.rgb;
 	if (here < SKY) {
 		vec2 px = 1.0 / vec2(textureSize(screenTexture, 0));
-		const vec2 OFFSETS[4] = vec2[](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1));
-		for (int i = 0; i < 4; ++i) {
+		// Diagonals too: on a slanted edge some pixels touch the sky only at a corner.
+		const vec2 OFFSETS[8] = vec2[](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1),
+			vec2(1, 1), vec2(-1, -1), vec2(1, -1), vec2(-1, 1));
+		for (int i = 0; i < 8; ++i) {
 			vec2 uv = texCoords + OFFSETS[i] * px;
 			if (viewDistance(uv) != SKY) continue;
 			vec3 sky = texture(screenTexture, uv).rgb; // before the clouds
