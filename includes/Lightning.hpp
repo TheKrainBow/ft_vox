@@ -1,0 +1,174 @@
+#pragma once
+// Thunderstorms (docs/adr/20261213-01-lightning.md). The server rolls flashes in the
+// cumulonimbus regions around the players and sends each one (net::Lightning) to the
+// players near it, so all of them see it strike the same block. What a flash looks
+// like is the client's: the bolt's shape and its flicker come from the message's seed
+// (here, the same on every client), the rendering and sounds from StoneEngine. GL-free.
+#include "DetMath.hpp"
+#include "Protocol.hpp"
+#include <glm/glm.hpp>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace lightning {
+
+constexpr float MEAN_FLASH_SECONDS = 6.0f; // per storm region: one flash every 6 s on average
+constexpr float GROUND_SHARE = 0.35f;      // of the flashes, those that strike the ground
+constexpr int STORM_RADIUS = 4;            // regions around a player whose storms flash
+constexpr float SEND_DISTANCE = 2500.0f;   // blocks: players this close are told
+constexpr float SOUND_SPEED = 343.0f;      // blocks are metres: thunder comes 3 s per km late
+constexpr uint16_t MAX_LEAD_MS = 3000;     // the cloud's flicker before the bolt, at most
+
+// A hash of (seed, n) in [0, 1).
+inline float unit(uint32_t seed, uint32_t n)
+{
+	return float(detmath::splitmix64((uint64_t(seed) << 32) ^ n) >> 40) * (1.0f / 16777216.0f);
+}
+
+// The block a bolt from `from` down strikes in column (x, z): the highest one that is
+// not air (trees and water too). getBlock reads AIR where the column is not loaded:
+// then `fallback`.
+template <class GetBlock>
+int strikeHeight(GetBlock getBlock, int x, int z, int from, int fallback)
+{
+	for (int y = from; y > 0; --y)
+		if (getBlock(x, y, z) != 0)
+			return y;
+	return fallback;
+}
+
+struct Segment {
+	glm::vec3 a, b;
+	float width; // 1 for the main channel, less for branches
+};
+
+// Splits a -> b into 2^levels pieces, each midpoint pushed sideways by a part of its
+// piece's length: the jagged channel of a real bolt at every scale.
+inline void subdivide(uint32_t seed, uint32_t &n, glm::vec3 a, glm::vec3 b, int levels, float width,
+	std::vector<Segment> &out, std::vector<glm::vec3> *nodes = nullptr)
+{
+	if (levels == 0) {
+		out.push_back({a, b, width});
+		if (nodes) nodes->push_back(b);
+		return;
+	}
+	const float length = glm::length(b - a);
+	const glm::vec3 mid = (a + b) * 0.5f + glm::vec3(unit(seed, n) - 0.5f, (unit(seed, n + 1) - 0.5f) * 0.4f,
+		unit(seed, n + 2) - 0.5f) * (length * 0.45f);
+	n += 3;
+	subdivide(seed, n, a, mid, levels - 1, width, out, nodes);
+	subdivide(seed, n, mid, b, levels - 1, width, out, nodes);
+}
+
+// The bolt from the cloud base (`top`) to the struck block's top (`ground`): a main
+// channel and a few branches that die out in the air.
+inline std::vector<Segment> boltPath(uint32_t seed, glm::vec3 top, glm::vec3 ground)
+{
+	std::vector<Segment> out;
+	std::vector<glm::vec3> nodes;
+	const float height = std::max(1.0f, top.y - ground.y);
+	int levels = 3; // pieces of about 6 blocks
+	while (levels < 7 && height / float(1 << levels) > 6.0f)
+		++levels;
+	uint32_t n = 0;
+	subdivide(seed, n, top, ground, levels, 1.0f, out, &nodes);
+	const int branches = 2 + int(unit(seed, 9000) * 5.0f);
+	for (int i = 0; i < branches && !nodes.empty(); ++i) {
+		const float along = unit(seed, 9100 + i) * 0.7f; // from the upper 70 % of the channel
+		const glm::vec3 from = nodes[size_t(along * float(nodes.size() - 1))];
+		const float length = (from.y - ground.y) * (0.2f + 0.3f * unit(seed, 9200 + i));
+		const float angle = unit(seed, 9300 + i) * 6.2831853f;
+		const glm::vec3 to = from + glm::vec3(float(detmath::cos(angle)) * length * 0.6f, -length, float(detmath::sin(angle)) * length * 0.6f);
+		subdivide(seed, n, from, to, std::max(2, levels - 2), 0.45f, out);
+	}
+	return out;
+}
+
+// The return strokes: the channel lights up 2 to 4 times, the first at `lead`.
+inline int strokeCount(uint32_t seed) { return 2 + int(unit(seed, 7000) * 3.0f); }
+inline float strokeTime(uint32_t seed, int i, float lead)
+{
+	float t = lead;
+	for (int k = 1; k <= i; ++k)
+		t += 0.04f + 0.12f * unit(seed, 7100 + k);
+	return t;
+}
+
+// How bright the bolt is t seconds after the message (0..1): a flash per stroke,
+// fading in 60 ms; nothing before the first.
+inline float boltBrightness(uint32_t seed, float t, float lead)
+{
+	float b = 0.0f;
+	for (int i = 0; i < strokeCount(seed); ++i) {
+		const float dt = t - strokeTime(seed, i, lead);
+		if (dt >= 0.0f)
+			b = std::max(b, (i == 0 ? 1.0f : 0.6f + 0.4f * unit(seed, 7200 + i)) * std::exp(-dt / 0.06f));
+	}
+	return b;
+}
+
+// The glow inside the cloud (0..1): flickers through the lead (the charge building up,
+// brighter toward the strike), then the strokes light it. A flash that stays in the
+// cloud is flickers only, over `lead` seconds.
+inline float cloudGlow(uint32_t seed, float t, float lead, bool ground)
+{
+	if (t < 0.0f)
+		return 0.0f;
+	float glow = 0.0f;
+	if (t < lead) {
+		const int pulses = ground ? 3 + int(unit(seed, 8000) * 4.0f) : 2 + int(unit(seed, 8000) * 3.0f);
+		for (int i = 0; i < pulses; ++i) {
+			const float at = lead * unit(seed, 8100 + i);
+			const float dt = t - at;
+			if (dt >= 0.0f)
+				glow = std::max(glow, (0.3f + 0.7f * unit(seed, 8200 + i)) * (ground ? 0.5f + 0.5f * at / lead : 1.0f)
+					* std::exp(-dt / 0.07f));
+		}
+		return glow;
+	}
+	return ground ? boltBrightness(seed, t, lead) : 0.0f;
+}
+
+// Seconds after the message when nothing of it shows any more.
+inline float duration(uint32_t seed, float lead, bool ground)
+{
+	return ground ? strokeTime(seed, strokeCount(seed) - 1, lead) + 0.4f : lead + 0.4f;
+}
+
+// A flash a client was told about, from the message until its thunder has rolled.
+struct Bolt {
+	net::Lightning flash;
+	double received = 0.0;      // seconds (glfwGetTime)
+	float lead = 0.0f;          // flash.leadMs, checked
+	std::vector<Segment> path;  // GROUND: the channel, made once
+	bool buzzed = false, cracked = false, thundered = false;
+	bool ground() const { return flash.kind == net::Lightning::GROUND; }
+	// Where it glows in the cloud.
+	glm::vec3 cloudPoint() const
+	{
+		return ground() ? glm::vec3(float(flash.x) + 0.5f, flash.cloudBase + 40.0f, float(flash.z) + 0.5f)
+						: glm::vec3(float(flash.x) + 0.5f, float(flash.y), float(flash.z) + 0.5f);
+	}
+	glm::vec3 strikePoint() const { return glm::vec3(float(flash.x) + 0.5f, float(flash.y) + 1.0f, float(flash.z) + 0.5f); }
+};
+
+// A message from the network made into a Bolt: false when it makes no sense (a bolt
+// from under its block, kilometres long, too long a lead).
+inline bool makeBolt(const net::Lightning &flash, double now, Bolt &out)
+{
+	if (flash.kind > net::Lightning::GROUND || flash.leadMs > MAX_LEAD_MS)
+		return false;
+	if (flash.kind == net::Lightning::GROUND && !(flash.cloudBase > float(flash.y) && flash.cloudBase - float(flash.y) < 3000.0f))
+		return false;
+	out = Bolt{};
+	out.flash = flash;
+	out.received = now;
+	out.lead = float(flash.leadMs) / 1000.0f;
+	if (out.ground())
+		out.path = boltPath(flash.seed, glm::vec3(float(flash.x) + 0.5f, flash.cloudBase, float(flash.z) + 0.5f), out.strikePoint());
+	return true;
+}
+
+} // namespace lightning

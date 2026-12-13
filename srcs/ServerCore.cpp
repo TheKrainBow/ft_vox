@@ -1,5 +1,6 @@
 #include "ServerCore.hpp"
 #include "Inventory.hpp"
+#include "Lightning.hpp"
 #include "Utf8.hpp"
 #include "Version.hpp"
 #include "WorldSave.hpp"
@@ -267,6 +268,7 @@ void ServerCore::run()
 			_unsaved.insert(c);
 		}
 		stepBreaks();
+		stepLightning();
 		flushEdits();
 		updateVoice();
 		if (Clock::now() >= nextSave) {
@@ -891,10 +893,9 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 			line += " for " + std::to_string((_config.weatherUntil - _config.weatherTicks) / (60 * weather::TICKS_PER_SECOND) + 1) + " more min";
 		line += ", clock " + std::to_string(_config.weatherTicks / weather::TICKS_PER_SECOND) + " s";
 		if (from && from->hasState) {
-			if (!_weatherMap) _weatherMap = std::make_unique<weather::RegionMap>(_config.seed);
 			const weather::Clock clock{_config.weatherTicks, weather::Force(_config.weather), _config.weatherUntil};
 			const glm::vec3 p = from->state.position;
-			line += "; here: " + weather::describe(_weatherMap->at(weather::regionOf(p.x), weather::regionOf(p.z), clock));
+			line += "; here: " + weather::describe(weatherMap().at(weather::regionOf(p.x), weather::regionOf(p.z), clock));
 		}
 		reply(from, line);
 	} else if (cmd == "weather" && (words.size() == 2 || words.size() == 3)) {
@@ -917,6 +918,17 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		if (!number(words[2], to.x) || !number(words[3], to.y) || !number(words[4], to.z))
 			return reply(from, "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>");
 		doTeleport({words[1], "", to}, from);
+	} else if (cmd == "lightning" && words.size() <= 2) {
+		Client *target = words.size() == 2 ? findPlayer(words[1]) : from;
+		if (!target) return reply(from, words.size() == 2 ? "No player named " + words[1] : "Usage: lightning <name>");
+		// About 40 blocks in front of them, so they see it.
+		const glm::vec3 p = target->state.position;
+		const float yaw = glm::radians(target->state.headYaw);
+		std::uniform_real_distribution<float> around(-8.0f, 8.0f);
+		const float y = std::max(p.y + 80.0f, float(OCEAN_HEIGHT + 120));
+		flash({weather::regionOf(p.x), weather::regionOf(p.z), y, y + 300.0f, p.y}, true,
+			p.x - std::sin(yaw) * 40.0f + around(_lightningRandom), p.z - std::cos(yaw) * 40.0f + around(_lightningRandom));
+		log("Lightning in front of " + target->name + " by " + by);
 	} else if (cmd == "broadcast" && words.size() == 1) {
 		if (!from) return reply(from, "broadcast is for players: their voice to everyone");
 		from->broadcasting = !from->broadcasting;
@@ -1017,6 +1029,65 @@ void ServerCore::logLeave(const Client &client) const
 		log(who + " left: " + (client.leaveReason.empty() ? "connection closed" : client.leaveReason));
 	else
 		log(who + " disconnected before joining: " + (client.leaveReason.empty() ? "connection closed" : client.leaveReason));
+}
+
+weather::RegionMap &ServerCore::weatherMap()
+{
+	if (!_weatherMap) _weatherMap = std::make_unique<weather::RegionMap>(_config.seed);
+	return *_weatherMap;
+}
+
+// Each second: the cumulonimbus regions within STORM_RADIUS of a player. Each tick:
+// each of them flashes with a chance of one per MEAN_FLASH_SECONDS.
+void ServerCore::stepLightning()
+{
+	const int rate = std::max<int>(1, _config.rules.tickRate);
+	if (_tick % uint64_t(rate) == 0) {
+		_storms.clear();
+		std::set<std::pair<int64_t, int64_t>> seen;
+		const weather::Clock clock{_config.weatherTicks, weather::Force(_config.weather), _config.weatherUntil};
+		for (const auto &c : _clients) {
+			if (!c->joined || c->conn->closed()) continue;
+			const int64_t px = weather::regionOf(c->state.position.x), pz = weather::regionOf(c->state.position.z);
+			for (int64_t rz = pz - lightning::STORM_RADIUS; rz <= pz + lightning::STORM_RADIUS; ++rz)
+				for (int64_t rx = px - lightning::STORM_RADIUS; rx <= px + lightning::STORM_RADIUS; ++rx) {
+					if (!seen.insert({rx, rz}).second) continue;
+					const weather::Region r = weatherMap().at(rx, rz, clock);
+					if (r.type == weather::CloudType::CUMULONIMBUS && r.cover > 0.3f)
+						_storms.push_back({rx, rz, r.base, r.top, r.ground});
+				}
+		}
+	}
+	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+	for (const Storm &s : _storms)
+		if (unit(_lightningRandom) < 1.0f / (lightning::MEAN_FLASH_SECONDS * float(rate)))
+			flash(s, unit(_lightningRandom) < lightning::GROUND_SHARE,
+				(float(s.rx) + unit(_lightningRandom)) * weather::REGION_SIZE, (float(s.rz) + unit(_lightningRandom)) * weather::REGION_SIZE);
+}
+
+void ServerCore::flash(const Storm &storm, bool ground, float x, float z)
+{
+	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+	net::Lightning l;
+	l.kind = ground ? net::Lightning::GROUND : net::Lightning::IN_CLOUD;
+	l.x = int32_t(std::floor(x)), l.z = int32_t(std::floor(z));
+	l.cloudBase = storm.base;
+	l.seed = uint32_t(_lightningRandom());
+	if (ground) {
+		const int from = int(std::floor(storm.base));
+		l.y = lightning::strikeHeight([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
+			l.x, l.z, from, int(std::lround(storm.ground)));
+		l.leadMs = uint16_t(400.0f + 1200.0f * unit(_lightningRandom));
+	} else {
+		l.y = int32_t(storm.base + (0.2f + 0.5f * unit(_lightningRandom)) * (storm.top - storm.base));
+		l.leadMs = uint16_t(150.0f + 650.0f * unit(_lightningRandom));
+	}
+	const std::vector<uint8_t> bytes = encode(l);
+	for (auto &client : _clients) {
+		if (!client->joined) continue;
+		const glm::vec2 d(client->state.position.x - x, client->state.position.z - z);
+		if (glm::length(d) < lightning::SEND_DISTANCE) client->conn->send(bytes);
+	}
 }
 
 void ServerCore::broadcast(const std::vector<uint8_t> &bytes, const Client *except)

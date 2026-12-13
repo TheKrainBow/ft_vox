@@ -285,6 +285,14 @@ class StoneEngine {
 		static constexpr int ROOF_SIZE = 64, ROOF_ROWS_PER_FRAME = 4;
 		GLuint _precipProgram = 0, _precipVao = 0, _roofTex = 0;
 		GLuint _moonProgram = 0; // moon.frag on sun.vert's billboard: phases, maria
+		// Thunderstorms (Lightning.hpp): the glows in the clouds (clouds.frag), the light a
+		// strike throws on the land and the sky, and the bolts' quads (render/lightning.*).
+		static constexpr int MAX_CLOUD_FLASHES = 4;
+		glm::vec4 _cloudFlashes[MAX_CLOUD_FLASHES] = {}; // xyz the glow's centre, w its strength
+		int _cloudFlashCount = 0;
+		float _lightningFlash = 0.0f;
+		GLuint _boltProgram = 0, _boltVao = 0, _boltVbo = 0;
+		std::vector<float> _boltVertices;
 		std::vector<float> _roofHeights;
 		int _roofRow = 0;
 		static constexpr double DAY_UNITS_PER_WEATHER_SECOND = 6.0 * weather::TICKS_PER_SECOND; // timeValue += 6 per tick
@@ -505,6 +513,8 @@ class StoneEngine {
 		float cloudDistanceBlocks() const;
 		void updateRoofMap();
 		void renderPrecipitation();
+		void updateLightning();
+		void renderLightning();
 		void postProcessGlare();
 		void setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog);
 		glm::vec3 cloudLightDir(float &intensity) const;

@@ -202,6 +202,16 @@ int main() {
 	server.teleport("nobody", "", {});
 	server.teleport("alice", "nobody", {});
 
+	// The console's `lightning`: a strike 40 blocks in front of alice (yaw 0: toward -z),
+	// sent to the players near it.
+	alice.got.clear();
+	server.command("lightning alice");
+	Lightning flash;
+	assert(alice.waitFor(flash) && flash.kind == Lightning::GROUND && std::abs(flash.x - 40) <= 9 && std::abs(flash.z + 43) <= 9
+		&& flash.cloudBase > float(flash.y) && flash.leadMs > 0);
+	const Lightning seen = flash;
+	assert(dave.waitFor<Lightning>(flash, [&](const Lightning &l) { return l.x == seen.x && l.z == seen.z && l.seed == seen.seed; }));
+
 	// A malformed message drops the peer; the list follows.
 	std::vector<uint8_t> junk = encode(Time{1});
 	junk.pop_back(); junk[0] -= 1; // a Time with a 3-byte payload

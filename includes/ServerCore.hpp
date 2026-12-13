@@ -13,6 +13,7 @@
 #include <chrono>
 #include <fstream>
 #include "Weather.hpp"
+#include <random>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -61,7 +62,7 @@ public:
 	// Commands of the console and of ops in the chat (runCommand). stop and reload
 	// belong to the dedicated server: takeHostCommands hands them over.
 	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
-		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto], tp <player> <player>|<x y z>, reload, stop";
+		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto], lightning [name] (strikes in front of them), tp <player> <player>|<x y z>, reload, stop";
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).
@@ -176,7 +177,16 @@ private:
 	Client *findPlayer(const std::string &name);
 	net::Time timeMessage() const; // time of day and the weather clock
 	void jumpTime(int32_t to, bool forward); // sets the time of day, counting the jump in skippedTime
-	std::unique_ptr<weather::RegionMap> _weatherMap; // for the weather command, made on first use
+	std::unique_ptr<weather::RegionMap> _weatherMap; // for the weather command and storms, made on first use
+	// Thunderstorms (Lightning.hpp): the cumulonimbus regions around the players, found
+	// again each second; each flashes now and then.
+	struct Storm { int64_t rx = 0, rz = 0; float base = 0, top = 0, ground = 0; };
+	std::vector<Storm> _storms;
+	std::minstd_rand _lightningRandom{std::random_device{}()};
+	weather::RegionMap &weatherMap();
+	void stepLightning();
+	// A flash of `storm`; GROUND strikes the block under (x, z), or the column's ground.
+	void flash(const Storm &storm, bool ground, float x, float z);
 	void loadOps();
 	void saveOps() const;
 	void onEdit(Client &client, const net::EditRequest &request);

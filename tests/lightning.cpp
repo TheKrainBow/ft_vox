@@ -1,0 +1,59 @@
+// Lightning.hpp: where a bolt strikes, its shape, its timing, and what a client accepts.
+#include "Lightning.hpp"
+#include <cassert>
+#include <iostream>
+
+int main()
+{
+	using namespace lightning;
+	// The highest block that is not air; the fallback where the column is unknown.
+	auto column = [](int, int y, int) { return y <= 70 ? 1 : 0; };
+	assert(strikeHeight(column, 3, 4, 200, 5) == 70);
+	assert(strikeHeight([](int, int, int) { return 0; }, 3, 4, 200, 64) == 64);
+	assert(strikeHeight(column, 3, 4, 60, 5) == 60); // the cloud inside a mountain: its base
+
+	// The channel runs from the cloud to the struck block, the same for every client.
+	const glm::vec3 top(10.5f, 300.0f, 20.5f), ground(10.5f, 71.0f, 20.5f);
+	const std::vector<Segment> path = boltPath(1234u, top, ground);
+	assert(path.size() > 8 && path.front().a == top);
+	bool reaches = false;
+	for (const Segment &s : path) {
+		reaches = reaches || (s.width == 1.0f && s.b == ground);
+		assert(s.a.y <= top.y + 60.0f && std::abs(s.a.x - top.x) < 300.0f); // stays near its column
+	}
+	assert(reaches);
+	const std::vector<Segment> again = boltPath(1234u, top, ground), other = boltPath(99u, top, ground);
+	assert(again.size() == path.size() && again[5].b == path[5].b);
+	assert(other[5].b != path[5].b);
+
+	// Timing: the cloud flickers through the lead, the bolt strikes at its end, then fades.
+	const uint32_t seed = 42u;
+	const float lead = 1.0f;
+	assert(boltBrightness(seed, 0.5f, lead) == 0.0f);
+	assert(boltBrightness(seed, lead, lead) > 0.99f);
+	assert(boltBrightness(seed, duration(seed, lead, true), lead) < 0.01f);
+	assert(cloudGlow(seed, -0.1f, lead, true) == 0.0f);
+	float flicker = 0.0f;
+	for (float t = 0.0f; t < lead; t += 0.01f)
+		flicker = std::max(flicker, cloudGlow(seed, t, lead, true));
+	assert(flicker > 0.2f);
+	assert(strokeCount(seed) >= 2 && strokeCount(seed) <= 4);
+	assert(cloudGlow(seed, 0.9f, 0.8f, false) == 0.0f); // a flash in the cloud ends with its lead
+
+	// What the client accepts from the network.
+	net::Lightning m;
+	m.kind = net::Lightning::GROUND, m.x = 10, m.y = 70, m.z = 20, m.cloudBase = 300.0f, m.leadMs = 800, m.seed = 7;
+	Bolt bolt;
+	assert(makeBolt(m, 5.0, bolt) && bolt.ground() && !bolt.path.empty() && bolt.lead == 0.8f);
+	assert(bolt.strikePoint() == glm::vec3(10.5f, 71.0f, 20.5f));
+	net::Lightning bad = m;
+	bad.cloudBase = 60.0f; // under the block it strikes
+	assert(!makeBolt(bad, 5.0, bolt));
+	bad = m, bad.leadMs = 60000;
+	assert(!makeBolt(bad, 5.0, bolt));
+	bad = m, bad.kind = 7;
+	assert(!makeBolt(bad, 5.0, bolt));
+	bad = m, bad.cloudBase = 1e6f;
+	assert(!makeBolt(bad, 5.0, bolt));
+	std::cout << "lightning: strike height, bolt path, timing, message checks" << std::endl;
+}

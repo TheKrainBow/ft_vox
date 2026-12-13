@@ -7,6 +7,7 @@ uniform float cloudShadowPlane;   // world y of the map's plane (bottom of the c
 uniform vec3 cloudShadowDir;      // toward the light that casts them
 uniform bool cloudShadowsEnabled;
 uniform float weatherDimming;     // 0 clear .. 0.8 dark overcast with rain
+uniform float lightningFlash;     // 0..1: a strike nearby lights the land (Lightning.hpp)
 
 // Direct sun or moon light left at p after the clouds above it.
 float cloudSunLight(vec3 p)
@@ -22,3 +23,6 @@ float cloudSunLight(vec3 p)
 
 // Sky light under the overcast: grey days are darker, never black.
 float weatherSkyLight() { return 1.0 - 0.45 * weatherDimming; }
+
+// Sky light from a lightning flash, added to the sky fill (shadowed like it: caves stay dark).
+float lightningFill() { return 0.9 * lightningFlash; }

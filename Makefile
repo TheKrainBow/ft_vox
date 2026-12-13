@@ -483,6 +483,14 @@ test-cave-water:
 
 test: test-cave-water
 
+.PHONY: test-lightning
+test-lightning:
+	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes -Iglm tests/lightning.cpp -o /tmp/ft_vox-lightning-test
+	/tmp/ft_vox-lightning-test
+	glslangValidator -l shaders/render/lightning.vert shaders/render/lightning.frag
+
+test: test-lightning
+
 .PHONY: test-cloud-bounds
 test-cloud-bounds:
 	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes -Iglm tests/cloud_bounds.cpp -o /tmp/ft_vox-cloud-bounds-test

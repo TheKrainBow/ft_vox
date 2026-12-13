@@ -2,6 +2,13 @@
 Graphics
 • Clouds draw several times faster, most of all on Ultra, and look the same
 • Flying through clouds no longer leaves a hole behind you
+• Storm clouds are dark grey
+
+Thunderstorms
+• Lightning flashes inside storm clouds, and sometimes strikes the ground: the cloud flickers just before, the bolt lights up the land and the sky
+• Every player sees a bolt strike the same spot
+• The air buzzes where a bolt is about to strike, then a crack, then thunder that comes later the farther away it struck
+• Ops can call a strike with /lightning [player]
 
 [v1.8.1]
 Fixes

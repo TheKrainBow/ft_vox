@@ -43,6 +43,11 @@ public:
 	void click(); // a menu button, slider or list entry
 	void swing(const glm::vec3 &at); // a punch into the air
 	void toolBroken(); // the held tool wore out
+	// Thunderstorms (Lightning.hpp): the charge buzzing where a bolt is about to strike
+	// (heard close only), its crack, and its thunder, heard kilometres away.
+	void lightningBuzz(const glm::vec3 &at);
+	void lightningCrack(const glm::vec3 &at, float distance);
+	void thunder(const glm::vec3 &at, float distance);
 
 	// Steps, swim strokes, splashes, wind and remote punches from what the entities do
 	// this frame. entities[0] is the local player: its own wind is not placed in space.

@@ -27,6 +27,7 @@ uniform float simTime;         // seconds, wrapped: fog flowing down the slopes
 uniform sampler2D weatherD;    // low clouds min/max y, ground fog min/max y
 uniform sampler2D weatherE;    // altocumulus min/max y, cirrus min/max y
 float detailFade = 1.0;        // 0 skips the detail erosion (far samples: too small to see)
+float stormShade = 0.0;        // set by cloudDensity: how much of it is storm cloud (cumulonimbus 1, nimbostratus 0.6)
 
 float remap(float v, float a, float b, float c, float d) { return c + (v - a) / max(b - a, 1e-5) * (d - c); }
 
@@ -130,7 +131,7 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	vec2 f = uv * mapSize - 0.5;
 	ivec2 i0 = ivec2(floor(f));
 	vec2 w = f - floor(f);
-	float shapeH = 0.0, lumps = 0.0, anvil = 0.0, cirrus = 0.0;
+	float shapeH = 0.0, lumps = 0.0, anvil = 0.0, cirrus = 0.0, storm = 0.0;
 	for (int k = 0; k < 4; ++k) {
 		ivec2 c = clamp(i0 + ivec2(k & 1, k >> 1), ivec2(0), ivec2(int(mapSize) - 1));
 		float wk = ((k & 1) == 1 ? w.x : 1.0 - w.x) * ((k >> 1) == 1 ? w.y : 1.0 - w.y);
@@ -141,7 +142,9 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 		lumps += wk * lumpiness(type);
 		anvil += type == 4 ? wk * smoothstep(0.75, 0.95, hk) : 0.0;
 		cirrus += type == 6 ? wk : 0.0;
+		storm += type == 4 ? wk : type == 3 ? 0.6 * wk : 0.0;
 	}
+	stormShade = storm;
 	if (shapeH <= 0.0) return 0.0;
 	vec3 q = p + shapeOffset;
 	// The cumulonimbus anvil spreads under its top.

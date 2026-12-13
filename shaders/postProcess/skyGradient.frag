@@ -11,6 +11,7 @@ uniform float starVisibility; // 0 by day .. 1 on a clear night
 uniform float skyAngle;       // the sun's angle on its circle: the stars turn with it
 uniform float auroraVisibility; // 0 .. 1: clear, cold nights high in the mountains
 uniform float auroraTime;       // seconds: the curtains drift and ripple
+uniform float lightningFlash;   // 0..1: a strike nearby lights the whole sky
 
 // Copy of skyview.glsl: tests/water_lighting.cpp compiles this file without #include.
 vec2 skyViewUV(vec3 dir)
@@ -107,9 +108,9 @@ void main() {
 	vec4 ray = invProjection * vec4(texCoords*2.0-1.0,1.0,1.0);
 	vec3 direction = normalize(invViewRot * ray.xyz);
 	if (physicalSky) {
-		FragColor = vec4(sampleSkyView(skyView, direction) + stars(direction) + aurora(direction), 1.0);
+		FragColor = vec4(sampleSkyView(skyView, direction) + stars(direction) + aurora(direction) + vec3(0.55, 0.6, 0.8) * lightningFlash * 0.6, 1.0);
 		return;
 	}
 	float height = pow(clamp(direction.y,0.0,1.0),0.55);
-	FragColor = vec4(mix(skyHorizonColor,skyTopColor,height) + stars(direction) + aurora(direction),1.0);
+	FragColor = vec4(mix(skyHorizonColor,skyTopColor,height) + stars(direction) + aurora(direction) + vec3(0.55, 0.6, 0.8) * lightningFlash * 0.6,1.0);
 }

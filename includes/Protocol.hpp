@@ -13,19 +13,19 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 8;
+constexpr uint16_t PROTOCOL_VERSION = 9;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 8;
 // A generation change is a protocol change (Version.hpp): bump both, then this line.
-static_assert(PROTOCOL_VERSION == 8 && GENERATOR_VERSION == 8, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 9 && GENERATOR_VERSION == 8, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
 	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
-	OpenTable,
+	OpenTable, Lightning,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -262,6 +262,18 @@ struct VoiceSetup {
 	uint16_t distance = 32; // blocks
 };
 
+// Server -> client: a lightning flash (Lightning.hpp), to the players within
+// lightning::SEND_DISTANCE. The bolt's shape and flicker come from `seed`.
+struct Lightning {
+	static constexpr Msg TYPE = Msg::Lightning;
+	static constexpr uint8_t IN_CLOUD = 0, GROUND = 1;
+	uint8_t kind = IN_CLOUD;
+	int32_t x = 0, y = 0, z = 0; // GROUND: the block struck; IN_CLOUD: where in the cloud it flashes
+	float cloudBase = 0.0f;      // GROUND: the bolt leaves the cloud at this y
+	uint16_t leadMs = 0;         // the cloud flickers this long before the bolt (IN_CLOUD: the flash's length)
+	uint32_t seed = 0;
+};
+
 // The server list's query, sent instead of Hello: the server answers StatusReply
 // and closes. Never change these two: any version must read any server's status.
 struct Status {
@@ -318,6 +330,7 @@ template <class IO> void io(IO &x, OpenTable &m) { x(m.x); x(m.y); x(m.z); }
 template <class IO> void io(IO &, BreakStop &) {}
 template <class IO> void io(IO &x, BreakProgress &m) { x(m.x); x(m.y); x(m.z); x(m.stage); }
 template <class IO> void io(IO &x, VoiceSetup &m) { x(m.port); x(m.token); x(m.distance); }
+template <class IO> void io(IO &x, Lightning &m) { x(m.kind); x(m.x); x(m.y); x(m.z); x(m.cloudBase); x(m.leadMs); x(m.seed); }
 template <class IO> void io(IO &, Status &) {}
 template <class IO> void io(IO &x, StatusReply &m) { x(m.version); x(m.motd); x(m.players); x(m.maxPlayers); }
 

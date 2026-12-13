@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Weather.hpp"
+#include "Lightning.hpp"
 
 #include "Camera.hpp"
 #include "Entity.hpp"
@@ -108,6 +109,7 @@ public:
 	// Survival: blocks being broken (BreakProgress stages, any player), and the breath
 	// in ticks (300: full, 15 s under water).
 	std::unordered_map<ivec3, uint8_t, ivec3_hash> breakStages;
+	std::vector<lightning::Bolt> bolts; // flashes the server told about (StoneEngine::updateLightning)
 	float air = 300.0f;
 	// Chat (Enter): the latest lines, and each player's last line as a bubble over its head.
 	struct ChatLine { std::string name, text; double time; bool op; }; // empty name: the server

@@ -171,8 +171,9 @@ struct Audio::Impl {
 		return it == variants.end() || it->second.empty() ? nullptr : &it->second;
 	}
 
-	// A random file of the first folder that has one; spatial at `at` unless null.
-	void play(std::initializer_list<std::string> folders, const glm::vec3 *at, float volume, float pitchSpread = 0.1f)
+	// A random file of the first folder that has one; spatial at `at` unless null. far:
+	// only its direction is placed (thunder from kilometres: the caller sets the volume).
+	void play(std::initializer_list<std::string> folders, const glm::vec3 *at, float volume, float pitchSpread = 0.1f, bool far = false)
 	{
 		if (!ready || playing.size() >= MAX_ONE_SHOTS) return;
 		const std::vector<std::unique_ptr<ma_sound>> *list = nullptr;
@@ -186,6 +187,8 @@ struct Audio::Impl {
 		ma_sound_set_pitch(sound.get(), uniform(1.0f - pitchSpread, 1.0f + pitchSpread));
 		ma_sound_set_doppler_factor(sound.get(), 0.0f); // the listener's own speed must not bend it
 		place(sound.get(), at);
+		if (far && at)
+			ma_sound_set_min_distance(sound.get(), 1e7f), ma_sound_set_max_distance(sound.get(), 1e7f);
 		ma_sound_start(sound.get());
 		playing.push_back(std::move(sound));
 	}
@@ -288,7 +291,7 @@ bool Audio::init(bool nullDevice)
 	for (const char *kind : {"step", "break", "place", "hit"})
 		for (const char *family : FAMILY_NAMES)
 			a.loadFolder(std::string(kind) + "/" + family);
-	for (const char *folder : {"swing", "splash", "stroke", "wind", "click", "toolbreak"})
+	for (const char *folder : {"swing", "splash", "stroke", "wind", "click", "toolbreak", "thunder/buzz", "thunder/crack", "thunder/near", "thunder/far"})
 		a.loadFolder(folder);
 	std::error_code error;
 	for (const auto &entry : std::filesystem::directory_iterator("sounds/music", error))
@@ -375,6 +378,26 @@ void Audio::swing(const glm::vec3 &at)
 void Audio::toolBroken()
 {
 	_impl->play({"toolbreak"}, nullptr, 0.8f, 0.1f);
+}
+
+void Audio::lightningBuzz(const glm::vec3 &at)
+{
+	_impl->play({"thunder/buzz"}, &at, 1.0f, 0.1f);
+}
+
+void Audio::lightningCrack(const glm::vec3 &at, float distance)
+{
+	_impl->play({"thunder/crack"}, &at, std::clamp(1.0f - distance / 400.0f, 0.0f, 1.0f), 0.08f, true);
+}
+
+void Audio::thunder(const glm::vec3 &at, float distance)
+{
+	// Air absorbs the highs: near thunder claps, far thunder rumbles, and fades.
+	const float volume = std::clamp(1.2f / (1.0f + distance / 250.0f), 0.0f, 1.0f);
+	if (distance < 600.0f)
+		_impl->play({"thunder/near"}, &at, volume, 0.1f, true);
+	else
+		_impl->play({"thunder/far", "thunder/near"}, &at, volume, 0.1f, true);
 }
 
 void Audio::updateEntities(const std::vector<Entity> &entities, const std::function<BlockType(const glm::ivec3 &)> &blockAt)

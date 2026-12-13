@@ -28,6 +28,8 @@ uniform bool interleaved;   // Ultra: each pixel here marches one window pixel o
 uniform ivec2 phase;        // ... this one (cloudResolve.frag keeps the other three)
 uniform vec2 fullSize;      // the window's pixels
 uniform uint frame;
+uniform vec4 flashes[4];    // lightning glowing inside the clouds: xyz centre, w strength (Lightning.hpp)
+uniform int flashCount;
 
 #include "atmosphere.glsl"
 #include "skyview.glsl"
@@ -57,6 +59,18 @@ float lightTransmittance(vec3 p, int n)
 	// (Wrenninge's octaves): it brightens the shadowed sides and bases.
 	float x = sum * absorption;
 	return max(max(exp(-x), 0.5 * exp(-x * 0.25)), 0.3 * exp(-x * 0.06));
+}
+
+// Light from the lightning flashing in the clouds around p: it fills the cloud for a
+// hundred blocks, scattered, without shadows.
+vec3 flashLight(vec3 p)
+{
+	float sum = 0.0;
+	for (int i = 0; i < flashCount; ++i) {
+		vec3 d = p - flashes[i].xyz;
+		sum += flashes[i].w / (1.0 + dot(d, d) / (90.0 * 90.0));
+	}
+	return vec3(0.75, 0.8, 1.0) * 8.0 * sum;
 }
 
 // Stable per-pixel jitter that changes each frame: hides the steps' banding.
@@ -150,7 +164,12 @@ void main()
 			// Less sky light reaches low in the layer: darker bases, bright tops.
 			float height = clamp((p.y - layerMin) / max(layerMax - layerMin, 1.0), 0.0, 1.0);
 			light = mix(lightLow, lightHigh, height);
-			vec3 scattered = (light * lightT * phase * mix(1.0, powder, 0.5) + ambient * mix(0.4, 1.0, height)) * extinction;
+			// Storm clouds are thick with water and rain: little light gets through, dark grey.
+			float storm = stormShade;
+			vec3 scattered = (light * lightT * phase * mix(1.0, powder, 0.5) * (1.0 - 0.5 * storm)
+				+ ambient * mix(0.4, 1.0, height) * (1.0 - 0.65 * storm)) * extinction;
+			if (flashCount > 0)
+				scattered += flashLight(p) * extinction;
 			radiance += transmittance * (scattered - scattered * stepT) / max(extinction, 1e-6);
 			weightedT += ts * transmittance * (1.0 - stepT);
 			weightSum += transmittance * (1.0 - stepT);

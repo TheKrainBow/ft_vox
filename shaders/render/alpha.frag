@@ -186,7 +186,7 @@ void main() {
 	float diffuseFactor = 0.2 * (sun+moonAmt);
 
 	float visibility = 1.0 - computeShadow(FragPos,Normal,lightDir);
-	float skyFill = (mix(0.008,ambient * ambientWeight + 0.1,sun) + 0.15 * moonAmt) * weatherSkyLight();
+	float skyFill = (mix(0.008,ambient * ambientWeight + 0.1,sun) + 0.15 * moonAmt) * weatherSkyLight() + lightningFill();
 	float cloudLight = cloudSunLight(FragPos);
 	diffuse *= cloudLight;
 	specular *= cloudLight;

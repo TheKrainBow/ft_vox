@@ -147,7 +147,7 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength) {
 	// Occlusion affects the sky fill as well as diffuse/specular sunlight.
 	// The remaining ambient floor is deliberately faint in caves and at night.
 	float visibility = 1.0 - shadow;
-	float skyFill = (mix(0.008, ambient * 0.6 + 0.1, sunAmt) + 0.15 * moonAmt) * weatherSkyLight();
+	float skyFill = (mix(0.008, ambient * 0.6 + 0.1, sunAmt) + 0.15 * moonAmt) * weatherSkyLight() + lightningFill();
 	float cloudLight = cloudSunLight(fragPos);
 	diffuse *= cloudLight;
 	specular *= cloudLight;

@@ -593,6 +593,7 @@ void StoneEngine::pollServer()
 		net::GameModeSet mode;
 		net::BreakProgress progress;
 		net::VoiceSetup voice;
+		net::Lightning flash;
 		if (type == net::Msg::VoiceSetup && net::decode(payload, voice))
 			_voiceChat.start(_audio, _world->link->peerAddress(), voice, _settings.microphone, _settings.micEnabled, glfwGetTime());
 		else if (type == net::Msg::Op && net::decode(payload, op))
@@ -667,6 +668,12 @@ void StoneEngine::pollServer()
 			_breakTarget.reset();
 			if (_world->gamemode == net::GameMode::SURVIVAL && !_world->player.hasGravity())
 				_world->player.toggleGravity(); // no flight in survival
+		}
+		else if (type == net::Msg::Lightning && net::decode(payload, flash))
+		{
+			lightning::Bolt bolt;
+			if (_world->bolts.size() < 64 && lightning::makeBolt(flash, glfwGetTime(), bolt))
+				_world->bolts.push_back(std::move(bolt));
 		}
 		else if (type == net::Msg::BreakProgress && net::decode(payload, progress))
 		{
@@ -1613,6 +1620,19 @@ void StoneEngine::initFboShaders()
 	initCloudTarget();
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
 	_moonProgram = createShaderProgram("shaders/render/sun.vert", "shaders/render/moon.frag");
+	_boltProgram = createShaderProgram("shaders/render/lightning.vert", "shaders/render/lightning.frag");
+	glGenVertexArrays(1, &_boltVao);
+	glGenBuffers(1, &_boltVbo);
+	glBindVertexArray(_boltVao);
+	glBindBuffer(GL_ARRAY_BUFFER, _boltVbo);
+	glEnableVertexAttribArray(0); // camera-relative position
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), nullptr);
+	glEnableVertexAttribArray(1); // colour (added)
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), reinterpret_cast<void *>(3 * sizeof(float)));
+	glEnableVertexAttribArray(2); // -1..1 across the quad
+	glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 8 * sizeof(float), reinterpret_cast<void *>(7 * sizeof(float)));
+	glBindVertexArray(0);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glGenVertexArrays(1, &_precipVao); // empty: the vertex shader makes everything
 	glGenTextures(1, &_roofTex);
 	glBindTexture(GL_TEXTURE_2D, _roofTex);
@@ -2501,6 +2521,7 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform1f(glGetUniformLocation(program, "cloudShadowPlane"), _cloudShadowPlane);
 	glUniform3fv(glGetUniformLocation(program, "cloudShadowDir"), 1, glm::value_ptr(_cloudShadowDir));
 	glUniform1f(glGetUniformLocation(program, "weatherDimming"), _weatherDimming);
+	glUniform1f(glGetUniformLocation(program, "lightningFlash"), _lightningFlash);
 	_entityRenderer.setShadowUniforms(program);
 }
 
@@ -3619,6 +3640,11 @@ void StoneEngine::display()
 		renderPrecipitation();
 		blitColor(writeFBO, readFBO);
 	}
+	if (!_world->bolts.empty() && !showTriangleMesh)
+	{
+		renderLightning();
+		blitColor(writeFBO, readFBO);
+	}
 	if (!showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava())
 		postProcessGlare();
 	perf::mark("clouds");
@@ -4224,6 +4250,7 @@ void StoneEngine::drawSkyGradient(const glm::mat4& viewRotation)
 	glUniform1f(glGetUniformLocation(shader.program, "skyAngle"), std::atan2(cycle.sunDirection[1], cycle.sunDirection[0]));
 	glUniform1f(glGetUniformLocation(shader.program, "auroraVisibility"), auroraVisibility());
 	glUniform1f(glGetUniformLocation(shader.program, "auroraTime"), float(std::fmod(std::max(_cloudTime, 0.0), 100000.0)));
+	glUniform1f(glGetUniformLocation(shader.program, "lightningFlash"), _lightningFlash);
 	GLboolean wasCulling = glIsEnabled(GL_CULL_FACE);
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_BLEND);
@@ -4678,6 +4705,9 @@ bool StoneEngine::renderClouds()
 	glUniform2i(glGetUniformLocation(program, "phase"), phase.x, phase.y);
 	glUniform2f(glGetUniformLocation(program, "fullSize"), float(_cloudHistW), float(_cloudHistH));
 	glUniform1ui(glGetUniformLocation(program, "frame"), _cloudFrame++); // a new jitter each frame: the resolve averages them
+	glUniform1i(glGetUniformLocation(program, "flashCount"), _cloudFlashCount);
+	if (_cloudFlashCount)
+		glUniform4fv(glGetUniformLocation(program, "flashes"), _cloudFlashCount, glm::value_ptr(_cloudFlashes[0]));
 
 	glBindVertexArray(shader.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -4907,6 +4937,123 @@ void StoneEngine::renderPrecipitation()
 	glDrawArraysInstanced(GL_TRIANGLES, 0, 6, drops);
 	glBindVertexArray(0);
 	glDisable(GL_BLEND);
+	glDepthMask(GL_TRUE);
+	glCleanupTextureState();
+}
+
+// Thunderstorms (Lightning.hpp): each flash's glow in the clouds, the light it throws
+// on the land, and its sounds (the buzz before the strike, the crack, the thunder
+// 3 s per km late). A flash goes once its thunder has rolled.
+void StoneEngine::updateLightning()
+{
+	const double now = glfwGetTime();
+	std::vector<glm::vec4> glows;
+	_lightningFlash = 0.0f;
+	for (lightning::Bolt &b : _world->bolts)
+	{
+		const float t = float(now - b.received);
+		const glm::vec3 at = b.ground() ? b.strikePoint() : b.cloudPoint();
+		const float distance = glm::distance(at, _viewPos);
+		const float glow = lightning::cloudGlow(b.flash.seed, t, b.lead, b.ground());
+		if (glow > 0.01f)
+			glows.push_back(glm::vec4(b.cloudPoint(), glow));
+		// The land lights up under a strike a few hundred blocks away; a flash in the cloud, less.
+		const float light = b.ground() ? lightning::boltBrightness(b.flash.seed, t, b.lead) : 0.3f * glow;
+		_lightningFlash = std::max(_lightningFlash, light / (1.0f + distance / 200.0f));
+		if (b.ground() && !b.buzzed)
+		{
+			b.buzzed = true;
+			_audio.lightningBuzz(at); // placed: heard within 32 blocks only
+		}
+		if (b.ground() && !b.cracked && t >= b.lead)
+		{
+			b.cracked = true;
+			if (distance < 400.0f)
+				_audio.lightningCrack(at, distance);
+		}
+		if (!b.thundered && t >= b.lead + distance / lightning::SOUND_SPEED)
+		{
+			b.thundered = true;
+			_audio.thunder(at, distance);
+		}
+	}
+	_world->bolts.erase(std::remove_if(_world->bolts.begin(), _world->bolts.end(), [&](const lightning::Bolt &b) {
+		return b.thundered && now - b.received > lightning::duration(b.flash.seed, b.lead, b.ground());
+	}), _world->bolts.end());
+	std::sort(glows.begin(), glows.end(), [](const glm::vec4 &a, const glm::vec4 &b) { return a.w > b.w; });
+	_cloudFlashCount = int(std::min<size_t>(glows.size(), MAX_CLOUD_FLASHES));
+	for (int i = 0; i < _cloudFlashCount; ++i)
+		_cloudFlashes[i] = glows[size_t(i)];
+}
+
+// The bolts striking now: each piece of the channel a camera-facing quad, a thin
+// white core in a wide blue glow, added to the frame (depth-tested, behind hills).
+void StoneEngine::renderLightning()
+{
+	const double now = glfwGetTime();
+	_boltVertices.clear();
+	const float pixel = 2.0f * std::tan(glm::radians(_fov) * 0.5f) / float(std::max(1, windowHeight));
+	for (const lightning::Bolt &b : _world->bolts)
+	{
+		if (!b.ground())
+			continue;
+		const float brightness = lightning::boltBrightness(b.flash.seed, float(now - b.received), b.lead);
+		if (brightness < 0.02f)
+			continue;
+		const float haze = std::exp(-glm::distance(b.strikePoint(), _viewPos) / 4000.0f);
+		for (const lightning::Segment &s : b.path)
+		{
+			const glm::vec3 a = s.a - _viewPos, c = s.b - _viewPos;
+			const glm::vec3 along = glm::normalize(c - a);
+			const glm::vec3 side = glm::cross(along, glm::normalize(a + c));
+			if (glm::dot(side, side) < 1e-6f)
+				continue;
+			const glm::vec3 across = glm::normalize(side);
+			// At least a pixel and a half wide however far: thin bolts must not flicker away.
+			const float core = std::max(0.25f * s.width, 1.5f * pixel * glm::length(a + c) * 0.5f);
+			const glm::vec4 white = glm::vec4(0.95f, 0.95f, 1.0f, 1.0f) * brightness * haze * s.width;
+			const glm::vec4 blue = glm::vec4(0.35f, 0.4f, 1.0f, 1.0f) * 0.35f * brightness * haze * s.width;
+			for (const auto &[half, colour] : {std::pair<float, glm::vec4>{core * 8.0f, blue}, {core, white}})
+			{
+				const glm::vec3 o = across * half;
+				const glm::vec3 corners[6] = {a - o, a + o, c + o, a - o, c + o, c - o};
+				const float edges[6] = {-1, 1, 1, -1, 1, -1};
+				for (int k = 0; k < 6; ++k)
+					_boltVertices.insert(_boltVertices.end(), {corners[k].x, corners[k].y, corners[k].z,
+						colour.r, colour.g, colour.b, colour.a, edges[k]});
+			}
+		}
+	}
+	if (_boltVertices.empty())
+		return;
+	glm::mat4 viewRot(1.0f);
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
+	const glm::mat4 viewProj = projectionMatrix * viewRot;
+	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glViewport(0, 0, windowWidth, windowHeight);
+	glUseProgram(_boltProgram);
+	glUniformMatrix4fv(glGetUniformLocation(_boltProgram, "viewProj"), 1, GL_FALSE, glm::value_ptr(viewProj));
+	// Hidden behind the scene as the clouds are: by its depth textures (the frame's own
+	// depth buffer here does not hold the sky's).
+	glBindTextureUnit(0, readFBO.depth);
+	glBindTextureUnit(1, liquidLayers[0].depth);
+	glUniform1i(glGetUniformLocation(_boltProgram, "depthTexture"), 0);
+	glUniform1i(glGetUniformLocation(_boltProgram, "liquidDepth"), 1);
+	glBindVertexArray(_boltVao);
+	glBindBuffer(GL_ARRAY_BUFFER, _boltVbo);
+	glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(_boltVertices.size() * sizeof(float)), _boltVertices.data(), GL_STREAM_DRAW);
+	glDisable(GL_DEPTH_TEST);
+	glDepthMask(GL_FALSE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE);
+	glDisable(GL_CULL_FACE);
+	glDrawArrays(GL_TRIANGLES, 0, GLsizei(_boltVertices.size() / 8));
+	glBindVertexArray(0);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDisable(GL_BLEND);
+	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
 	glCleanupTextureState();
 }
@@ -5768,6 +5915,7 @@ void StoneEngine::update()
 	perf::mark("movement");
 	updateBiomeData();
 	updateWeather();
+	updateLightning();
 	perf::mark("biome");
 	updateBlockBreaking();
 	perf::mark("breaking");
