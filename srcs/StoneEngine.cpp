@@ -1707,7 +1707,7 @@ std::vector<std::string> StoneEngine::debugLines()
 {
 	ChunkManager &chunks = _world->chunkMgr;
 	Camera &cam = _world->camera;
-	const vec3 &camPos = *cam.getPositionPtr();
+	const vec3 feet = _world->player.position();
 	const fvec2 &camAngle = *cam.getAnglesPtr();
 	return {
 		"FPS: " + fixed1(fps),
@@ -1718,9 +1718,11 @@ std::vector<std::string> StoneEngine::debugLines()
 		"Chunks Cached: " + std::to_string(*chunks.getCachedChunksCountPtr()),
 		"Chunks Displayed: " + std::to_string(*chunks.getDisplayedChunksCountPtr()),
 		"Chunks Modified: " + std::to_string(*chunks.getModifiedChunksCountPtr()),
-		"x: " + std::to_string(camPos.x),
-		"y: " + std::to_string(*cam.getYPtr()),
-		"z: " + std::to_string(camPos.z),
+		// The feet in world coordinates, as the player list, /tp and /lightning give them
+		// (the camera's own position is negated and at eye height).
+		"x: " + std::to_string(feet.x),
+		"y: " + std::to_string(feet.y),
+		"z: " + std::to_string(feet.z),
 		"xangle: " + std::to_string(camAngle.x),
 		"yangle: " + std::to_string(camAngle.y),
 		"time: " + std::to_string(_world->timeValue.load()),

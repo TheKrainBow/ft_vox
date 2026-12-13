@@ -1,4 +1,7 @@
 [next]
+Fixes
+• F3 shows your position as the player list does: the block at your feet, with the right signs
+
 
 [v1.9.1]
 Thunderstorms
