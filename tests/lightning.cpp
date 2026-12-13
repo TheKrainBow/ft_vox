@@ -70,6 +70,25 @@ int main()
 	}
 	assert(close > 250 && close < 420); // about a third
 
+	// What a strike leaves: sparks fall, smoke rises, all gone after their life; the
+	// scorch mark holds, then fades over its last third.
+	std::vector<Particle> particles;
+	spawnImpact(seed, {0.0f, 70.0f, 0.0f}, particles);
+	assert(particles.size() > 40);
+	for (int frame = 0; frame < 30; ++frame)
+		stepParticles(particles, 1.0f / 30.0f);
+	bool sparkFell = false, smokeRose = false;
+	for (const Particle &p : particles) {
+		sparkFell = sparkFell || (!p.smoke && p.velocity.y < 0.0f);
+		smokeRose = smokeRose || (p.smoke && p.position.y > 70.5f);
+	}
+	assert(smokeRose && (sparkFell || std::none_of(particles.begin(), particles.end(), [](const Particle &p) { return !p.smoke; })));
+	for (int frame = 0; frame < 7 * 30; ++frame)
+		stepParticles(particles, 1.0f / 30.0f);
+	assert(particles.empty());
+	const Mark fresh{{0, 0, 0}, 10.0f}, fading{{0, 0, 0}, MARK_SECONDS * 0.85f}, gone{{0, 0, 0}, MARK_SECONDS};
+	assert(fresh.strength() == 1.0f && fading.strength() < 0.5f && gone.strength() == 0.0f);
+
 	// What the client accepts from the network.
 	net::Lightning m;
 	m.kind = net::Lightning::GROUND, m.x = 10, m.y = 70, m.z = 20, m.cloudBase = 300.0f, m.leadMs = 800, m.seed = 7;

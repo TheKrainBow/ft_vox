@@ -203,6 +203,57 @@ inline float duration(uint32_t seed, float lead, bool ground)
 	return ground ? strokeTime(seed, strokeCount(seed) - 1, lead) + 1.2f : lead + 1.2f;
 }
 
+// What a ground strike leaves, on the client only: sparks and smoke where it landed and
+// a scorch mark on the struck block, gone after MARK_SECONDS or with the World.
+constexpr float MARK_SECONDS = 120.0f;   // the scorch mark, fading over its last third
+constexpr size_t MAX_PARTICLES = 3000;   // sparks and smoke, all strikes together
+constexpr size_t MAX_MARKS = 64;
+
+struct Particle {
+	glm::vec3 position, velocity;
+	float age = 0.0f, life = 1.0f;
+	bool smoke = false;
+};
+
+struct Mark {
+	glm::ivec3 block;
+	float age = 0.0f;
+	// 0..1: full until its last third, then fades out.
+	float strength() const { return std::clamp(3.0f * (1.0f - age / MARK_SECONDS), 0.0f, 1.0f); }
+};
+
+// The sparks thrown up and out of the struck spot, and the smoke puffs rising from it.
+inline void spawnImpact(uint32_t seed, glm::vec3 at, std::vector<Particle> &out)
+{
+	for (uint32_t i = 0; i < 48; ++i) {
+		const float angle = unit(seed, 10000 + i) * 6.2831853f, up = 0.3f + 0.7f * unit(seed, 10100 + i);
+		const float speed = 3.0f + 6.0f * unit(seed, 10200 + i), flat = std::sqrt(1.0f - up * up);
+		out.push_back({at, speed * glm::vec3(float(detmath::cos(angle)) * flat, up, float(detmath::sin(angle)) * flat),
+			0.0f, 0.3f + 0.6f * unit(seed, 10300 + i), false});
+	}
+	for (uint32_t i = 0; i < 14; ++i) {
+		const float angle = unit(seed, 10400 + i) * 6.2831853f, r = 0.8f * unit(seed, 10500 + i);
+		out.push_back({at + glm::vec3(float(detmath::cos(angle)) * r, 0.2f, float(detmath::sin(angle)) * r),
+			glm::vec3(0.6f * (unit(seed, 10600 + i) - 0.5f), 1.0f + 1.5f * unit(seed, 10700 + i), 0.6f * (unit(seed, 10800 + i) - 0.5f)),
+			0.0f, 3.0f + 3.0f * unit(seed, 10900 + i), true});
+	}
+}
+
+// Sparks fall, smoke rises and slows; the dead go.
+inline void stepParticles(std::vector<Particle> &particles, float dt)
+{
+	for (Particle &p : particles) {
+		p.age += dt;
+		if (p.smoke)
+			p.velocity *= std::exp(-dt / 2.0f);
+		else
+			p.velocity.y -= 20.0f * dt;
+		p.position += p.velocity * dt;
+	}
+	particles.erase(std::remove_if(particles.begin(), particles.end(), [](const Particle &p) { return p.age >= p.life; }),
+		particles.end());
+}
+
 // A flash a client was told about, from the message until its thunder has rolled.
 struct Bolt {
 	net::Lightning flash;

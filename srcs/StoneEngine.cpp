@@ -1627,11 +1627,11 @@ void StoneEngine::initFboShaders()
 	glBindVertexArray(_boltVao);
 	glBindBuffer(GL_ARRAY_BUFFER, _boltVbo);
 	glEnableVertexAttribArray(0); // camera-relative position
-	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8 * sizeof(float), nullptr);
-	glEnableVertexAttribArray(1); // colour (added)
-	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), reinterpret_cast<void *>(3 * sizeof(float)));
-	glEnableVertexAttribArray(2); // -1..1 across the quad
-	glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 8 * sizeof(float), reinterpret_cast<void *>(7 * sizeof(float)));
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 9 * sizeof(float), nullptr);
+	glEnableVertexAttribArray(1); // colour, premultiplied: alpha 0 adds light, rgb 0 darkens
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(3 * sizeof(float)));
+	glEnableVertexAttribArray(2); // -1..1 across the quad, and along it (0 for bolt pieces: they join)
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(7 * sizeof(float)));
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glGenVertexArrays(1, &_precipVao); // empty: the vertex shader makes everything
@@ -3641,7 +3641,7 @@ void StoneEngine::display()
 		renderPrecipitation();
 		blitColor(writeFBO, readFBO);
 	}
-	if (!_world->bolts.empty() && !showTriangleMesh)
+	if ((!_world->bolts.empty() || !_world->strikeParticles.empty() || !_world->scorchMarks.empty()) && !showTriangleMesh)
 	{
 		renderLightning();
 		blitColor(writeFBO, readFBO);
@@ -5012,6 +5012,23 @@ void StoneEngine::updateLightning()
 				_audio.lightningCrack(at, distance);
 			if (distance < lightning::IMPACT_DISTANCE && boltOnScreen(b))
 				_impactUntil = now + lightning::IMPACT_SECONDS;
+			if (distance < 600.0f && _world->strikeParticles.size() < lightning::MAX_PARTICLES)
+				lightning::spawnImpact(b.flash.seed, b.strikePoint(), _world->strikeParticles);
+			// The mark goes on the ground: under a plant, not on it; none on water or lava.
+			glm::ivec3 block(b.flash.x, b.flash.y, b.flash.z);
+			auto blockAt = [&](glm::ivec3 p) {
+				return _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
+			};
+			while (isFlower(blockAt(block)) && block.y > 0)
+				--block.y;
+			auto &marks = _world->scorchMarks;
+			if (blockAt(block) != AIR && !isLiquid(blockAt(block)))
+			{
+				marks.erase(std::remove_if(marks.begin(), marks.end(), [&](const lightning::Mark &m) { return m.block == block; }), marks.end());
+				if (marks.size() >= lightning::MAX_MARKS)
+					marks.erase(marks.begin()); // the oldest
+				marks.push_back({block, 0.0f});
+			}
 		}
 		if (!b.thundered && t >= b.lead + distance / lightning::SOUND_SPEED)
 		{
@@ -5019,6 +5036,14 @@ void StoneEngine::updateLightning()
 			_audio.thunder(at, distance);
 		}
 	}
+	lightning::stepParticles(_world->strikeParticles, dt);
+	// A mark goes when it has faded, or with its block (broken: no mark in the air).
+	for (lightning::Mark &m : _world->scorchMarks)
+		m.age += dt;
+	_world->scorchMarks.erase(std::remove_if(_world->scorchMarks.begin(), _world->scorchMarks.end(), [&](const lightning::Mark &m) {
+		return m.age >= lightning::MARK_SECONDS
+			|| _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(m.block.x, m.block.z) / float(CHUNK_SIZE))), m.block) == AIR;
+	}), _world->scorchMarks.end());
 	// Rises in about 50 ms, falls in about 150: the land and sky swell and fade, never blink.
 	_lightningFlash += (flash - _lightningFlash) * (1.0f - std::exp(-dt / (flash > _lightningFlash ? 0.05f : 0.15f)));
 	_shake = shake > 0.01f ? fvec2{1.5f * shake * float(std::sin(now * 53.0)), 1.0f * shake * float(std::sin(now * 41.0 + 1.0))}
@@ -5052,6 +5077,49 @@ void StoneEngine::renderLightning()
 	const double now = glfwGetTime();
 	_boltVertices.clear();
 	const float pixel = 2.0f * std::tan(glm::radians(_fov) * 0.5f) / float(std::max(1, windowHeight));
+	// A quad around `centre` (camera-relative): u across, v along, both half sizes.
+	auto quad = [&](glm::vec3 centre, glm::vec3 u, glm::vec3 v, glm::vec4 colour, bool round) {
+		const float e[6] = {-1, 1, 1, -1, 1, -1}, l[6] = {-1, -1, 1, -1, 1, 1};
+		for (int k = 0; k < 6; ++k)
+		{
+			const glm::vec3 p = centre + u * e[k] + v * l[k];
+			_boltVertices.insert(_boltVertices.end(), {p.x, p.y, p.z, colour.r, colour.g, colour.b, colour.a, e[k], round ? l[k] : 0.0f});
+		}
+	};
+	const glm::mat4 rotation = viewRotation();
+	const glm::vec3 right(rotation[0][0], rotation[1][0], rotation[2][0]), up(rotation[0][1], rotation[1][1], rotation[2][1]);
+	const auto cycle = dayNightCycle(_world->timeValue);
+	const float light = (0.15f + 0.85f * cycle.sunVisibility) * (1.0f - 0.5f * _weatherDimming);
+	// Scorch marks first, then smoke (both blended over), then the light (added).
+	for (const lightning::Mark &m : _world->scorchMarks)
+	{
+		const glm::vec3 centre = glm::vec3(m.block) + glm::vec3(0.5f, 1.02f, 0.5f) - _viewPos;
+		const float fade = m.strength() * std::clamp(2.0f - glm::length(centre) / 64.0f, 0.0f, 1.0f);
+		if (fade > 0.01f)
+			quad(centre, glm::vec3(1.8f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.8f), glm::vec4(0.0f, 0.0f, 0.0f, 0.8f * fade), true);
+	}
+	for (const lightning::Particle &p : _world->strikeParticles)
+	{
+		if (!p.smoke)
+			continue;
+		const float k = p.age / p.life, size = 0.5f + 2.5f * k;
+		const float alpha = 0.3f * (1.0f - k) * std::min(1.0f, p.age / 0.2f);
+		quad(p.position - _viewPos, right * size, up * size, glm::vec4(glm::vec3(0.4f * light), 1.0f) * alpha, true);
+	}
+	for (const lightning::Particle &p : _world->strikeParticles)
+	{
+		if (p.smoke)
+			continue;
+		// A streak along its motion, white-hot to orange as it cools.
+		const glm::vec3 a = p.position - _viewPos, c = a - p.velocity * 0.02f;
+		const glm::vec3 side = glm::cross(c - a, a);
+		if (glm::dot(side, side) < 1e-8f)
+			continue;
+		const float heat = 1.0f - p.age / p.life;
+		const float half = std::max(0.02f, 1.2f * pixel * glm::length(a));
+		quad((a + c) * 0.5f, glm::normalize(side) * half, (c - a) * 0.5f,
+			glm::vec4(1.0f, 0.55f + 0.4f * heat, 0.2f + 0.6f * heat * heat, 0.0f) * (2.0f * heat), false);
+	}
 	auto draw = [&](const std::vector<lightning::Segment> &path, float brightness, float haze) {
 		for (const lightning::Segment &s : path)
 		{
@@ -5063,17 +5131,10 @@ void StoneEngine::renderLightning()
 			const glm::vec3 across = glm::normalize(side);
 			// At least a pixel and a half wide however far: thin bolts must not flicker away.
 			const float core = std::max(0.9f * s.width, 1.5f * pixel * glm::length(a + c) * 0.5f);
-			const glm::vec4 white = glm::vec4(0.95f, 0.95f, 1.0f, 1.0f) * brightness * haze * s.width;
-			const glm::vec4 blue = glm::vec4(0.35f, 0.4f, 1.0f, 1.0f) * 0.6f * brightness * haze * s.width;
+			const glm::vec4 white = glm::vec4(0.95f, 0.95f, 1.0f, 0.0f) * brightness * haze * s.width;
+			const glm::vec4 blue = glm::vec4(0.35f, 0.4f, 1.0f, 0.0f) * 0.6f * brightness * haze * s.width;
 			for (const auto &[half, colour] : {std::pair<float, glm::vec4>{core * 8.0f, blue}, {core, white}})
-			{
-				const glm::vec3 o = across * half;
-				const glm::vec3 corners[6] = {a - o, a + o, c + o, a - o, c + o, c - o};
-				const float edges[6] = {-1, 1, 1, -1, 1, -1};
-				for (int k = 0; k < 6; ++k)
-					_boltVertices.insert(_boltVertices.end(), {corners[k].x, corners[k].y, corners[k].z,
-						colour.r, colour.g, colour.b, colour.a, edges[k]});
-			}
+				quad((a + c) * 0.5f, across * half, (c - a) * 0.5f, colour, false);
 		}
 	};
 	for (const lightning::Bolt &b : _world->bolts)
@@ -5117,9 +5178,9 @@ void StoneEngine::renderLightning()
 	glDisable(GL_DEPTH_TEST);
 	glDepthMask(GL_FALSE);
 	glEnable(GL_BLEND);
-	glBlendFunc(GL_ONE, GL_ONE);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // premultiplied: alpha 0 adds, rgb 0 darkens
 	glDisable(GL_CULL_FACE);
-	glDrawArrays(GL_TRIANGLES, 0, GLsizei(_boltVertices.size() / 8));
+	glDrawArrays(GL_TRIANGLES, 0, GLsizei(_boltVertices.size() / 9));
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

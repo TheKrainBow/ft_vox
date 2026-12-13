@@ -110,6 +110,8 @@ public:
 	// in ticks (300: full, 15 s under water).
 	std::unordered_map<ivec3, uint8_t, ivec3_hash> breakStages;
 	std::vector<lightning::Bolt> bolts; // flashes the server told about (StoneEngine::updateLightning)
+	std::vector<lightning::Particle> strikeParticles; // sparks and smoke where bolts landed
+	std::vector<lightning::Mark> scorchMarks;          // struck blocks, darkened for a while
 	float air = 300.0f;
 	// Chat (Enter): the latest lines, and each player's last line as a bubble over its head.
 	struct ChatLine { std::string name, text; double time; bool op; }; // empty name: the server
