@@ -4314,7 +4314,8 @@ void StoneEngine::updateWeather()
 	updateTerrainHeights();
 	// Weather seconds, smoothed between the clock's ticks so the clouds' drift does not stutter.
 	const double now = glfwGetTime();
-	const double seconds = weather::seconds(w.weatherClock.ticks);
+	// Time skipped with keypad +/- (skippedTime, day units: 6 per tick) moves the clouds too.
+	const double seconds = std::max(0.0, weather::seconds(w.weatherClock.ticks) + double(_moonSkippedTime) / DAY_UNITS_PER_WEATHER_SECOND);
 	if (_cloudTime < 0.0 || std::abs(_cloudTime - seconds) > 2.0)
 		_cloudTime = seconds;
 	else if (!w.pauseTime)
@@ -5715,8 +5716,9 @@ void StoneEngine::update()
 	// Time acceleration (numeric keypad + / -)
 	_timeAccelerating = (accelPlus || accelMinus);
 	// The server counts the same steps in skippedTime; meanwhile the moon follows at once.
-	if (accelPlus)  { _world->timeValue += 50; _moonSkippedTime += 50; }
-	if (accelMinus) { _world->timeValue -= 50; _moonSkippedTime -= 50; }
+	// The clouds jump with it, or their smoothing (updateWeather) lags behind and snaps.
+	if (accelPlus)  { _world->timeValue += 50; _moonSkippedTime += 50; _cloudTime += 50.0 / DAY_UNITS_PER_WEATHER_SECOND; }
+	if (accelMinus) { _world->timeValue -= 50; _moonSkippedTime -= 50; _cloudTime -= 50.0 / DAY_UNITS_PER_WEATHER_SECOND; }
 	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
 	pollServer();
 
