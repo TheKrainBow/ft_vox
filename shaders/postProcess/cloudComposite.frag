@@ -5,8 +5,10 @@
 // block and the block's clear air into the sky, a light outline around blocks. There
 // the texel whose depth is nearest this pixel's is taken alone.
 // MSAA edge pixels are part sky in colour but keep one depth sample: one that says
-// "block" got no cloud, its share of bright sky undimmed (an outline again). Such a
-// pixel next to the sky takes half of that sky's cloud.
+// "block" got no cloud, its share of sky undimmed (an outline again, bright when a
+// cloud hides an aurora). Such a pixel next to the sky: its sky share f, from where
+// its colour lies between the sky beside it and the block on the other side, gets
+// that sky's cloud: the sky part S*f is dimmed by the coverage, the cloud's light added.
 in vec2 texCoords;
 out vec4 FragColor;
 uniform sampler2D screenTexture;
@@ -46,13 +48,24 @@ void main()
 	vec3 scene = texture(screenTexture, texCoords).rgb;
 	float here = viewDistance(texCoords);
 	vec4 cloud = cloudAt(texCoords, here);
+	vec3 result = scene * (1.0 - cloud.a) + cloud.rgb;
 	if (here < SKY) {
 		vec2 px = 1.0 / vec2(textureSize(screenTexture, 0));
 		const vec2 OFFSETS[4] = vec2[](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1));
 		for (int i = 0; i < 4; ++i) {
 			vec2 uv = texCoords + OFFSETS[i] * px;
-			if (viewDistance(uv) == SKY) { cloud = max(cloud, 0.5 * cloudAt(uv, SKY)); break; }
+			if (viewDistance(uv) != SKY) continue;
+			vec3 sky = texture(screenTexture, uv).rgb; // before the clouds
+			float f = 0.5; // a sliver with sky on both sides: no block colour to compare with
+			if (viewDistance(texCoords - OFFSETS[i] * px) < SKY) {
+				vec3 block = texture(screenTexture, texCoords - OFFSETS[i] * px).rgb;
+				vec3 span = sky - block;
+				if (dot(span, span) > 1e-6) f = clamp(dot(scene - block, span) / dot(span, span), 0.0, 1.0);
+			}
+			vec4 skyCloud = cloudAt(uv, SKY);
+			result = max(result - f * skyCloud.a * sky + f * skyCloud.rgb, vec3(0.0));
+			break;
 		}
 	}
-	FragColor = vec4(scene * (1.0 - cloud.a) + cloud.rgb, 1.0);
+	FragColor = vec4(result, 1.0);
 }
