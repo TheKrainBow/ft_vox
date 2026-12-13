@@ -71,8 +71,14 @@ float groundFog(vec3 p, vec2 uv)
 	vec2 slope = vec2(texture(terrainHeight, tuv + vec2(texel.x, 0.0)).r - texture(terrainHeight, tuv - vec2(texel.x, 0.0)).r,
 		texture(terrainHeight, tuv + vec2(0.0, texel.y)).r - texture(terrainHeight, tuv - vec2(0.0, texel.y)).r);
 	vec2 flow = -slope / max(length(slope), 1.0) * 2.0; // up to 2 blocks a second
-	vec3 q = p + shapeOffset * 0.5 - vec3(flow.x, 0.0, flow.y) * simTime;
-	float n = texture(shapeNoise, q / (shapeScale * 0.5)).g; // slow wisps
+	// Flow map: two samples, each drifting for one period then restarting, cross-faded
+	// half a period apart. flow * simTime alone stretched the noise without bound where
+	// the flow turns (ridges, valley floors): streaky walls after a minute of play.
+	const float PERIOD = 10.0; // seconds: at most 20 blocks of drift per sample
+	float phase0 = fract(simTime / PERIOD), phase1 = fract(simTime / PERIOD + 0.5);
+	vec3 q = p + shapeOffset * 0.5, drift = vec3(flow.x, 0.0, flow.y) * PERIOD;
+	float n = mix(texture(shapeNoise, (q - drift * phase0) / (shapeScale * 0.5)).g, // slow wisps
+		texture(shapeNoise, (q - drift * phase1) / (shapeScale * 0.5)).g, abs(2.0 * phase0 - 1.0));
 	// Thins over the top third of the layer, with a wavy surface from the noise.
 	return c.x * (1.0 - smoothstep(top - c.y * 0.6, top, p.y + (n - 0.5) * c.y * 0.4)) * mix(0.5, 1.0, n) * fogDensity;
 }
