@@ -46,6 +46,12 @@ private:
 	struct HeldMesh { GLuint vao = 0, vbo = 0, texture = 0; GLsizei count = 0; };
 	const HeldMesh *heldMesh(uint8_t id);
 	void drawHeld(uint8_t id, const glm::mat4 &model);
+	static glm::mat4 inHand(uint8_t id); // from the hand point to the item
+	void drawArmor(const Entity &e, const glm::mat4 &placement);
+	struct ArmorBox { int part; glm::vec3 lo, hi; };
+	std::vector<ArmorBox> _armorBoxes[4]; // per piece, in model space, from the parts' sizes
+	std::unordered_map<uint8_t, GLuint> _armorTex; // per armour item, made from its icon's colours
+	GLuint _cubeVao = 0, _cubeVbo = 0;   // a unit cube, uv 0..1 on each face
 	bool loadModel(const std::string &path, GpuModel &out);
 	static FaceSheet loadFaceSheet(const std::string &path);
 	void makeFaceQuad(GpuModel &m);
@@ -55,6 +61,7 @@ private:
 	std::unordered_map<uint8_t, HeldMesh> _held; // built when first drawn; count 0: nothing to draw
 	glm::vec3 _hand{0.0f};                       // the right hand in model space (bottom of arm_r)
 	int _armR = -1, _body = -1;
+	glm::vec3 _armJoint{0.0f};
 	FaceSheet _eyes, _mouths;
 	std::vector<glm::mat4> _pose; // scratch
 	GLuint _program = 0, _shadowProgram = 0;

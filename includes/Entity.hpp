@@ -40,6 +40,7 @@ struct Entity {
 	uint8_t held = 0;         // block or item in the right hand (Items.hpp), 0: none
 	uint8_t belt[3] = {};     // pickaxe, axe, shovel on the belt
 	uint8_t back = 0;         // sword on the back
+	uint8_t armor[4] = {};    // helmet, chestplate, leggings, boots worn
 	uint8_t beltInUse = 0;    // 1 + the belt slot whose tool is wanted in the hand, 0: none
 	uint8_t beltShown = 0;    // 1 + the belt slot being drawn or put back (animateEntity)
 	float beltDraw = 0.0f;    // 0 on the belt .. 1 in the hand

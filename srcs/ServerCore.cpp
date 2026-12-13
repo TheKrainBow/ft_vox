@@ -520,6 +520,7 @@ void ServerCore::onState(Client &client, EntityState state)
 	const Inventory &inv = client.inventory;
 	state.held = inv.slots[inv.selected].block;
 	for (int i = 0; i < BELT_SLOTS; ++i) state.belt[i] = inv.belt[i].block;
+	for (int i = 0; i < ARMOR_SLOTS; ++i) state.armor[i] = inv.armor[i].block;
 	const int sword = inventory::bestSword(inv);
 	state.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
 	if (state.beltInUse > BELT_SLOTS) state.beltInUse = 0;

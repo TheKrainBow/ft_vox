@@ -98,6 +98,7 @@ struct EntityState {
 	uint8_t held = 0; // the selected slot's block or item (set by the server)
 	uint8_t belt[BELT_SLOTS] = {}; // the tools on the belt (set by the server)
 	uint8_t back = 0;              // the sword on the back (set by the server)
+	uint8_t armor[ARMOR_SLOTS] = {}; // what it wears, helmet to boots (set by the server)
 	uint8_t beltInUse = 0;         // 1 + the belt slot whose tool is in the hand, 0: none (the client's, drawn only)
 };
 // Server -> client every second; client (op) -> server to set it.
@@ -290,6 +291,7 @@ template <class IO> void io(IO &x, EntityState &m) {
 	x(m.id); x(m.type); x(m.position); x(m.velocity); x(m.bodyYaw); x(m.headYaw); x(m.headPitch); x(m.flags); x(m.swing); x(m.held);
 	for (uint8_t &b : m.belt) x(b);
 	x(m.back); x(m.beltInUse);
+	for (uint8_t &a : m.armor) x(a);
 }
 template <class IO> void io(IO &x, Time &m) { x(m.value); x(m.weatherTicks); x(m.weather); x(m.weatherUntil); x(m.skippedTime); }
 template <class IO> void io(IO &x, Rules &m) { x(m.pauseTime); x(m.gravity); x(m.generation); x(m.tickRate); }

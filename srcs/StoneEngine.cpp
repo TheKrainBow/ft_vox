@@ -5575,6 +5575,8 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.held = inv.slots[inv.selected].block;
 	for (int i = 0; i < net::BELT_SLOTS; ++i)
 		e.belt[i] = inv.belt[i].block;
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i)
+		e.armor[i] = inv.armor[i].block;
 	const int sword = inventory::bestSword(inv);
 	e.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
 	const bool beltOut = _world->gamemode == net::GameMode::SURVIVAL && _beltSlot >= 0 && glfwGetTime() < _beltUntil;
@@ -6679,6 +6681,15 @@ void StoneEngine::drawToolbar()
 		drawCount(inv.slots[i], x0 + i * size, y, size);
 	}
 	_ui.frame(x0 + inv.selected * size - 3.0f * s, y - 3.0f * s, size + 6.0f * s, size + 6.0f * s, 4.0f * s, glm::vec4(1.0f));
+	// The belt, left of the toolbar: its tools and their wear, once any is on it.
+	if (std::any_of(std::begin(inv.belt), std::end(inv.belt), [](const net::Slot &b) { return !inventory::empty(b); }))
+		for (int i = 0; i < net::BELT_SLOTS; ++i)
+		{
+			const float bx = x0 - 16.0f * s - (net::BELT_SLOTS - i) * size;
+			drawSlot(inv.belt[i], bx, y, size, false);
+			if (inventory::broken(inv.belt[i])) // worn out: greyed until repaired
+				_ui.rect(bx, y, size, size, glm::vec4(0.3f, 0.0f, 0.0f, 0.45f));
+		}
 	const double age = glfwGetTime() - _toolbarNameTime;
 	const uint8_t block = inv.slots[inv.selected].block;
 	if (age < 2.0 && block != uint8_t(AIR))

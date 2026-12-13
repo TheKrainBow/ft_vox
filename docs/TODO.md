@@ -15,10 +15,10 @@ is not: a saved spectator loads as creative.
 - Pickup animation: the drop goes straight into the inventory; make it fly to the player
   ("suction"). Full inventory: the drop is lost (no items on the ground).
 - Plants and cacti falling with a broken block (`ServerCore::dropUnsupported`) drop nothing.
-- Armour is only worn: it does not reduce damage (there is none yet) and never wears,
-  and it is not drawn on the player model.
+- Armour is only worn: it does not reduce damage (there is none yet) and never wears;
+  on the model it is drawn as plain coloured shells, not a textured armour model.
 - Item names over the toolbar use the slot; no tooltip on the HUD toolbar.
-- Held items, belt tools and the back sword cast no shadow (`EntityRenderer::renderShadows`).
+- Held items, armour, belt tools and the back sword cast no shadow (`EntityRenderer::renderShadows`).
 - Tool break sound: the client guesses it from the inventory sync (a tool 1-2 uses from
   breaking that vanished); a server message would be exact.
 - Repair only in the grid (two of the same item); no anvil, no enchantments.

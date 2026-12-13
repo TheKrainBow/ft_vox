@@ -60,6 +60,7 @@ public:
 			e.held = latest.held;
 			std::copy(std::begin(latest.belt), std::end(latest.belt), e.belt);
 			e.back = latest.back;
+			std::copy(std::begin(latest.armor), std::end(latest.armor), e.armor);
 			e.beltInUse = latest.beltInUse;
 			e.model = 0;
 			e.id = id;

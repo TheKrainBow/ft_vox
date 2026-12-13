@@ -26,6 +26,54 @@ void EntityRenderer::init()
 			hi = glm::max(hi, m->data.vertices[size_t(i)].pos);
 		}
 		_hand = glm::vec3((lo.x + hi.x) * 0.5f, lo.y + 0.06f, (lo.z + hi.z) * 0.5f);
+		_armJoint = arm.joint;
+	}
+	// Armour: boxes a little bigger than the parts they cover (each piece its own margin,
+	// so overlapping ones never fight for depth).
+	if (const GpuModel *m = model(MODEL_PLAYER)) {
+		auto box = [&](const char *name, float from, float to, float grow, int piece) {
+			const int i = m->data.partIndex(name);
+			if (i < 0) return;
+			const EntityModel::Part &p = m->data.parts[size_t(i)];
+			glm::vec3 lo(1e9f), hi(-1e9f);
+			for (int v = p.first; v < p.first + p.count; ++v) {
+				lo = glm::min(lo, m->data.vertices[size_t(v)].pos);
+				hi = glm::max(hi, m->data.vertices[size_t(v)].pos);
+			}
+			const float h = hi.y - lo.y; // from/to: the part's height covered, 0 bottom .. 1 top
+			_armorBoxes[piece].push_back({i, glm::vec3(lo.x - grow, lo.y + h * from - grow, lo.z - grow),
+				glm::vec3(hi.x + grow, lo.y + h * to + grow, hi.z + grow)});
+		};
+		box("head", 0.45f, 1.0f, 0.035f, 0);
+		box("body", 0.25f, 1.0f, 0.03f, 1); box("arm_l", 0.55f, 1.0f, 0.03f, 1); box("arm_r", 0.55f, 1.0f, 0.03f, 1);
+		box("body", 0.0f, 0.3f, 0.022f, 2); box("leg_l", 0.35f, 1.0f, 0.022f, 2); box("leg_r", 0.35f, 1.0f, 0.022f, 2);
+		box("leg_l", 0.0f, 0.38f, 0.04f, 3); box("leg_r", 0.0f, 0.38f, 0.04f, 3);
+	}
+	{
+		std::vector<EntityModel::Vertex> v;
+		auto quad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n) {
+			v.push_back({a, n, {0, 1}}); v.push_back({b, n, {1, 1}}); v.push_back({c, n, {1, 0}});
+			v.push_back({a, n, {0, 1}}); v.push_back({c, n, {1, 0}}); v.push_back({d, n, {0, 0}});
+		};
+		quad({0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1});
+		quad({1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0, 0, -1});
+		quad({1, 0, 1}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 0});
+		quad({0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}, {-1, 0, 0});
+		quad({0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0}, {0, 1, 0});
+		quad({0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}, {0, -1, 0});
+		glGenVertexArrays(1, &_cubeVao);
+		glGenBuffers(1, &_cubeVbo);
+		glBindVertexArray(_cubeVao);
+		glBindBuffer(GL_ARRAY_BUFFER, _cubeVbo);
+		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(EntityModel::Vertex)), v.data(), GL_STATIC_DRAW);
+		const GLsizei stride = sizeof(EntityModel::Vertex);
+		glEnableVertexAttribArray(0);
+		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, pos));
+		glEnableVertexAttribArray(1);
+		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, normal));
+		glEnableVertexAttribArray(2);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, uv));
+		glBindVertexArray(0);
 	}
 	_eyes = loadFaceSheet("textures/face/eyes.png");
 	_mouths = loadFaceSheet("textures/face/mouths.png");
@@ -69,6 +117,13 @@ void EntityRenderer::destroy()
 		if (h.texture) glDeleteTextures(1, &h.texture);
 	}
 	_held.clear();
+	for (auto &[id, t] : _armorTex)
+		if (t) glDeleteTextures(1, &t);
+	_armorTex.clear();
+	for (auto &boxes : _armorBoxes) boxes.clear();
+	if (_cubeVao) glDeleteVertexArrays(1, &_cubeVao);
+	if (_cubeVbo) glDeleteBuffers(1, &_cubeVbo);
+	_cubeVao = _cubeVbo = 0;
 	if (_program) glDeleteProgram(_program);
 	if (_shadowProgram) glDeleteProgram(_shadowProgram);
 	if (_shadowFbo) glDeleteFramebuffers(1, &_shadowFbo);
@@ -246,15 +301,11 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 			glDrawArrays(GL_TRIANGLES, m->data.parts[i].first, m->data.parts[i].count);
 		}
 		// In the right hand; in first person renderFirstPerson draws it instead.
-		const uint8_t inHand = handItem(e);
-		if (inHand && !e.hideHead && _armR >= 0 && e.model == MODEL_PLAYER) {
-			glm::mat4 hand = placement * _pose[size_t(_armR)] * glm::translate(glm::mat4(1.0f), _hand);
-			if (isCube(inHand))
-				hand = glm::scale(glm::translate(hand, glm::vec3(0.0f, -0.08f, 0.1f)), glm::vec3(0.25f));
-			else // the icon's x along the front (+Z), its handle (bottom left) in the hand
-				hand = glm::translate(glm::scale(glm::rotate(hand, glm::radians(-90.0f), glm::vec3(0, 1, 0)), glm::vec3(0.6f)),
-					glm::vec3(0.3f, 0.3f, 0.0f));
-			drawHeld(inHand, hand);
+		if (e.model == MODEL_PLAYER)
+			drawArmor(e, placement);
+		const uint8_t holding = handItem(e);
+		if (holding && !e.hideHead && _armR >= 0 && e.model == MODEL_PLAYER) {
+			drawHeld(holding, placement * _pose[size_t(_armR)] * glm::translate(glm::mat4(1.0f), _hand) * inHand(holding));
 			glBindTexture(GL_TEXTURE_2D, m->texture);
 		}
 		// Belt tools hang at the hips (pickaxe right, axe left, shovel behind), tips down;
@@ -271,7 +322,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 				if (e.belt[i] && !(e.beltShown == i + 1 && e.beltDraw > 0.5f))
 					drawHeld(e.belt[i], places[i]);
 			if (e.back)
-				drawHeld(e.back, at({0.0f, 1.1f, -0.17f}, 180.0f, 0.0f, 0.75f));
+				drawHeld(e.back, at({0.0f, 1.1f, -0.17f}, 180.0f, 180.0f, 0.75f)); // handle up, over the shoulder
 			glBindTexture(GL_TEXTURE_2D, m->texture);
 		}
 		if (m->faceVao && !e.hideHead) {
@@ -293,6 +344,12 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 	glCullFace(GL_FRONT); // the terrain passes' setting
 	glActiveTexture(GL_TEXTURE0);
 }
+
+// First-person arm, in view space (tunable): the shoulder below and right of the eye,
+// turned in toward the middle and pitched forward from hanging down.
+// A flat item is also stood up in the fist and turned to show its face (a block is not).
+static const glm::vec3 FP_SHOULDER(0.62f, -0.34f, -0.32f);
+static constexpr float FP_YAW = 20.0f, FP_PITCH = 70.0f, FP_ROLL = -10.0f, FP_TILT = 90.0f, FP_TURN = 60.0f;
 
 // Blocks are held as small cubes; plants, liquids and items as their icon, pushed out.
 bool EntityRenderer::isCube(uint8_t id)
@@ -392,35 +449,106 @@ void EntityRenderer::drawHeld(uint8_t id, const glm::mat4 &model)
 	glEnable(GL_CULL_FACE);
 }
 
+// From the hand point (bottom of the arm) to a held item: a block sits in the palm; an
+// icon's x goes along the arm's front (+Z) and its handle (bottom left) is in the fist.
+glm::mat4 EntityRenderer::inHand(uint8_t id)
+{
+	if (isCube(id))
+		return glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.08f, 0.1f)), glm::vec3(0.25f));
+	return glm::translate(glm::scale(glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(0, 1, 0)), glm::vec3(0.6f)),
+		glm::vec3(0.3f, 0.3f, 0.0f));
+}
+
+// Worn armour: a shell around the parts each piece covers, coloured from its icon.
+// Texture unit 1 active, the entity program in use. In first person the helmet is not drawn.
+void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement)
+{
+	const GLint locModel = glGetUniformLocation(_program, "model");
+	bool any = false;
+	for (int piece = 0; piece < 4; ++piece) {
+		const uint8_t id = e.armor[piece];
+		if (!id || !_cubeVao || (piece == 0 && e.hideHead)) continue;
+		GLuint &tex = _armorTex[id];
+		if (!tex && itemImage) {
+			// The icon's darkest, middle and lightest opaque colours: a dark rim around plates.
+			std::vector<uint8_t> icon = itemImage(id, 0);
+			std::vector<glm::u8vec3> colours;
+			for (size_t p = 0; p + 3 < icon.size(); p += 4)
+				if (icon[p + 3] >= 128) colours.push_back({icon[p], icon[p + 1], icon[p + 2]});
+			if (colours.empty()) continue;
+			std::sort(colours.begin(), colours.end(), [](auto a, auto b) { return a.r + a.g + a.b < b.r + b.g + b.b; });
+			const glm::u8vec3 dark = colours[colours.size() / 5], mid = colours[colours.size() / 2], light = colours[colours.size() * 9 / 10];
+			uint8_t px[16 * 16 * 4];
+			for (int y = 0; y < 16; ++y)
+				for (int x = 0; x < 16; ++x) {
+					const bool rim = x == 0 || y == 0 || x == 15 || y == 15;
+					const glm::u8vec3 c = rim ? dark : (x + 2 * y) % 9 == 0 || y == 1 ? light : mid;
+					uint8_t *o = px + (y * 16 + x) * 4;
+					o[0] = c.r; o[1] = c.g; o[2] = c.b; o[3] = 255;
+				}
+			glGenTextures(1, &tex);
+			glBindTexture(GL_TEXTURE_2D, tex);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		}
+		if (!tex) continue;
+		glBindTexture(GL_TEXTURE_2D, tex);
+		glBindVertexArray(_cubeVao);
+		for (const ArmorBox &b : _armorBoxes[piece]) {
+			const glm::mat4 m = glm::scale(glm::translate(placement * _pose[size_t(b.part)], b.lo), b.hi - b.lo);
+			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(m));
+			glDrawArrays(GL_TRIANGLES, 0, 36);
+		}
+		any = true;
+	}
+	if (any) glBindTexture(GL_TEXTURE_2D, model(MODEL_PLAYER)->texture);
+}
+
 void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos)
 {
+	const GpuModel *player = model(MODEL_PLAYER);
+	if (!_program || !player || _armR < 0) return;
 	const uint8_t item = handItem(e);
-	if (!_program || !item) return;
 	glUniformMatrix4fv(glGetUniformLocation(_program, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniformMatrix4fv(glGetUniformLocation(_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
 	glUniform3fv(glGetUniformLocation(_program, "cameraPos"), 1, glm::value_ptr(cameraPos));
 	glUniform1i(glGetUniformLocation(_program, "skin"), 1);
 	glUniform4f(glGetUniformLocation(_program, "uvRect"), 0.0f, 0.0f, 1.0f, 1.0f);
-	// In view space (x right, y up, -z ahead), then back to camera-relative world.
+	// The right arm reaching forward from the bottom right of the view, the item in its
+	// hand as on the model. In view space (x right, y up, -z ahead), then back to
+	// camera-relative world.
 	const float swing = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;
 	const float bob = e.walkAmount * (1.0f - e.flyAmount);
-	// Changing to or from a belt tool: the hand dips out of view and comes back with the other.
-	const float dip = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) * 0.35f : 0.0f;
-	glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(
-		0.42f + std::sin(e.walkPhase) * 0.025f * bob - 0.12f * swing,
-		-0.40f - std::abs(std::cos(e.walkPhase)) * 0.035f * bob + 0.06f * swing - dip,
-		-0.72f - 0.12f * swing));
-	m = glm::rotate(m, glm::radians(-55.0f * swing), glm::vec3(1, 0, 0)); // chops down toward the target
-	if (isCube(item))
-		m = glm::scale(glm::rotate(m, glm::radians(45.0f), glm::vec3(0, 1, 0)), glm::vec3(0.2f));
-	else // the plate turned to show its face, its tip up and ahead
-		m = glm::scale(glm::rotate(m, glm::radians(110.0f), glm::vec3(0, 1, 0)), glm::vec3(0.55f));
+	// Changing to or from a belt tool: the arm dips out of view and comes back with the other.
+	const float dip = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) * 0.5f : 0.0f;
+	glm::mat4 arm = glm::translate(glm::mat4(1.0f), glm::vec3(
+		FP_SHOULDER.x + std::sin(e.walkPhase) * 0.025f * bob - 0.1f * swing,
+		FP_SHOULDER.y - std::abs(std::cos(e.walkPhase)) * 0.035f * bob + 0.05f * swing - dip,
+		FP_SHOULDER.z - 0.1f * swing));
+	arm = glm::rotate(arm, glm::radians(FP_YAW + 20.0f * swing), glm::vec3(0, 1, 0)); // the swing comes in toward the middle
+	arm = glm::rotate(arm, glm::radians(FP_PITCH - 40.0f * swing), glm::vec3(1, 0, 0)); // and chops down
+	arm = glm::rotate(arm, glm::radians(FP_ROLL), glm::vec3(0, 0, 1));
+	arm = glm::rotate(arm, glm::radians(180.0f), glm::vec3(0, 1, 0)); // the model's front (+Z) away from us
+	arm = glm::inverse(viewRot) * glm::translate(arm, -_armJoint);
 	// Over the world: the depth it writes is kept in the nearest sliver, so it never goes into walls.
 	glDepthRange(0.0, 0.02);
 	glActiveTexture(GL_TEXTURE1);
-	drawHeld(item, glm::inverse(viewRot) * m);
+	glBindTexture(GL_TEXTURE_2D, player->texture);
+	glBindVertexArray(player->vao);
+	glUniformMatrix4fv(glGetUniformLocation(_program, "model"), 1, GL_FALSE, glm::value_ptr(arm));
+	glDisable(GL_CULL_FACE);
+	glDrawArrays(GL_TRIANGLES, player->data.parts[size_t(_armR)].first, player->data.parts[size_t(_armR)].count);
+	if (item)
+	{
+		glm::mat4 hand = glm::translate(arm, _hand);
+		if (!isCube(item))
+			hand = glm::rotate(glm::rotate(hand, glm::radians(FP_TILT), glm::vec3(1, 0, 0)), glm::radians(FP_TURN), glm::vec3(0, 1, 0));
+		drawHeld(item, hand * inHand(item));
+	}
 	glDepthRange(0.0, 1.0);
 	glBindVertexArray(0);
+	glEnable(GL_CULL_FACE);
 	glCullFace(GL_FRONT); // the terrain passes' setting
 	glActiveTexture(GL_TEXTURE0);
 }
