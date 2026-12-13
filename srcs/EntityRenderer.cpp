@@ -359,7 +359,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 // turned in toward the middle and pitched forward from hanging down.
 // A flat item is also stood up in the fist and turned to show its face (a block is not).
 static const glm::vec3 FP_SHOULDER(0.62f, -0.34f, -0.32f);
-static constexpr float FP_YAW = 20.0f, FP_PITCH = 70.0f, FP_ROLL = -10.0f, FP_TOOL_SCALE = 0.7f, FP_TOOL_ROLL = -25.0f;
+static constexpr float FP_YAW = 20.0f, FP_PITCH = 70.0f, FP_ROLL = -10.0f, FP_TOOL_SCALE = 0.7f, FP_TOOL_TILT = 25.0f;
 
 // Blocks are held as small cubes; plants, liquids and items as their icon, pushed out.
 bool EntityRenderer::isCube(uint8_t id)
@@ -465,9 +465,9 @@ glm::mat4 EntityRenderer::inHand(uint8_t id)
 {
 	if (isCube(id))
 		return glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.08f, 0.1f)), glm::vec3(0.25f));
-	// Turned about the grip in its own plane, so the shaft stands nearer upright (as in first person).
+	// Turned about the grip in its own plane, the head leaning out ahead of the arm.
 	const glm::mat4 m = glm::scale(glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(0, 1, 0)), glm::vec3(0.6f));
-	return glm::translate(glm::rotate(m, glm::radians(25.0f), glm::vec3(0, 0, 1)), glm::vec3(0.3f, 0.3f, 0.0f));
+	return glm::translate(glm::rotate(m, glm::radians(-25.0f), glm::vec3(0, 0, 1)), glm::vec3(0.3f, 0.3f, 0.0f));
 }
 
 // Worn armour: a shell around the parts each piece covers, coloured from its icon.
@@ -562,8 +562,8 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 			drawHeld(item, glm::translate(arm, _hand) * inHand(item));
 		else { // at the hand but turned in view space: its tip ahead toward the middle, its thickness showing
 			glm::mat4 m = glm::rotate(glm::translate(glm::mat4(1.0f), grip), glm::radians(-55.0f * swing), glm::vec3(1, 0, 0));
-			m = glm::rotate(m, glm::radians(FP_TOOL_ROLL), glm::vec3(0, 0, 1)); // leaning less: the shaft looks upright
 			m = glm::scale(glm::rotate(m, glm::radians(110.0f), glm::vec3(0, 1, 0)), glm::vec3(FP_TOOL_SCALE));
+			m = glm::rotate(m, glm::radians(FP_TOOL_TILT), glm::vec3(0, 0, 1)); // in its own plane, about the grip: the shaft nearer upright
 			drawHeld(item, glm::inverse(viewRot) * glm::translate(m, glm::vec3(0.3f, 0.3f, 0.0f)));
 		}
 	}
