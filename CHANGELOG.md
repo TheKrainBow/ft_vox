@@ -4,6 +4,8 @@ Thunderstorms
 • Lightning lights up the land at night: everything under the sky flashes, and the ground and walls around a strike light up from the bolt (caves stay dark)
 • Where a bolt lands it throws sparks, leaves rising smoke and a dark scorch mark that fades after two minutes
 
+Fixes
+• Skipping time (keypad + and −, or /time set) now moves the weather with it, forward or back, instead of keeping the same sky for days
 
 [v1.9.0]
 Graphics

@@ -970,7 +970,11 @@ void ServerCore::jumpTime(int32_t to, bool forward)
 	to = (to % 86400 + 86400) % 86400;
 	int32_t jump = ((to - _config.time) % 86400 + 86400) % 86400;
 	if (!forward && jump >= 43200) jump -= 86400;
-	_config.skippedTime += jump;
+	// The weather follows the jump either way (6 units a tick), down to its clock's
+	// start; what it cannot take (the remainder, before 0) the moon phase counts alone.
+	const int64_t ticks = std::max<int64_t>(jump / 6, -int64_t(_config.weatherTicks));
+	_config.weatherTicks = uint64_t(int64_t(_config.weatherTicks) + ticks);
+	_config.skippedTime += jump - ticks * 6;
 	_config.time = to;
 }
 

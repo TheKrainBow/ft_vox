@@ -172,12 +172,20 @@ int main() {
 	// Paused: the next per-second Time is still 1000.
 	bob.got.clear();
 	assert(bob.waitFor<Time>(t) && t.value == 1000);
-	// Time jumps count in skippedTime (the moon phase): an op's Time the shortest way.
-	const int64_t skipped = t.skippedTime;
+	// Time jumps, an op's Time the shortest way: the weather clock follows them either
+	// way (6 units a tick), skippedTime (the moon phase) takes the rest; together they
+	// move by the jump.
+	auto skippedTotal = [](const Time &x) { return int64_t(x.weatherTicks) * 6 + x.skippedTime; };
+	const int64_t skipped = skippedTotal(t);
+	const uint64_t ticks = t.weatherTicks;
+	bob.got.clear(); // only the answers to these jumps, not an earlier Time at the same value
 	alice.send(Time{900});
-	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value == 900; }) && t.skippedTime == skipped - 100);
+	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value == 900; }) && skippedTotal(t) == skipped - 100);
+	assert(t.weatherTicks == ticks - 16); // the weather goes back too
+	bob.got.clear();
 	alice.send(Time{1000});
-	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value == 1000; }) && t.skippedTime == skipped);
+	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value == 1000; }) && skippedTotal(t) == skipped);
+	assert(t.weatherTicks == ticks);
 	Rules run; run.tickRate = 20;
 	alice.send(run);
 	bob.got.clear();
@@ -186,7 +194,7 @@ int main() {
 	// The console's `time set`: wrapped into a day, sent to everyone.
 	server.setTime(-1);
 	assert(bob.waitFor<Time>(t, [](const Time &x) { return x.value >= 86399 || x.value < 100; }));
-	assert(t.skippedTime > skipped + 80000); // forward to the coming 86399, not 1100 back
+	assert(skippedTotal(t) > skipped + 80000 && t.weatherTicks > ticks + 13000); // forward to the coming 86399, not 1100 back: the weather moves on
 	for (int i = 0; i < 100 && (server.time() < 86399 && server.time() > 100); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	assert(server.time() >= 86399 || server.time() < 100);
 
