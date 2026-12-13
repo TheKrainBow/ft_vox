@@ -219,6 +219,9 @@ class StoneEngine {
 		// creative the creative grid with a tab to the survival one.
 		bool _inventoryOpen = false;
 		bool _survivalTab = false; // creative: the survival tab is shown
+		std::optional<glm::ivec3> _tableOpen; // the crafting table whose 3x3 screen is open
+		int _beltSlot = -1;      // the belt tool last used to break, shown in the hand...
+		double _beltUntil = 0.0; // ...until then (put back a moment after the last hit)
 		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
 		int _previewW = 0, _previewH = 0;
 		double _lastSpacePress = -1.0;   // double Space: creative flight
@@ -306,6 +309,7 @@ class StoneEngine {
 		// Third person (F5, per world): the view sits behind the eye, pulled in by
 		// terrain. Rendering uses _viewPos; physics, streaming and aiming use the eye.
 		bool _thirdPerson = false;
+		bool _frontView = false; // third person from the front
 		float _viewDistance = 0.0f; // from the eye
 		glm::vec3 _viewPos{0.0f};   // world
 		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
@@ -487,6 +491,7 @@ class StoneEngine {
 		void renderLiquidLayers();
 		void renderSolidObjects();
 		void renderEntities();
+		fvec2 viewAngles();
 		glm::mat4 viewRotation();
 		void renderFlowers();
 		void resolveMsaaToFbo(FBODatas &destinationFBO, bool resolveDepth);
@@ -563,6 +568,7 @@ class StoneEngine {
 		void loadItemIcons();
 		void drawItem(uint8_t block, float x, float y, float size);
 		void drawSlot(const net::Slot &slot, float x, float y, float size, bool hovered);
+		void drawWear(const net::Slot &slot, float x, float y, float size);
 		void drawToolbar();
 		void drawInventory();
 		InventoryLayout inventoryLayout() const;
@@ -579,6 +585,8 @@ class StoneEngine {
 		void drawBreakOverlay();
 		void renderPlayerPreview();
 		void closeInventory();
+		void openTable(const glm::ivec3 &at);
+		void checkTable();
 		void toolbarChanged();
 		void selectSlot(int index);
 		void pickItem(BlockType block);

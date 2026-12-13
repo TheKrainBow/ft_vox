@@ -37,7 +37,7 @@ bool placeable(BlockType b)
 {
 	switch (b) {
 	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case WATER: case LAVA:
-	case SNOW: case LOG: case LEAF: case CACTUS: case PLANKS: return true;
+	case SNOW: case LOG: case LEAF: case CACTUS: case PLANKS: case CRAFTING_TABLE: return true;
 	default: return isFlower(b) || isOre(b);
 	}
 }
@@ -405,7 +405,8 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::InventoryClick: {
 		InventoryClick m;
 		if (!decode(payload, m)) return false;
-		inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE);
+		inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE, atTable(client));
+		if (m.action == inventory::CLOSE) client.table.reset();
 		client.clickSequence = m.sequence;
 		syncInventory(client); // also when refused: the client's guess is replaced
 		return true;
@@ -418,6 +419,12 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 			client.breaking = p;
 			client.breakingSince = _tick;
 		}
+		return true;
+	}
+	case Msg::OpenTable: {
+		OpenTable m;
+		if (!decode(payload, m)) return false;
+		client.table = ivec3{m.x, m.y, m.z}; // checked at each click (atTable)
 		return true;
 	}
 	case Msg::BreakStop: {
@@ -498,10 +505,25 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	return true;
 }
 
+// The crafting table it opened is still there and in reach.
+bool ServerCore::atTable(const Client &client) const
+{
+	if (!client.table || !client.hasState || !_world->isReady(columnOf(*client.table))) return false;
+	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+	return _world->getBlock(*client.table) == CRAFTING_TABLE && glm::length(glm::vec3(*client.table) + 0.5f - eye) <= REACH;
+}
+
 void ServerCore::onState(Client &client, EntityState state)
 {
 	state.id = client.id;
 	state.type = 0;
+	const Inventory &inv = client.inventory;
+	state.held = inv.slots[inv.selected].block;
+	for (int i = 0; i < BELT_SLOTS; ++i) state.belt[i] = inv.belt[i].block;
+	for (int i = 0; i < ARMOR_SLOTS; ++i) state.armor[i] = inv.armor[i].block;
+	const int sword = inventory::bestSword(inv);
+	state.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
+	if (state.beltInUse > BELT_SLOTS) state.beltInUse = 0;
 	const auto now = Clock::now();
 	if (client.hasState) {
 		const float dt = std::chrono::duration<float>(now - client.stateTime).count();
@@ -551,7 +573,8 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	const bool creative = client.gamemode == GameMode::CREATIVE;
 	Slot &held = client.inventory.slots[client.inventory.selected];
 	// Survival places what the selected slot holds and breaks only by hitting (BreakStart).
-	const bool owned = creative || (block != AIR && held.block == m.block && !inventory::empty(held));
+	const bool owned = (creative || (block != AIR && held.block == m.block && !inventory::empty(held)))
+		&& (block == AIR || inventory::isBlock(m.block)); // items are never placed
 	auto use = [&] {
 		if (creative || block == AIR) return;
 		if (--held.count == 0) held = {};
@@ -620,8 +643,11 @@ void ServerCore::stepBreaks()
 		const BlockType block = _world->getBlock(p);
 		Break &b = _breaks[p];
 		if (b.block != block) b = {block, 0.0f, BreakProgress::NONE};
-		const float seconds = inventory::breakSeconds(block);
-		b.progress += seconds <= 0.0f ? 1.0f : float(who.size()) / (seconds * std::max<int>(1, _config.rules.tickRate));
+		// Each hitter adds what its own tool gives.
+		for (const Client *c : who) {
+			const float seconds = inventory::breakSeconds(block, inventory::toolIdFor(c->inventory, block));
+			b.progress += seconds <= 0.0f ? 1.0f : 1.0f / (seconds * std::max<int>(1, _config.rules.tickRate));
+		}
 		if (b.progress < 1.0f) {
 			const uint8_t stage = uint8_t(std::min<int>(BreakProgress::STAGES - 1, int(b.progress * BreakProgress::STAGES)));
 			if (stage != b.stage) progress(p, b.stage = stage);
@@ -634,10 +660,16 @@ void ServerCore::stepBreaks()
 		Client *first = *std::min_element(who.begin(), who.end(),
 			[](const Client *a, const Client *b) { return a->breakingSince < b->breakingSince; });
 		for (Client *c : who) c->breaking.reset(); // each starts the next block itself
-		if (const uint8_t drop = inventory::dropOf(block); drop != uint8_t(AIR)) {
+		// The first hitter's tool (in the hand or from the belt) decides the drop and wears.
+		int belt;
+		Slot &tool = inventory::toolFor(first->inventory, block, belt);
+		const uint8_t id = inventory::usable(tool);
+		const uint8_t drop = inventory::canHarvest(block, id) ? inventory::dropOf(block) : uint8_t(AIR);
+		const int uses = inventory::wearOf(block, id);
+		inventory::wear(tool, uses, belt >= 0);
+		if (drop != uint8_t(AIR))
 			inventory::add(first->inventory, drop, 1); // full: lost
-			syncInventory(*first);
-		}
+		if (drop != uint8_t(AIR) || uses) syncInventory(*first);
 	}
 }
 

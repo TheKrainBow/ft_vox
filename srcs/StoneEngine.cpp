@@ -262,9 +262,10 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
 	_inventoryOpen = false;
+	_tableOpen.reset();
 	_breakTarget.reset();
 	_oreCount = 0; // the last world's
-	_thirdPerson = false;
+	_thirdPerson = _frontView = false;
 	_viewDistance = 0.0f;
 	if (menuBackground)
 	{
@@ -642,7 +643,21 @@ void StoneEngine::pollServer()
 			if (sync.sequence != _world->clickSequence)
 				continue;
 			const uint8_t selected = _world->inventory.selected; // ours is newer (SelectSlot)
-			_world->inventory = inventory::sanitize(sync.inventory);
+			// shortcut: a tool that was one or two uses from breaking and is gone broke; a
+			// break message from the server would be exact if this ever misfires.
+			const net::Inventory synced = inventory::sanitize(sync.inventory);
+			for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
+			{
+				const net::Slot &was = _world->inventory.slots[i];
+				const uint16_t max = items::maxDamage(was.block);
+				if (items::isTool(was.block) && was.damage + 2 >= max && inventory::empty(synced.slots[i]))
+					_audio.toolBroken();
+			}
+			for (int i = 0; i < net::BELT_SLOTS; ++i) // a belt tool stays, worn out
+				if (!inventory::broken(_world->inventory.belt[i]) && inventory::broken(synced.belt[i])
+					&& synced.belt[i].block == _world->inventory.belt[i].block)
+					_audio.toolBroken();
+			_world->inventory = synced;
 			_world->inventory.selected = selected;
 			toolbarChanged();
 		}
@@ -710,6 +725,7 @@ void StoneEngine::sendPlayerState()
 	s.headPitch = e.headPitch;
 	s.flags = (e.flying ? s.FLAG_FLYING : 0) | (e.swimming ? s.FLAG_SWIMMING : 0) | (e.crawling ? s.FLAG_CRAWLING : 0);
 	s.swing = e.swing;
+	s.beltInUse = e.beltInUse;
 	_world->link->send(net::encode(s));
 }
 
@@ -1086,6 +1102,8 @@ void StoneEngine::initTextures()
 		{T_GOLD_ORE, "textures/gold_ore.ppm"},
 		{T_DIAMOND_ORE, "textures/diamond_ore.ppm"},
 		{T_PLANKS, "textures/planks.ppm"},
+		{T_CRAFTING_TOP, "textures/crafting_table_top.png"},
+		{T_CRAFTING_SIDE, "textures/crafting_table_side.png"},
 	});
 
 	glGenTextures(1, &waterNormalMap);
@@ -1436,8 +1454,8 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	if (showTriangleMesh) return;
 	glBindFramebuffer(GL_FRAMEBUFFER,targetFBO.fbo);
 	glm::mat4 view(1.0f);
-	view = glm::rotate(view,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
-	view = glm::rotate(view,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
+	view = glm::rotate(view,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
+	view = glm::rotate(view,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
 	view = glm::translate(view,-_viewPos);
 	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth); // callers blit writeFBO's depth into readFBO first
 }
@@ -1513,6 +1531,11 @@ void StoneEngine::initLiquidFramebuffers()
 		glNamedFramebufferTexture(layer.fbo, GL_COLOR_ATTACHMENT0, layer.texture, 0);
 		glCreateTextures(GL_TEXTURE_2D, 1, &layer.depth);
 		glTextureStorage2D(layer.depth, 1, GL_DEPTH_COMPONENT24, windowWidth, windowHeight);
+		// Nearest: the default linear filter blended a block's depth with the sky's where
+		// half-resolution passes (clouds) sample between pixels, so edges stopped the clouds
+		// short and the sky beside them showed undimmed (a bright outline).
+		glTextureParameteri(layer.depth, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTextureParameteri(layer.depth, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 		glNamedFramebufferTexture(layer.fbo, GL_DEPTH_ATTACHMENT, layer.depth, 0);
 		const GLenum status = glCheckNamedFramebufferStatus(layer.fbo, GL_FRAMEBUFFER);
 		if (status != GL_FRAMEBUFFER_COMPLETE)
@@ -1622,12 +1645,14 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Oak log", "Oak Leaf", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
 static const char *itemName(uint8_t block)
 {
+	if (const items::Info *info = items::info(block))
+		return info->name;
 	for (int i = 0; i < NB_BLOCKS; ++i)
 		if (uint8_t(blockDebugTab[i].correspondance) == block)
 			return blockNames[blockDebugTab[i].block];
@@ -1719,7 +1744,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		std::string("H:      Help / Keybinds ") + onoff(showHelp),
 		std::string("F1:     UI ") + onoff(showUI),
 		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
-		"F5:     Third person view",
+		"F5:     Third person view (press again: from the front)",
 		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
 		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
 		std::string("Space x2: Fly (creative) ") + onoff(!_world->player.hasGravity()),
@@ -2526,8 +2551,8 @@ void StoneEngine::activateRenderShader()
 {
 	mat4 modelMatrix = mat4(1.0f);
 	float radY, radX;
-	radX = _world->camera.getAngles().x * (M_PI / 180.0);
-	radY = _world->camera.getAngles().y * (M_PI / 180.0);
+	radX = viewAngles().x * (M_PI / 180.0);
+	radY = viewAngles().y * (M_PI / 180.0);
 
 	// Build rotation-only view
 	mat4 viewRot = mat4(1.0f);
@@ -2844,8 +2869,8 @@ void StoneEngine::renderChunkGrid()
 	glLineWidth(1.0f);
 
 	// rotation-only view (same as terrain)
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1, 0, 0));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0, -1, 0));
@@ -2909,8 +2934,8 @@ void StoneEngine::activateTransparentShader()
 	mat4 modelMatrix = mat4(1.0f);
 
 	float radY, radX;
-	radX = _world->camera.getAngles().x * (M_PI / 180.0);
-	radY = _world->camera.getAngles().y * (M_PI / 180.0);
+	radX = viewAngles().x * (M_PI / 180.0);
+	radY = viewAngles().y * (M_PI / 180.0);
 
 	// Rotation-only for rendering
 	mat4 viewRot = mat4(1.0f);
@@ -2951,8 +2976,8 @@ void StoneEngine::activateTransparentShader()
 	// --- Planar reflection source (tmpFBO) ---
 	{
 		const float waterY = OCEAN_HEIGHT + 2.0f;
-		float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-		float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+		float radY = viewAngles().y * (M_PI / 180.0f);
+		float radX = viewAngles().x * (M_PI / 180.0f);
 
 		glm::mat4 viewRotMirror(1.0f);
 		viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
@@ -3362,8 +3387,8 @@ void StoneEngine::renderFlowers()
 	setLightingUniforms(flowerProgram);
 
 	// Build rotation-only view (same convention as terrain/water)
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3538,8 +3563,8 @@ void StoneEngine::display()
 	renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
-	skyView = glm::rotate(skyView,glm::radians(_world->camera.getAngles().y),glm::vec3(-1,0,0));
-	skyView = glm::rotate(skyView,glm::radians(_world->camera.getAngles().x),glm::vec3(0,-1,0));
+	skyView = glm::rotate(skyView,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
+	skyView = glm::rotate(skyView,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
 	if (!showTriangleMesh) drawSkyGradient(skyView);
 
 	renderSolidObjects(); // -> msaaFBO
@@ -3824,8 +3849,8 @@ void StoneEngine::renderAimHighlight()
 	glLineWidth(2.0f);
 
 	// Same transforms as terrain: projection + rotation-only view
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3861,15 +3886,15 @@ void StoneEngine::drawBreakOverlay()
 	std::unordered_map<ivec3, uint8_t, ivec3_hash> stages = _world->breakStages;
 	if (_breakTarget)
 	{
-		const float seconds = inventory::breakSeconds(_breakTargetBlock);
+		const float seconds = inventory::breakSeconds(_breakTargetBlock, inventory::toolIdFor(_world->inventory, _breakTargetBlock));
 		const int own = seconds > 0.0f ? int((glfwGetTime() - _breakStart) / seconds * net::BreakProgress::STAGES) : 0;
 		uint8_t &stage = stages.try_emplace(*_breakTarget, uint8_t(0)).first->second;
 		stage = uint8_t(std::clamp(std::max<int>(stage, own), 0, net::BreakProgress::STAGES - 1));
 	}
 	if (stages.empty())
 		return;
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 	glm::mat4 viewRot(1.0f);
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
@@ -3984,8 +4009,8 @@ void StoneEngine::postProcessFog()
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "inverseProjection"),
 		1, GL_FALSE, glm::value_ptr(inverseProjection));
 	glm::mat4 viewRotation(1.0f);
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
 	glUniformMatrix3fv(glGetUniformLocation(shader.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	bindSkyView(shader.program);
@@ -4052,8 +4077,8 @@ void StoneEngine::postProcessGodRays()
 
 	// View matrix built from camera
 	glm::mat4 viewMatrix = glm::mat4(1.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
 	viewMatrix = glm::rotate(viewMatrix, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewMatrix = glm::rotate(viewMatrix, radX, glm::vec3(0.0f, -1.0f, 0.0f));
 	viewMatrix = glm::translate(viewMatrix, -_viewPos);
@@ -4121,8 +4146,8 @@ void StoneEngine::renderPlanarReflection()
 	glViewport(0, 0, reflectionWidth(), reflectionHeight());
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	float radY = _world->camera.getAngles().y * (M_PI / 180.0f);
-	float radX = _world->camera.getAngles().x * (M_PI / 180.0f);
+	float radY = viewAngles().y * (M_PI / 180.0f);
+	float radX = viewAngles().x * (M_PI / 180.0f);
 
 	glm::mat4 viewRotMirror(1.0f);
 	viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
@@ -4600,8 +4625,8 @@ bool StoneEngine::renderClouds()
 	const glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
 	glUniformMatrix4fv(glGetUniformLocation(program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
 	glm::mat4 viewRotation(1.0f);
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	viewRotation = glm::rotate(viewRotation, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRotation = glm::rotate(viewRotation, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const glm::mat3 invViewRot = glm::transpose(glm::mat3(viewRotation));
 	glUniformMatrix3fv(glGetUniformLocation(program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	glUniform3fv(glGetUniformLocation(program, "cameraPos"), 1, glm::value_ptr(_viewPos));
@@ -4789,8 +4814,8 @@ void StoneEngine::postProcessGlare()
 {
 	const glm::vec3 sunDir = computeSunDirection(_world->timeValue);
 	glm::mat4 view(1.0f);
-	view = glm::rotate(view, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	view = glm::rotate(view, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	view = glm::rotate(view, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	view = glm::rotate(view, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const glm::vec3 forward = -glm::vec3(view[0][2], view[1][2], view[2][2]);
 	const glm::vec4 clip = projectionMatrix * view * glm::vec4(sunDir * 6000.0f, 1.0f);
 	const float facing = glm::dot(forward, sunDir);
@@ -4863,8 +4888,8 @@ void StoneEngine::renderPrecipitation()
 	static const int DROPS[5] = {3000, 3000, 6000, 12000, 20000};
 	const int drops = DROPS[std::clamp(_settings.clouds, 0, 4)];
 	glm::mat4 viewRot(1.0f);
-	viewRot = glm::rotate(viewRot, glm::radians(_world->camera.getAngles().y), glm::vec3(-1, 0, 0));
-	viewRot = glm::rotate(viewRot, glm::radians(_world->camera.getAngles().x), glm::vec3(0, -1, 0));
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
+	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const auto cycle = dayNightCycle(_world->timeValue);
 	const float light = (0.15f + 0.85f * cycle.sunVisibility) * (1.0f - 0.5f * _weatherDimming);
 
@@ -4999,9 +5024,16 @@ void StoneEngine::renderSolidObjects()
 	glCleanupTextureState();
 }
 
+// The camera's angles, turned round in the front view to look back at the player.
+fvec2 StoneEngine::viewAngles()
+{
+	const fvec2 a = _world->camera.getAngles();
+	return _frontView && _thirdPerson && !_menuWorld ? fvec2{a.x + 180.0f, -a.y} : a;
+}
+
 glm::mat4 StoneEngine::viewRotation()
 {
-	const fvec2 angles = _world->camera.getAngles();
+	const fvec2 angles = viewAngles();
 	mat4 view = rotate(mat4(1.0f), radians(angles.y), vec3(-1.0f, 0.0f, 0.0f));
 	return rotate(view, radians(angles.x), vec3(0.0f, -1.0f, 0.0f));
 }
@@ -5014,6 +5046,8 @@ void StoneEngine::renderEntities()
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos, glfwGetTime());
+	if (!_thirdPerson)
+		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _viewPos);
 }
 
 void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)
@@ -5064,8 +5098,8 @@ void StoneEngine::renderTransparentObjects()
 		// Activate alpha shader and draw only leaves (shader filters by TextureID)
 		mat4 modelMatrix = mat4(1.0f);
 		float radY, radX;
-		radX = _world->camera.getAngles().x * (M_PI / 180.0);
-		radY = _world->camera.getAngles().y * (M_PI / 180.0);
+		radX = viewAngles().x * (M_PI / 180.0);
+		radY = viewAngles().y * (M_PI / 180.0);
 		mat4 viewRot = mat4(1.0f);
 		viewRot = rotate(viewRot, radY, vec3(-1.0f, 0.0f, 0.0f));
 		viewRot = rotate(viewRot, radX, vec3(0.0f, -1.0f, 0.0f));
@@ -5218,7 +5252,11 @@ void StoneEngine::renderOverlayAndUI()
 		drawVoiceHud();
 	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _inventoryOpen)
-		drawInventory();
+	{
+		checkTable();
+		if (_inventoryOpen)
+			drawInventory();
+	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _skyTuning)
 		drawSkyTuning();
 	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
@@ -5545,6 +5583,16 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.crawling = _world->player.isCrawling();
 	e.hideHead = !_thirdPerson;
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
+	const net::Inventory &inv = _world->inventory;
+	e.held = inv.slots[inv.selected].block;
+	for (int i = 0; i < net::BELT_SLOTS; ++i)
+		e.belt[i] = inv.belt[i].block;
+	for (int i = 0; i < net::ARMOR_SLOTS; ++i)
+		e.armor[i] = inv.armor[i].block;
+	const int sword = inventory::bestSword(inv);
+	e.back = sword >= 0 && sword != inv.selected ? inv.slots[sword].block : 0;
+	const bool beltOut = _world->gamemode == net::GameMode::SURVIVAL && _beltSlot >= 0 && glfwGetTime() < _beltUntil;
+	e.beltInUse = beltOut ? uint8_t(_beltSlot + 1) : 0;
 	// A camera pulled in close to the head would only show the inside of the model.
 	e.visible = !_thirdPerson || _viewDistance > THIRD_PERSON_HIDE_DISTANCE;
 	animateEntity(e, dt);
@@ -5560,13 +5608,21 @@ void StoneEngine::updateViewPosition(float dt)
 		return;
 	}
 	// Pulled in at once when terrain gets between the eye and the camera, eased back out.
-	// shortcut: one ray from the eye, so a corner can still clip the view's edges; cast
-	// a few rays around it if that shows.
-	const glm::vec3 back = -_world->camera.getDirection();
+	// Plants and liquids do not count. shortcut: one ray from the eye, sampled every
+	// 5 cm, so a corner can still clip the view's edges; cast a few rays if that shows.
+	// Behind the player, or in front of it facing it (the second F5).
+	const glm::vec3 back = _frontView ? _world->camera.getDirection() : -_world->camera.getDirection();
 	float target = THIRD_PERSON_DISTANCE;
-	glm::ivec3 hit;
-	if (_world->chunkMgr.raycastHit(eye, back, THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP, hit))
-		target = std::max(0.0f, rayEntryDistance(eye, back, hit) - THIRD_PERSON_WALL_GAP);
+	for (float d = 0.0f; d < THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP; d += 0.05f)
+	{
+		const glm::ivec3 p(glm::floor(eye + back * d));
+		const BlockType b = _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
+		if (b != AIR && !isFlower(b) && !isLiquid(b))
+		{
+			target = std::max(0.0f, rayEntryDistance(eye, back, p) - THIRD_PERSON_WALL_GAP);
+			break;
+		}
+	}
 	_viewDistance = followDistance(_viewDistance, target, dt);
 	_viewPos = eye + back * _viewDistance;
 }
@@ -5796,6 +5852,13 @@ void StoneEngine::updateBlockBreaking()
 			return stop();
 		}
 		startSwing(_world->entities[0], false);
+		int belt;
+		inventory::toolFor(_world->inventory, block, belt);
+		if (belt >= 0)
+		{
+			_beltSlot = belt;
+			_beltUntil = now + 1.0; // stays out while mining a row of blocks
+		}
 		if (_breakTarget != hit)
 		{
 			_breakTarget = hit;
@@ -5871,6 +5934,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	BlockType selectedBlock = _world->player.getSelectedBlock();
 
 	const bool survival = _world->gamemode == net::GameMode::SURVIVAL;
+	glm::ivec3 tableHit;
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
 	{
 		_breakingBlocks = true;
@@ -5881,6 +5945,12 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		if (!survival) // survival hits until the server breaks it (updateBlockBreaking)
 			breakTargetedBlock();
 		startSwing(_world->entities[0]);
+	}
+	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && !(mods & GLFW_MOD_SHIFT)
+		&& _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, tableHit) == CRAFTING_TABLE)
+	{
+		startSwing(_world->entities[0]);
+		openTable(tableHit); // shift + right click places against it instead
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
 	{
@@ -6116,7 +6186,10 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		mouseCaptureToggle = !mouseCaptureToggle;
 		applyMouseCapture();
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_F5) _thirdPerson = !_thirdPerson;
+	if (action == GLFW_PRESS && key == GLFW_KEY_F5) { // first person, behind, in front, first person
+		_frontView = _thirdPerson && !_frontView;
+		_thirdPerson = _frontView || !_thirdPerson;
+	}
 	if (action == GLFW_PRESS && (key == GLFW_KEY_P))
 	{
 		net::Rules r = rules();
@@ -6494,19 +6567,21 @@ static void carveBackground(unsigned char *data, int w, int h)
 }
 
 namespace {
-constexpr int GRID_ROWS = 3;
+const int GRID_ROWS = int(inventory::gridItems().size() + net::TOOLBAR_SLOTS - 1) / net::TOOLBAR_SLOTS;
 
 net::Slot gridSlot(int cell)
 {
-	const auto &items = inventory::creativeItems();
-	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[cell]) : net::Slot{};
+	const auto &items = inventory::gridItems();
+	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[size_t(cell)]) : net::Slot{};
 }
 }
 
-void StoneEngine::loadItemIcons()
+// The UI icon of a block or item (its side for blocks); null: none (lava is painted).
+static std::string iconPath(uint8_t id)
 {
-	// Lava has no texture file (its shader draws it): drawItem paints it.
-	const std::pair<BlockType, const char *> files[] = {
+	if (const items::Info *info = items::info(id))
+		return std::string("textures/items/") + info->icon + ".png";
+	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {LOG, "textures/log_side.ppm"},
@@ -6517,14 +6592,53 @@ void StoneEngine::loadItemIcons()
 		{SNOW_BUSH, "textures/flowers/snow_bush.png"},
 		{CACTUS, "textures/cactus_side.ppm"}, {COAL_ORE, "textures/coal_ore.ppm"}, {IRON_ORE, "textures/iron_ore.ppm"},
 		{GOLD_ORE, "textures/gold_ore.ppm"}, {DIAMOND_ORE, "textures/diamond_ore.ppm"},
-		{PLANKS, "textures/planks.ppm"}};
+		{PLANKS, "textures/planks.ppm"}, {CRAFTING_TABLE, "textures/crafting_table_side.png"}};
+	for (const auto &[block, path] : files)
+		if (uint8_t(block) == id)
+			return path;
+	return "";
+}
+
+// A held item's picture, 16x16 RGBA (EntityRenderer::itemImage): face 0 the icon or a
+// block's top, 1 its side, 2 its bottom.
+static std::vector<uint8_t> itemImage(uint8_t id, int face)
+{
+	std::string path = iconPath(id);
+	if (face == 0 && EntityRenderer::isCube(id))
+		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/crafting_table_top.png" : path;
+	if (face == 2)
+		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : id == uint8_t(LOG) ? "textures/log_top.ppm"
+			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/planks.ppm" : path;
+	int w = 0, h = 0, ch = 0;
+	unsigned char *pixels = path.empty() ? nullptr : stbi_load(path.c_str(), &w, &h, &ch, 4);
+	if (!pixels)
+		return {};
+	if (isFlower(BlockType(id)))
+		carveBackground(pixels, w, h);
+	if (id == uint8_t(FLOWER_SHORT_GRASS)) // greyscale, tinted like its icon (drawItem)
+		for (int i = 0; i < w * h; ++i)
+			for (int c = 0; c < 3; ++c)
+				pixels[i * 4 + c] = uint8_t(pixels[i * 4 + c] * (c == 0 ? 0.38f : c == 1 ? 0.76f : 0.36f));
+	std::vector<uint8_t> out(16 * 16 * 4);
+	for (int y = 0; y < 16; ++y) // nearest: the flowers are bigger than 16x16
+		for (int x = 0; x < 16; ++x)
+			std::copy_n(pixels + ((y * h / 16) * w + x * w / 16) * 4, 4, &out[size_t((y * 16 + x) * 4)]);
+	stbi_image_free(pixels);
+	return out;
+}
+
+void StoneEngine::loadItemIcons()
+{
 	_heartIcon = _ui.loadImage("textures/ui/heart.png");
 	_speakerIcon = _ui.loadImage("textures/ui/speaker.png");
 	_broadcastIcon = _ui.loadImage("textures/ui/broadcast.png");
 	_bubbleIcon = _ui.loadImage("textures/ui/bubble.png");
 	_itemIcons.clear();
-	for (const auto &[block, path] : files)
-		_itemIcons[uint8_t(block)] = _ui.loadImage(path, isFlower(block) ? carveBackground : nullptr);
+	for (uint8_t id : inventory::gridItems())
+		if (const std::string path = iconPath(id); !path.empty())
+			_itemIcons[id] = _ui.loadImage(path, isFlower(BlockType(id)) ? carveBackground : nullptr);
+	_entityRenderer.itemImage = itemImage;
 }
 
 void StoneEngine::drawItem(uint8_t block, float x, float y, float size)
@@ -6547,8 +6661,22 @@ void StoneEngine::drawSlot(const net::Slot &slot, float x, float y, float size, 
 	_ui.rect(x, y, size, size, glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	_ui.frame(x, y, size, size, std::max(1.0f, 2.0f * s), glm::vec4(0.55f, 0.55f, 0.55f, 0.9f));
 	drawItem(slot.block, x, y, size);
+	drawWear(slot, x, y, size);
 	if (hovered)
 		_ui.rect(x, y, size, size, glm::vec4(1.0f, 1.0f, 1.0f, 0.25f));
+}
+
+// A worn tool or armour piece: a bar under the icon, green when new to red.
+void StoneEngine::drawWear(const net::Slot &slot, float x, float y, float size)
+{
+	const uint16_t max = items::maxDamage(slot.block);
+	if (inventory::empty(slot) || !max || !slot.damage)
+		return;
+	const float left = 1.0f - float(slot.damage) / float(max);
+	const float pad = size * 0.14f, h = std::max(2.0f, size * 0.06f), w = size - 2.0f * pad;
+	const float by = y + size - pad - h;
+	_ui.rect(x + pad, by, w, h, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	_ui.rect(x + pad, by, std::max(1.0f, w * left), h * 0.5f, glm::vec4(1.0f - left, left, 0.0f, 1.0f));
 }
 
 // The stack size at the bottom right of a slot, from 2.
@@ -6576,6 +6704,15 @@ void StoneEngine::drawToolbar()
 		drawCount(inv.slots[i], x0 + i * size, y, size);
 	}
 	_ui.frame(x0 + inv.selected * size - 3.0f * s, y - 3.0f * s, size + 6.0f * s, size + 6.0f * s, 4.0f * s, glm::vec4(1.0f));
+	// The belt, left of the toolbar: its tools and their wear, once any is on it.
+	if (std::any_of(std::begin(inv.belt), std::end(inv.belt), [](const net::Slot &b) { return !inventory::empty(b); }))
+		for (int i = 0; i < net::BELT_SLOTS; ++i)
+		{
+			const float bx = x0 - 16.0f * s - (net::BELT_SLOTS - i) * size;
+			drawSlot(inv.belt[i], bx, y, size, false);
+			if (inventory::broken(inv.belt[i])) // worn out: greyed until repaired
+				_ui.rect(bx, y, size, size, glm::vec4(0.3f, 0.0f, 0.0f, 0.45f));
+		}
 	const double age = glfwGetTime() - _toolbarNameTime;
 	const uint8_t block = inv.slots[inv.selected].block;
 	if (age < 2.0 && block != uint8_t(AIR))
@@ -6619,8 +6756,8 @@ void StoneEngine::updateBreath(float dt)
 StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 {
 	InventoryLayout l{};
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
-	const bool survivalScreen = !creative || _survivalTab;
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
+	const bool survivalScreen = !creative || _survivalTab || _tableOpen;
 	const float s = _ui.scale(), pad = 20.0f * s, title = 40.0f * s, gap = 24.0f * s;
 	l.size = 64.0f * s;
 	const float top = survivalScreen ? 4.0f * l.size + gap : title + GRID_ROWS * l.size + gap;
@@ -6633,7 +6770,16 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 	l.tabY = l.y - 44.0f * s;
 	const float x0 = l.x + pad, y0 = l.y + pad;
 	auto box = [&](float col, float row, int id) { l.boxes.push_back({x0 + col * l.size, y0 + row * l.size, id}); };
-	if (survivalScreen)
+	if (_tableOpen)
+	{
+		// Crafting table: the 3x3 grid and its result.
+		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
+			box(1.5f + float(i % 3), 0.5f + float(i / 3), inventory::CRAFT_SLOT + i);
+		box(6.5f, 1.5f, inventory::CRAFT_OUTPUT);
+		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
+			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
+	}
+	else if (survivalScreen)
 	{
 		for (int i = 0; i < 4; ++i)
 			box(0.0f, float(i), inventory::ARMOR_SLOT + i);
@@ -6641,9 +6787,11 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 		l.previewY = y0;
 		l.previewW = 3.0f * l.size;
 		l.previewH = 4.0f * l.size;
-		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
-			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + i);
+		for (int i = 0; i < 4; ++i) // the 2x2: cells 0, 1, 3, 4 of the grid
+			box(5.0f + float(i % 2), 1.0f + float(i / 2), inventory::CRAFT_SLOT + (i % 2) + 3 * (i / 2));
 		box(8.0f, 1.5f, inventory::CRAFT_OUTPUT);
+		for (int i = 0; i < net::BELT_SLOTS; ++i) // the belt, under the craft
+			box(5.0f + float(i), 3.0f, inventory::BELT_SLOT + i);
 		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
 			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
 	}
@@ -6669,7 +6817,7 @@ int StoneEngine::inventoryHit() const
 // Creative: 0 the creative tab, 1 the survival tab, -1 neither.
 int StoneEngine::inventoryTabHit() const
 {
-	if (_world->gamemode != net::GameMode::CREATIVE)
+	if (_world->gamemode != net::GameMode::CREATIVE || _tableOpen)
 		return -1;
 	const glm::vec2 c = cursorPixels();
 	const InventoryLayout l = inventoryLayout();
@@ -6684,12 +6832,16 @@ net::Slot StoneEngine::inventorySlot(int id) const
 	if (id >= inventory::GRID_SLOT)
 		return gridSlot(id - inventory::GRID_SLOT);
 	if (id == inventory::CRAFT_OUTPUT)
-		return inventory::craftResult(inv);
+		return inventory::craftResult(inv, _tableOpen.has_value());
 	if (id >= inventory::CRAFT_SLOT && id < inventory::CRAFT_SLOT + net::CRAFT_SLOTS)
 		return inv.craft[id - inventory::CRAFT_SLOT];
+	if (id >= inventory::ARMOR_SLOT && id < inventory::ARMOR_SLOT + net::ARMOR_SLOTS)
+		return inv.armor[id - inventory::ARMOR_SLOT];
+	if (id >= inventory::BELT_SLOT && id < inventory::BELT_SLOT + net::BELT_SLOTS)
+		return inv.belt[id - inventory::BELT_SLOT];
 	if (id >= 0 && id < net::INVENTORY_SLOTS)
 		return inv.slots[id];
-	return {}; // armor
+	return {};
 }
 
 void StoneEngine::drawInventory()
@@ -6697,7 +6849,7 @@ void StoneEngine::drawInventory()
 	const InventoryLayout l = inventoryLayout();
 	const float s = _ui.scale(), pad = 20.0f * s;
 	const int hit = inventoryHit();
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE;
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
 	const bool survivalScreen = !creative || _survivalTab;
 	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	if (creative)
@@ -6714,12 +6866,18 @@ void StoneEngine::drawInventory()
 	}
 	_ui.rect(l.x, l.y, l.w, l.h, glm::vec4(0.16f, 0.16f, 0.18f, 0.95f));
 	_ui.frame(l.x, l.y, l.w, l.h, 3.0f * s, glm::vec4(0.45f, 0.45f, 0.5f, 1.0f));
-	if (survivalScreen)
+	if (_tableOpen)
+	{
+		_ui.text("Crafting Table", l.x + pad, l.y + pad + 0.25f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("->", l.x + pad + 5.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
+	}
+	else if (survivalScreen)
 	{
 		_ui.rect(l.previewX, l.previewY, l.previewW, l.previewH, glm::vec4(0.0f, 0.0f, 0.0f, 0.6f));
 		if (_previewTex)
 			_ui.image(l.previewX, l.previewY, l.previewW, l.previewH, _previewTex);
 		_ui.text("Crafting", l.x + pad + 5.0f * l.size, l.y + pad + 0.6f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("Tools", l.x + pad + 8.15f * l.size, l.y + pad + 3.5f * l.size, UI::BOLD, 20.0f * s, glm::vec4(0.85f));
 		_ui.text("->", l.x + pad + 7.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
 	}
 	else
@@ -6728,6 +6886,14 @@ void StoneEngine::drawInventory()
 	{
 		const net::Slot slot = inventorySlot(b.id);
 		drawSlot(slot, b.x, b.y, l.size, hit == b.id);
+		if (b.id >= inventory::BELT_SLOT && b.id < inventory::BELT_SLOT + net::BELT_SLOTS && inventory::empty(slot))
+		{
+			// An empty belt slot shows a faint outline of the tool it takes.
+			const auto icon = _itemIcons.find(items::tool(items::WOOD, items::ToolKind(b.id - inventory::BELT_SLOT)));
+			const float pad = l.size * 0.14f;
+			if (icon != _itemIcons.end())
+				_ui.image(b.x + pad, b.y + pad, l.size - 2.0f * pad, l.size - 2.0f * pad, icon->second, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
+		}
 		if (b.id < inventory::GRID_SLOT)
 			drawCount(slot, b.x, b.y, l.size);
 	}
@@ -6740,15 +6906,22 @@ void StoneEngine::drawInventory()
 	}
 	else if (hit >= 0)
 	{
-		const uint8_t block = inventorySlot(hit).block;
-		if (block != uint8_t(AIR))
+		const net::Slot slot = inventorySlot(hit);
+		if (!inventory::empty(slot))
 		{
-			const std::string name = itemName(block);
-			const float px = 24.0f * s, w = _ui.textWidth(name, UI::REGULAR, px) + 16.0f * s, h = 36.0f * s;
+			// The name, and for a worn tool or armour piece its uses left.
+			const std::string name = itemName(slot.block);
+			const uint16_t max = items::maxDamage(slot.block);
+			const std::string uses = max && slot.damage ? "Durability: " + std::to_string(max - slot.damage) + " / " + std::to_string(max) : "";
+			const float px = 24.0f * s, line = 30.0f * s;
+			const float w = std::max(_ui.textWidth(name, UI::REGULAR, px), _ui.textWidth(uses, UI::REGULAR, px * 0.85f)) + 16.0f * s;
+			const float h = 36.0f * s + (uses.empty() ? 0.0f : line);
 			const float x = c.x + 16.0f * s, y = c.y - h - 4.0f * s;
 			_ui.rect(x, y, w, h, glm::vec4(0.08f, 0.02f, 0.12f, 0.92f));
 			_ui.frame(x, y, w, h, 2.0f * s, glm::vec4(0.3f, 0.1f, 0.6f, 1.0f));
-			_ui.text(name, x + 8.0f * s, y + h * 0.5f, UI::REGULAR, px, glm::vec4(1.0f));
+			_ui.text(name, x + 8.0f * s, y + 18.0f * s, UI::REGULAR, px, glm::vec4(1.0f));
+			if (!uses.empty())
+				_ui.text(uses, x + 8.0f * s, y + 18.0f * s + line, UI::REGULAR, px * 0.85f, glm::vec4(0.75f, 0.75f, 0.75f, 1.0f));
 		}
 	}
 }
@@ -6757,7 +6930,7 @@ void StoneEngine::drawInventory()
 // the inventory it gets.
 void StoneEngine::inventoryAction(uint8_t slot, uint8_t action)
 {
-	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE))
+	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE, _tableOpen.has_value()))
 		return;
 	_world->link->send(net::encode(net::InventoryClick{slot, action, ++_world->clickSequence}));
 	toolbarChanged();
@@ -6796,7 +6969,33 @@ void StoneEngine::closeInventory()
 {
 	inventoryAction(0, inventory::CLOSE);
 	_inventoryOpen = false;
+	_tableOpen.reset();
 	applyMouseCapture();
+}
+
+// Right click on a crafting table: its 3x3 screen (the server checks the table at each click).
+void StoneEngine::openTable(const glm::ivec3 &at)
+{
+	if (!_world->link)
+		return;
+	_world->link->send(net::encode(net::OpenTable{at.x, at.y, at.z}));
+	_tableOpen = at;
+	_inventoryOpen = true;
+	_world->player.releaseKeys();
+	_breakingBlocks = false;
+	applyMouseCapture();
+}
+
+// The table broke or we walked away from it: the screen closes.
+void StoneEngine::checkTable()
+{
+	if (!_tableOpen || !_inventoryOpen)
+		return;
+	const glm::ivec3 t = *_tableOpen;
+	const glm::ivec2 chunk = glm::floor(glm::dvec2(t.x, t.z) / double(CHUNK_SIZE));
+	const glm::vec3 eye = _world->camera.getWorldPosition();
+	if (_world->chunkMgr.getBlock(chunk, t) != CRAFTING_TABLE || glm::length(glm::vec3(t) + 0.5f - eye) > 6.0f)
+		closeInventory();
 }
 
 // Survival: a block placed uses one of the selected slot (the server does the same).
@@ -6813,7 +7012,8 @@ void StoneEngine::consumeHeld()
 void StoneEngine::toolbarChanged()
 {
 	const net::Inventory &inv = _world->inventory;
-	_world->player.setSelectedBlock(BlockType(inv.slots[inv.selected].block));
+	const uint8_t held = inv.slots[inv.selected].block;
+	_world->player.setSelectedBlock(inventory::isBlock(held) ? BlockType(held) : AIR); // items are never placed
 	if (_world->player.getSelectedBlock() == AIR)
 		_world->player.setPlacing(false); // the held stack ran out (or an empty slot): nothing left to place
 }

@@ -655,6 +655,9 @@ void SubChunk::sendFacesToDisplay()
 					case PLANKS:
 						addBlock(PLANKS, ivec3(x, y, z), T_PLANKS, T_PLANKS, T_PLANKS, T_PLANKS, T_PLANKS, T_PLANKS);
 						break;
+					case CRAFTING_TABLE:
+						addBlock(CRAFTING_TABLE, ivec3(x, y, z), T_PLANKS, T_CRAFTING_TOP, T_CRAFTING_SIDE, T_CRAFTING_SIDE, T_CRAFTING_SIDE, T_CRAFTING_SIDE);
+						break;
 					case SNOW:
 						addBlock(SNOW, ivec3(x, y, z), T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW);
 						break;

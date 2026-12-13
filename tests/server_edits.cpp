@@ -230,6 +230,62 @@ int main() {
 		}
 	}
 
+	// --- ServerCore: crafting table and tools ---
+	// The 3x3 cells only with a crafting table opened in reach; an ore broken with a
+	// good enough pickaxe gives its ingot and wears the pickaxe.
+	{
+		ServerConfig config;
+		config.seed = 42;
+		config.simulationDistance = 1;
+		ServerCore server(config);
+		TestClient fay = connect(server, "fay");
+		EntityState s; s.position = glm::vec3(ground) + glm::vec3(0.5f, 1.0f, 0.5f);
+		fay.send(s);
+		fay.send(Subscribe{column.x, column.y});
+		assert(fay.last<Welcome>([](const Welcome &) { return true; })); // joined: the command finds her
+		server.command("gamemode creative fay");
+		assert(fay.last<GameModeSet>([](const GameModeSet &m) { return m.mode == uint8_t(GameMode::CREATIVE); }));
+		uint32_t seq = 0;
+		auto click = [&](uint8_t slot, uint8_t action) { fay.send(InventoryClick{slot, action, ++seq}); };
+		auto cell = [](uint8_t id) {
+			const auto &grid = inventory::gridItems();
+			return uint8_t(inventory::GRID_SLOT + (std::find(grid.begin(), grid.end(), id) - grid.begin()));
+		};
+		const uint8_t pick = items::tool(items::STONE_TIER, items::PICKAXE);
+		click(cell(uint8_t(CRAFTING_TABLE)), inventory::KEY_1 + 0);
+		click(cell(uint8_t(IRON_ORE)), inventory::KEY_1 + 1);
+		click(cell(pick), inventory::KEY_1 + 2);
+		click(cell(uint8_t(PLANKS)), inventory::KEY_1 + 3);
+		assert(fay.holds(3, inventory::item(uint8_t(PLANKS), 64)));
+		const ivec3 table = ground + ivec3(0, 1, 0), ore = table + ivec3(0, 1, 0);
+		for (int tries = 0;; ++tries) {
+			assert(tries < 600);
+			fay.send(request(table, CRAFTING_TABLE));
+			if (fay.gets(table, CRAFTING_TABLE, 200)) break;
+		}
+		fay.send(SelectSlot{1});
+		fay.send(request(ore, IRON_ORE));
+		assert(fay.gets(ore, IRON_ORE));
+		server.command("gamemode survival fay");
+		assert(fay.last<GameModeSet>([](const GameModeSet &m) { return m.mode == uint8_t(GameMode::SURVIVAL); }));
+
+		click(3, inventory::LEFT);                     // the planks on the mouse
+		click(inventory::CRAFT_SLOT + 2, inventory::LEFT); // a 3x3 cell: refused without a table
+		assert(fay.last<InventorySync>([&](const InventorySync &m) {
+			return m.sequence == seq && m.inventory.craft[2] == Slot{} && m.inventory.cursor.block == uint8_t(PLANKS); }));
+		fay.send(OpenTable{table.x, table.y, table.z});
+		click(inventory::CRAFT_SLOT + 2, inventory::LEFT);
+		assert(fay.last<InventorySync>([&](const InventorySync &m) {
+			return m.sequence == seq && m.inventory.craft[2] == inventory::item(uint8_t(PLANKS), 64); }));
+		click(0, inventory::CLOSE);
+		assert(fay.holds(3, inventory::item(uint8_t(PLANKS), 64)));
+
+		fay.send(SelectSlot{2});
+		fay.send(BreakStart{ore.x, ore.y, ore.z});
+		assert(fay.gets(ore, AIR, int(inventory::breakSeconds(IRON_ORE, pick) * 3000)));
+		assert(fay.holds(4, inventory::item(items::IRON_INGOT)) && fay.holds(2, Slot{pick, 1, 1}));
+	}
+
 	// --- ServerChunks: a placed water source flows ---
 	{
 		ServerChunks world(42, pool, 1);
@@ -246,6 +302,6 @@ int main() {
 		assert(world.version(column) > before + 1); // the flow is stored as edits
 	}
 
-	std::cout << "Server edits: subscribe, push, refusals, placement, late subscribe, survival placing and breaking, and liquid flow passed" << std::endl;
+	std::cout << "Server edits: subscribe, push, refusals, placement, late subscribe, survival placing and breaking, crafting table and tools, and liquid flow passed" << std::endl;
 	return 0;
 }

@@ -1,4 +1,17 @@
 [next]
+Crafting
+• Crafting: the 2x2 grid in your inventory and a 3x3 grid at the new crafting table (4 planks; right click to open it, shift + right click to place a block against it)
+• Sticks, and wooden, stone, iron, golden and diamond pickaxes, axes, shovels and swords
+• Iron, golden and diamond helmets, chestplates, leggings and boots: wear them in the armour slots and other players see them on you
+• Ores drop coal, iron ingots, gold ingots and diamonds, no furnace needed
+• Breaking works like Minecraft survival: the right tool is faster, better tools are faster still, and stone and ores drop nothing without a good enough pickaxe
+• Tools wear out and break; the bar under a tool and its tooltip show how many uses are left; two worn tools of the same kind in the grid make one repaired tool
+• A tool belt in your inventory: one pickaxe, one axe and one shovel, taken out on their own when you break stone, wood or dirt, and hanging on your belt otherwise; a worn-out belt tool stays on the belt until you repair it; a bar left of the toolbar shows your belt tools and their wear
+• Your best sword is carried on your back
+• Helmets are open at the front, so faces still show
+• You see your arm holding the block or tool in first person (with your chestplate's sleeve; none when your hand is empty), and other players see it in your hand
+• Every block and item is in the creative inventory
+
 World
 • Faster world generation: the world loads in about half the time
 • Caves have slightly new shapes: in existing worlds your builds stay, the caves around them may move a little
@@ -13,6 +26,8 @@ Graphics
 • Fewer hitches near lava: its light only updates when nearby lava changes
 • Lava is opaque: you no longer see through it
 • Much higher FPS in forests: leaves more than 2 chunks away are drawn solid (Settings > Simulation > See-through leaves)
+• Press F5 a second time for a third person view from the front, facing your character (good for screenshots)
+• The third person camera no longer gets stuck against grass, flowers or water
 
 Weather
 • Settings > Sky: Clouds (Off, Low, Fast, Fancy, Ultra), cloud shadows, volumetric fog, rain & snow, physical or simple sky, cloud simulation, and a Low-end PC button; Settings > Simulation: how far clouds show
@@ -44,6 +59,7 @@ Fixes
 • Overlapping trees no longer look different from one player to another on the same server
 • Quitting the game on Windows no longer crashes or hangs
 • Falling water and lava in front of the sky no longer look washed out
+• Launcher: a snapshot pushed again on the same branch shows "Install and play" (tagged "update available") so you get the new build
 
 [v1.7.6]
 Launcher
