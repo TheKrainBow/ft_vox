@@ -70,6 +70,7 @@ int main()
 	// Compare two 2x2 stands fully inside their respective seed 42 biomes.
 	auto countSpruces = [&](ivec2 start, Biome biome) {
 		int count = 0, borderLeaves = 0;
+		std::unordered_set<ivec2, ivec2_hash> denseRoots;
 		for (int dz = 0; dz < 2; ++dz) for (int dx = 0; dx < 2; ++dx) {
 			ivec2 column = start + ivec2(dx, dz);
 			SpawnFloraTest::load(loader, column);
@@ -80,6 +81,13 @@ int main()
 				ivec3 cell(column.x * CHUNK_SIZE + x, int(terrain->heightMap[i]) + 1,
 					column.y * CHUNK_SIZE + z);
 				if (loader.getBlock(column, cell) != SPRUCE_LOG) continue;
+				if (biome == DENSE_SNOW_FOREST) {
+					const ivec2 root(cell.x, cell.z);
+					for (int rz = -1; rz <= 1; ++rz)
+					for (int rx = -1; rx <= 1; ++rx)
+						assert(!denseRoots.count(root + ivec2(rx, rz)));
+					denseRoots.insert(root);
+				}
 				++count;
 				// Rebuild the far side of the crown in isolation. No queued
 				// writes from the trunk column can fill missing leaves here.

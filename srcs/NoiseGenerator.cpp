@@ -633,10 +633,19 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 		if (cached(x, z)) return map->heightMap[z * size + x];
 		return getHeight(origin + ivec2(x, z));
 	};
-	auto fits = [&](int x, int z, float score, int ground) {
+	auto fits = [&](int x, int z, float score, int ground, bool dense) {
 		for (int dz = -2; dz <= 2; ++dz)
 		for (int dx = -2; dx <= 2; ++dx) {
-			if (probability(x + dx, z + dz) > score + 0.02) return false;
+			if (dx == 0 && dz == 0) continue;
+			const float neighbor = probability(x + dx, z + dz);
+			if (dense && std::abs(dx) <= 1 && std::abs(dz) <= 1) {
+				// Adjacent trunks compete for one spot, even across a chunk edge.
+				// Resolve equal scores in world row order.
+				if (neighbor > score || (neighbor == score && (dz < 0 || (dz == 0 && dx < 0))))
+					return false;
+			} else if (neighbor > score + (dense ? 0.005 : 0.02)) {
+				return false;
+			}
 		}
 		// Check the lowest leaf at each distance against the terrain.
 		for (int dz = -2; dz <= 2; ++dz)
@@ -659,7 +668,7 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 		const uint64_t cell = (uint64_t(uint32_t(pos.x)) << 32) | uint32_t(pos.y);
 		if (biome == SNOW_FOREST && (detmath::splitmix64(cell ^ _seed) & 1)) continue;
 		const int ground = int(height) / resolution * resolution;
-		if (fits(x, z, score, ground)) map->spruces.push_back({x, ground, z});
+		if (fits(x, z, score, ground, biome == DENSE_SNOW_FOREST)) map->spruces.push_back({x, ground, z});
 	}
 }
 
