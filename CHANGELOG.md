@@ -1,4 +1,6 @@
 [next]
+
+[v1.8.1]
 Fixes
 • No more streaky walls of fog rising over valleys after playing a while
 • No more thin cloud sheets ramping from the valley fog up into the sky: each kind of cloud stays at its own height
