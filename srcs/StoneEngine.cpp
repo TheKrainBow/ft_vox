@@ -1608,24 +1608,11 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[CLOUD_SHADOW], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudShadow.frag");
 	createPostProcessShader(postProcessShaders[GLARE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/glare.frag");
 	createPostProcessShader(postProcessShaders[CLOUD_RESOLVE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudResolve.frag");
+	createPostProcessShader(postProcessShaders[CLOUD_LIGHT], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudLight.frag");
 	initCloudNoise();
 	initCloudTarget();
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
-	_holeProgram = compileComputeShader("shaders/compute/cloud_holes.glsl");
 	_moonProgram = createShaderProgram("shaders/render/sun.vert", "shaders/render/moon.frag");
-	for (GLuint &tex : _holeTex)
-	{
-		glGenTextures(1, &tex);
-		glBindTexture(GL_TEXTURE_3D, tex);
-		glTexStorage3D(GL_TEXTURE_3D, 1, GL_R16F, HOLE_W, HOLE_H, HOLE_W);
-		const std::vector<float> zero(size_t(HOLE_W * HOLE_H * HOLE_W), 0.0f);
-		glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, HOLE_W, HOLE_H, HOLE_W, GL_RED, GL_FLOAT, zero.data());
-		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		for (GLenum wrap : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R})
-			glTexParameteri(GL_TEXTURE_3D, wrap, GL_REPEAT);
-	}
-	glBindTexture(GL_TEXTURE_3D, 0);
 	glGenVertexArrays(1, &_precipVao); // empty: the vertex shader makes everything
 	glGenTextures(1, &_roofTex);
 	glBindTexture(GL_TEXTURE_2D, _roofTex);
@@ -2183,7 +2170,7 @@ void StoneEngine::drawSettings()
 			{"settings.cloudShadows", "Cloud shadows", p.cloudShadows},
 			{"settings.volumetricFog", "Volumetric fog", p.volumetricFog},
 			{"settings.precipitation", "Rain & snow", p.precipitation},
-			{"settings.cloudSimulation", "Cloud simulation", p.cloudSimulation},
+			{"settings.cloudSimulation", "Flowing fog", p.cloudSimulation},
 		};
 		for (int i = 0; i < 4; ++i)
 			if (_ui.button(toggles[i].id, std::string(toggles[i].name) + ": " + onoff(toggles[i].value),
@@ -3534,7 +3521,6 @@ void StoneEngine::display()
 	updateLavaLighting();
 	perf::mark("lava");
 
-	updateCloudSimulation();
 	renderCloudShadow();
 	// Pass 0: shadow map
 	renderShadowMap();
@@ -4377,17 +4363,23 @@ void StoneEngine::updateWeather()
 		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation, r.windX, r.windZ});
 		c.push_back({r.fog, r.fogDepth, r.ground, 0.0f});
 	}
-	const std::vector<glm::vec4> *data[3] = {&a, &b, &c};
-	for (int i = 0; i < 3; ++i)
+	std::vector<glm::vec4> d, e;
+	for (const weather::HeightBounds &h : weather::heightBounds(w.weatherRegions))
+	{
+		d.push_back({h.lowMin, h.lowMax, h.fogMin, h.fogMax});
+		e.push_back({h.midMin, h.midMax, h.highMin, h.highMax});
+	}
+	const std::vector<glm::vec4> *data[5] = {&a, &b, &c, &d, &e};
+	for (int i = 0; i < 5; ++i)
 	{
 		if (!_weatherTex[i])
 		{
 			glGenTextures(1, &_weatherTex[i]);
 			glBindTexture(GL_TEXTURE_2D, _weatherTex[i]);
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, weather::MAP_SIZE, weather::MAP_SIZE, 0, GL_RGBA, GL_FLOAT, nullptr);
-			// Linear on [0] blends cover and heights across region borders; [1] holds a type: nearest.
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i == 1 ? GL_NEAREST : GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i == 1 ? GL_NEAREST : GL_LINEAR);
+			// Linear on [0] blends cover and heights across region borders; [1] holds a type, [3] and [4] bounds: nearest.
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, i == 1 || i >= 3 ? GL_NEAREST : GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, i == 1 || i >= 3 ? GL_NEAREST : GL_LINEAR);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		}
@@ -4497,13 +4489,17 @@ void StoneEngine::initCloudNoise()
 	// Kept (not deleted) so F3+S can rebuild it from the file; it only runs here.
 }
 
-// The cloud pass's target: half the window below Ultra.
+// The cloud pass's targets: the raymarch at half the window; the history at half the
+// window too below Ultra, at the full window on Ultra (each frame marches one pixel of
+// every 2x2, cloudResolve.frag fills in the rest from the history).
 void StoneEngine::initCloudTarget()
 {
 	GLuint *fbos[3] = {&_cloudFbo, &_cloudHistFbo[0], &_cloudHistFbo[1]};
 	GLuint *texs[3] = {&_cloudTex, &_cloudHist[0], &_cloudHist[1]};
-	const int divisor = _settings.clouds >= 4 ? 1 : 2;
-	_cloudW = std::max(1, windowWidth / divisor), _cloudH = std::max(1, windowHeight / divisor);
+	_cloudInterleaved = _settings.clouds >= 4;
+	_cloudW = std::max(1, (windowWidth + 1) / 2), _cloudH = std::max(1, (windowHeight + 1) / 2);
+	_cloudHistW = _cloudInterleaved ? std::max(1, windowWidth) : _cloudW;
+	_cloudHistH = _cloudInterleaved ? std::max(1, windowHeight) : _cloudH;
 	for (int i = 0; i < 3; ++i)
 	{
 		if (*fbos[i])
@@ -4513,7 +4509,7 @@ void StoneEngine::initCloudTarget()
 		}
 		glGenTextures(1, texs[i]);
 		glBindTexture(GL_TEXTURE_2D, *texs[i]);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, _cloudW, _cloudH, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, i ? _cloudHistW : _cloudW, i ? _cloudHistH : _cloudH, 0, GL_RGBA, GL_FLOAT, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -4521,6 +4517,17 @@ void StoneEngine::initCloudTarget()
 		glGenFramebuffers(1, fbos[i]);
 		glBindFramebuffer(GL_FRAMEBUFFER, *fbos[i]);
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *texs[i], 0);
+	}
+	if (!_cloudLightFbo)
+	{
+		glGenTextures(1, &_cloudLightTex);
+		glBindTexture(GL_TEXTURE_2D, _cloudLightTex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 3, 1, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glGenFramebuffers(1, &_cloudLightFbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, _cloudLightFbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _cloudLightTex, 0);
 	}
 	_cloudHistValid = false;
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -4556,6 +4563,10 @@ void StoneEngine::setCloudDensityUniforms(GLuint program, float layerMin, float 
 		glBindTexture(targets[i], textures[i]);
 		glUniform1i(glGetUniformLocation(program, names[i]), 2 + i);
 	}
+	glBindTextureUnit(CLOUD_BOUNDS_UNIT, _weatherTex[3]);
+	glBindTextureUnit(CLOUD_BOUNDS2_UNIT, _weatherTex[4]);
+	glUniform1i(glGetUniformLocation(program, "weatherD"), CLOUD_BOUNDS_UNIT);
+	glUniform1i(glGetUniformLocation(program, "weatherE"), CLOUD_BOUNDS2_UNIT);
 	glActiveTexture(GL_TEXTURE0);
 	glUniform2f(glGetUniformLocation(program, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE),
 		float(_world->weatherOriginZ * weather::REGION_SIZE));
@@ -4574,13 +4585,6 @@ void StoneEngine::setCloudDensityUniforms(GLuint program, float layerMin, float 
 	glUniform1f(glGetUniformLocation(program, "densityScale"), a.cloudDensity);
 	glUniform1f(glGetUniformLocation(program, "absorption"), a.cloudAbsorption);
 	glUniform1f(glGetUniformLocation(program, "ambientStrength"), a.cloudAmbient);
-	glActiveTexture(GL_TEXTURE0 + HOLE_UNIT);
-	glBindTexture(GL_TEXTURE_3D, _holeTex[_holeCurrent]);
-	glActiveTexture(GL_TEXTURE0);
-	glUniform1i(glGetUniformLocation(program, "holes"), HOLE_UNIT);
-	glUniform1i(glGetUniformLocation(program, "holesEnabled"), _holesValid);
-	glUniform3fv(glGetUniformLocation(program, "holeOrigin"), 1, glm::value_ptr(_holeOrigin));
-	glUniform3f(glGetUniformLocation(program, "holeExtent"), HOLE_W * HOLE_CELL, HOLE_H * HOLE_CELL, HOLE_W * HOLE_CELL);
 	glUniform1f(glGetUniformLocation(program, "simTime"),
 		_settings.cloudSimulation ? float(std::fmod(_cloudTime, 3600.0)) : 0.0f);
 }
@@ -4605,14 +4609,35 @@ bool StoneEngine::renderClouds()
 	if (_world->weatherRegions.empty() || layerMax <= layerMin)
 		return false;
 	const AtmosphereParams &a = _atmosphere;
+	float intensity = 0.0f;
+	const glm::vec3 lightDir = cloudLightDir(intensity);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_FALSE);
+
+	// The light and sky colours every cloud pixel shares, once (cloudLight.frag, 3x1).
+	const PostProcessShader &lightShader = postProcessShaders[CLOUD_LIGHT];
+	glBindFramebuffer(GL_FRAMEBUFFER, _cloudLightFbo);
+	glViewport(0, 0, 3, 1);
+	glUseProgram(lightShader.program);
+	bindSkyView(lightShader.program);
+	setAtmosphereUniforms(lightShader.program);
+	glUniform3fv(glGetUniformLocation(lightShader.program, "lightDir"), 1, glm::value_ptr(lightDir));
+	glUniform1f(glGetUniformLocation(lightShader.program, "lightIntensity"), intensity);
+	glUniform1f(glGetUniformLocation(lightShader.program, "auroraVisibility"), auroraVisibility());
+	glUniform1f(glGetUniformLocation(lightShader.program, "ambientStrength"), a.cloudAmbient);
+	glUniform1f(glGetUniformLocation(lightShader.program, "layerMin"), layerMin);
+	glUniform1f(glGetUniformLocation(lightShader.program, "layerMax"), layerMax);
+	glBindVertexArray(lightShader.vao);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+
 	const PostProcessShader &shader = postProcessShaders[CLOUDS];
 	const GLuint program = shader.program;
 	glBindFramebuffer(GL_FRAMEBUFFER, _cloudFbo);
 	glViewport(0, 0, _cloudW, _cloudH);
 	glUseProgram(program);
-	glDisable(GL_DEPTH_TEST);
-	glDisable(GL_BLEND);
-	glDepthMask(GL_FALSE);
+	glBindTextureUnit(CLOUD_LIGHT_UNIT, _cloudLightTex);
+	glUniform1i(glGetUniformLocation(program, "cloudLight"), CLOUD_LIGHT_UNIT);
 
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, readFBO.depth);
@@ -4632,19 +4657,26 @@ bool StoneEngine::renderClouds()
 	glUniformMatrix3fv(glGetUniformLocation(program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	glUniform3fv(glGetUniformLocation(program, "cameraPos"), 1, glm::value_ptr(_viewPos));
 
-	float intensity = 0.0f;
-	const glm::vec3 lightDir = cloudLightDir(intensity);
 	glUniform3fv(glGetUniformLocation(program, "lightDir"), 1, glm::value_ptr(lightDir));
-	glUniform1f(glGetUniformLocation(program, "lightIntensity"), intensity);
 	glUniform1f(glGetUniformLocation(program, "exposure"), a.exposure);
-	glUniform1f(glGetUniformLocation(program, "auroraVisibility"), auroraVisibility());
-	// Quality: Low is one flat layer; Fast and Fancy at half resolution, Ultra at full.
+	// Quality: Low is one flat layer; Fast and Fancy at half resolution, Ultra at full
+	// (interleaved). Steps: the most density samples a ray takes, spaced by distance.
 	static const int STEPS[5] = {0, 1, 48, 80, 128}, LIGHT_STEPS[5] = {0, 0, 4, 6, 6};
+	static const float MIN_STEP[5] = {0, 0, 4.0f, 3.0f, 2.0f}, STEP_GROW[5] = {0, 0, 0.025f, 0.018f, 0.012f};
 	const int q = std::clamp(_settings.clouds, 1, 4);
 	glUniform1i(glGetUniformLocation(program, "quality"), q);
 	glUniform1i(glGetUniformLocation(program, "steps"), STEPS[q]);
 	glUniform1i(glGetUniformLocation(program, "lightSteps"), LIGHT_STEPS[q]);
+	glUniform1f(glGetUniformLocation(program, "minStep"), MIN_STEP[q]);
+	glUniform1f(glGetUniformLocation(program, "stepGrow"), STEP_GROW[q]);
 	glUniform1f(glGetUniformLocation(program, "maxDistance"), cloudDistanceBlocks());
+	glUniform1f(glGetUniformLocation(program, "cloudTop"), _cloudLayerMax);
+	// Ultra: this frame's pixel of each 2x2, in an order that spreads them (Bayer).
+	static const glm::ivec2 PHASES[4] = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
+	const glm::ivec2 phase = PHASES[_cloudFrame % 4];
+	glUniform1i(glGetUniformLocation(program, "interleaved"), _cloudInterleaved);
+	glUniform2i(glGetUniformLocation(program, "phase"), phase.x, phase.y);
+	glUniform2f(glGetUniformLocation(program, "fullSize"), float(_cloudHistW), float(_cloudHistH));
 	glUniform1ui(glGetUniformLocation(program, "frame"), _cloudFrame++); // a new jitter each frame: the resolve averages them
 
 	glBindVertexArray(shader.vao);
@@ -4654,7 +4686,10 @@ bool StoneEngine::renderClouds()
 	const PostProcessShader &resolve = postProcessShaders[CLOUD_RESOLVE];
 	const int next = _cloudHistCur ^ 1;
 	glBindFramebuffer(GL_FRAMEBUFFER, _cloudHistFbo[next]);
+	glViewport(0, 0, _cloudHistW, _cloudHistH);
 	glUseProgram(resolve.program);
+	glUniform1i(glGetUniformLocation(resolve.program, "interleaved"), _cloudInterleaved);
+	glUniform2i(glGetUniformLocation(resolve.program, "phase"), phase.x, phase.y);
 	glBindTextureUnit(0, _cloudTex);
 	glBindTextureUnit(1, _cloudHist[_cloudHistCur]);
 	glUniform1i(glGetUniformLocation(resolve.program, "current"), 0);
@@ -4744,69 +4779,6 @@ void StoneEngine::renderCloudShadow()
 	glCleanupTextureState();
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(0, 0, windowWidth, windowHeight);
-}
-
-// One step of the local cloud simulation (cloud_holes.glsl): flyers faster than
-// FAST_FLYER punch holes along their path since the last frame; the wind carries
-// them; they heal in 30 s. The window follows the camera in x/z and sits on the
-// cloud layer of the camera's region in y.
-void StoneEngine::updateCloudSimulation()
-{
-	const double now = glfwGetTime();
-	const float dt = _holeTime < 0.0 ? 0.0f : float(std::min(0.25, now - _holeTime));
-	_holeTime = now;
-	const weather::Region *here = weatherAt(_viewPos);
-	_holesValid = _settings.cloudSimulation && _settings.clouds >= 2 && here;
-	if (!_holesValid)
-	{
-		_flyerLast.clear();
-		return;
-	}
-	const glm::vec3 extent(HOLE_W * HOLE_CELL, HOLE_H * HOLE_CELL, HOLE_W * HOLE_CELL);
-	const glm::vec3 centre(_viewPos.x, 0.5f * (here->base + here->top), _viewPos.z);
-	_holeOrigin = glm::floor((centre - extent * 0.5f) / HOLE_CELL) * HOLE_CELL;
-
-	std::vector<glm::vec4> from;
-	std::vector<glm::vec3> to;
-	std::unordered_map<uint32_t, glm::vec3> seen;
-	for (const Entity &e : _world->entities)
-	{
-		const glm::vec3 body = e.position + glm::vec3(0.0f, 1.0f, 0.0f);
-		const float speed = glm::length(e.velocity);
-		auto last = _flyerLast.find(e.id);
-		if (e.flying && speed > FAST_FLYER && from.size() < 16)
-		{
-			const glm::vec3 start = last != _flyerLast.end() && glm::distance(last->second, body) < 200.0f ? last->second : body;
-			from.push_back(glm::vec4(start, 6.0f + speed * 0.04f));
-			to.push_back(body);
-		}
-		seen[e.id] = body;
-	}
-	_flyerLast.swap(seen);
-
-	// The wind moves holes in whole texels; the rest waits for the next frames.
-	_holeWind += glm::vec2(here->windX, here->windZ) * dt / HOLE_CELL;
-	const glm::ivec2 shift = glm::ivec2(glm::trunc(_holeWind));
-	_holeWind -= glm::vec2(shift);
-
-	glUseProgram(_holeProgram);
-	glBindImageTexture(0, _holeTex[_holeCurrent], 0, GL_TRUE, 0, GL_READ_ONLY, GL_R16F);
-	glBindImageTexture(1, _holeTex[1 - _holeCurrent], 0, GL_TRUE, 0, GL_WRITE_ONLY, GL_R16F);
-	glUniform3i(glGetUniformLocation(_holeProgram, "size"), HOLE_W, HOLE_H, HOLE_W);
-	glUniform1f(glGetUniformLocation(_holeProgram, "cell"), HOLE_CELL);
-	glUniform3fv(glGetUniformLocation(_holeProgram, "origin"), 1, glm::value_ptr(_holeOrigin));
-	glUniform1f(glGetUniformLocation(_holeProgram, "dt"), _world->pauseTime ? 0.0f : dt);
-	glUniform2i(glGetUniformLocation(_holeProgram, "windShift"), shift.x, shift.y);
-	glUniform1i(glGetUniformLocation(_holeProgram, "flyerCount"), int(from.size()));
-	if (!from.empty())
-	{
-		glUniform4fv(glGetUniformLocation(_holeProgram, "flyerFrom"), GLsizei(from.size()), glm::value_ptr(from[0]));
-		glUniform3fv(glGetUniformLocation(_holeProgram, "flyerTo"), GLsizei(to.size()), glm::value_ptr(to[0]));
-	}
-	glDispatchCompute(HOLE_W / 8, HOLE_H / 4, HOLE_W / 8);
-	glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
-	_holeCurrent = 1 - _holeCurrent;
-	glUseProgram(0);
 }
 
 // Dazzled when looking toward the sun: glare.frag over the finished frame (clouds

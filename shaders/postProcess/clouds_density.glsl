@@ -22,11 +22,11 @@ uniform float detailScale;
 uniform float densityScale;
 uniform float absorption;  // extinction per unit density per block
 uniform float ambientStrength;
-uniform sampler3D holes;       // cloud_holes.glsl: 1 = punched clear (wraps: GL_REPEAT)
-uniform bool holesEnabled;
-uniform vec3 holeOrigin;       // the simulated window
-uniform vec3 holeExtent;
 uniform float simTime;         // seconds, wrapped: fog flowing down the slopes
+// Per region, over its 3x3 neighbours, the heights that may hold matter (min > max: none):
+uniform sampler2D weatherD;    // low clouds min/max y, ground fog min/max y
+uniform sampler2D weatherE;    // altocumulus min/max y, cirrus min/max y
+float detailFade = 1.0;        // 0 skips the detail erosion (far samples: too small to see)
 
 float remap(float v, float a, float b, float c, float d) { return c + (v - a) / max(b - a, 1e-5) * (d - c); }
 
@@ -52,6 +52,26 @@ float lumpiness(int type)
 vec2 weatherUV(vec3 p) { return (p.xz - weatherOrigin) / (regionSize * mapSize); }
 
 float cloudDensity(vec3 p, vec2 uv, bool cheap);
+
+// How far along dir from p there is surely no cloud (nor fog, when on): 0 = maybe here.
+// The bounds cover the region's 3x3 neighbours, all that the density at any point up to
+// 128 blocks sideways from p can blend, so the run stops there and asks again.
+float emptyRun(vec3 p, vec3 dir, bool fog)
+{
+	vec2 uv = weatherUV(p);
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1e9; // left the map: never back
+	ivec2 cell = clamp(ivec2(uv * mapSize), ivec2(0), ivec2(int(mapSize) - 1));
+	vec4 b = texelFetch(weatherD, cell, 0), e = texelFetch(weatherE, cell, 0);
+	float run = 1e9;
+	for (int k = 0; k < 4; ++k) {
+		vec2 r = k == 0 ? b.xy : k == 1 ? b.zw : k == 2 ? e.xy : e.zw;
+		if ((k == 1 && !fog) || r.x > r.y) continue;
+		if (p.y >= r.x && p.y <= r.y) return 0.0;
+		if (p.y < r.x && dir.y > 0.0) run = min(run, (r.x - p.y) / dir.y);
+		else if (p.y > r.y && dir.y < 0.0) run = min(run, (r.y - p.y) / dir.y);
+	}
+	return min(run, 128.0 / max(length(dir.xz), 1e-3));
+}
 
 // Ground fog: the same matter as the clouds, held under a flat inversion at the
 // region's mean ground + fog depth. It fills the valleys up to that level and
@@ -130,16 +150,11 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	// Even a full cover keeps a threshold: its base stays lumpy instead of a flat plane.
 	float d = clamp(remap(shape * shapeH, 1.0 - cover * 0.85, 1.0, 0.0, 1.0), 0.0, 1.0);
 	if (d <= 0.0) return 0.0;
-	if (!cheap) {
+	if (!cheap && detailFade > 0.0) {
 		vec3 e = texture(detailNoise, (p + detailOffset) / detailScale).rgb;
 		float erosion = e.r * 0.625 + e.g * 0.25 + e.b * 0.125;
 		erosion = mix(erosion, 1.0 - erosion, clamp(h * 4.0, 0.0, 1.0)); // wispy bottoms, billowy tops
-		d = clamp(remap(d, erosion * 0.35, 1.0, 0.0, 1.0), 0.0, 1.0);
-	}
-	if (holesEnabled) {
-		vec3 hp = (p - holeOrigin) / holeExtent;
-		if (all(greaterThanEqual(hp, vec3(0.0))) && all(lessThanEqual(hp, vec3(1.0))))
-			d *= 1.0 - texture(holes, p / holeExtent).r; // world-anchored, wraps like the volume
+		d = clamp(remap(d, erosion * 0.35 * detailFade, 1.0, 0.0, 1.0), 0.0, 1.0);
 	}
 	return d * a.y / max(cover, 0.01) * densityScale;
 }

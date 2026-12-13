@@ -2,6 +2,8 @@
 // Temporal accumulation of the clouds: each frame's raymarch (clouds.frag, jittered
 // per frame) blends into the history, reprojected for the camera's rotation. The
 // history is clamped to the new frame's 3x3 neighbourhood, so it cannot ghost.
+// Interleaved (Ultra): the history is at the window's size, twice the raymarch's; each
+// frame brings one pixel of every 2x2 (phase), the other three keep their history.
 in vec2 texCoords;
 out vec4 FragColor;
 uniform sampler2D current; // premultiplied colour, coverage
@@ -10,6 +12,8 @@ uniform bool historyValid;
 uniform mat4 inverseProjection;
 uniform mat3 invViewRot;
 uniform mat4 prevViewProj; // last frame's projection x view rotation (no translation: clouds are far)
+uniform bool interleaved;
+uniform ivec2 phase;
 
 void main()
 {
@@ -27,5 +31,9 @@ void main()
 	vec4 clip = prevViewProj * vec4(dir, 0.0);
 	vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
 	if (clip.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { FragColor = c; return; }
-	FragColor = mix(clamp(texture(history, uv), lo, hi), c, 0.1);
+	vec4 h = clamp(texture(history, uv), lo, hi);
+	if (!interleaved) { FragColor = mix(h, c, 0.1); return; }
+	ivec2 p = ivec2(gl_FragCoord.xy);
+	// A pixel gets a new ray every 4 frames: a larger share of it keeps the same smoothing.
+	FragColor = all(equal(p & 1, phase)) ? mix(h, texelFetch(current, p >> 1, 0), 0.3) : h;
 }

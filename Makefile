@@ -483,6 +483,13 @@ test-cave-water:
 
 test: test-cave-water
 
+.PHONY: test-cloud-bounds
+test-cloud-bounds:
+	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes -Iglm tests/cloud_bounds.cpp -o /tmp/ft_vox-cloud-bounds-test
+	/tmp/ft_vox-cloud-bounds-test
+
+test: test-cloud-bounds
+
 .PHONY: test-water-lighting
 test-water-lighting:
 	$(CC) -std=c++17 -Wall -Wextra -Werror tests/water_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-water-lighting-test

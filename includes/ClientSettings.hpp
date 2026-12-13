@@ -58,7 +58,7 @@ struct ClientSettings {
 	bool volumetricFog = true; // ground and valley fog in the cloud raymarch
 	bool cloudShadows = true;
 	bool precipitation = true; // rain and snow particles
-	bool cloudSimulation = true; // holes from fast flyers, fog flowing downhill
+	bool cloudSimulation = true; // fog flowing downhill
 	static constexpr int MAX_CLOUD_DISTANCE = 64; // chunks: the weather map's half width (2048 blocks)
 	int cloudDistance = 0; // chunks to the farthest clouds; 0: as far as the weather map goes
 	// Debug (log mode only)

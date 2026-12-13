@@ -60,6 +60,7 @@ class StoneEngine {
 			CLOUD_SHADOW = 10,
 			GLARE = 11,
 			CLOUD_RESOLVE = 12,
+			CLOUD_LIGHT = 13,
 		} ShaderType;
 	private:
 		// Display
@@ -234,7 +235,10 @@ class StoneEngine {
 		GLuint _skyViewFbo = 0, _skyViewTex = 0;
 		// The weather region map as two 16x16 RGBA32F textures (updateWeather):
 		// [0] cover, density, base y, top y; [1] cloud type, precipitation (< 0 snow), wind x, wind z.
-		GLuint _weatherTex[3] = {0, 0, 0}; // [2] fog, fog depth, mean ground
+		// [2] fog, fog depth, mean ground; per region over its 3x3 neighbours, the heights that
+		// may hold matter (clouds_density.glsl emptyRun): [3] low clouds and fog, [4] altocumulus and cirrus.
+		GLuint _weatherTex[5] = {0, 0, 0, 0, 0};
+		static constexpr GLenum CLOUD_BOUNDS_UNIT = 10, CLOUD_BOUNDS2_UNIT = 12, CLOUD_LIGHT_UNIT = 13;
 		// Fog: the terrain's height (noise only, no edits) around the camera, made on a
 		// worker thread (updateTerrainHeights) whenever the camera leaves its middle.
 		static constexpr int TERRAIN_MAP = 128, TERRAIN_STEP = 8; // texels across, blocks per texel
@@ -247,13 +251,17 @@ class StoneEngine {
 		// (half resolution below Ultra), the slab holding every cloud of the map.
 		GLuint _cloudNoise[2] = {0, 0}; // shape 128^3, detail 32^3
 		GLuint _cloudFbo = 0, _cloudTex = 0;
+		// cloudLight.frag: 3x1, the light at the layer's bottom and top and the sky ambient.
+		GLuint _cloudLightFbo = 0, _cloudLightTex = 0;
 		// Accumulated clouds (cloudResolve.frag), ping-ponged: [_cloudHistCur] is the latest.
 		GLuint _cloudHistFbo[2] = {0, 0}, _cloudHist[2] = {0, 0};
 		int _cloudHistCur = 0;
 		bool _cloudHistValid = false;
 		glm::mat4 _cloudPrevViewProj{1.0f};
 		uint32_t _cloudFrame = 0;
-		int _cloudW = 0, _cloudH = 0;
+		int _cloudW = 0, _cloudH = 0;       // the raymarch's target
+		int _cloudHistW = 0, _cloudHistH = 0; // the history's: the window on Ultra, which marches a
+		bool _cloudInterleaved = false;       // quarter of its pixels a frame (2x2 interleave)
 		float _cloudLayerMin = 0.0f, _cloudLayerMax = 0.0f;
 		float _fogLayerMin = 0.0f, _fogLayerMax = 0.0f; // the ground fog's slab, kept apart: it can be turned off
 		bool _cloudsDrawn = false; // last frame's _cloudHist[_cloudHistCur] holds clouds (god rays read it)
@@ -278,18 +286,6 @@ class StoneEngine {
 		GLuint _moonProgram = 0; // moon.frag on sun.vert's billboard: phases, maria
 		std::vector<float> _roofHeights;
 		int _roofRow = 0;
-		// Local cloud simulation (cloud_holes.glsl): holes from fast flyers, ping-ponged.
-		static constexpr int HOLE_W = 128, HOLE_H = 32; // texels (x and z, y)
-		static constexpr float HOLE_CELL = 4.0f;        // blocks per texel
-		static constexpr float FAST_FLYER = 50.0f;      // blocks/s: half of sprint flight (x20 of 5)
-		static constexpr GLenum HOLE_UNIT = 10;
-		GLuint _holeTex[2] = {0, 0}, _holeProgram = 0;
-		int _holeCurrent = 0;
-		bool _holesValid = false;
-		glm::vec3 _holeOrigin{0.0f};
-		glm::vec2 _holeWind{0.0f}; // wind in texels not yet applied
-		double _holeTime = -1.0;
-		std::unordered_map<uint32_t, glm::vec3> _flyerLast; // entity id -> last position
 		static constexpr double DAY_UNITS_PER_WEATHER_SECOND = 6.0 * weather::TICKS_PER_SECOND; // timeValue += 6 per tick
 		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift
 		AtmosphereParams _atmosphere;
@@ -507,7 +503,6 @@ class StoneEngine {
 		void renderCloudShadow();
 		float cloudDistanceBlocks() const;
 		void updateRoofMap();
-		void updateCloudSimulation();
 		void renderPrecipitation();
 		void postProcessGlare();
 		void setCloudDensityUniforms(GLuint program, float layerMin, float layerMax, bool fog);

@@ -313,6 +313,48 @@ private:
 	std::unordered_map<uint64_t, Climate> _climates;
 };
 
+// For the cloud raymarch's empty-space skipping (clouds_density.glsl emptyRun): per region,
+// the heights where its 3x3 neighbours may hold clouds or fog. The density at a point blends
+// the 4 nearest regions (heights per region, cover bilinear), all inside the 3x3 of any
+// region within 128 blocks. Low clouds, altocumulus and cirrus are kept apart so the
+// kilometres between the layers can be skipped. min > max: none.
+struct HeightBounds {
+	float lowMin = 1e9f, lowMax = -1e9f, fogMin = 1e9f, fogMax = -1e9f;
+	float midMin = 1e9f, midMax = -1e9f, highMin = 1e9f, highMax = -1e9f;
+};
+
+inline std::vector<HeightBounds> heightBounds(const std::vector<Region> &map, int size = MAP_SIZE) {
+	const auto at = [&](int x, int z) -> const Region & {
+		return map[size_t(std::clamp(z, 0, size - 1) * size + std::clamp(x, 0, size - 1))];
+	};
+	// A region with no cover of its own still shapes the clouds where a neighbour's cover
+	// blends over it.
+	std::vector<float> coverNear(map.size(), 0.0f);
+	for (int z = 0; z < size; ++z)
+		for (int x = 0; x < size; ++x)
+			for (int dz = -1; dz <= 1; ++dz)
+				for (int dx = -1; dx <= 1; ++dx)
+					coverNear[size_t(z * size + x)] = std::max(coverNear[size_t(z * size + x)], at(x + dx, z + dz).cover);
+	std::vector<HeightBounds> out(map.size());
+	for (int z = 0; z < size; ++z)
+		for (int x = 0; x < size; ++x) {
+			HeightBounds &b = out[size_t(z * size + x)];
+			for (int dz = -1; dz <= 1; ++dz)
+				for (int dx = -1; dx <= 1; ++dx) {
+					const int cx = std::clamp(x + dx, 0, size - 1), cz = std::clamp(z + dz, 0, size - 1);
+					const Region &r = map[size_t(cz * size + cx)];
+					if (coverNear[size_t(cz * size + cx)] > 0.01f) {
+						float &lo = r.type == CloudType::CIRRUS ? b.highMin : r.type == CloudType::ALTOCUMULUS ? b.midMin : b.lowMin;
+						float &hi = r.type == CloudType::CIRRUS ? b.highMax : r.type == CloudType::ALTOCUMULUS ? b.midMax : b.lowMax;
+						lo = std::min(lo, r.base), hi = std::max(hi, r.top);
+					}
+					if (r.fog > 0.0f) // as the fog slab: valleys under the mean ground, flat top over it
+						b.fogMin = std::min(b.fogMin, r.ground - 80.0f), b.fogMax = std::max(b.fogMax, r.ground + r.fogDepth);
+				}
+		}
+	return out;
+}
+
 inline std::string describe(const Region &r) {
 	auto fixed1 = [](double v) { char b[32]; std::snprintf(b, sizeof(b), "%.1f", v); return std::string(b); };
 	std::string s = std::string(cloudName(r.type)) + ", cover " + std::to_string(int(r.cover * 100.0f + 0.5f)) + "%";
