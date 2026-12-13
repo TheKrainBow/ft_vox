@@ -4673,6 +4673,11 @@ bool StoneEngine::renderClouds()
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
 	glUniform1i(glGetUniformLocation(composite.program, "cloudTexture"), 1);
+	glBindTextureUnit(2, readFBO.depth); // depth-aware upsampling
+	glBindTextureUnit(3, liquidLayers[0].depth);
+	glUniform1i(glGetUniformLocation(composite.program, "depthTexture"), 2);
+	glUniform1i(glGetUniformLocation(composite.program, "liquidDepth"), 3);
+	glUniformMatrix4fv(glGetUniformLocation(composite.program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
 	glBindVertexArray(composite.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	glBindVertexArray(0);
