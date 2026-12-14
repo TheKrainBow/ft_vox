@@ -80,6 +80,13 @@ public:
 		return changed;
 	}
 
+	void stepLeaves(std::vector<std::pair<ivec3, BlockType>> &changed) override {
+		_loader.stepLeaves([&](ivec3 p) {
+			record(p, AIR);
+			changed.emplace_back(p, AIR);
+		});
+	}
+
 	std::vector<ivec2> editedColumns() override {
 		std::lock_guard<std::mutex> lock(_mutex);
 		std::vector<ivec2> out;

@@ -31,6 +31,8 @@ public:
 	virtual std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column) = 0;
 	// One game tick of water and lava: the changed blocks, already applied as edits.
 	virtual std::vector<std::pair<ivec3, BlockType>> stepLiquids() = 0;
+	// Append this tick's natural leaf removals to the same outgoing edits.
+	virtual void stepLeaves(std::vector<std::pair<ivec3, BlockType>> &changed) = 0;
 	// Saving (WorldSave.hpp): the columns that have edits; a saved column put back
 	// before any player joins.
 	virtual std::vector<ivec2> editedColumns() = 0;

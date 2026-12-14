@@ -111,12 +111,39 @@ struct HostWorldTest {
 		assert(host.getBlock({4,66,3}) == GRAVEL && host.getBlock({5,66,3}) == AIR);
 		assert(visible.empty());
 
+		// At the west edge, either leaf could still touch a log in the
+		// unloaded column. Only the northern one will have support on load.
+		const ivec3 north{0, 400, 12}, south{0, 400, 22}, up{0, 1, 0};
+		for (ivec3 leaf : {north, south}) {
+			loader.setBlock({0, 0}, leaf, LEAF, false); // generated foliage
+			host.setBlock(leaf + up, OAK_LOG);
+			host.setBlock(leaf + up, AIR);
+		}
+		std::vector<std::pair<ivec3, BlockType>> decayed;
+		auto tickLeaves = [&] { for (int i = 0; i < 3000; ++i) host.stepLeaves(decayed); };
+		tickLeaves();
+		assert(decayed.empty() && host.getBlock(north) == LEAF && host.getBlock(south) == LEAF);
+		host.setBlock(north - ivec3(1,0,0), SPRUCE_LOG);
+		load(loader, {-1, 0});
+		tickLeaves();
+		assert(host.getBlock(north) == LEAF && host.getBlock(south) == AIR);
+		assert((decayed == std::vector<std::pair<ivec3, BlockType>>{{south, AIR}}));
+		auto edits = host.edits({0,0});
+		assert(std::find(edits.begin(), edits.end(), decayed.front()) != edits.end());
+
+		// A placed leaf keeps its persistence after eviction and edit replay.
+		const ivec3 placed{4,400,12};
+		host.setBlock(placed, LEAF);
 		// Edited columns may be evicted: the recorded edits come back on load.
 		loader._displayedChunks.erase({0, 0});
 		assert(loader.evictChunkAt({0, 0}));
 		load(loader, {0, 0});
 		assert(loader.getBlock({0, 0}, {0, 29, 0}) == STONE);
 		assert(loader.getBlock({0, 0}, source) == WATER);
+		host.setBlock(placed + up, OAK_LOG);
+		host.setBlock(placed + up, AIR);
+		tickLeaves();
+		assert(host.getBlock(placed) == LEAF);
 		assert(isWater(loader.getBlock({0, 0}, {5, 31, 2})));
 	}
 };
@@ -240,5 +267,5 @@ int main() {
 	HostWorldTest::run(loader);
 	streamed(pool);
 	remoteCenter(pool);
-	std::cout << "Host world: reported edits, near liquids first, liquids on the server tick, recorded flow, edits back after eviction and on streamed columns, remote players' columns kept with flowing liquids passed\n";
+	std::cout << "Host world: reported edits, near liquids first, liquids on the server tick, recorded flow, edits back after eviction and on streamed columns, remote players' columns kept with flowing liquids, deferred leaf decay and persistent leaves passed\n";
 }

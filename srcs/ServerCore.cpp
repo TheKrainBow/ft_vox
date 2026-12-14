@@ -269,7 +269,9 @@ void ServerCore::run()
 			[](const std::unique_ptr<Client> &c) { return c->conn->closed(); }), _clients.end());
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
 		updateCenters();
-		for (auto &[p, block] : _world->stepLiquids()) recordChange(p, block);
+		auto changed = _world->stepLiquids();
+		_world->stepLeaves(changed);
+		for (auto &[p, block] : changed) recordChange(p, block);
 		stepBreaks();
 		BlockGravity::Snapshot falling;
 		for (auto &[p, block] : _blockGravity.step(*_world, _tick, falling)) recordChange(p, block);

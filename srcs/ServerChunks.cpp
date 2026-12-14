@@ -113,6 +113,14 @@ char ServerChunks::blockAt(ivec3 p)
 	return sc->getBlock({floorMod(p.x, CHUNK_SIZE), floorMod(p.y, CHUNK_SIZE), floorMod(p.z, CHUNK_SIZE)});
 }
 
+std::optional<char> ServerChunks::leafBlock(ivec3 p)
+{
+	if (p.y < 0) return AIR;
+	const char b = blockAt(p);
+	if (b == WATER_UNKNOWN) return std::nullopt;
+	return b;
+}
+
 BlockType ServerChunks::getBlock(ivec3 p)
 {
 	std::lock_guard<std::mutex> lock(_mutex);
@@ -126,13 +134,21 @@ void ServerChunks::setBlock(ivec3 p, BlockType block)
 	setBlockLocked(p, block);
 }
 
+void ServerChunks::applyEdit(Chunk &chunk, ivec3 p, BlockType block)
+{
+	const char previous = blockAt(p);
+	write(chunk, p, block);
+	if (LeafDecay::treeBlock(previous) || LeafDecay::treeBlock(block))
+		_leaves.changed(p, [this](ivec3 q) { return leafBlock(q); });
+}
+
 void ServerChunks::setBlockLocked(ivec3 p, BlockType block)
 {
 	Column &col = _columns[columnOf(p)];
 	col.edits[p] = block;
 	++col.version;
 	if (!col.chunk) return;
-	write(*col.chunk, p, block);
+	applyEdit(*col.chunk, p, block);
 	scheduleLiquid(p);
 	for (auto d : WATER_SIDES) scheduleLiquid({p.x + d[0], p.y, p.z + d[2]});
 	scheduleLiquid({p.x, p.y + 1, p.z});
@@ -206,6 +222,14 @@ std::vector<std::pair<ivec3, BlockType>> ServerChunks::stepLiquids()
 	return changed;
 }
 
+void ServerChunks::stepLeaves(std::vector<std::pair<ivec3, BlockType>> &changed)
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	_leaves.step([this](ivec3 p) { return leafBlock(p); },
+		[this](ivec3 p) { return _columns.at(columnOf(p)).edits.count(p); },
+		[&](ivec3 p) { setBlockLocked(p, AIR); changed.emplace_back(p, AIR); });
+}
+
 uint32_t ServerChunks::version(ivec2 c)
 {
 	std::lock_guard<std::mutex> lock(_mutex);
@@ -236,7 +260,7 @@ void ServerChunks::restore(ivec2 c, uint32_t version, const std::vector<std::pai
 	Column &col = _columns[c];
 	for (auto &[p, block] : edits) {
 		col.edits[p] = block;
-		if (col.chunk) write(*col.chunk, p, block);
+		if (col.chunk) applyEdit(*col.chunk, p, block);
 	}
 	col.version = std::max(col.version, version);
 }
@@ -326,8 +350,11 @@ void ServerChunks::run()
 		Column &col = _columns[next];
 		if (auto it = _spills.find(next); it != _spills.end())
 			for (auto &[p, block] : it->second) write(*chunk, p, block);
-		for (auto &[p, block] : col.edits) write(*chunk, p, block);
 		col.chunk = std::move(chunk);
+		_leaves.loaded(next);
+		// Replay through the same invalidation path. A save can contain a
+		// broken trunk whose canopy had not finished decaying at shutdown.
+		for (auto &[p, block] : col.edits) applyEdit(*col.chunk, p, block);
 		scanLiquids(next, *col.chunk);
 	}
 }

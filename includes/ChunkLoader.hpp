@@ -15,6 +15,7 @@
 
 #include "ft_vox.hpp"
 #include "GenerationHost.hpp"
+#include "LeafDecay.hpp"
 #include "WaterSimulation.hpp"
 #include "NoiseGenerator.hpp"
 #include "SubChunk.hpp"
@@ -60,6 +61,8 @@ private:
 	std::recursive_mutex _blockEditMutex; // Serialize simulation with edits and eviction.
 	std::mutex _waterMutex;
 	WaterUpdateQueue _waterQueue;
+	LeafDecay _leaves;
+	std::optional<char> leafBlock(ivec3 p);
 	std::map<std::array<int, 2>, std::set<WaterPos>> _waterWaiting;
 	// Liquid updates of columns past the simulation distance, by column: they
 	// resume when the player comes back within range.
@@ -307,6 +310,8 @@ public:
 	bool serverLinked() const { return _server.mode != ServerLink::NONE; }
 	// HOST: one tick of liquids; the blocks it changed are appended to `changed`.
 	void stepLiquids(std::vector<std::pair<ivec3, BlockType>> &changed);
+	// Record each removal while the column is still locked against eviction.
+	void stepLeaves(const std::function<void(ivec3)> &removed = {});
 	// The column is loaded at full resolution with its blocks.
 	bool fullyLoaded(ivec2 column);
 	// HOST: the server's players (columns). The columns within `radius` of one are

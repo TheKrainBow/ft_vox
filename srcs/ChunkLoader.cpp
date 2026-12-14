@@ -207,6 +207,36 @@ void ChunkLoader::reportEvicted(ivec2 pos) {
 	if (_server.mode == ServerLink::REMOTE) _server.column(pos, false);
 }
 
+std::optional<char> ChunkLoader::leafBlock(ivec3 p) {
+	if (p.y < 0) return AIR;
+	const ivec2 c = LeafDecay::column(p);
+	// A restored or queued edit may already own this cell. Wait until it has
+	// reached the blocks before using it as a bridge or removing it.
+	{
+		std::lock_guard<std::mutex> lock(_pendingMutex);
+		auto it = _pendingEdits.find(c);
+		if (it != _pendingEdits.end())
+			for (const auto &edit : it->second)
+				if (edit.worldPos == p) return std::nullopt;
+	}
+	Chunk *chunk = getChunk(c);
+	if (!chunk || !chunk->hasBlockData() || chunk->getResolution() != 1 ||
+		chunk->needsGeneration(p.y / CHUNK_SIZE)) return std::nullopt;
+	auto *sc = chunk->getSubChunk(p.y / CHUNK_SIZE);
+	return sc ? sc->getBlock({mod_floor(p.x, CHUNK_SIZE), p.y % CHUNK_SIZE, mod_floor(p.z, CHUNK_SIZE)}) : AIR;
+}
+
+void ChunkLoader::stepLeaves(const std::function<void(ivec3)> &removed) {
+	if (_server.mode == ServerLink::REMOTE) return;
+	std::unique_lock<std::recursive_mutex> lock(_blockEditMutex, std::try_to_lock);
+	if (!lock.owns_lock()) return;
+	_leaves.step([this](ivec3 p) { return leafBlock(p); },
+		[this](ivec3 p) { return getChunk(LeafDecay::column(p))->editedCells.count(p); },
+		[&](ivec3 p) {
+			if (setBlock(LeafDecay::column(p), p, AIR, true) && removed) removed(p);
+		});
+}
+
 bool ChunkLoader::fullyLoaded(ivec2 pos) {
 	Chunk *chunk = getChunk(pos);
 	return chunk && chunk->getResolution() == 1 && chunk->hasBlockData();
@@ -241,7 +271,10 @@ void ChunkLoader::applyPendingFor(const ivec2& pos) {
 		if (setBlock(pos, edit.worldPos, edit.value, edit.byPlayer, edit.spill) && edit.byPlayer)
 			markBlockDirty(edit.worldPos, true);
 	}
-	if (!edits.empty()) scheduleDisplayUpdate();
+	if (!edits.empty()) {
+		_leaves.loaded(pos);
+		scheduleDisplayUpdate();
+	}
 }
 
 // Single chunk loader
@@ -1387,6 +1420,8 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
 	if (previous == value) return true;
 	// Write directly with localized coordinates to avoid re-dispatch loops
 	sc->setBlockLocal(lx, ly, lz, value);
+	if (byPlayer && _server.mode != ServerLink::REMOTE && (LeafDecay::treeBlock(previous) || LeafDecay::treeBlock(value)))
+		_leaves.changed(worldPos, [this](ivec3 q) { return leafBlock(q); });
 	WaterPos lavaPos{worldPos.x,worldPos.y,worldPos.z};
 	bool lightingChanged=isLava(previous) || isLava(value);
 	if (isLava(value)) _lavaBlocks.insert(lavaPos); else _lavaBlocks.erase(lavaPos);
@@ -1864,6 +1899,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
             for (int dz = -1; dz <= 1; ++dz) markChunkDirty({cp.x+dx,cp.y+dz});
     };
     if (chunk.getResolution() != 1 || !chunk.hasBlockData()) return markDirty();
+    _leaves.loaded(cp);
     eraseColumnLava(cp, layer);
     ++_lavaLightRevision;
     {
@@ -2029,7 +2065,10 @@ size_t ChunkLoader::pendingWaterUpdates() {
 // Simulation must run even when a display snapshot is waiting for the renderer.
 // The game's fixed-step accumulator calls this once for every elapsed tick.
 void ChunkLoader::updateWaterTick() {
-    if (_server.mode != ServerLink::HOST) stepWater(true); // HOST: the server's tick steps it
+    if (_server.mode != ServerLink::HOST) { // HOST: the server's tick steps both
+        stepWater(true);
+        stepLeaves();
+    }
     bool dirty;
     {
         std::lock_guard<std::mutex> lock(_dirtyMutex);

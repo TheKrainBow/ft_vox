@@ -354,8 +354,45 @@ int main() {
 				flowed = flowed || (p != source && isWater(b));
 		assert(flowed && "the source spread no water");
 		assert(world.version(column) > before + 1); // the flow is stored as edits
+
+		// A canopy crosses the east column edge. The second log rescues
+		// leaves up to six faces away, including through a player-placed leaf.
+		const int edge = (column.x + 1) * CHUNK_SIZE;
+		auto cell = [&](int x) { return ivec3(edge + x, 400, 12); };
+		for (int x = -6; x <= 0; ++x) {
+			auto p = cell(x);
+			auto c = LeafDecay::column(p);
+			world.spillBlock(c, p, SAVANNAH_LEAF);
+		}
+		world.setBlock(cell(-7), SPRUCE_LOG);
+		world.setBlock(cell(-2), LEAF);
+		world.setBlock(cell(-7), AIR);
+		assert(world.getBlock(cell(-6)) == SAVANNAH_LEAF);
+		world.setBlock(cell(1), SAVANNAH_LOG);
+		std::vector<std::pair<ivec3, BlockType>> decayed;
+		auto tickLeaves = [&] { for (int i = 0; i < 3000; ++i) world.stepLeaves(decayed); };
+		const size_t delay = 12 * (10 + ivec3_hash{}(cell(-6)) % 80);
+		for (size_t tick = 1; tick < delay; ++tick) world.stepLeaves(decayed);
+		assert(decayed.empty());
+		world.stepLeaves(decayed);
+		assert(world.getBlock(cell(-6)) == AIR && world.getBlock(cell(-5)) == SAVANNAH_LEAF);
+		assert(decayed.size() == 1 && decayed.front().first == cell(-6));
+		// Cutting the bridge isolates two natural leaves. A diagonal log
+		// cannot rescue them, and they disappear on separate ticks.
+		world.setBlock(cell(-3), AIR);
+		world.setBlock(cell(-5) + ivec3(0,1,1), OAK_LOG);
+		int removalTicks = 0;
+		for (int i = 0; i < 3000; ++i) {
+			const auto beforeTick = decayed.size();
+			world.stepLeaves(decayed);
+			if (decayed.size() > beforeTick) ++removalTicks;
+		}
+		assert(removalTicks == 2 && world.getBlock(cell(-4)) == AIR && world.getBlock(cell(-5)) == AIR);
+		world.setBlock(cell(1), AIR);
+		tickLeaves();
+		assert(world.getBlock(cell(-2)) == LEAF && world.getBlock(cell(-1)) == AIR && world.getBlock(cell(0)) == AIR);
 	}
 
-	std::cout << "Server edits: subscribe, push, refusals, placement, late subscribe, survival placing and breaking, crafting table and tools, and liquid flow passed" << std::endl;
+	std::cout << "Server edits: subscribe, push, refusals, placement, late subscribe, survival placing and breaking, crafting table and tools, liquid flow, and leaf decay passed" << std::endl;
 	return 0;
 }

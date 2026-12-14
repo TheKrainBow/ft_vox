@@ -21,6 +21,7 @@ Blocks
 • Block placement now respects the full hitbox of every player and falling sand or gravel.
 
 World
+• Natural leaves gradually disappear after losing their connection to a log, with a delay of 120 to 1,068 ticks. Leaves you place stay and can connect nearby foliage to another tree
 • Iron is more common at higher elevations, and more ore veins show through cave walls, floors and ceilings
 
 [v1.10.0]

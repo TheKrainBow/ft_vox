@@ -10,6 +10,7 @@
 #include "ThreadPool.hpp"
 #include "ServerWorld.hpp"
 #include "WaterSimulation.hpp"
+#include "LeafDecay.hpp"
 #include <unordered_set>
 #include <condition_variable>
 #include <memory>
@@ -47,6 +48,7 @@ public:
 	// One game tick of water and lava flow, which runs here only (clients never
 	// simulate): the changed blocks, already applied as edits.
 	std::vector<std::pair<ivec3, BlockType>> stepLiquids() override;
+	void stepLeaves(std::vector<std::pair<ivec3, BlockType>> &changed) override;
 	uint32_t version(ivec2 column) override;
 	std::vector<std::pair<ivec3, BlockType>> edits(ivec2 column) override;
 	std::vector<ivec2> editedColumns() override;
@@ -86,6 +88,8 @@ private:
 	std::thread _worker;
 	// Liquid updates; those that read a column not generated yet wait for it.
 	WaterUpdateQueue _liquids;
+	LeafDecay _leaves;
+	std::optional<char> leafBlock(ivec3 p);
 	std::unordered_map<ivec2, std::set<WaterPos>, ivec2_hash> _liquidsWaiting;
 
 	void run();
@@ -95,6 +99,7 @@ private:
 	bool nearPlayer(ivec3 worldPos) const;        // caller holds _mutex; its liquids run first
 	void write(Chunk &chunk, ivec3 worldPos, BlockType block); // caller holds _mutex
 	char blockAt(ivec3 worldPos);                 // caller holds _mutex; WATER_UNKNOWN if not generated
+	void applyEdit(Chunk &chunk, ivec3 p, BlockType block); // caller holds _mutex
 	void setBlockLocked(ivec3 worldPos, BlockType block);
 	void scheduleLiquid(ivec3 worldPos);          // caller holds _mutex
 	void scanLiquids(ivec2 column, Chunk &chunk); // caller holds _mutex
