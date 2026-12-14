@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EntityModel.hpp"
+#include "Items.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -31,10 +32,10 @@ struct Entity {
 	float walkAmount = 0.0f;  // 0 standing .. 1 full stride
 	float strideAmount = 0.0f; // 0 walking .. 1 sprinting: longer, wider strides
 	float swing = -1.0f;      // right arm hit/place swing: 0..1 while playing, -1 idle
-	float flyAmount = 0.0f;   // 0 upright .. 1 superman pose
-	float tilt = 0.0f;        // degrees the body leans forward toward its motion (0 up, 90 level, 180 head down)
-	float crawlAmount = 0.0f; // 0 upright .. 1 front crawl
-	float kickAmount = 0.0f;  // leg flutter while swimming up
+	float flyAmount = 0.0f;   // 0 upright .. 1 flying fast (first-person bob)
+	uint8_t loco = CLIP_IDLE, prevLoco = CLIP_IDLE; // locomotion clips (ClipId), crossfading
+	float locoTime = 0.0f, prevLocoTime = 0.0f, locoFade = 1.0f; // fade 0 prevLoco .. 1 loco
+	int forcedClip = -1;      // /model: this clip of the model, at locoTime, instead of the locomotion
 	float swimPhase = 0.0f;
 	float voice = 0.0f;       // loudness of what they say now, 0..1 (the mouth)
 	uint8_t held = 0;         // block or item in the right hand (Items.hpp), 0: none
@@ -72,14 +73,10 @@ inline float wrapDegrees(float a)
 	return a - 180.0f;
 }
 
-// Face (textures/face/): eyes.png and mouths.png, 16x16 frames side by side.
-// Eyes: frame 0 open; a blink every 2 to 6 s plays frames 0..2 and back in BLINK_SECONDS
-// (later frames are free for expressions). `seed` makes each entity blink on its own.
-constexpr double BLINK_SECONDS = 0.15;
-inline int blinkFrame(uint32_t seed, double now, int frames)
+// Face clips. Blink: once every 2 to 6 s, at its own time per entity (`seed`).
+// Returns the time into the blink clip, or -1 between blinks.
+inline float blinkTime(uint32_t seed, double now, float length)
 {
-	const int n = std::min(frames, 3);
-	if (n < 2) return 0;
 	auto hash = [](uint64_t v) {
 		v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ULL;
 		v = (v ^ (v >> 27)) * 0x94d049bb133111ebULL;
@@ -90,21 +87,21 @@ inline int blinkFrame(uint32_t seed, double now, int frames)
 	const double cycle = std::floor(t / CYCLE);
 	const double start = 0.5 + hash((uint64_t(seed) << 32) ^ uint64_t(int64_t(cycle))) * (CYCLE - 1.0); // one blink per cycle
 	const double d = t - cycle * CYCLE - start;
-	if (d < 0.0 || d >= BLINK_SECONDS) return 0;
-	const int step = int(d / BLINK_SECONDS * (2 * n - 1)); // 0 1 2 1 0 for 3 frames
-	return step < n ? step : 2 * n - 2 - step;
+	return d >= 0.0 && d < double(length) ? float(d) : -1.0f;
 }
 
-// Mouth: frame 0 closed (silence); louder speech opens it through the next frames.
+// Mouth: closed in silence, mouth_half for quiet speech, mouth_open louder.
 constexpr float MOUTH_QUIET = 0.02f, MOUTH_LOUD = 0.2f; // voice RMS levels
-inline int mouthFrame(float voice, int frames)
+inline int mouthClip(float voice)
 {
-	if (frames < 2 || voice < MOUTH_QUIET) return 0;
-	const float k = std::clamp((voice - MOUTH_QUIET) / (MOUTH_LOUD - MOUTH_QUIET), 0.0f, 1.0f);
-	return 1 + std::min(frames - 2, int(k * float(frames - 1)));
+	if (voice < MOUTH_QUIET) return -1;
+	return voice < (MOUTH_QUIET + MOUTH_LOUD) * 0.5f ? CLIP_MOUTH_HALF : CLIP_MOUTH_OPEN;
 }
 
-// Procedural walk: limbs swing with the horizontal speed, the body turns toward
+constexpr float CLIP_FADE_SECONDS = 0.2f;
+constexpr float FLY_FAST_SPEED = 15.0f; // blocks per second: fly_fast past this
+
+// Body turn, step phases (sounds) and the locomotion clip: the body turns toward
 // where the head looks (at once past 50 degrees, smoothly below, faster while moving).
 inline void animateEntity(Entity &e, float dt)
 {
@@ -126,20 +123,33 @@ inline void animateEntity(Entity &e, float dt)
 	e.beltDraw = std::clamp(e.beltDraw + (e.beltInUse ? dt : -dt) / BELT_DRAW_SECONDS, 0.0f, 1.0f);
 	if (e.beltDraw <= 0.0f) e.beltShown = 0;
 
-	// Flying and front crawl: the body points along its motion (it follows the
-	// mouse); else upright.
 	const float ease = std::min(1.0f, dt * 6.0f);
 	const float speed3 = glm::length(e.velocity);
 	const bool superman = e.flying && speed3 > 1.0f;
 	const bool crawl = e.swimming && e.crawling && speed3 > 0.5f;
 	e.flyAmount += ((superman ? 1.0f : 0.0f) - e.flyAmount) * ease;
-	e.crawlAmount += ((e.swimming && e.crawling ? 1.0f : 0.0f) - e.crawlAmount) * ease;
-	e.kickAmount += ((e.swimming && !e.crawling && e.velocity.y > 0.5f ? 1.0f : 0.0f) - e.kickAmount) * ease;
-	const float alongMotion = speed3 > 0.0f ? glm::degrees(std::acos(std::clamp(e.velocity.y / speed3, -1.0f, 1.0f))) : 0.0f;
-	const float tiltTarget = superman || crawl ? alongMotion : 0.0f;
-	e.tilt += (tiltTarget - e.tilt) * ease;
-	if (e.swimming) // crawl strokes per second
+	if (e.swimming) // crawl strokes per second (stroke sounds)
 		e.swimPhase = std::fmod(e.swimPhase + dt * 2.0f * float(M_PI) * 1.2f, 2.0f * float(M_PI));
+
+	// Locomotion clip; walk and run play at the speed of the feet.
+	uint8_t clip = CLIP_IDLE;
+	float rate = 1.0f;
+	if (e.swimming) clip = crawl ? CLIP_SWIM_FAST : CLIP_SWIM;
+	else if (e.flying) clip = speed3 > FLY_FAST_SPEED ? CLIP_FLY_FAST : speed3 > 1.0f ? CLIP_FLY_MOVE : CLIP_FLY;
+	else if (moving) {
+		clip = speed > (WALK_SPEED + SPRINT_SPEED) * 0.5f ? CLIP_RUN : CLIP_WALK;
+		rate = std::clamp(speed / (clip == CLIP_RUN ? SPRINT_SPEED : WALK_SPEED), 0.3f, 2.0f);
+	}
+	if (clip != e.loco && e.forcedClip < 0) {
+		e.prevLoco = e.loco;
+		e.prevLocoTime = e.locoTime;
+		e.loco = clip;
+		e.locoTime = 0.0f;
+		e.locoFade = 0.0f;
+	}
+	e.locoTime += dt * (e.forcedClip < 0 ? rate : 1.0f);
+	e.prevLocoTime += dt;
+	e.locoFade = std::min(1.0f, e.locoFade + dt / CLIP_FADE_SECONDS);
 
 	if ((superman || crawl) && moving) {
 		// Face the horizontal motion: camera yaw a looks along (-sin a, -cos a).
@@ -162,71 +172,80 @@ inline glm::mat4 entityMatrix(const Entity &e, const glm::vec3 &origin, bool wit
 	glm::mat4 m = glm::translate(glm::mat4(1.0f), e.position - origin);
 	m = glm::rotate(m, glm::radians(e.bodyYaw + 180.0f), glm::vec3(0, 1, 0));
 	if (withDrawBack && e.drawBack != 0.0f) m = glm::translate(m, glm::vec3(0, 0, -e.drawBack));
-	if (e.tilt > 0.01f) {
-		// Lean forward around the body's middle; in first person around the neck, so
-		// the body swings away under the camera instead of through it.
-		const glm::vec3 pivot(0.0f, withDrawBack && e.drawBack != 0.0f ? 1.42f : 0.9f, 0.0f);
-		m = glm::translate(m, pivot);
-		m = glm::rotate(m, glm::radians(e.tilt), glm::vec3(1, 0, 0));
-		m = glm::translate(m, -pivot);
-	}
 	return m;
 }
 
-// Model-space matrix of each part (parents come first in a model). Parts are
-// animated by name: head, arm_l, arm_r (also the hit swing), leg_l, leg_r; others
-// stay in rest pose. Limbs spread sideways (z, positive away from the body for the
-// left side) then rotate forward (x, negative: forward and up); walking, flying and
-// swimming poses blend by their amounts.
-inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<glm::mat4> &out)
+// Model-space matrix of each part (parents come first in a model), from the clips in
+// three layers: locomotion (crossfaded), then the action (a hit or place swing plays
+// break_hand, or break_tool with a tool in hand), then the face (blink, mouth from
+// e.voice); a layer replaces only the channels it animates. On top, by part name: the
+// head turns toward where it looks, the right arm reaches for the belt.
+inline void poseEntity(const EntityModel &model, const Entity &e, double now, std::vector<glm::mat4> &out)
 {
-	struct Limb { float x = 0.0f, z = 0.0f; };
-	enum { ARM_L, ARM_R, LEG_L, LEG_R };
-	const float deg = float(M_PI) / 180.0f;
-	auto mix = [](Limb a, Limb b, float t) { return Limb{a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t}; };
-
-	// Walking (and flying: arms overhead, legs still).
-	const float amplitude = (40.0f + 30.0f * e.strideAmount) * deg;
-	const float swing = std::sin(e.walkPhase) * amplitude * e.walkAmount * (1.0f - e.flyAmount);
-	Limb pose[4] = {{-swing * 0.8f - 170.0f * deg * e.flyAmount}, {swing * 0.8f - 170.0f * deg * e.flyAmount}, {swing}, {-swing}};
-
-	// Front crawl: arms windmill half a turn apart (back over the shoulders, pull
-	// under the chest), fast flutter kick. Swimming up upright: a small flutter.
-	const float flutter = 20.0f * deg * std::sin(3.0f * e.swimPhase);
-	const Limb crawl[4] = {{e.swimPhase + float(M_PI)}, {e.swimPhase}, {flutter}, {-flutter}};
-	for (int i = 0; i < 4; ++i) {
-		if (i >= LEG_L) pose[i].x += (i == LEG_L ? flutter : -flutter) * 0.6f * e.kickAmount;
-		pose[i] = mix(pose[i], crawl[i], e.crawlAmount);
+	using M = EntityModel;
+	const size_t n = model.parts.size();
+	std::vector<glm::vec3> value[M::CHANNELS], previous[M::CHANNELS];
+	const glm::vec3 rest[M::CHANNELS] = {glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f)};
+	for (int ch = 0; ch < M::CHANNELS; ++ch) {
+		value[ch].assign(n, rest[ch]);
+		previous[ch].assign(n, rest[ch]);
 	}
-	// Hit / place swing: the right arm comes up in front and back down, over any pose.
-	const float hit = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;
-	pose[ARM_R] = mix(pose[ARM_R], Limb{-100.0f * deg}, hit);
-	// Drawing a tool from the belt or putting it back: the arm reaches back to the hip.
-	const float reach = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) : 0.0f;
-	pose[ARM_R] = mix(pose[ARM_R], Limb{35.0f * deg, -20.0f * deg}, reach);
+	// A clip by ClipId: missing ones fall back to idle (locomotion) or nothing.
+	auto named = [&](int id, bool locomotion) {
+		const int c = id >= 0 && id < CLIP_COUNT ? model.named[id] : -1;
+		return c >= 0 || !locomotion ? c : model.named[CLIP_IDLE];
+	};
+	auto apply = [&](int clip, float time, std::vector<glm::vec3> *into) {
+		if (clip < 0 || clip >= int(model.clips.size())) return;
+		const M::Clip &c = model.clips[size_t(clip)];
+		for (const M::Track &t : c.tracks)
+			for (int ch = 0; ch < M::CHANNELS; ++ch)
+				if (t.has[ch]) into[ch][size_t(t.part)] = sampleTrack(c, t, ch, time);
+	};
+	if (e.forcedClip >= 0) apply(e.forcedClip, e.locoTime, value);
+	else {
+		apply(named(e.loco, true), e.locoTime, value);
+		if (e.locoFade < 1.0f) {
+			apply(named(e.prevLoco, true), e.prevLocoTime, previous);
+			for (int ch = 0; ch < M::CHANNELS; ++ch)
+				for (size_t i = 0; i < n; ++i) value[ch][i] = glm::mix(previous[ch][i], value[ch][i], e.locoFade);
+		}
+		if (e.swing >= 0.0f) {
+			const int action = named(items::isTool(handItem(e)) ? CLIP_BREAK_TOOL : CLIP_BREAK_HAND, false);
+			if (action >= 0) apply(action, e.swing * model.clips[size_t(action)].length, value);
+		}
+	}
+	const int blink = named(CLIP_BLINK, false);
+	if (blink >= 0) {
+		const float t = blinkTime(e.id, now, model.clips[size_t(blink)].length);
+		if (t >= 0.0f) apply(blink, t, value);
+	}
+	const int mouth = named(mouthClip(e.voice), false);
+	if (mouth >= 0) apply(mouth, model.clips[size_t(mouth)].length, value); // held open
 
-	out.assign(model.parts.size(), glm::mat4(1.0f));
-	for (size_t i = 0; i < model.parts.size(); ++i) {
-		const EntityModel::Part &p = model.parts[i];
-		glm::mat4 r(1.0f);
-		int limb = -1;
+	// Extra turns, in game space around the part's joint.
+	const float reach = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) : 0.0f;
+	const glm::mat4 flipScale = glm::scale(glm::mat4(1.0f), glm::vec3(-model.scale, model.scale, -model.scale));
+	const glm::mat4 flipScaleInv = glm::inverse(flipScale);
+	out.assign(n, glm::mat4(1.0f));
+	for (size_t i = 0; i < n; ++i) {
+		const M::Part &p = model.parts[i];
+		// Blockbench: the bone moves by its position, then rotates (rest + clip, ZYX) and scales about its origin.
+		const glm::mat4 local = glm::translate(glm::mat4(1.0f), p.origin + value[M::POS][i])
+			* blockbenchRotation(p.rest + value[M::ROT][i]) * glm::scale(glm::mat4(1.0f), value[M::SCALE][i])
+			* glm::translate(glm::mat4(1.0f), -p.origin);
+		glm::mat4 extra(1.0f);
 		if (p.name == "head") {
-			// Turned at most 80 degrees from the body; pitched back up by the body's lean.
-			r = glm::rotate(r, glm::radians(std::clamp(wrapDegrees(e.headYaw - e.bodyYaw), -80.0f, 80.0f)), glm::vec3(0, 1, 0));
-			r = glm::rotate(r, glm::radians(-std::min(e.headPitch + e.tilt, 85.0f)), glm::vec3(1, 0, 0));
+			// Turned at most 80 degrees from the body.
+			extra = glm::rotate(extra, glm::radians(std::clamp(wrapDegrees(e.headYaw - e.bodyYaw), -80.0f, 80.0f)), glm::vec3(0, 1, 0));
+			extra = glm::rotate(extra, glm::radians(-std::clamp(e.headPitch, -85.0f, 85.0f)), glm::vec3(1, 0, 0));
 		}
-		else if (p.name == "arm_l") limb = ARM_L;
-		else if (p.name == "arm_r") {
-			limb = ARM_R;
-			r = glm::rotate(r, -15.0f * deg * hit, glm::vec3(0, 1, 0)); // the hit swings a little inward
+		else if (p.name == "arm_right" && reach > 0.0f) { // drawing a tool from the belt: the arm reaches back to the hip
+			extra = glm::rotate(extra, glm::radians(35.0f) * reach, glm::vec3(1, 0, 0));
+			extra = glm::rotate(extra, glm::radians(-20.0f) * reach, glm::vec3(0, 0, 1));
 		}
-		else if (p.name == "leg_l") limb = LEG_L;
-		else if (p.name == "leg_r") limb = LEG_R;
-		if (limb >= 0) { // spread sideways first, so it stays sideways whatever the forward angle
-			r = glm::rotate(r, pose[limb].x, glm::vec3(1, 0, 0));
-			r = glm::rotate(r, pose[limb].z, glm::vec3(0, 0, 1));
-		}
-		const glm::mat4 local = glm::translate(glm::mat4(1.0f), p.joint) * r * glm::translate(glm::mat4(1.0f), -p.joint);
-		out[i] = (p.parent >= 0 ? out[size_t(p.parent)] : glm::mat4(1.0f)) * local;
+		if (extra != glm::mat4(1.0f))
+			extra = glm::translate(glm::mat4(1.0f), p.joint) * extra * glm::translate(glm::mat4(1.0f), -p.joint);
+		out[i] = (p.parent >= 0 ? out[size_t(p.parent)] : glm::mat4(1.0f)) * flipScale * local * flipScaleInv * extra;
 	}
 }

@@ -1,4 +1,6 @@
 [next]
+Players
+• Every player is now an undead skeleton, with its own idle, walk, run, fly, swim and mining animations, blinking eyelids and a jaw that moves when they talk
 
 [v1.10.0]
 World

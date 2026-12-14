@@ -3571,7 +3571,7 @@ void StoneEngine::display()
 	{
 		static const std::vector<Entity> none;
 		_entityRenderer.renderShadows(_menuWorld ? none : _world->entities,
-			_viewPos, computeSunDirection(_world->timeValue));
+			_viewPos, computeSunDirection(_world->timeValue), glfwGetTime());
 		glViewport(0, 0, windowWidth, windowHeight);
 	}
 	perf::mark("shadow");
@@ -3763,7 +3763,9 @@ void StoneEngine::renderPlayerPreview()
 	e.velocity = glm::vec3(0.0f);
 	e.visible = true;
 	e.hideHead = e.flying = e.swimming = e.crawling = false;
-	e.drawBack = e.walkAmount = e.strideAmount = e.flyAmount = e.tilt = e.crawlAmount = e.kickAmount = 0.0f;
+	e.drawBack = e.walkAmount = e.strideAmount = e.flyAmount = 0.0f;
+	e.loco = e.prevLoco = CLIP_IDLE;
+	e.locoFade = 1.0f;
 	// Facing the viewer (yaw 180 looks along +Z, toward the camera; more yaw turns to
 	// +X, the right of the picture); the head follows the mouse further than the body.
 	const glm::vec2 c = cursorPixels();
@@ -5770,7 +5772,9 @@ void StoneEngine::drawChat()
 			net::Chat::MAX_TEXT, [](char c) { return c >= ' ' || static_cast<unsigned char>(c) >= 0x80; }); // accents too
 		if (sent && !_chatJustOpened)
 		{
-			if (!_chatText.empty())
+			if (_chatText == "/model" || _chatText.compare(0, 7, "/model ") == 0)
+				modelCommand(_chatText.substr(std::min<size_t>(7, _chatText.size())));
+			else if (!_chatText.empty())
 				_world->link->send(net::encode(net::Chat{0, "", _chatText}));
 			openChat(false);
 		}
@@ -5937,6 +5941,46 @@ void StoneEngine::updatePlayerEntity(float dt)
 	// A camera pulled in close to the head would only show the inside of the model.
 	e.visible = !_thirdPerson || _viewDistance > THIRD_PERSON_HIDE_DISTANCE;
 	animateEntity(e, dt);
+}
+
+// "/model <name> [clip]" (client only, never sent): shows models/<name>.bbmodel three
+// blocks ahead, facing the player, playing that clip looped (else idle). "/model" removes it.
+void StoneEngine::modelCommand(const std::string &args)
+{
+	auto say = [&](const std::string &text) { _world->chat.push_back({"", text, glfwGetTime(), false}); };
+	std::istringstream in(args);
+	std::string name, clip;
+	in >> name >> clip;
+	if (name.empty())
+	{
+		_world->modelDummy.reset();
+		return;
+	}
+	const int id = _entityRenderer.modelId(name);
+	const EntityModel *model = _entityRenderer.modelData(id);
+	if (!model)
+	{
+		say("Cannot load models/" + name + ".bbmodel (see the console).");
+		return;
+	}
+	const int clipIndex = clip.empty() ? -1 : model->clipIndex(clip);
+	if (!clip.empty() && clipIndex < 0)
+	{
+		std::string names;
+		for (const EntityModel::Clip &c : model->clips)
+			names += " " + c.name;
+		say("No clip " + clip + " in " + name + ". Clips:" + names);
+		return;
+	}
+	Entity e;
+	const glm::vec3 look = _world->camera.getDirection();
+	const glm::vec2 ahead = glm::length(glm::vec2(look.x, look.z)) > 1e-3f ? glm::normalize(glm::vec2(look.x, look.z)) : glm::vec2(0.0f, -1.0f);
+	e.position = _world->player.position() + glm::vec3(ahead.x, 0.0f, ahead.y) * 3.0f;
+	e.headYaw = e.bodyYaw = wrapDegrees(_world->camera.getAngles().x + 180.0f);
+	e.model = id;
+	e.forcedClip = clipIndex;
+	e.id = 0xffffffffu; // its own blink time
+	_world->modelDummy = e;
 }
 
 void StoneEngine::updateViewPosition(float dt)
@@ -6148,6 +6192,11 @@ void StoneEngine::update()
 	updateBreath(float(delta.count()) / 1000.0f);
 	_world->entities.resize(1);
 	_world->remotes.update(glfwGetTime(), float(delta.count()) / 1000.0f, _world->entities);
+	if (_world->modelDummy)
+	{
+		animateEntity(*_world->modelDummy, float(delta.count()) / 1000.0f);
+		_world->entities.push_back(*_world->modelDummy);
+	}
 	updateAudio();
 	sendPlayerState();
 	sendDebugLogs();

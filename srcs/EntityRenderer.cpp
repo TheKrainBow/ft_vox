@@ -5,23 +5,22 @@
 // First person: renderFirstPerson draws the right arm when it holds something, so the model leaves it out.
 static bool fpArm(const Entity &e, int part, int armR) { return e.hideHead && part == armR && handItem(e); }
 
-static const char *MODEL_PATHS[] = {"models/player.ftm"}; // indexed by ModelId
+static const char *const MODEL_NAMES[] = {"undead"}; // models/<name>.bbmodel, indexed by ModelId
 
 void EntityRenderer::init()
 {
 	_program = createShaderProgram("shaders/render/entity.vert", "shaders/render/entity.frag");
 	_shadowProgram = createShaderProgram("shaders/render/entity_shadow.vert", "shaders/render/entity_shadow.frag");
-	for (const char *path : MODEL_PATHS) {
+	for (const char *name : MODEL_NAMES) {
 		_models.emplace_back();
-		if (!loadModel(path, _models.back()))
-			_models.back() = GpuModel{};
-		else
-			makeFaceQuad(_models.back());
+		_models.back().name = name;
+		if (!loadModel("models/" + std::string(name) + ".bbmodel", PLAYER_HEIGHT, _models.back()))
+			_models.back().vao = 0;
 	}
-	// The right hand: the bottom middle of arm_r, where held items go.
+	// The right hand: the bottom middle of arm_right, where held items go.
 	if (const GpuModel *m = model(MODEL_PLAYER))
 		_body = m->data.partIndex("body");
-	if (const GpuModel *m = model(MODEL_PLAYER); m && (_armR = m->data.partIndex("arm_r")) >= 0) {
+	if (const GpuModel *m = model(MODEL_PLAYER); m && (_armR = m->data.partIndex("arm_right")) >= 0) {
 		const EntityModel::Part &arm = m->data.parts[size_t(_armR)];
 		glm::vec3 lo(1e9f), hi(-1e9f);
 		for (int i = arm.first; i < arm.first + arm.count; ++i) {
@@ -55,9 +54,9 @@ void EntityRenderer::init()
 		box("head", 0.45f, 0.75f, 0.032f, 0, {0.0f, 0.12f, 0.0f, 1.0f});
 		box("head", 0.45f, 0.75f, 0.032f, 0, {0.88f, 1.0f, 0.0f, 1.0f});
 		box("head", 0.45f, 0.75f, 0.029f, 0, {0.0f, 1.0f, 0.0f, 0.15f});
-		box("body", 0.25f, 1.0f, 0.03f, 1); box("arm_l", 0.55f, 1.0f, 0.03f, 1); box("arm_r", 0.55f, 1.0f, 0.03f, 1);
-		box("body", 0.0f, 0.3f, 0.022f, 2); box("leg_l", 0.35f, 1.0f, 0.022f, 2); box("leg_r", 0.35f, 1.0f, 0.022f, 2);
-		box("leg_l", 0.0f, 0.38f, 0.04f, 3); box("leg_r", 0.0f, 0.38f, 0.04f, 3);
+		box("body", 0.25f, 1.0f, 0.03f, 1); box("arm_left", 0.55f, 1.0f, 0.03f, 1); box("arm_right", 0.55f, 1.0f, 0.03f, 1);
+		box("body", 0.0f, 0.3f, 0.022f, 2); box("leg_left", 0.35f, 1.0f, 0.022f, 2); box("leg_right", 0.35f, 1.0f, 0.022f, 2);
+		box("leg_left", 0.0f, 0.38f, 0.04f, 3); box("leg_right", 0.0f, 0.38f, 0.04f, 3);
 	}
 	{
 		std::vector<EntityModel::Vertex> v;
@@ -85,8 +84,6 @@ void EntityRenderer::init()
 		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, uv));
 		glBindVertexArray(0);
 	}
-	_eyes = loadFaceSheet("textures/face/eyes.png");
-	_mouths = loadFaceSheet("textures/face/mouths.png");
 
 	glGenTextures(1, &_shadowTex);
 	glBindTexture(GL_TEXTURE_2D, _shadowTex);
@@ -113,12 +110,6 @@ void EntityRenderer::destroy()
 		if (m.vao) glDeleteVertexArrays(1, &m.vao);
 		if (m.vbo) glDeleteBuffers(1, &m.vbo);
 		if (m.texture) glDeleteTextures(1, &m.texture);
-		if (m.faceVao) glDeleteVertexArrays(1, &m.faceVao);
-		if (m.faceVbo) glDeleteBuffers(1, &m.faceVbo);
-	}
-	for (FaceSheet *sheet : {&_eyes, &_mouths}) {
-		if (sheet->texture) glDeleteTextures(1, &sheet->texture);
-		*sheet = FaceSheet{};
 	}
 	_models.clear();
 	for (auto &[id, h] : _held) {
@@ -141,18 +132,20 @@ void EntityRenderer::destroy()
 	_program = _shadowProgram = _shadowFbo = _shadowTex = 0;
 }
 
-bool EntityRenderer::loadModel(const std::string &path, GpuModel &out)
+bool EntityRenderer::loadModel(const std::string &path, float height, GpuModel &out)
 {
 	std::string error;
-	if (!loadEntityModel(path, out.data, error)) {
+	std::vector<std::string> warnings;
+	if (!loadEntityModel(path, height, out.data, error, warnings)) {
 		std::cerr << "[Entity] " << path << ": " << error << std::endl;
 		return false;
 	}
-	const std::string texPath = path.substr(0, path.find_last_of('/') + 1) + out.data.texture;
+	for (const std::string &w : warnings)
+		std::cerr << "[Entity] " << path << ": " << w << std::endl;
 	int w = 0, h = 0, ch = 0;
-	unsigned char *pixels = stbi_load(texPath.c_str(), &w, &h, &ch, 4);
+	unsigned char *pixels = stbi_load_from_memory(reinterpret_cast<const stbi_uc *>(out.data.png.data()), int(out.data.png.size()), &w, &h, &ch, 4);
 	if (!pixels) {
-		std::cerr << "[Entity] " << texPath << ": cannot load texture" << std::endl;
+		std::cerr << "[Entity] " << path << ": cannot decode its texture" << std::endl;
 		return false;
 	}
 	glGenTextures(1, &out.texture);
@@ -180,60 +173,18 @@ bool EntityRenderer::loadModel(const std::string &path, GpuModel &out)
 	return true;
 }
 
-// Missing or not 16 px high: no face, reported once.
-EntityRenderer::FaceSheet EntityRenderer::loadFaceSheet(const std::string &path)
+int EntityRenderer::modelId(const std::string &name)
 {
-	int w = 0, h = 0, ch = 0;
-	unsigned char *pixels = stbi_load(path.c_str(), &w, &h, &ch, 4);
-	if (!pixels || h != 16 || w < 16 || w % 16) {
-		std::cerr << "[Entity] " << path << ": " << (pixels ? "not 16x16 frames side by side" : "cannot load") << std::endl;
-		stbi_image_free(pixels);
-		return {};
+	for (size_t i = 0; i < _models.size(); ++i)
+		if (_models[i].name == name) return _models[i].vao ? int(i) : -1;
+	_models.emplace_back();
+	_models.back().name = name;
+	const bool valid = name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == std::string::npos && !name.empty();
+	if (!valid || !loadModel("models/" + name + ".bbmodel", PLAYER_HEIGHT, _models.back())) {
+		_models.back().vao = 0; // remembered as missing
+		return -1;
 	}
-	FaceSheet sheet{0, w / 16};
-	glGenTextures(1, &sheet.texture);
-	glBindTexture(GL_TEXTURE_2D, sheet.texture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-	stbi_image_free(pixels);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	return sheet;
-}
-
-// The head's front is its +Z side (Blender's -Y, the exporter's to_game). The quad covers
-// it, a hair in front so it never fights the head for depth. u=0 on the viewer's left
-// (-X, the character's right), v=0 at the top, like the model's UVs.
-void EntityRenderer::makeFaceQuad(GpuModel &m)
-{
-	m.head = m.data.partIndex("head");
-	if (m.head < 0) return;
-	const EntityModel::Part &part = m.data.parts[size_t(m.head)];
-	glm::vec3 lo(1e9f), hi(-1e9f);
-	for (int i = part.first; i < part.first + part.count; ++i) {
-		lo = glm::min(lo, m.data.vertices[size_t(i)].pos);
-		hi = glm::max(hi, m.data.vertices[size_t(i)].pos);
-	}
-	const float z = hi.z + 0.004f;
-	const glm::vec3 n(0.0f, 0.0f, 1.0f);
-	const EntityModel::Vertex quad[6] = {
-		{{lo.x, lo.y, z}, n, {0, 1}}, {{hi.x, lo.y, z}, n, {1, 1}}, {{hi.x, hi.y, z}, n, {1, 0}},
-		{{lo.x, lo.y, z}, n, {0, 1}}, {{hi.x, hi.y, z}, n, {1, 0}}, {{lo.x, hi.y, z}, n, {0, 0}},
-	};
-	glGenVertexArrays(1, &m.faceVao);
-	glGenBuffers(1, &m.faceVbo);
-	glBindVertexArray(m.faceVao);
-	glBindBuffer(GL_ARRAY_BUFFER, m.faceVbo);
-	glBufferData(GL_ARRAY_BUFFER, sizeof quad, quad, GL_STATIC_DRAW);
-	const GLsizei stride = sizeof(EntityModel::Vertex);
-	glEnableVertexAttribArray(0);
-	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, pos));
-	glEnableVertexAttribArray(1);
-	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, normal));
-	glEnableVertexAttribArray(2);
-	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, uv));
-	glBindVertexArray(0);
+	return int(_models.size() - 1);
 }
 
 const EntityRenderer::GpuModel *EntityRenderer::model(int id) const
@@ -242,7 +193,7 @@ const EntityRenderer::GpuModel *EntityRenderer::model(int id) const
 	return &_models[size_t(id)];
 }
 
-void EntityRenderer::renderShadows(const std::vector<Entity> &entities, const glm::vec3 &center, const glm::vec3 &sunDir)
+void EntityRenderer::renderShadows(const std::vector<Entity> &entities, const glm::vec3 &center, const glm::vec3 &sunDir, double now)
 {
 	_shadowsDrawn = false;
 	if (!_shadowProgram || !_shadowFbo) return;
@@ -263,7 +214,7 @@ void EntityRenderer::renderShadows(const std::vector<Entity> &entities, const gl
 	for (const Entity &e : entities) {
 		const GpuModel *m = model(e.model);
 		if (!m || glm::length(e.position - center) > SHADOW_HALF_EXTENT * 1.5f) continue;
-		poseEntity(m->data, e, _pose);
+		poseEntity(m->data, e, now, _pose);
 		const glm::mat4 placement = entityMatrix(e, glm::vec3(0.0f), false); // full body, no first-person shift
 		glBindVertexArray(m->vao);
 		for (size_t i = 0; i < m->data.parts.size(); ++i) {
@@ -293,20 +244,19 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 	glUniform3fv(glGetUniformLocation(_program, "cameraPos"), 1, glm::value_ptr(cameraPos));
 	glUniform1i(glGetUniformLocation(_program, "skin"), 1);
 	const GLint locModel = glGetUniformLocation(_program, "model");
-	const GLint locUvRect = glGetUniformLocation(_program, "uvRect");
-	glUniform4f(locUvRect, 0.0f, 0.0f, 1.0f, 1.0f);
+	glUniform4f(glGetUniformLocation(_program, "uvRect"), 0.0f, 0.0f, 1.0f, 1.0f);
 	glEnable(GL_CULL_FACE);
 	glCullFace(GL_BACK);
 	glActiveTexture(GL_TEXTURE1);
 	for (const Entity &e : entities) {
 		const GpuModel *m = model(e.model);
 		if (!m || !e.visible) continue;
-		poseEntity(m->data, e, _pose);
+		poseEntity(m->data, e, now, _pose);
 		const glm::mat4 placement = entityMatrix(e, cameraPos, true);
 		glBindTexture(GL_TEXTURE_2D, m->texture);
 		glBindVertexArray(m->vao);
 		for (size_t i = 0; i < m->data.parts.size(); ++i) {
-			if (e.hideHead && m->data.parts[i].name == "head") continue;
+			if (e.hideHead && m->data.within(int(i), m->data.partIndex("head"))) continue;
 			if (e.model == MODEL_PLAYER && fpArm(e, int(i), _armR)) continue;
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[i]));
 			glDrawArrays(GL_TRIANGLES, m->data.parts[i].first, m->data.parts[i].count);
@@ -335,20 +285,6 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 			if (e.back)
 				drawHeld(e.back, at({0.0f, 1.1f, -0.17f}, 180.0f, 180.0f, 0.75f)); // handle up, over the shoulder
 			glBindTexture(GL_TEXTURE_2D, m->texture);
-		}
-		if (m->faceVao && !e.hideHead) {
-			// Eyes then mouth over the head's skin: same quad, one frame of each sheet.
-			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[size_t(m->head)]));
-			glBindVertexArray(m->faceVao);
-			const std::pair<const FaceSheet *, int> layers[] = {
-				{&_eyes, blinkFrame(e.id, now, _eyes.frames)}, {&_mouths, mouthFrame(e.voice, _mouths.frames)}};
-			for (const auto &[sheet, frame] : layers) {
-				if (!sheet->texture) continue;
-				glBindTexture(GL_TEXTURE_2D, sheet->texture);
-				glUniform4f(locUvRect, float(frame) / float(sheet->frames), 0.0f, 1.0f / float(sheet->frames), 1.0f);
-				glDrawArrays(GL_TRIANGLES, 0, 6);
-			}
-			glUniform4f(locUvRect, 0.0f, 0.0f, 1.0f, 1.0f);
 		}
 	}
 	glBindVertexArray(0);

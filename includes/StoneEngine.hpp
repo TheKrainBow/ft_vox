@@ -611,6 +611,7 @@ class StoneEngine {
 		glm::vec2 cursorPixels() const;
 		void scrollAction(double yoffset);
 		void openChat(bool open);
+		void modelCommand(const std::string &args);
 		void completeName();
 		void sendPlayerState();
 		void sendDebugLogs();

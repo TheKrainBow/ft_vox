@@ -241,7 +241,7 @@ $(WIN_ZIP): ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt $(sh
 	rm -rf $(WIN_DIST) $@
 	mkdir -p $(WIN_DIST)/models
 	cp -r ft_vox.exe ft_voxDebug.exe ft_vox_server.exe windows/README.txt shaders textures sounds $(WIN_DIST)
-	cp models/*.ftm models/*.png $(WIN_DIST)/models
+	cp models/*.bbmodel $(WIN_DIST)/models
 	cd $(dir $(WIN_DIST)) && zip -qr ../$@ $(notdir $(WIN_DIST))
 	@echo "$(GREEN)$@ ready ✅ $(EOC)"
 
@@ -703,19 +703,6 @@ test-entity-model:
 	glslangValidator -l shaders/render/entity_shadow.vert shaders/render/entity_shadow.frag
 
 test: test-entity-model
-
-# Rebuilds the placeholder player in headless Blender (no GPU needed) and checks the
-# committed export matches and loads. BLENDER=/path/to/blender if it is not on PATH.
-BLENDER ?= blender
-.PHONY: test-blender-export
-test-blender-export: test-entity-model
-	@command -v $(BLENDER) >/dev/null || { echo "SKIP test-blender-export: no $(BLENDER) (set BLENDER=...)"; exit 0; }; \
-	rm -rf /tmp/ft_vox-blender && mkdir -p /tmp/ft_vox-blender && \
-	$(BLENDER) -b --factory-startup --python tools/blender/make_placeholder_player.py -- /tmp/ft_vox-blender/player >/dev/null && \
-	diff -q /tmp/ft_vox-blender/player.ftm models/player.ftm && \
-	/tmp/ft_vox-entity-model-test /tmp/ft_vox-blender/player.ftm
-
-test: test-blender-export
 
 .PHONY: test-player-hitbox
 test-player-hitbox: $(filter-out $(OBJ_PATH)main.o,$(OBJ))

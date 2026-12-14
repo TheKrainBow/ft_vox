@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Weather.hpp"
+#include <optional>
 #include "Lightning.hpp"
 
 #include "Camera.hpp"
@@ -118,6 +119,7 @@ public:
 	std::deque<ChatLine> chat;
 	std::unordered_map<uint32_t, ChatLine> bubbles; // by player id
 	RemoteEntities remotes;  // other players, appended to `entities` each frame
+	std::optional<Entity> modelDummy; // /model: a model shown in front of the player, this client only
 	net::PlayerList players; // everyone on the server, for the Tab list
 	std::chrono::steady_clock::time_point stateSent{};
 	// Send debug logs: the snapshot went out (reset by a settings change), last batch time.
