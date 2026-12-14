@@ -28,10 +28,10 @@ struct OreGenerationConfig {
 	int regionSize = CHUNK_SIZE; // Cubic generation regions, in blocks.
 	// Earlier definitions claim overlapping stone first. Rarer ores take priority.
 	std::vector<OreDefinition> ores = {
-		{DIAMOND_ORE,  2,  50, 1,  8,  5, 35, { 15, 10}, 5, 30, 4},
-		{GOLD_ORE,     5,  68, 3,  8,  5, 46, { 23, 20}, 5, 50},
-		{IRON_ORE,    10, 154, 4, 12,  8, 78, { 53, 35}, 7, 65},
-		{COAL_ORE,    35, 300, 8, 24, 14, 85, {116, 35}, 9, 80},
+		{DIAMOND_ORE,  2,  50, 1,  8,  5, 35, { 15, 10}, 5, 55, 4},
+		{GOLD_ORE,     5,  68, 3,  8,  5, 46, { 23, 20}, 5, 75},
+		{IRON_ORE,    10, 224, 4, 12,  9, 78, { 80, 55}, 7, 95},
+		{COAL_ORE,    35, 300, 8, 24, 14, 85, {116, 35}, 9, 100},
 	};
 };
 

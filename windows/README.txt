@@ -33,4 +33,4 @@ ft_vox_server.exe is the multiplayer server, still in progress. For now it only
 checks that this PC generates the same world as Linux. From a command prompt in
 this folder, run
     ft_vox_server.exe --gen-hash 42
-The last line it prints must be 474ab5bc0d94902b.
+The last line it prints must be 218af6d0145cfeb8.
