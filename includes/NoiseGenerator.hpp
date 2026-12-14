@@ -144,6 +144,9 @@ class NoiseGenerator {
 		double getTreeProbability(ivec2 pos);
 	private:
 		SurfaceTerrain _surface;
+		struct SurfaceRegion { ivec2 pos; float relief, strata; bool valid; };
+		std::vector<SurfaceRegion> _surfaceRegions;
+		SurfaceRegion surfaceRegion(ivec2 pos);
 		double baselineHeight(ivec2 pos, double& roughness, double& erosion);
 		void buildTerrainCell(PerlinMap* map, int x, int z);
 		double singleNoise(double x, double y) const;

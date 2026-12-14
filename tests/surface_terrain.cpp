@@ -1,4 +1,4 @@
-// A mountain flank crosses the x=-352 chunk seam. Exercise the same layers
+// A mountain flank crosses the x=-1824 chunk seam. Exercise the same layers
 // the renderer and server consume, with underground caves switched off.
 #include "ChunkLoader.hpp"
 #include <cassert>
@@ -20,9 +20,9 @@ int main() {
 	ChunkLoader host(42, camera, pool, chrono, &running, draw, solids, transparent);
 
 	// One seed-42 density overhang in every biome, including submerged shelves.
-	const ivec2 sites[NB_BIOMES] = {{1008,-6096}, {768,-6144}, {-2688,-6048}, {-1632,-6000},
-		{1872,-6120}, {-4464,-6144}, {-5400,-6024}, {-5496,-6120}, {-1560,-5976},
-		{-1584,-6048}, {-2280,-5736}, {2736,-6144}};
+	const ivec2 sites[NB_BIOMES] = {{-2424,-5328}, {2568,-6120}, {-1896,-5856}, {-1848,-5904},
+		{-2376,-3576}, {5544,-6144}, {216,-5880}, {2544,-5976}, {3072,-5016},
+		{1944,-5664}, {-4488,-840}, {-3624,-5520}};
 	for (int biome = 0; biome < NB_BIOMES; ++biome) {
 		const ivec2 p = sites[biome];
 		ivec2 pos = glm::floor(glm::dvec2(p) / double(CHUNK_SIZE));
@@ -45,10 +45,10 @@ int main() {
 
 	// Sample both sides as one map, then build independent chunks in reverse
 	// order at coarse resolution and refine them. No neighbor is installed.
-	std::unique_ptr<PerlinMap> region(terrain.buildPerlinMap({-6, -21}, 64, 1));
+	std::unique_ptr<PerlinMap> region(terrain.buildPerlinMap({-29, -92}, 64, 1));
 	int splits = 0, wideGaps = 0, acrossSeam = 0, snowCaps = 0, skippedRoofs = 0;
-	for (int cx : {-11, -12}) {
-		ivec2 pos(cx, -42);
+	for (int cx : {-57, -58}) {
+		ivec2 pos(cx, -184);
 		for (int step : {16, 8, 4, 1}) {
 			auto* map = terrain.getPerlinMap(pos, step);
 			Chunk chunk(pos, map, caves, host, pool, step);
@@ -57,7 +57,7 @@ int main() {
 				for (int z = 0; z < CHUNK_SIZE; z += step)
 				for (int x = 0; x < CHUNK_SIZE; x += step) {
 					const int index = z * CHUNK_SIZE + x;
-					const int rx = (cx + 12) * CHUNK_SIZE + x, ri = z * 64 + rx;
+					const int rx = (cx + 58) * CHUNK_SIZE + x, ri = z * 64 + rx;
 					assert(map->heightMap[index] == region->heightMap[ri]);
 					const auto& gaps = region->gapsAt(ri);
 					const int top = int(region->heightMap[ri]);

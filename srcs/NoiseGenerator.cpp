@@ -282,12 +282,41 @@ double NoiseGenerator::getHeight(ivec2 pos)
 	return baselineHeight(pos, roughness, erosion);
 }
 
+// Bilinearly blend biome relief and rock character. Neighboring columns can
+// sample the same transition independently, including across zero coordinates.
+NoiseGenerator::SurfaceRegion NoiseGenerator::surfaceRegion(ivec2 pos)
+{
+	constexpr int step = surfaceSettings::regionStep;
+	const ivec2 grid = glm::floor(glm::dvec2(pos) / double(step));
+	if (_surfaceRegions.empty()) _surfaceRegions.resize(128);
+	auto node = [&](ivec2 g) {
+		const ivec2 p = g * step;
+		auto& entry = _surfaceRegions[(uint32_t(g.x)*73u + uint32_t(g.y)*29u) % _surfaceRegions.size()];
+		if (!entry.valid || entry.pos != p) {
+			// Plains, desert, snow, mountain, forest, ocean, beach, river,
+			// open/dense spruce, flower plains, savannah (Biome order).
+			constexpr float relief[] = {17, 40, 30, 48, 21, 33, 25, 28, 22, 20, 16, 29};
+			constexpr float layering[] = {.18f,.82f,.42f,.55f,.24f,.62f,.72f,.68f,.32f,.28f,.15f,.66f};
+			static_assert(std::size(relief) == NB_BIOMES && std::size(layering) == NB_BIOMES);
+			const int biome = getBiome(p, getHeight(p));
+			const double geology = singleNoise(p.x * .0031 + 58.2, p.y * .0031 - 17.1);
+			entry = {p, relief[biome], float(std::clamp(layering[biome] + geology * .85, 0., 1.)), true};
+		}
+		return glm::vec2(entry.relief, entry.strata);
+	};
+	const glm::vec2 t = glm::smoothstep(glm::vec2(0), glm::vec2(1), glm::vec2(pos-grid*step) / float(step));
+	const auto profile = glm::mix(glm::mix(node(grid), node(grid+ivec2(1,0)), t.x),
+		glm::mix(node(grid+ivec2(0,1)), node(grid+ivec2(1,1)), t.x), t.y);
+	return {pos, profile.x, profile.y, true};
+}
+
 SurfaceColumn NoiseGenerator::getSurfaceColumn(ivec2 pos, double* baseline)
 {
 	double roughness, erosion;
 	const double height = baselineHeight(pos, roughness, erosion);
 	if (baseline) *baseline = height;
-	return _surface.column(pos.x, pos.y, height, roughness, erosion);
+	const auto region = surfaceRegion(pos);
+	return _surface.column(pos.x, pos.y, height, roughness, erosion, region.relief, region.strata);
 }
 
 double NoiseGenerator::baselineHeight(ivec2 pos, double& roughness, double& erosionNoise)

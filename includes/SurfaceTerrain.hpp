@@ -4,13 +4,10 @@
 #include <cstdint>
 #include <vector>
 
-// The mountain biome starts at MOUNT_HEIGHT. Blend toward its settings over
-// the foothills using the same continuous elevation that selects that biome.
+// Distances in blocks. The regional blend is sampled on an absolute X/Z grid.
 namespace surfaceSettings {
-	struct Profile { float amplitude, gradient; };
-	inline constexpr Profile lowland{49.0f, 1.0f}, mountain{54.0f, 1.04f};
-	inline constexpr float foothillDepth = 100.0f, summitRise = 12.0f;
-	inline constexpr float frequencyXZ = 0.018f, frequencyY = 0.056f;
+	inline constexpr int regionStep = 48;
+	inline constexpr float frequencyXZ = 0.018f, frequencyY = 0.053f;
 	inline constexpr int octaves = 3, step = 4;
 	inline constexpr float lacunarity = 2.0f, persistence = 0.36f;
 }
@@ -48,10 +45,10 @@ inline int sampledSurfaceTop(int top, const SurfaceGaps& gaps, int step) {
 class SurfaceTerrain {
 public:
 	explicit SurfaceTerrain(uint64_t seed);
-	SurfaceColumn column(int x, int z, double baseline, double roughness, double erosion);
+	SurfaceColumn column(int x, int z, double baseline, double roughness, double erosion, float relief, float strata);
 private:
-	struct Node { int x, y, z; float value; bool valid; };
+	struct Node { int x, y, z; float rounded, layered; bool valid; };
 	Noise3DGenerator _noise;
 	std::vector<Node> _nodes;
-	float node(int x, int y, int z);
+	float node(int x, int y, int z, float strata);
 };

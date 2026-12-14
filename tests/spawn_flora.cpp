@@ -155,10 +155,13 @@ int main()
 	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) {
 		const int i = z * CHUNK_SIZE + x;
 		if (pondMap->biomeMap[i] != SAVANNAH) continue;
-		const ivec3 cell(pondColumn.x * CHUNK_SIZE + x, 124, pondColumn.y * CHUNK_SIZE + z);
+		ivec3 cell(pondColumn.x * CHUNK_SIZE + x, int(pondMap->heightMap[i]), pondColumn.y * CHUNK_SIZE + z);
 		const auto plant = loader.getBlock(pondColumn, {cell.x, int(pondMap->heightMap[i]) + 1, cell.z});
 		if (plant == FLOWER_DEAD_BUSH) ++deadBushes;
 		if (plant == FLOWER_SHORT_GRASS) ++tufts;
+		// The basin's lowest bank sets its waterline. Higher columns
+		// have up to two blocks of air above the pond.
+		for (int depth = 0; depth < 2 && loader.getBlock(pondColumn, cell) == AIR; ++depth) --cell.y;
 		if (loader.getBlock(pondColumn, cell) != WATER) continue;
 		++poolCells;
 		assert(loader.getBlock(pondColumn, cell + ivec3(0,1,0)) == AIR);
