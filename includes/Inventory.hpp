@@ -340,6 +340,7 @@ inline BlockRule ruleOf(BlockType block)
 	case SNOW: return {0.2f, SHOVEL, 0};
 	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case OAK_PLANKS: case SPRUCE_PLANKS: return {2.0f, AXE, -1};
 	case CRAFTING_TABLE: return {2.5f, AXE, -1};
+	case SANDSTONE: return {0.8f, PICKAXE, 0};
 	case STONE: return {1.5f, PICKAXE, 0};
 	case COBBLE: return {2.0f, PICKAXE, 0};
 	default: return {-1.0f, NO_TOOL, -1}; // bedrock, liquids, air

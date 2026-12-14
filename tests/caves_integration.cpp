@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
 					assert(block == WATER && dryBlock == WATER);
 					continue;
 				}
-				assert(dryBlock == (air ? AIR : STONE));
+				assert(dryBlock == (air ? AIR : map->biomeMap[z*32+x] == DESERT ? SANDSTONE : STONE));
 				if (block == WATER) {
 					++waterVoxels;
 					waterPositions.emplace(cx*32+x,y,cz*32+z);

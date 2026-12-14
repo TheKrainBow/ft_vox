@@ -40,7 +40,7 @@ SurfaceColumn SurfaceTerrain::column(int x, int z, double baseline, double rough
 	using namespace surfaceSettings;
 	SurfaceColumn result{int(baseline), {}};
 	// Leave a solid seafloor above bedrock even in the deepest basins.
-	const float exposure = ramp(roughness - 0.45 * erosion, -0.10f, 0.46f);
+	const float exposure = ramp(roughness - 0.45 * erosion, -0.12f, 0.445f);
 	const double reach = std::min(double(relief * mix(.05f, 1.f, exposure)), baseline - 1.0);
 	const int low = int(std::floor(baseline - reach)), high = int(std::floor(baseline + reach));
 	if (low == high) return result;

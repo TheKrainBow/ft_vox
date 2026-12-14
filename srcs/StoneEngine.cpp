@@ -1111,6 +1111,7 @@ void StoneEngine::initTextures()
 		{T_GRASS_TOP, "textures/grass_block_top_colored.ppm"},
 		{T_GRAVEL, "textures/gravel.ppm"},
 		{T_SAND, "textures/sand.ppm"},
+		{T_SANDSTONE, "textures/sandstone.ppm"},
 		{T_WATER, "textures/water.ppm"},
 		{T_SNOW, "textures/snow.ppm"},
 		{T_BEDROCK, "textures/bedrock.ppm"},
@@ -1674,7 +1675,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves", "Gravel"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves", "Gravel", "Sandstone"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -6967,6 +6968,7 @@ static std::string iconPath(uint8_t id)
 	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"}, {GRAVEL, "textures/gravel.ppm"},
+		{SANDSTONE, "textures/sandstone.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {SPRUCE_LOG, "textures/log_side.ppm"}, {OAK_LOG, "textures/oak_log_side.ppm"},
 		{SAVANNAH_LOG, "textures/log_side.ppm"}, {SAVANNAH_LEAF, "textures/leave.png"},
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},

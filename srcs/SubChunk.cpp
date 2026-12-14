@@ -57,6 +57,7 @@ void SubChunk::loadHeight(int prevResolution)
 			{
 				int x = lx*_resolution;
 				const int index = z * CHUNK_SIZE + x;
+				const char rock = _map->biomeMap[index] == DESERT ? SANDSTONE : STONE;
 				const int maxHeight = int(_map->heightMap[index]);
 				const auto& gaps = _map->gapsAt(index);
 				const CaveKind* caveColumn = hasCaves && _position.y*CHUNK_SIZE <= maxHeight
@@ -71,7 +72,7 @@ void SubChunk::loadHeight(int prevResolution)
 					}
 					if (globalY > maxHeight) break;
 					if (!inSurfaceGap(gaps, globalY) && (!caveColumn || caveColumn[ly] == CaveKind::Solid))
-						_blocks[columnIndex + size_t(ly)*plane] = STONE;
+						_blocks[columnIndex + size_t(ly)*plane] = rock;
 				}
 			}
 		}
@@ -127,7 +128,7 @@ void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 		const int y = ground - depth;
 		if (inSurfaceGap(gaps, y)) break;
 		if (y < _resolution) break;
-		if (depth == 0 || (y >= bottom && y < bottom + CHUNK_SIZE && getBlock({x,y-bottom,z}) == STONE))
+		if (depth == 0 || (y >= bottom && y < bottom + CHUNK_SIZE && isTerrainRock(getBlock({x,y-bottom,z}))))
 			setBlockInLayer(x, y - bottom, z, depth <= sandLayers ? SAND : DIRT);
 	}
 }
@@ -477,7 +478,7 @@ void SubChunk::loadBiome(int prevResolution)
 			}
 			for (int y = ground; y >= base; y -= _resolution) {
 				const int local = y - bottom;
-				if (local >= 0 && local < CHUNK_SIZE && getBlock({x,local,z}) == STONE)
+				if (local >= 0 && local < CHUNK_SIZE && isTerrainRock(getBlock({x,local,z})))
 					setBlock(x, local, z, (y == ground || cap != GRASS) ? cap : DIRT);
 			}
 			if (_resolution != 1) continue;
@@ -530,12 +531,12 @@ void SubChunk::loadBiome(int prevResolution)
 			for (auto p : water.generate(origin,{origin.x+CHUNK_SIZE,origin.y+CHUNK_SIZE,origin.z+CHUNK_SIZE},sample,cacheFeatures)) {
 				int x=p.x-origin.x, y=p.y-origin.y, z=p.z-origin.z;
 				char block = getBlock({x,y,z});
-				if (block == AIR || block == STONE) setBlockLocal(x,y,z,WATER);
+				if (block == AIR || isTerrainRock(block)) setBlockLocal(x,y,z,WATER);
 			}
 			for (auto p : _host.getLavaGenerator().caves(origin,{origin.x+32,origin.y+32,origin.z+32},sample,water,cacheFeatures)) {
 				int x=p.x-origin.x,y=p.y-origin.y,z=p.z-origin.z;
 				char block=getBlock({x,y,z});
-				if (block==AIR || block==STONE) setBlockLocal(x,y,z,LAVA);
+				if (block==AIR || isTerrainRock(block)) setBlockLocal(x,y,z,LAVA);
 			}
 
 		}
@@ -583,7 +584,7 @@ void SubChunk::loadOres()
 			const ivec3 p = vein.cells[i] - origin;
 			if (p.x < 0 || p.x >= CHUNK_SIZE || p.y < 0 || p.y >= CHUNK_SIZE || p.z < 0 || p.z >= CHUNK_SIZE) continue;
 			const size_t index = p.x + CHUNK_SIZE * (p.z + CHUNK_SIZE * p.y);
-			if (_blocks[index] == STONE) _blocks[index] = vein.block;
+			if (isTerrainRock(_blocks[index])) _blocks[index] = vein.block;
 		}
 	}, sample);
 }

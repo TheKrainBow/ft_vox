@@ -11,14 +11,14 @@ namespace {
 
 	void checkMesh(Chunk& chunk, PerlinMap* map, ChunkLoader& loader) {
 		SubChunk layer({0, 0, 0}, map, loader.getCaveGenerator(), chunk, loader);
-		const std::array<char, 8> blocks{STONE, COAL_ORE, COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, OAK_LOG, OAK_LOG};
-		const std::array<TextureType, 8> textures{T_STONE, T_COAL_ORE, T_COAL_ORE, T_IRON_ORE, T_GOLD_ORE, T_DIAMOND_ORE, T_OAK_LOG_TOP, T_OAK_LOG_TOP};
+		const std::array<char, 9> blocks{STONE, COAL_ORE, COAL_ORE, IRON_ORE, GOLD_ORE, DIAMOND_ORE, OAK_LOG, OAK_LOG, SANDSTONE};
+		const std::array<TextureType, 9> textures{T_STONE, T_COAL_ORE, T_COAL_ORE, T_IRON_ORE, T_GOLD_ORE, T_DIAMOND_ORE, T_OAK_LOG_TOP, T_OAK_LOG_TOP, T_SANDSTONE};
 		for (size_t i = 0; i < blocks.size(); ++i) layer.setBlockLocal(5 + int(i), 5, 5, blocks[i]);
 		layer.markLoaded();
 		layer.sendFacesToDisplay();
 		assert(layer.getTransparentVertices().empty());
-		assert(layer.getVertices().size() == 26); // Six material runs on four sides, two ends.
-		std::array<bool, 8> tops{};
+		assert(layer.getVertices().size() == 30); // Seven material runs on four sides, two ends.
+		std::array<bool, 9> tops{};
 		// Solid faces come in Direction order, UP last; bits 25..31 hold the atlas layer.
 		const std::vector<int>& faces = layer.getVertices();
 		for (size_t i = faces.size() - size_t(layer.getDirCounts()[UP]); i < faces.size(); ++i) {
@@ -29,7 +29,7 @@ namespace {
 			assert(((face >> 15) & 31u) == unsigned(index == 1 || index == 6)); // Coal and oak each form one merged face.
 			tops[index] = true;
 		}
-		assert((tops == std::array<bool, 8>{true, true, false, true, true, true, true, false}));
+		assert((tops == std::array<bool, 9>{true, true, false, true, true, true, true, false, true}));
 
 		// A diamond completely enclosed in stone has no faces, but meshing lists it for the
 		// ore view (F8 draws that list, without remeshing).
@@ -90,7 +90,7 @@ int main() {
 					assert(ore == before);
 					continue;
 				}
-				assert(before == STONE);
+				assert(before == (map->biomeMap[z * CHUNK_SIZE + x] == DESERT ? SANDSTONE : STONE));
 				const int worldY = layer * CHUNK_SIZE + y;
 				++counts[ore].total;
 				counts[ore].sumY += worldY;

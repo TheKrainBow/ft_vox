@@ -617,6 +617,9 @@ void SubChunk::sendFacesToDisplay()
 					case BEDROCK:
 						addBlock(BEDROCK, ivec3(x, y, z), T_BEDROCK, T_BEDROCK, T_BEDROCK, T_BEDROCK, T_BEDROCK, T_BEDROCK);
 						break;
+					case SANDSTONE:
+						addBlock(block, ivec3(x, y, z), T_SANDSTONE, T_SANDSTONE, T_SANDSTONE, T_SANDSTONE, T_SANDSTONE, T_SANDSTONE);
+						break;
 					case STONE:
 						addBlock(STONE, ivec3(x, y, z), T_STONE, T_STONE, T_STONE, T_STONE, T_STONE, T_STONE);
 						break;

@@ -27,14 +27,14 @@ enum TextureType {
 	T_CRAFTING_TOP, T_CRAFTING_SIDE,
 	T_OAK_LOG_SIDE, T_OAK_LOG_TOP, T_SPRUCE_PLANKS,
 	T_SAVANNAH_SIDE, T_SAVANNAH_TOP, T_SAVANNAH_LEAF,
-	T_DRY_GRASS_SIDE, T_DRY_GRASS_TOP, T_GRAVEL,
+	T_DRY_GRASS_SIDE, T_DRY_GRASS_TOP, T_GRAVEL, T_SANDSTONE,
 };
 
 // The liquid-only mesh IDs do not occupy layers in the block texture array.
 constexpr int blockTextureLayer(TextureType texture) {
 	return texture >= T_COAL_ORE ? T_CACTUS_TOP + 1 + (texture - T_COAL_ORE) : int(texture);
 }
-constexpr int N_TEXTURES = blockTextureLayer(T_GRAVEL) + 1;
+constexpr int N_TEXTURES = blockTextureLayer(T_SANDSTONE) + 1;
 static_assert(blockTextureLayer(T_SAVANNAH_LEAF) == 26, "leaf atlas layer used by terrain and alpha shaders");
 
 // Opaque mesh instances hold the atlas layer in seven bits (SubChunk::addTextureVertex).

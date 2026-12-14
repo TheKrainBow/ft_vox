@@ -95,6 +95,8 @@ constexpr int LAVA_LIGHT_CHUNKS = 4;
 # define SAND 's'
 constexpr char GRAVEL = 'v';
 constexpr bool affectedByGravity(char block) { return block == SAND || block == GRAVEL; }
+constexpr char SANDSTONE = 'H';
+constexpr bool isTerrainRock(char b) { return b == STONE || b == SANDSTONE; }
 # define WATER 'W'
 # define LAVA 'V'
 constexpr char LAVA_FLOW_FIRST = 1, LAVA_FLOW_LAST = 8;
@@ -125,7 +127,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 32
+#define NB_BLOCKS 33
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -158,7 +160,7 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		oak_log,
 		spruce_planks,
 		savannah_log,
-		savannah_leaf, gravel
+		savannah_leaf, gravel, sandstone
 };
 struct block_correspondance
 {
@@ -198,6 +200,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{spruce_planks, SPRUCE_PLANKS},
 	{savannah_log, SAVANNAH_LOG},
 	{savannah_leaf, SAVANNAH_LEAF},
-	{gravel, GRAVEL}
+	{gravel, GRAVEL},
+	{sandstone, SANDSTONE}
 };
 // AND blockNames in srcs/StoneEngine.cpp

@@ -39,6 +39,10 @@ int main() {
 		};
 		assert(block(top) == (sand ? SAND : snow ? SNOW : GRASS));
 		const auto& gap = map->gapsAt(i).front();
+		if (biome == DESERT) {
+			const char floor = block(gap.first - 1);
+			assert(floor == SANDSTONE || isOre(floor));
+		}
 		assert(block(gap.first) == (gap.first <= OCEAN_HEIGHT ? WATER : AIR));
 		assert(block(gap.last) == (gap.last <= OCEAN_HEIGHT ? WATER : AIR));
 	}

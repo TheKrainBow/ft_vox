@@ -38,7 +38,7 @@ std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, Blo
 bool placeable(BlockType b)
 {
 	switch (b) {
-	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
+	case STONE: case SANDSTONE: case COBBLE: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
 	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case LEAF: case SAVANNAH_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
 	default: return isFlower(b) || isOre(b);
 	}
