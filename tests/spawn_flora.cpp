@@ -148,14 +148,14 @@ int main()
 		assert(tips == 2 || tips == 3);
 	}
 	// Seed 42: a shallow savannah pool with a sealed sandy bed.
-	ivec2 pondColumn(-101, -160);
+	ivec2 pondColumn(-107, -169);
 	SpawnFloraTest::load(loader, pondColumn);
 	auto* pondMap = loader.getNoiseGenerator().getPerlinMap(pondColumn, 1);
 	int poolCells = 0, deadBushes = 0, tufts = 0;
 	for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) {
 		const int i = z * CHUNK_SIZE + x;
 		if (pondMap->biomeMap[i] != SAVANNAH) continue;
-		const ivec3 cell(pondColumn.x * CHUNK_SIZE + x, 134, pondColumn.y * CHUNK_SIZE + z);
+		const ivec3 cell(pondColumn.x * CHUNK_SIZE + x, 124, pondColumn.y * CHUNK_SIZE + z);
 		const auto plant = loader.getBlock(pondColumn, {cell.x, int(pondMap->heightMap[i]) + 1, cell.z});
 		if (plant == FLOWER_DEAD_BUSH) ++deadBushes;
 		if (plant == FLOWER_SHORT_GRASS) ++tufts;

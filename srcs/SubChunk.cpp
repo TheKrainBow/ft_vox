@@ -20,16 +20,7 @@ SubChunk::SubChunk(ivec3 position,
 {
 	_position = position;
 	_resolution = resolution;
-	_broadleafSites = &perlinMap->broadleafSites;
-	_spruces = &perlinMap->spruces;
-	_heightMap = &perlinMap->heightMap;
-	_treeMap = &perlinMap->treeMap;
-	_biomeMap = &perlinMap->biomeMap;
-	_grassMap = &perlinMap->grassMap;
-	_flowerMask = &perlinMap->flowerMask;
-	_flowerR = &perlinMap->flowerR;
-	_flowerY = &perlinMap->flowerY;
-	_flowerB = &perlinMap->flowerB;
+	adoptMap(perlinMap);
 	_chunkSize = CHUNK_SIZE / resolution;
 	size_t size = _chunkSize * _chunkSize * _chunkSize;
 	_blocks = std::make_unique<uint8_t[]>(size);
@@ -65,7 +56,9 @@ void SubChunk::loadHeight(int prevResolution)
 			for (int lx = 0; lx < _chunkSize; ++lx)
 			{
 				int x = lx*_resolution;
-				int maxHeight = (*_heightMap)[z*CHUNK_SIZE+x];
+				const int index = z * CHUNK_SIZE + x;
+				const int maxHeight = int(_map->heightMap[index]);
+				const auto& gaps = _map->gapsAt(index);
 				const CaveKind* caveColumn = hasCaves && _position.y*CHUNK_SIZE <= maxHeight
 					? &caves[size_t(lz*CHUNK_SIZE + lx)*CHUNK_SIZE] : nullptr;
 				const size_t columnIndex = size_t(lx) + size_t(lz)*_chunkSize;
@@ -77,7 +70,7 @@ void SubChunk::loadHeight(int prevResolution)
 						continue;
 					}
 					if (globalY > maxHeight) break;
-					if (!caveColumn || caveColumn[ly] == CaveKind::Solid)
+					if (!inSurfaceGap(gaps, globalY) && (!caveColumn || caveColumn[ly] == CaveKind::Solid))
 						_blocks[columnIndex + size_t(ly)*plane] = STONE;
 				}
 			}
@@ -129,14 +122,21 @@ void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 
 	// Sediment is measured in world blocks, including at coarse resolutions.
 	int sandLayers = std::clamp((seaLevel - ground) / 3, 1, 2);
-	for (int depth = 0; depth <= sandLayers + 4; ++depth)
-		setBlockInLayer(x, ground - depth - bottom, z, depth <= sandLayers ? SAND : DIRT);
+	const auto& gaps = _map->gapsAt(z * CHUNK_SIZE + x);
+	for (int depth = 0; depth <= sandLayers + 4; depth += _resolution) {
+		const int y = ground - depth;
+		if (inSurfaceGap(gaps, y)) break;
+		if (y < _resolution) break;
+		if (depth == 0 || (y >= bottom && y < bottom + CHUNK_SIZE && getBlock({x,y-bottom,z}) == STONE))
+			setBlockInLayer(x, y - bottom, z, depth <= sandLayers ? SAND : DIRT);
+	}
 }
 
 void SubChunk::loadSpruces()
 {
 	const int bottom = _position.y * CHUNK_SIZE;
-	for (const ivec3& root : *_spruces) {
+	for (const ivec3& root : _map->spruces) {
+		if (root.y < OCEAN_HEIGHT - OCEAN_HEIGHT % _resolution) continue;
 		const int base = root.y + 1 - bottom;
 		if (base >= CHUNK_SIZE || base + 13 < 0) continue;
 		if (CAVES && _resolution == 1) {
@@ -155,6 +155,8 @@ void SubChunk::loadSpruces()
 				if (std::abs(dx) + std::abs(dz) > radius) continue;
 				const int x = root.x + dx, z = root.z + dz;
 				if (x < 0 || x >= CHUNK_SIZE || z < 0 || z >= CHUNK_SIZE) continue;
+				const int index = (z - z % _resolution) * CHUNK_SIZE + x - x % _resolution;
+				if (bottom + y - y % _resolution <= _map->groundAt(index, _resolution)) continue;
 				const bool trunk = dx == 0 && dz == 0 && h <= 10;
 				setBlock(x, y, z, trunk ? SPRUCE_LOG : LEAF);
 			}
@@ -162,66 +164,14 @@ void SubChunk::loadSpruces()
 	}
 }
 
-// Plains variant: only rare short grass, no flowers
-void SubChunk::loadPlainsRare(int x, int z, size_t ground)
-{
-	// Ground shaping identical to loadGroundCover
-	int y = ground - _position.y * CHUNK_SIZE;
-	for (int i = 1; i <= 4; i++)
-		if (getBlock({x, y - (i * _resolution), z}) != AIR)
-			setBlock(x, y - (i * _resolution), z, DIRT);
-	if (getBlock({x, y, z}) == AIR)
-		return;
-	setBlock(x, y, z, GRASS);
-
-	// Deterministic RNG
-	auto splitmix64 = [](uint64_t v) {
-		v += 0x9e3779b97f4a7c15ULL;
-		v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ULL;
-		v = (v ^ (v >> 27)) * 0x94d049bb133111ebULL;
-		return v ^ (v >> 31);
-	};
-	auto hash2 = [&](int WX, int WZ, uint64_t salt){
-		uint64_t k = (uint64_t)((uint32_t)WX) << 32 | (uint32_t)WZ;
-		k ^= salt * 0x9e3779b97f4a7c15ULL;
-		return splitmix64(k);
-	};
-	auto rand01 = [&](int WX, int WZ, uint64_t salt){
-		return (hash2(WX, WZ, salt) >> 11) * (1.0 / 9007199254740992.0);
-	};
-
-	const int WX = x + _position.x * CHUNK_SIZE;
-	const int WZ = z + _position.z * CHUNK_SIZE;
-	int idx = z * CHUNK_SIZE + x;
-	double g  = 0.5;
-	if (_grassMap && *_grassMap) g = (*_grassMap)[idx];
-
-	// Only rare short grass, modulated very slightly by g
-	double j0 = rand01(WX, WZ, 11);
-	double grassProb = 0.02 + 0.02 * (g - 0.5); // ~2% baseline
-	if (grassProb < 0.0) grassProb = 0.0;
-	if (grassProb > 1.0) grassProb = 1.0;
-
-	// place plant above ground if air
-	if (getBlock({x, y+1, z}) != AIR)
-		return;
-	if (j0 < grassProb)
-		setBlock(x, y + 1, z, FLOWER_SHORT_GRASS);
-}
-
 void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 {
 	const int y = ground - _position.y * CHUNK_SIZE;
-	for (int i = 1; i <= 4; ++i)
-		if (getBlock({x, y - i * _resolution, z}) != AIR)
-			setBlock(x, y - i * _resolution, z, DIRT);
-	if (getBlock({x, y, z}) == AIR) return;
-	setBlock(x, y, z, GRASS);
-	if (getBlock({x, y + 1, z}) != AIR) return;
+	if (y + 1 < 0 || y + 1 >= CHUNK_SIZE || getBlock({x, y + 1, z}) != AIR) return;
 
 	const int index = z * CHUNK_SIZE + x;
-	const bool forest = (*_biomeMap)[index] == FOREST;
-	const double grass = *_grassMap ? (*_grassMap)[index] : 0.5;
+	const bool forest = _map->biomeMap[index] == FOREST;
+	const double grass = _map->grassMap ? _map->grassMap[index] : 0.5;
 	const uint32_t wx = _position.x * CHUNK_SIZE + x;
 	const uint32_t wz = _position.z * CHUNK_SIZE + z;
 	const uint64_t cell = (uint64_t(wx) << 32) | wz;
@@ -234,7 +184,7 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 		return;
 	}
 	if (shaded) return;
-	if ((*_biomeMap)[index] == SAVANNAH && draw(102) < 0.012) {
+	if (_map->biomeMap[index] == SAVANNAH && draw(102) < 0.012) {
 		setBlock(x, y + 1, z, FLOWER_DEAD_BUSH);
 		return;
 	}
@@ -246,10 +196,10 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 	const double density = singles + (forest ? 0.38 : 0.48) * patch;
 	const double roll = draw(11);
 	if (roll >= 2.0 * density) return;
-	const double flowers = *_flowerMask ? (*_flowerMask)[index] : 0.5;
+	const double flowers = _map->flowerMask ? _map->flowerMask[index] : 0.5;
 	// Flower plains shift the patch interiors toward blossoms, keeping
 	// scattered plants in the gaps as sparse as ordinary plains.
-	const double bloom = (*_biomeMap)[index] == FLOWER_PLAINS ? patch : 0.0;
+	const double bloom = _map->biomeMap[index] == FLOWER_PLAINS ? patch : 0.0;
 	const double flowerShare = glm::mix(0.07 + 0.18 * glm::smoothstep(0.42, 0.62, flowers), 0.58, bloom);
 	if (draw(12) >= flowerShare) {
 		setBlock(x, y + 1, z, FLOWER_SHORT_GRASS);
@@ -258,38 +208,21 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 
 	if (roll >= density * (1.0 + bloom)) return;
 	// Replace 60% of patch flowers with grass, preserving scattered singles.
-	if ((*_biomeMap)[index] == SAVANNAH && roll >= singles && draw(13) < 0.60) {
+	if (_map->biomeMap[index] == SAVANNAH && roll >= singles && draw(13) < 0.60) {
 		setBlock(x, y + 1, z, FLOWER_SHORT_GRASS);
 		return;
 	}
-	const double red = *_flowerR ? (*_flowerR)[index] : 0.33;
-	const double yellow = *_flowerY ? (*_flowerY)[index] : 0.33;
-	const double blue = *_flowerB ? (*_flowerB)[index] : 0.34;
+	const double red = _map->flowerR ? _map->flowerR[index] : 0.33;
+	const double yellow = _map->flowerY ? _map->flowerY[index] : 0.33;
+	const double blue = _map->flowerB ? _map->flowerB[index] : 0.34;
 	const double pick = draw(502) * (red + yellow + blue);
 	const char flower = pick < red ? FLOWER_POPPY : pick < red + yellow ? FLOWER_DANDELION : FLOWER_CYAN;
 	setBlock(x, y + 1, z, flower);
 }
 
-void SubChunk::loadMountain(int x, int z, size_t ground)
-{
-	int y = ground - _position.y * CHUNK_SIZE;
-
-	if (getBlock({x, y, z}) != AIR)
-		setBlock(x, y, z, SNOW);
-	for (int i = 1; i <= 5; i++)
-		if (getBlock({x, y - (i * _resolution), z}) != AIR)
-			setBlock(x, y - (i * _resolution), z, SNOW);
-}
-
 void SubChunk::loadDesert(int x, int z, size_t ground)
 {
 	int y = ground - _position.y * CHUNK_SIZE;
-
-	if (getBlock({x, y, z}) != AIR)
-		setBlock(x, y, z, SAND);
-	for (int i = 1; i <= 4; i++)
-		if (getBlock({x, y - (i * _resolution), z}) != AIR)
-			setBlock(x, y - (i * _resolution), z, SAND);
 
 	// Decorations: cactus columns and rare dead bushes
 	// Deterministic RNG
@@ -311,71 +244,19 @@ void SubChunk::loadDesert(int x, int z, size_t ground)
 	const int WX = x + _position.x * CHUNK_SIZE;
 	const int WZ = z + _position.z * CHUNK_SIZE;
 
-	// Decorations must be generated by the layer containing both the sand and
-	// the plant cell.  At a vertical boundary getBlock() treats the adjacent
-	// layer as out of range, so every layer could otherwise independently place
-	// a plant and a cactus from one layer could overwrite a dead bush in the
-	// next one.
-	if (y < 0 || y + 1 >= CHUNK_SIZE)
-		return;
-
-	if (getBlock({x, y+1, z}) != AIR)
-		return;
-
-	double rCac = rand01(WX, WZ, 101);
-	double rBush = rand01(WX, WZ, 102);
-
-	// Try cactus first (sparser)
-	if (rCac < 0.006) {
-		int h = 2 + (int)std::floor(rand01(WX, WZ, 103) * 3.0); // 2..4
-		// Ensure vertical clearance
-		for (int i = 1; i <= h; ++i) {
-			if (y + i >= CHUNK_SIZE) { h = i - 1; break; }
-			if (getBlock({x, y + i, z}) != AIR) { h = i - 1; break; }
-		}
-		if (h >= 1) {
-			for (int i = 1; i <= h; ++i) setBlock(x, y + i, z, CACTUS);
-			return;
-		}
+	if (rand01(WX, WZ, 101) < 0.006) {
+		const int h = 2 + int(rand01(WX, WZ, 103) * 3);
+		for (int i = 1; i <= h; ++i) setBlockInLayer(x, y + i, z, CACTUS);
+	} else if (rand01(WX, WZ, 102) < 0.012) {
+		setBlockInLayer(x, y + 1, z, FLOWER_DEAD_BUSH);
 	}
-	// Otherwise, small chance for dead bush
-	if (rBush < 0.012) {
-		setBlock(x, y + 1, z, FLOWER_DEAD_BUSH);
-	}
-}
-
-void SubChunk::loadBeach(int x, int z, size_t ground)
-{
-	// Nudge beaches up to meet sea level to avoid lower-than-water beaches
-	int beachTopWorldY = std::max((int)ground, (int)OCEAN_HEIGHT);
-
-	// Fill from existing ground up to beachTopWorldY with sand
-	for (int wy = (int)ground; wy <= beachTopWorldY; ++wy)
-		setBlockInLayer(x, wy - _position.y * CHUNK_SIZE, z, SAND);
-
-	// Add a little thickness below
-	for (int i = 1; i <= 2; ++i)
-		setBlockInLayer(x, (beachTopWorldY - i) - _position.y * CHUNK_SIZE, z, SAND);
-}
-
-void SubChunk::loadSnowy(int x, int z, size_t ground)
-{
-	int y = ground - _position.y * CHUNK_SIZE;
-
-	// Snow on top, frozen soil below
-	if (getBlock({x, y, z}) != AIR)
-		setBlock(x, y, z, SNOW);
-	for (int i = 1; i <= 5; i++)
-		if (getBlock({x, y - (i * _resolution), z}) != AIR)
-			setBlock(x, y - (i * _resolution), z, SNOW);
 }
 
 void SubChunk::loadSnowForest(int x, int z, size_t ground)
 {
-	loadSnowy(x, z, ground);
 	const int y = int(ground) - _position.y * CHUNK_SIZE;
-	if (_resolution != 1 || y < 0 || y >= CHUNK_SIZE || getBlock({x, y, z}) != SNOW) return;
-	if ((*_treeMap)[z * CHUNK_SIZE + x] > 0.64) return;
+	if (y + 1 < 0 || y + 1 >= CHUNK_SIZE || getBlock({x, y + 1, z}) != AIR) return;
+	if (_map->treeMap[z * CHUNK_SIZE + x] > 0.64) return;
 	const uint32_t wx = _position.x * CHUNK_SIZE + x;
 	const uint32_t wz = _position.z * CHUNK_SIZE + z;
 	const uint64_t cell = (uint64_t(wx) << 32) | wz;
@@ -402,7 +283,7 @@ void SubChunk::loadSavannahTree(const TreeSite& site, std::array<bool, CHUNK_SIZ
 		const int x = cell.x - cell.x % _resolution, z = cell.y - cell.y % _resolution;
 		const int index = z * CHUNK_SIZE + x;
 		const int lowest = ground + h - (requireLeafBelow ? 1 : 0);
-		if (lowest <= int((*_heightMap)[index])) return;
+		if (lowest <= _map->groundAt(index, _resolution)) return;
 		shade[index] = true;
 		setBlockInLayer(x, ground + h - bottom, z, block);
 	};
@@ -451,9 +332,10 @@ void SubChunk::loadSavannahTree(const TreeSite& site, std::array<bool, CHUNK_SIZ
 void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 {
 	const int bottom = _position.y * CHUNK_SIZE;
-	for (const TreeSite& site : *_broadleafSites) {
+	for (const TreeSite& site : _map->broadleafSites) {
 		const int cx = site.ground.x, cz = site.ground.z;
 		const int ground = site.ground.y - site.ground.y % _resolution;
+		if (ground < OCEAN_HEIGHT - OCEAN_HEIGHT % _resolution) continue;
 		// Favor the original two exposed logs, with occasional shorter and taller oaks.
 		constexpr int exposedLogs[] = {1, 2, 2, 2, 2, 3, 3, 4};
 		const int height = site.savannah ? 11 : exposedLogs[(site.variant >> 16) % 8] + 4;
@@ -487,7 +369,7 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 				x -= x % _resolution;
 				z -= z % _resolution;
 				const int index = z * CHUNK_SIZE + x;
-				if (ground + h <= int((*_heightMap)[index])) continue;
+				if (ground + h <= _map->groundAt(index, _resolution)) continue;
 				shade[index] = true;
 				const bool trunk = belowTop >= 2 && x <= cx && cx < x + _resolution && z <= cz && cz < z + _resolution;
 				setBlockInLayer(x, y, z, trunk ? OAK_LOG : LEAF);
@@ -512,13 +394,13 @@ void SubChunk::loadSavannahPool(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& pool)
 	const int cx = 6 + int((hash >> 8) % (CHUNK_SIZE - 12));
 	const int cz = 6 + int((hash >> 16) % (CHUNK_SIZE - 12));
 	const int center = cz * CHUNK_SIZE + cx;
-	if ((*_biomeMap)[center] != SAVANNAH) return;
+	if (_map->biomeMap[center] != SAVANNAH) return;
 	const int bottom = _position.y * CHUNK_SIZE;
-	const int height = int((*_heightMap)[center]);
+	const int height = int(_map->heightMap[center]);
 	if (height + 2 < bottom || height - 4 >= bottom + CHUNK_SIZE) return;
 	const int rx = 3 + int((hash >> 24) % 2);
 	const int rz = 2 + int((hash >> 32) % 3);
-	for (const TreeSite& tree : *_broadleafSites)
+	for (const TreeSite& tree : _map->broadleafSites)
 		if (std::abs(tree.ground.x - cx) <= rx + 1 && std::abs(tree.ground.z - cz) <= rz + 1) return;
 
 	// Use the lowest bank as the waterline and reject steep sites or open caves.
@@ -526,10 +408,10 @@ void SubChunk::loadSavannahPool(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& pool)
 	for (int z = cz - rz - 1; z <= cz + rz + 1; ++z)
 	for (int x = cx - rx - 1; x <= cx + rx + 1; ++x) {
 		const int i = z * CHUNK_SIZE + x;
-		if ((*_biomeMap)[i] != SAVANNAH) return;
-		level = std::min(level, int((*_heightMap)[i]));
-		highest = std::max(highest, int((*_heightMap)[i]));
-		if (highest - level > 2) return;
+		if (_map->biomeMap[i] != SAVANNAH || !_map->gapsAt(i).empty()) return;
+		level = std::min(level, int(_map->heightMap[i]));
+		highest = std::max(highest, int(_map->heightMap[i]));
+		if (level < OCEAN_HEIGHT || highest - level > 2) return;
 	}
 	if (CAVES) {
 		for (int z = cz - rz - 1; z <= cz + rz + 1; ++z)
@@ -548,7 +430,7 @@ void SubChunk::loadSavannahPool(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& pool)
 		pool[i] = true;
 		const int bed = level - (distance < 0.35 ? 2 : 1);
 		setBlockInLayer(x, bed - bottom, z, SAND);
-		for (int y = bed + 1; y <= int((*_heightMap)[i]); ++y)
+		for (int y = bed + 1; y <= int(_map->heightMap[i]); ++y)
 			setBlockInLayer(x, y - bottom, z, y <= level ? WATER : AIR);
 	}
 }
@@ -565,53 +447,43 @@ void SubChunk::loadBiome(int prevResolution)
 	{
 		for (int z = 0; z < CHUNK_SIZE ; z += _resolution)
 		{
-			if (pool[z * CHUNK_SIZE + x]) continue;
-			Biome biome = (*_biomeMap)[z * CHUNK_SIZE + x];
-			// Keep at least one seafloor cell above the bedrock cell, even for
-			// an unusually low height sample or a coarse LOD.
-			int surfaceLevel = std::max(_resolution, int((*_heightMap)[z * CHUNK_SIZE + x]));
-			surfaceLevel -= surfaceLevel % _resolution;
-			int adjustOceanHeight = OCEAN_HEIGHT - (OCEAN_HEIGHT % _resolution);
-			// These biomes only touch their local cap (trees require local grass).
-			// Other layers would just query out-of-range AIR five or six times.
-			if (isPlains(biome) || biome == SAVANNAH || biome == FOREST || isSnowForest(biome) || biome == MOUNTAINS || biome == SNOWY) {
-				int bottom = _position.y*CHUNK_SIZE;
-				if (surfaceLevel < bottom-(_resolution-1) || surfaceLevel-5*_resolution >= bottom+CHUNK_SIZE)
-					continue;
+			const int i = z * CHUNK_SIZE + x;
+			if (pool[i]) continue;
+			const Biome biome = _map->biomeMap[i];
+			const int ground = std::max(_resolution, _map->groundAt(i, _resolution));
+			const int seaLevel = OCEAN_HEIGHT - OCEAN_HEIGHT % _resolution;
+			const int bottom = _position.y * CHUNK_SIZE;
+			for (const auto& gap : _map->gapsAt(i)) {
+				const int first = std::max(bottom, (gap.first + _resolution - 1) / _resolution * _resolution);
+				const int last = std::min({seaLevel, gap.last, bottom + CHUNK_SIZE - 1});
+				for (int y = first; y <= last; y += _resolution) setBlockInLayer(x, y-bottom, z, WATER);
 			}
-			if (CAVES && _resolution == 1 && biome != OCEAN && biome != RIVER && _chunk.surfaceCave(x,z))
+			if (biome == OCEAN || biome == RIVER || ground < seaLevel) {
+				loadOcean(x, z, ground, seaLevel);
 				continue;
-			switch (biome)
-			{
-				case PLAINS:
-				case SAVANNAH:
-				case FLOWER_PLAINS:
-				case FOREST:
-					loadGroundCover(x, z, surfaceLevel, shade[z * CHUNK_SIZE + x]);
-					break ;
-				case DESERT:
-					loadDesert(x, z, surfaceLevel);
-					break;
-				case MOUNTAINS:
-					loadMountain(x, z, surfaceLevel);
-					break;
-				case SNOWY:
-					loadSnowy(x, z, surfaceLevel);
-					break;
-				case SNOW_FOREST:
-				case DENSE_SNOW_FOREST:
-					loadSnowForest(x, z, surfaceLevel);
-					break;
-				case RIVER:
-				case OCEAN:
-					loadOcean(x, z, surfaceLevel, adjustOceanHeight);
-					break;
-				case BEACH:
-					loadBeach(x, z, surfaceLevel);
-					break;
-				default :
-					break;
 			}
+			// Each layer writes its own slice of the soil and plants, including
+			// a cactus or flower whose supporting block is in the layer below.
+			if (ground + 4 < bottom || ground - 5 >= bottom + CHUNK_SIZE) continue;
+			if (CAVES && _resolution == 1 && _chunk.surfaceCave(x,z)) continue;
+			const bool snow = biome == MOUNTAINS || biome == SNOWY || isSnowForest(biome);
+			const char cap = snow ? SNOW : (biome == DESERT || biome == BEACH) ? SAND : GRASS;
+			// Soil follows sky-facing rock. Leave sheltered floors and the
+			// underside of thin ledges bare, even across a vertical chunk seam.
+			int base = ground - (snow ? 5 : 4);
+			for (const auto& gap : _map->gapsAt(i)) {
+				if (gap.first > ground) break;
+				base = std::max(base, std::min(ground, gap.last + 2));
+			}
+			for (int y = ground; y >= base; y -= _resolution) {
+				const int local = y - bottom;
+				if (local >= 0 && local < CHUNK_SIZE && getBlock({x,local,z}) == STONE)
+					setBlock(x, local, z, (y == ground || cap != GRASS) ? cap : DIRT);
+			}
+			if (_resolution != 1) continue;
+			if (cap == GRASS) loadGroundCover(x, z, ground, shade[i]);
+			else if (biome == DESERT) loadDesert(x, z, ground);
+			else if (isSnowForest(biome)) loadSnowForest(x, z, ground);
 		}
 	}
 	// Cave water is isolated from the surface biome pass and regenerated at LOD 1.
@@ -626,7 +498,7 @@ void SubChunk::loadBiome(int prevResolution)
 			// getHeight changes its noise settings. Use a private sampler rather than
 			// racing the loader's terrain sampler on generation workers.
 			std::unique_ptr<NoiseGenerator> terrain;
-			struct GeometryColumn { CaveGenerator::Column cave; int openBottom; };
+			struct GeometryColumn { CaveGenerator::Column cave; int protectedFrom; };
 			std::unordered_map<CaveWaterPos,GeometryColumn,CaveWaterPosHash> columns;
 			CaveWaterGrid voxels; // CaveWaterVoxel + 1, 0 = not sampled yet
 			auto sample = [&](CaveWaterPos p) {
@@ -636,16 +508,20 @@ void SubChunk::loadBiome(int prevResolution)
 				if (it == columns.end()) {
 					int x = p.x-origin.x, z = p.z-origin.z;
 					bool local = x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE;
-					if (!local && !terrain) terrain = std::make_unique<NoiseGenerator>(water.seed());
-					auto c = local ? _chunk.caveColumn(x,z)
-						: _caveGen.prepareColumn(p.x,p.z,int(terrain->getHeight({p.x,p.z})));
-					int height = c.surfaceY;
-					int bottom = height+1;
+					SurfaceColumn border{};
+					if (!local) {
+						if (!terrain) terrain = std::make_unique<NoiseGenerator>(water.seed());
+						border = terrain->getSurfaceColumn({p.x,p.z});
+					}
+					const auto c = local ? _chunk.caveColumn(x,z) : _caveGen.prepareColumn(p.x,p.z,border.top);
+					const auto& gaps = local ? _map->gapsAt(z*CHUNK_SIZE+x) : border.gaps;
+					const int floor = gaps.empty() ? c.surfaceY : gaps.front().first - 1;
+					int bottom = floor + 1;
 					while (bottom > 1 && _caveGen.classify(c,bottom-1) != CaveKind::Solid) --bottom;
-					it = columns.emplace(coord,GeometryColumn{c,bottom}).first;
+					it = columns.emplace(coord, GeometryColumn{c, std::min(bottom, floor - settings.minimumUndergroundDepth)}).first;
 				}
 				const auto& c = it->second;
-				auto voxel = p.y >= c.cave.surfaceY-settings.minimumUndergroundDepth || p.y >= c.openBottom
+				auto voxel = p.y >= c.protectedFrom
 					? CaveWaterVoxel::Protected
 					: _caveGen.classify(c.cave,p.y) == CaveKind::Solid ? CaveWaterVoxel::Solid : CaveWaterVoxel::Air;
 				voxels.set(p, uint8_t(voxel) + 1);
@@ -676,12 +552,14 @@ void SubChunk::loadOres()
 	const auto& ores = _host.getOreGenerator();
 	const ivec3 origin = _position * CHUNK_SIZE;
 	std::optional<NoiseGenerator> terrain;
-	std::array<std::optional<CaveGenerator::Column>, 64> borderColumns;
+	struct BorderColumn { CaveGenerator::Column cave; SurfaceGaps gaps; };
+	std::array<std::optional<BorderColumn>, 64> borderColumns;
 	auto sample = [&](ivec3 p) {
 		if (p.y <= 0) return OreTerrain::Other;
 		const int x = p.x - origin.x, z = p.z - origin.z;
 		const CaveGenerator::Column* column;
 		if (x >= 0 && x < CHUNK_SIZE && z >= 0 && z < CHUNK_SIZE) {
+			if (inSurfaceGap(_map->gapsAt(z * CHUNK_SIZE + x), p.y)) return OreTerrain::Other;
 			column = &_chunk.caveColumn(x, z);
 		} else {
 			// World geometry beyond this column comes from the same height
@@ -689,9 +567,12 @@ void SubChunk::loadOres()
 			if (!terrain) terrain.emplace(ores.seed());
 			const size_t index = (uint32_t(p.x) * 73856093u ^ uint32_t(p.z) * 83492791u) % borderColumns.size();
 			auto& cached = borderColumns[index];
-			if (!cached || cached->x != p.x || cached->z != p.z)
-				cached = _caveGen.prepareColumn(p.x, p.z, int(terrain->getHeight({p.x, p.z})));
-			column = &*cached;
+			if (!cached || cached->cave.x != p.x || cached->cave.z != p.z) {
+				auto surface = terrain->getSurfaceColumn({p.x, p.z});
+				cached = BorderColumn{_caveGen.prepareColumn(p.x, p.z, surface.top), std::move(surface.gaps)};
+			}
+			if (inSurfaceGap(cached->gaps, p.y)) return OreTerrain::Other;
+			column = &cached->cave;
 		}
 		if (p.y > column->surfaceY) return OreTerrain::Other;
 		return CAVES && _caveGen.classify(*column, p.y) != CaveKind::Solid ? OreTerrain::Cave : OreTerrain::Stone;
@@ -707,56 +588,6 @@ void SubChunk::loadOres()
 	}, sample);
 }
 
-
-// void SubChunk::loadBiome(int prevResolution)
-// {
-// 	(void)prevResolution
-// ;	NoiseGenerator &noisegen = _host.getNoiseGenerator();
-// 	noisegen.setNoiseData({
-// 		1.0, 0.9, 0.02, 0.5, 12
-// 	});
-
-// 	const int adjustOceanHeight = OCEAN_HEIGHT - (OCEAN_HEIGHT % _resolution);
-
-// 	for (int x = 0; x < CHUNK_SIZE ; x += _resolution)
-// 	{
-// 		for (int z = 0; z < CHUNK_SIZE ; z += _resolution)
-// 		{
-// 			double ground = (*_heightMap)[z * CHUNK_SIZE + x];
-// 			ground = ground - (int(ground) % _resolution);
-		
-// 			if (ground <= OCEAN_HEIGHT)
-// 				loadOcean(x, z, ground + 3, adjustOceanHeight);
-// 			else if (ground >= MOUNT_HEIGHT + (noisegen.noise(x + _position.x * CHUNK_SIZE, z + _position.z * CHUNK_SIZE) * 15))
-// 				loadMountain(x, z, ground);
-// 			else if (ground)
-// 				loadPlaine(x, z, ground);
-// 		}
-// 	}
-
-// 	for (int x = 0; x < CHUNK_SIZE; ++x) {
-// 		for (int z = 0; z < CHUNK_SIZE; ++z) {
-// 			const int ground = (int)(*_heightMap)[z * CHUNK_SIZE + x];
-
-// 			// snap to the same quantization used during terrain write
-// 			const int groundSnap = ground - (ground % _resolution);
-
-// 			// local to this subchunk
-// 			const int yLocal = groundSnap - _position.y * CHUNK_SIZE;
-// 			if (yLocal < 0 || yLocal >= CHUNK_SIZE) continue;
-
-// 			// only plant on grass
-// 			if (getBlock({x, yLocal, z}) != GRASS) continue;
-
-// 			const double treeP = (*_treeMap)[z * CHUNK_SIZE + x];
-// 			if (treeP <= 0.72) continue;
-
-// 			// base just above groundSnap
-// 			plantSpruce(x, yLocal + 1, z);
-// 		}
-// 	}
-// 	_isFullyLoaded = true;
-// }
 
 SubChunk::~SubChunk()
 {
@@ -990,11 +821,7 @@ void SubChunk::updateResolution(int resolution, PerlinMap *perlinMap)
 	markLoaded(false);
 
 	int prevResolution = _resolution;
-	_broadleafSites = &perlinMap->broadleafSites;
-	_spruces = &perlinMap->spruces;
-	_heightMap = &perlinMap->heightMap;
-	_biomeMap  = &perlinMap->biomeMap;
-	_treeMap   = &perlinMap->treeMap;
+	adoptMap(perlinMap);
 
 	// Prepare fresh storage for new LOD, then atomically publish shape + buffer
 	int newChunkSize = CHUNK_SIZE / std::max(1, resolution);

@@ -63,6 +63,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				WorldSave.cpp			\
 				Net.cpp					\
 				NoiseGenerator.cpp		\
+				SurfaceTerrain.cpp		\
 				UI.cpp					\
 				SplineInterpolator.cpp	\
 				ChunkManager.cpp		\
@@ -92,7 +93,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o FallingBlocks.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o FallingBlocks.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o SurfaceTerrain.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o OreGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -416,6 +417,13 @@ test-caves:
 	/tmp/ft_vox-caves-test /tmp/ft_vox-caves.ppm
 
 test: test-caves
+
+.PHONY: test-surface-terrain
+test-surface-terrain: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/surface_terrain.cpp $^ -o /tmp/ft_vox-surface-terrain-test $(LDFLAGS)
+	/tmp/ft_vox-surface-terrain-test
+
+test: test-surface-terrain
 
 .PHONY: test-caves-integration
 test-caves-integration: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
@@ -743,7 +751,7 @@ test: test-server-chunks
 .PHONY: test-server
 test-server: $(SERVER_NAME)
 	! ldd ./$(SERVER_NAME) | grep -iE 'libGL|glfw|X11'
-	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 218af6d0145cfeb8
+	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 2927bae55ca78547
 	@echo "Server builds without GL and matches the golden hash passed"
 
 test: test-server

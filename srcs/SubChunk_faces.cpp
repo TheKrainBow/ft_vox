@@ -633,7 +633,7 @@ void SubChunk::sendFacesToDisplay()
 						addBlock(DIAMOND_ORE, ivec3(x, y, z), T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE, T_DIAMOND_ORE);
 						break;
 					case GRASS: {
-						const bool dry = *_biomeMap && (*_biomeMap)[z * CHUNK_SIZE + x] == SAVANNAH;
+						const bool dry = _map->biomeMap && _map->biomeMap[z * CHUNK_SIZE + x] == SAVANNAH;
 						const auto side = dry ? T_DRY_GRASS_SIDE : T_GRASS_SIDE;
 						addBlock(GRASS, ivec3(x, y, z), T_DIRT, dry ? T_DRY_GRASS_TOP : T_GRASS_TOP,
 							side, side, side, side);

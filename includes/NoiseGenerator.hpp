@@ -3,6 +3,7 @@
 #include "Core.hpp"
 #include "define.hpp"
 #include "SplineInterpolator.hpp"
+#include "SurfaceTerrain.hpp"
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
@@ -76,7 +77,16 @@ class NoiseGenerator {
 		struct PerlinMap {
 			std::vector<TreeSite> broadleafSites;
 			std::vector<ivec3> spruces; // Local x/z, world ground height
-			double *heightMap = nullptr;
+			double *heightMap = nullptr; // highest solid density sample, before cave carving
+			std::unordered_map<int, SurfaceGaps> gaps; // only columns with an undercut
+			const SurfaceGaps& gapsAt(int index) const {
+				static const SurfaceGaps empty;
+				const auto it = gaps.find(index);
+				return it == gaps.end() ? empty : it->second;
+			}
+			int groundAt(int index, int step) const {
+				return sampledSurfaceTop(int(heightMap[index]), gapsAt(index), step);
+			}
 			float *treeMap = nullptr;
 			float *grassMap = nullptr;           // probability for short grass
 			float *flowerMask = nullptr;        // overall flower density mask
@@ -122,7 +132,8 @@ class NoiseGenerator {
 		void setNoiseData(const NoiseData &data);
 		void removePerlinMap(int x, int z);
 		ivec2 getBorderWarping(double x, double z);
-		double getHeight(ivec2 pos);
+		double getHeight(ivec2 pos); // 2D biome/elevation baseline
+		SurfaceColumn getSurfaceColumn(ivec2 pos, double* baseline = nullptr);
 		double getContinentalNoise(ivec2 pos);
 
 		// Biomes
@@ -132,6 +143,9 @@ class NoiseGenerator {
 		Biome getBiome(ivec2 pos, double height);
 		double getTreeProbability(ivec2 pos);
 	private:
+		SurfaceTerrain _surface;
+		double baselineHeight(ivec2 pos, double& roughness, double& erosion);
+		void buildTerrainCell(PerlinMap* map, int x, int z);
 		double singleNoise(double x, double y) const;
 		double fade(double t) const;
 		double lerp(double a, double b, double t) const;

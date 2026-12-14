@@ -272,7 +272,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		// Hover above a random spot, looking slightly down, gravity off.
 		std::uniform_int_distribution<int> coord(-10000, 10000);
 		const ivec2 pos(coord(_rng), coord(_rng));
-		const float ground = std::max<float>(float(_world->noise.getHeight(pos)), float(OCEAN_HEIGHT));
+		const float ground = std::max<float>(float(_world->noise.getSurfaceColumn(pos).top), float(OCEAN_HEIGHT));
 		_world->camera.setPos(-float(pos.x), -(ground + 20.0f), -float(pos.y));
 		_world->camera.rotate(0.0f, -15.0f, 1.0);
 		gravity = false;
@@ -3303,11 +3303,13 @@ int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 		case FLOWER_POPPY: return _layerPoppy;
 		case FLOWER_DANDELION: return _layerDandelion;
 		case FLOWER_CYAN: return _layerCyan;
-		case FLOWER_SHORT_GRASS:
+		case FLOWER_SHORT_GRASS: {
+			const ivec2 pos(cell.x, cell.z);
 			// Bit 8 carries the dry tint separately from the texture layer.
-			if (_world->noise.getBiome({cell.x, cell.z}, cell.y - 1) == SAVANNAH)
+			if (_world->noise.getBiome(pos, _world->noise.getHeight(pos)) == SAVANNAH)
 				return flowerShortGrassLayer | 256;
 			return flowerShortGrassLayer;
+		}
 		case FLOWER_DEAD_BUSH: return _layerDeadBush;
 		case RED_MUSHROOM: return _layerRedMushroom;
 		case BROWN_MUSHROOM: return _layerBrownMushroom;
@@ -4519,8 +4521,8 @@ void StoneEngine::updateTerrainHeights()
 		std::vector<float> heights(size_t(TERRAIN_MAP * TERRAIN_MAP));
 		for (int z = 0; z < TERRAIN_MAP; ++z)
 			for (int x = 0; x < TERRAIN_MAP; ++x)
-				heights[size_t(z * TERRAIN_MAP + x)] = float(std::max(double(OCEAN_HEIGHT),
-					noise.getHeight({corner.x + x * TERRAIN_STEP, corner.y + z * TERRAIN_STEP})));
+				heights[size_t(z * TERRAIN_MAP + x)] = float(std::max(OCEAN_HEIGHT,
+					noise.getSurfaceColumn({corner.x + x * TERRAIN_STEP, corner.y + z * TERRAIN_STEP}).top));
 		return heights;
 	});
 }

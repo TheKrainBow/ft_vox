@@ -46,8 +46,12 @@ int main(int argc, char** argv) {
 			assert(chunk.getSubChunk(0)->getBlock({x,0,z}) == BEDROCK);
 			for (int y = 1; y <= height - 7; ++y) {
 				char block = chunk.getSubChunk(y/32)->getBlock({x,y%32,z});
-				bool air = caves.classify(column,y) != CaveKind::Solid;
+				bool air = inSurfaceGap(map->gapsAt(z*32+x), y) || caves.classify(column,y) != CaveKind::Solid;
 				char dryBlock = dry.getSubChunk(y/32)->getBlock({x,y%32,z});
+				if (y <= OCEAN_HEIGHT && inSurfaceGap(map->gapsAt(z*32+x), y)) {
+					assert(block == WATER && dryBlock == WATER);
+					continue;
+				}
 				assert(dryBlock == (air ? AIR : STONE));
 				if (block == WATER) {
 					++waterVoxels;
@@ -62,7 +66,7 @@ int main(int argc, char** argv) {
 				++checked;
 				if (air && x == 0) {
 					int nx = cx * 32 - 1, nz = cz * 32 + z;
-					if (caves.isAir(nx,y,nz,int(terrain.getHeight({nx,nz})))) ++crossings;
+					if (caves.isAir(nx,y,nz,terrain.getSurfaceColumn({nx,nz}).top)) ++crossings;
 				}
 			}
 			// Every surface block and ocean source must match the disabled baseline.
@@ -86,7 +90,7 @@ int main(int argc, char** argv) {
 		for (auto d : {glm::ivec3(1,0,0),glm::ivec3(-1,0,0),glm::ivec3(0,0,1),glm::ivec3(0,0,-1),glm::ivec3(0,-1,0)}) {
 			int nx=x+d.x, ny=y+d.y, nz=z+d.z;
 			if (nx < -128 || nx >= 160 || nz < -128 || nz >= 160) continue;
-			if (caves.isAir(nx,ny,nz,int(terrain.getHeight({nx,nz}))) && !waterPositions.count({nx,ny,nz})) {
+			if (caves.isAir(nx,ny,nz,terrain.getSurfaceColumn({nx,nz}).top) && !waterPositions.count({nx,ny,nz})) {
 				assert(d.y == 0);
 				++exits;
 				mouth = {nx,ny,nz};
@@ -95,9 +99,9 @@ int main(int argc, char** argv) {
 		if (!exits) continue;
 		++springs;
 		assert(exits == 1);
-		int height = int(terrain.getHeight({x,z}));
+		int height = terrain.getSurfaceColumn({x,z}).top;
 		assert(!caves.isAir(x,y,z,height) && !caves.isAir(x,y+1,z,height));
-		int mouthHeight = int(terrain.getHeight({mouth.x,mouth.z}));
+		int mouthHeight = terrain.getSurfaceColumn({mouth.x,mouth.z}).top;
 		int drop = 1;
 		while (drop <= 16 && caves.isAir(mouth.x,mouth.y-drop,mouth.z,mouthHeight)) ++drop;
 		assert(drop >= 2 && drop <= 16);
@@ -107,11 +111,11 @@ int main(int argc, char** argv) {
 	size_t deepLava=0,lavaSprings=0;
 	for (auto [x,y,z]:lavaPositions) {
 		deepLava+=y<48;
-		int h=int(terrain.getHeight({x,z}));
+		int h=terrain.getSurfaceColumn({x,z}).top;
 		if (caves.isAir(x,y,z,h)) continue;
 		int exits=0;
 		for (auto d:{ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1)})
-			exits+=caves.isAir(x+d.x,y,z+d.y,int(terrain.getHeight({x+d.x,z+d.y})));
+			exits+=caves.isAir(x+d.x,y,z+d.y,terrain.getSurfaceColumn({x+d.x,z+d.y}).top);
 		if (!exits) continue;
 		assert(exits==1 && !caves.isAir(x,y+1,z,h) && !caves.isAir(x,y-1,z,h));
 		++lavaSprings;
@@ -177,11 +181,11 @@ int main(int argc, char** argv) {
 		const ivec2 local = site.pos - column * CHUNK_SIZE;
 		double height = terrain.getHeight(site.pos);
 		assert(terrain.getBiome(site.pos,height) == site.biome);
-		int ground = int(height);
+		int ground = terrain.getSurfaceColumn(site.pos).top;
 		Chunk chunk(column,terrain.getPerlinMap(column),caves,loader,pool,1);
 		chunk.loadBlocks();
 		auto* surface = chunk.getSubChunk(ground/CHUNK_SIZE);
-		assert(surface && surface->getBlock({local.x,ground%CHUNK_SIZE,local.y}) == site.cap);
+		assert(surface && surface->getBlock({local.x,ground%CHUNK_SIZE,local.y}) == (ground < OCEAN_HEIGHT ? SAND : site.cap));
 	}
 	std::cout << "Production chunks: " << checked << " underground stone/air checks, "
 		<< lavaVoxels << " cave lava voxels (" << deepLava << " below Y48, " << lavaSprings << " wall springs), " << waterVoxels << " cave water voxels in " << wetChunks << "/81 chunks, " << springs << " water wall springs, " << crossings << " border crossings, " << openings << " preserved biome mouths; "

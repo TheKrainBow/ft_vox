@@ -1,7 +1,7 @@
 #include "NoiseGenerator.hpp"
 #include "DetMath.hpp"
 
-NoiseGenerator::NoiseGenerator(size_t seed): _seed(seed)
+NoiseGenerator::NoiseGenerator(size_t seed): _surface(seed), _seed(seed)
 {
 	// Initialize permutation table
 	std::vector<int> p(256);
@@ -278,11 +278,25 @@ double smoothBlend(double a, double b, double blendFactor)
 
 double NoiseGenerator::getHeight(ivec2 pos)
 {
+	double roughness, erosion;
+	return baselineHeight(pos, roughness, erosion);
+}
+
+SurfaceColumn NoiseGenerator::getSurfaceColumn(ivec2 pos, double* baseline)
+{
+	double roughness, erosion;
+	const double height = baselineHeight(pos, roughness, erosion);
+	if (baseline) *baseline = height;
+	return _surface.column(pos.x, pos.y, height, roughness, erosion);
+}
+
+double NoiseGenerator::baselineHeight(ivec2 pos, double& roughness, double& erosionNoise)
+{
 	const ivec2 world = pos;
 	pos = getBorderWarping(pos.x, pos.y);
 	double continentalNoise = getContinentalNoise(pos);
 	double surfaceHeight = spline.continentalSpline.interpolate(continentalNoise);
-	double erosionNoise = getErosionNoise(pos);
+	erosionNoise = getErosionNoise(pos);
 	double erosionHeight = spline.erosionSpline.interpolate(erosionNoise);
 	double erosionMask = (erosionNoise + 1.0) * 0.5;
 	double peaksNoise = getPeaksValleysNoise(pos);
@@ -324,7 +338,7 @@ double NoiseGenerator::getHeight(ivec2 pos)
 	double v = 0.8 * world.x + 0.6 * world.y + 33 * detail;
 	double rise = singleNoise(u * 0.009 + 18.3, v * 0.006 - 2.9);
 	double knoll = singleNoise((v + 12 * rise) * 0.025 + 8.6, u * 0.021 - 1.4);
-	double roughness = singleNoise(world.x * 0.0028 + 30.1, world.y * 0.0028 - 12.9);
+	roughness = singleNoise(world.x * 0.0028 + 30.1, world.y * 0.0028 - 12.9);
 	// Sheltered plains retain quiet stretches. Exposed slopes carry more relief.
 	double amplitude = smoothBlend(1.0, 9.0, ramp(roughness, -0.5, 0.45)) + 4.0 * flank;
 	land += amplitude * (rise + 0.34 * knoll);
@@ -356,6 +370,20 @@ double NoiseGenerator::getHeight(ivec2 pos)
 	return std::max(1.0, smoothBlend(floor, land, ramp(coast, -0.24, 0.04)));
 }
 
+void NoiseGenerator::buildTerrainCell(PerlinMap* map, int x, int z)
+{
+	const ivec2 pos = map->position * map->size + ivec2(x, z);
+	const int i = z * map->size + x;
+	double baseline;
+	auto column = getSurfaceColumn(pos, &baseline);
+	map->heightMap[i] = column.top;
+	map->biomeMap[i] = getBiome(pos, baseline);
+	const int floor = column.gaps.empty() ? column.top : column.gaps.front().first - 1;
+	map->lowest = std::min(map->lowest, double(floor));
+	map->heighest = std::max(map->heighest, double(column.top));
+	if (!column.gaps.empty()) map->gaps.emplace(i, std::move(column.gaps));
+}
+
 void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution)
 {
 	if (!map || newResolution >= map->resolution)
@@ -371,14 +399,7 @@ void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution
 			if (x % oldResolution == 0 && z % oldResolution == 0)
 				continue;
 
-			double height = getHeight({(map->position.x * map->size) + x, (map->position.y * map->size) + z});
-			Biome biome = getBiome({(map->position.x * map->size) + x, (map->position.y * map->size) + z}, height);
-			map->heightMap[z * map->size + x] = height;
-			map->biomeMap[z * map->size + x] = biome;
-			if (height > map->heighest)
-				map->heighest = height;
-			if (height < map->lowest)
-				map->lowest = height;
+			buildTerrainCell(map, x, z);
 		}
 	}
 
@@ -428,6 +449,7 @@ PerlinMap *NoiseGenerator::adoptPerlinMap(const PerlinMap &finer)
 	copyArray(map->flowerR, finer.flowerR);
 	copyArray(map->flowerY, finer.flowerY);
 	copyArray(map->flowerB, finer.flowerB);
+	map->gaps = finer.gaps;
 	map->broadleafSites = finer.broadleafSites;
 	map->spruces = finer.spruces;
 	map->position = finer.position;
@@ -460,16 +482,7 @@ PerlinMap *NoiseGenerator::buildPerlinMap(ivec2 pos, int size, int resolution)
 	{
 		for (int z = 0; z < size; z += resolution)
 		{
-			int index = z * size + x;
-			double height = getHeight({(pos.x * size) + x, (pos.y * size) + z});
-			Biome biome = getBiome({(map->position.x * map->size) + x, (map->position.y * map->size) + z}, height);
-				
-			map->heightMap[index] = height;
-			map->biomeMap[index] = biome;
-			if (map->heightMap[index] > map->heighest)
-				map->heighest = map->heightMap[index];
-			if (map->heightMap[index] < map->lowest)
-				map->lowest = map->heightMap[index];
+			buildTerrainCell(map, x, z);
 		}
 	}
 	buildTreeMap(map, resolution);
@@ -619,8 +632,9 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 		return float(getTreeProbability(origin + ivec2(x, z)));
 	};
 	auto elevation = [&](int x, int z) {
-		if (cached(x, z)) return map->heightMap[z * size + x];
-		return getHeight(origin + ivec2(x, z));
+		if (cached(x, z)) return map->groundAt(z * size + x, resolution);
+		const auto column = getSurfaceColumn(origin + ivec2(x, z));
+		return sampledSurfaceTop(column.top, column.gaps, resolution);
 	};
 	auto fits = [&](int x, int z, float score, int ground, bool dense) {
 		for (int dz = -2; dz <= 2; ++dz)
@@ -651,16 +665,19 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 		const float score = probability(x, z);
 		if (score <= 0.64) continue;
 		const ivec2 pos = origin + ivec2(x, z);
-		const double height = elevation(x, z);
-		const Biome biome = cached(x, z) ? map->biomeMap[z * size + x] : getBiome(pos, height);
+		const Biome biome = cached(x, z) ? map->biomeMap[z * size + x] : getBiome(pos, getHeight(pos));
 		if (!isSnowForest(biome)) continue;
 		const uint64_t cell = (uint64_t(uint32_t(pos.x)) << 32) | uint32_t(pos.y);
 		const uint64_t hash = detmath::splitmix64(cell ^ _seed);
 		if (biome == SNOW_FOREST && (hash & 1)) continue;
 		// Thin both stands independently of the low bit used for regular forests.
 		if ((hash >> 1) % 100 < 15) continue;
-		const int ground = int(height) / resolution * resolution;
-		if (fits(x, z, score, ground, biome == DENSE_SNOW_FOREST)) map->spruces.push_back({x, ground, z});
+		const int ground = elevation(x, z);
+		if (fits(x, z, score, ground, biome == DENSE_SNOW_FOREST)) {
+			map->spruces.push_back({x, ground, z});
+			// A crown rooted across a cliff can reach above this chunk's terrain.
+			map->heighest = std::max(map->heighest, double(ground));
+		}
 	}
 }
 
@@ -806,8 +823,9 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		const uint64_t score = priority(pos.x, pos.y);
 		// Only the highest 1/64 of samples compete for a trunk.
 		if ((score >> 58) != 63) continue;
-		const double height = getHeight(pos);
-		const Biome biome = getBiome(pos, height);
+		const int res = int(map->resolution);
+		const bool cached = x >= 0 && z >= 0 && x < size && z < size && !(x % res || z % res);
+		const Biome biome = cached ? map->biomeMap[z * size + x] : getBiome(pos, getHeight(pos));
 		if (biome != SAVANNAH && biome != FOREST && !isPlains(biome)) continue;
 		const int reach = biome == SAVANNAH ? TreeSite::savannahReach : TreeSite::oakRadius;
 		if (x < -reach || z < -reach || x >= size + reach || z >= size + reach) continue;
@@ -817,7 +835,15 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		// Thin only after spacing is resolved so forest trees keep their positions.
 		const uint64_t variant = detmath::splitmix64(score);
 		if (isPlains(biome) && detmath::splitmix64(variant) % 26 != 0) continue;
-		map->broadleafSites.push_back({{x, int(height), z}, variant, biome == SAVANNAH});
+		const int sx = x - (x % res + res) % res, sz = z - (z % res + res) % res;
+		int ground;
+		if (sx >= 0 && sz >= 0 && sx < size && sz < size) ground = map->groundAt(sz * size + sx, res);
+		else {
+			const auto column = getSurfaceColumn(map->position * size + ivec2(sx, sz));
+			ground = sampledSurfaceTop(column.top, column.gaps, res);
+		}
+		map->broadleafSites.push_back({{x, ground, z}, variant, biome == SAVANNAH});
+		map->heighest = std::max(map->heighest, double(ground));
 	}
 }
 

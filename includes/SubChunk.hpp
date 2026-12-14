@@ -44,16 +44,7 @@ class SubChunk
 		int							_chunkSize;
 		std::unique_ptr<uint8_t[]>	_blocks; // null: every cell is _uniformBlock
 		uint8_t						_uniformBlock = 0;
-		double						**_heightMap;
-		Biome						**_biomeMap;
-		const std::vector<TreeSite>* _broadleafSites;
-		const std::vector<ivec3>* _spruces;
-		float						**_treeMap;
-		float						**_grassMap;
-		float						**_flowerMask;
-		float						**_flowerR;
-		float						**_flowerY;
-		float						**_flowerB;
+		PerlinMap* _map;
 		GenerationHost				&_host;
 		Chunk						&_chunk;
 
@@ -95,12 +86,8 @@ class SubChunk
 		void loadHeight(int prevResolution);
 		void loadBiome(int prevResolution);
 		void loadOcean(int x, int z, int ground, int seaLevel);
-		void loadPlainsRare(int x, int z, size_t ground);
 		void loadGroundCover(int x, int z, int ground, bool shaded);
-		void loadMountain(int x, int z, size_t ground);
 		void loadDesert(int x, int z, size_t ground);
-		void loadBeach(int x, int z, size_t ground);
-		void loadSnowy(int x, int z, size_t ground);
 		void loadSnowForest(int x, int z, size_t ground);
 		void loadSpruces();
 		void loadSavannahTree(const TreeSite& site, std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
@@ -139,11 +126,7 @@ class SubChunk
 		// Takes the blocks and maps of the same layer generated at another resolution.
 		void adoptResolution(SubChunk& generated, PerlinMap *map);
 		// Reads the column's shared map from now on (it holds the same values).
-		void adoptMap(PerlinMap *map) {
-			_broadleafSites = &map->broadleafSites;
-			_spruces = &map->spruces;
-			_heightMap = &map->heightMap; _biomeMap = &map->biomeMap; _treeMap = &map->treeMap;
-		}
+		void adoptMap(PerlinMap *map) { _map = map; }
 		void clearFaces();
 		std::vector<int> &getVertices();
 		std::vector<int> &getTransparentVertices();

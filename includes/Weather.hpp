@@ -256,14 +256,15 @@ private:
 		static const int OFFSETS[5][2] = {{0, 0}, {-80, -80}, {80, -80}, {-80, 80}, {80, 80}};
 		for (const auto &o : OFFSETS) {
 			const ivec2 p{int(rx * REGION_SIZE + REGION_SIZE / 2 + o[0]), int(rz * REGION_SIZE + REGION_SIZE / 2 + o[1])};
-			const double height = _noise.getHeight(p);
+			double height;
+			const int ground = _noise.getSurfaceColumn(p, &height).top;
 			const BiomeWeather &w = BIOME_WEATHER[_noise.getBiome(p, height)];
 			c.temperature += w.temperature / 5.0;
 			c.dewSpread += w.dewSpread / 5.0;
 			c.coverBias += w.coverBias / 5.0;
 			c.rainChance += w.rainChance / 5.0;
 			c.stability += w.stability / 5.0;
-			c.ground += std::max(height, double(OCEAN_HEIGHT)) / 5.0;
+			c.ground += std::max(ground, OCEAN_HEIGHT) / 5.0;
 			++votes[w.precipitation];
 		}
 		c.precipitation = uint8_t(votes[2] >= 3 ? Precip::SNOWS : votes[0] >= 3 ? Precip::DRY : Precip::RAINS);
