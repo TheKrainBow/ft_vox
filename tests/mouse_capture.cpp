@@ -35,6 +35,7 @@ static void warpAndCheck(Display* display, int x, int y, bool confined,
 
 int main()
 {
+	glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
 	require(glfwInit(), "GLFW initialization failed");
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);

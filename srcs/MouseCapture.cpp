@@ -33,7 +33,9 @@ void MouseCapture::apply(GLFWwindow* window, bool enabled)
 	}
 	glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 #if defined(__linux__)
-	// If GLFW has no X11 display, keep its native pointer constraints.
+	// Other backends handle confinement through GLFW_CURSOR_DISABLED.
+	if (glfwGetPlatform() != GLFW_PLATFORM_X11)
+		return;
 	Display* display = glfwGetX11Display();
 	if (!display)
 		return;

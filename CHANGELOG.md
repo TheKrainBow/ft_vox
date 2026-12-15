@@ -1,4 +1,7 @@
 [next]
+Fixes
+• Fixed an X11 error when the game captures the mouse on Wayland.
+
 World
 • Choose Survival or Creative when creating a world. New players start in the selected mode.
 
