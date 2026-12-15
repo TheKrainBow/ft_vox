@@ -1,4 +1,6 @@
 [next]
+Movement
+• Players fall more slowly than before, with a little more acceleration as they descend
 
 [v1.10.0]
 World

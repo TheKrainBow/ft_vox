@@ -287,12 +287,14 @@ void Player::updateFalling(vec3 &worldPos, int &blockHeight)
 	if (_gravity && !_swimming && _falling)
 	{
 		// Update vertical velocity (per-second units)
-		_fallSpeed -= GRAVITY_PER_SEC * _deltaTime;
+		const float acceleration = _fallSpeed <= 0.0f ? 1.1f * GRAVITY_PER_SEC : GRAVITY_PER_SEC;
+		_fallSpeed -= acceleration * _deltaTime;
 		float decay = std::pow(FALL_DAMP_PER_TICK, TICK_RATE * _deltaTime);
 		_fallSpeed *= decay;
 
 		// Predict next camera world Y using the same scaling as Camera::move via moveCheck
-		glm::vec3 offset(0.0f, -(_fallSpeed * _deltaTime), 0.0f);
+		const float verticalSpeed = _fallSpeed < 0.0f ? 0.6f * _fallSpeed : _fallSpeed;
+		glm::vec3 offset(0.0f, -(verticalSpeed * _deltaTime), 0.0f);
 		float nextEyeY = worldPos.y + legacyToWorld(offset).y;
 
 		// If next step would cross the ground, snap this frame and stop falling

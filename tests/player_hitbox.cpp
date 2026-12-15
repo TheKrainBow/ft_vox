@@ -198,6 +198,19 @@ struct PlayerHitboxTest {
 		assert(ground(-1.9f) == 30); // center over the pit, box still on the ledge
 		assert(ground(-1.5f) == 28);
 
+		// From rest, descent gains 10% more speed per tick before drag.
+		player.setPosition({-1.5f, 31.0f, -4.5f});
+		player._deltaTime = 1.0f / TICK_RATE;
+		player._fallSpeed = 0.0f;
+		float downSpeed = 0.0f;
+		for (int tick = 0; tick < 3; ++tick) {
+			downSpeed = (downSpeed + 1.1f * GRAVITY_PER_SEC * player._deltaTime) * FALL_DAMP_PER_TICK;
+			const float before = player.position().y;
+			player.updatePlayerStates();
+			const float expectedDrop = 10.0f * 0.6f * downSpeed * player._deltaTime;
+			assert(std::abs(before - player.position().y - expectedDrop) < 1e-4f);
+		}
+
 		// The camera follows the player's eye.
 		player.setPosition({-4.5f, 31.0f, -4.5f});
 		const glm::vec3 eye = camera.getWorldPosition();
