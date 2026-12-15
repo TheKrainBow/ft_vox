@@ -86,7 +86,7 @@ void ServerCore::save()
 {
 	if (_config.saveDir.empty()) return;
 	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time,
-		_config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime});
+		_config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime, _config.defaultGameMode});
 	std::unordered_set<ivec2, ivec2_hash> regions;
 	for (ivec2 c : _unsaved) regions.insert({regionOf(c.x), regionOf(c.y)});
 	_unsaved.clear();
@@ -485,6 +485,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	Welcome welcome;
 	welcome.seed = _config.seed;
 	welcome.playerId = client.id;
+	client.gamemode = _config.defaultGameMode;
 	client.inventory = inventory::defaultInventory();
 	if (!_config.saveDir.empty())
 		if (auto saved = save::readPlayer(_config.saveDir, client.name)) {

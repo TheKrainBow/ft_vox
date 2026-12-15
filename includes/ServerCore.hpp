@@ -31,6 +31,7 @@ struct ServerConfig {
 	uint8_t weather = 0;        // /weather: weather::Force, 0 auto
 	uint64_t weatherUntil = 0;  // weather ticks; 0: until /weather auto
 	int64_t skippedTime = 0;    // time-of-day units added by time jumps not counted in weatherTicks (remainders under a tick, before tick 0): the moon phase follows them
+	net::GameMode defaultGameMode = net::GameMode::SURVIVAL;
 	int maxPlayers = 32;
 	float playerDistance = 512.0f; // blocks: entity states go only to players this close
 	int simulationDistance = 8;    // columns around each player the server generates and flows liquids in

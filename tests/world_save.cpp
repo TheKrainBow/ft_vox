@@ -74,10 +74,11 @@ int main() {
 	const std::string dir = save::worldDir("Test");
 	save::WorldInfo info;
 	info.seed = -1234567890123LL; info.time = 1000; info.rules.gravity = false; info.rules.tickRate = 40;
+	info.defaultGameMode = GameMode::CREATIVE;
 	assert(save::writeWorld(dir, info));
 	save::WorldInfo read;
 	assert(save::readWorld(dir, read) && read.seed == info.seed && read.time == 1000 && !read.rules.gravity
-		&& read.rules.tickRate == 40 && read.generator == GENERATOR_VERSION);
+		&& read.defaultGameMode == GameMode::CREATIVE && read.rules.tickRate == 40 && read.generator == GENERATOR_VERSION);
 	assert(save::writeRegion(dir, -1, 0, {{-3, 5, 7, {{1, 2, 64, 'S'}, {31, 0, -5, 0}}}}));
 	auto columns = save::readRegions(dir);
 	assert(columns.size() == 1 && columns[0].x == -3 && columns[0].version == 7 && columns[0].cells.size() == 2
@@ -197,11 +198,15 @@ int main() {
 		config.seed = 42;
 		config.simulationDistance = 0;
 		config.saveDir = world;
+		config.defaultGameMode = GameMode::CREATIVE;
 		ServerCore server(config);
+		assert(welcomeOf(*join(server, "newcomer")).gamemode == uint8_t(GameMode::CREATIVE));
 		const Welcome w = welcomeOf(*join(server, "carol"));
 		assert(w.gamemode == uint8_t(GameMode::SURVIVAL) && w.inventory.slots[0] == inventory::item(BEDROCK, 64)
 			&& w.inventory.slots[35] == inventory::item(STONE, 2) && w.inventory.selected == 3);
 	}
+
+	assert(save::readWorld(world, saved) && saved.defaultGameMode == GameMode::CREATIVE);
 
 	fs::current_path(fs::temp_directory_path());
 	fs::remove_all(root);

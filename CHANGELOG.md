@@ -1,4 +1,7 @@
 [next]
+World
+• Choose Survival or Creative when creating a world. New players start in the selected mode.
+
 Movement
 • Players fall more slowly than before, with a little more acceleration as they descend
 

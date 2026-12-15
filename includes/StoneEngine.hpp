@@ -349,6 +349,7 @@ class StoneEngine {
 		int _selectedWorld = -1, _worldsScroll = 0;
 		bool _confirmDelete = false;
 		std::string _worldNameText;
+		net::GameMode _newWorldMode = net::GameMode::SURVIVAL;
 		std::optional<int> _cliSeed;
 		std::string _seedText;
 		std::mt19937 _rng{std::random_device{}()};

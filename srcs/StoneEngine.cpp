@@ -324,6 +324,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 			if (save::readWorld(config.saveDir, info))
 			{
 				config.rules = info.rules;
+				config.defaultGameMode = info.defaultGameMode;
 				config.time = _world->timeValue = info.time;
 				config.weatherTicks = _world->weatherClock.ticks = info.weatherTicks;
 				config.weather = info.weather;
@@ -386,6 +387,7 @@ void StoneEngine::playWorld(const std::string &name)
 void StoneEngine::createWorld()
 {
 	save::WorldInfo info;
+	info.defaultGameMode = _newWorldMode;
 	info.seed = _seedText.empty() ? randomSeed() : parseSeed(_seedText).value_or(DEFAULT_SEED);
 	info.rules.gravity = GRAVITY;
 	info.rules.generation = ENABLE_WORLD_GENERATION;
@@ -1863,6 +1865,7 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 			for (int n = 2; std::filesystem::exists(save::worldDir(_worldNameText)); ++n)
 				_worldNameText = "New World " + std::to_string(n);
 			_seedText.clear();
+			_newWorldMode = net::GameMode::SURVIVAL;
 			setScreen(SCREEN_CREATE);
 			_ui.focus("worldname");
 		}
@@ -1899,9 +1902,12 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 		const bool valid = save::validWorldName(_worldNameText) && !exists && (_seedText.empty() || parseSeed(_seedText));
 		if (exists)
 			_ui.text("A world has this name", cx, y(640.0f), UI::REGULAR, 24.0f * s, glm::vec4(1.0f, 0.6f, 0.6f, 1.0f), UI::CENTER);
-		if ((_ui.button("create.create", "Create World", cx, y(710.0f), bw, bh, valid) || nameSubmitted || seedSubmitted) && valid)
+		const bool survival = _newWorldMode == net::GameMode::SURVIVAL;
+		if (_ui.button("create.gamemode", survival ? "Game mode: Survival" : "Game mode: Creative", cx, y(710.0f), bw, bh))
+			_newWorldMode = survival ? net::GameMode::CREATIVE : net::GameMode::SURVIVAL;
+		if ((_ui.button("create.create", "Create World", cx, y(815.0f), bw, bh, valid) || nameSubmitted || seedSubmitted) && valid)
 			createWorld();
-		if (_ui.button("create.back", "Back", cx, y(800.0f), bw, bh))
+		if (_ui.button("create.back", "Back", cx, y(905.0f), bw, bh))
 			setScreen(SCREEN_WORLDS);
 	}
 	else if (screen == SCREEN_JOIN)

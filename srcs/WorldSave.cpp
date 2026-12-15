@@ -107,6 +107,8 @@ bool readWorld(const std::string &dir, WorldInfo &out)
 	if (!keys.count("seed")) return false;
 	readNumber(keys, "seed", out.seed);
 	readNumber(keys, "generator", out.generator);
+	const auto mode = keys.find("defaultGameMode");
+	out.defaultGameMode = mode != keys.end() && mode->second == "creative" ? net::GameMode::CREATIVE : net::GameMode::SURVIVAL;
 	readNumber(keys, "time", out.time);
 	out.time = (out.time % 86400 + 86400) % 86400;
 	readNumber(keys, "weatherTicks", out.weatherTicks);
@@ -128,6 +130,7 @@ bool writeWorld(const std::string &dir, const WorldInfo &info)
 {
 	std::ostringstream out;
 	out << "seed=" << info.seed << "\n"
+		<< "defaultGameMode=" << (info.defaultGameMode == net::GameMode::CREATIVE ? "creative" : "survival") << "\n"
 		<< "generator=" << info.generator << "\n"
 		<< "time=" << info.time << "\n"
 		<< "weatherTicks=" << info.weatherTicks << "\n"

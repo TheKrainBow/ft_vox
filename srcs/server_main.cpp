@@ -170,6 +170,7 @@ int main(int argc, char **argv)
 	std::cout << "World " << settings.world << " exists: keeping its seed " << info.seed << std::endl;
 		config.seed = info.seed;
 		config.time = info.time;
+		config.defaultGameMode = info.defaultGameMode;
 		config.weatherTicks = info.weatherTicks;
 		config.weather = info.weather;
 		config.weatherUntil = info.weatherUntil;
