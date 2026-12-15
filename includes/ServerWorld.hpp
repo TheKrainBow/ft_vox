@@ -5,10 +5,16 @@
 // hosts, so the host's world is generated and kept once. GL-free.
 #include "Core.hpp"
 #include <utility>
+#include <functional>
 #include <vector>
 
 class ServerWorld {
 public:
+	// Run a vertical sweep and its resulting writes under the same lock as eviction.
+	using ReadCell = std::function<BlockType(ivec3)>;
+	using WriteCell = std::function<void(ivec3, BlockType)>;
+	using ColumnStep = std::function<void(const ReadCell &, const WriteCell &)>;
+	virtual bool withGravityColumn(ivec2 column, const ColumnStep &step) = 0;
 	virtual ~ServerWorld() = default;
 	// Column coordinates of the players: the columns to keep at full resolution.
 	virtual void setCenters(const std::vector<ivec2> &centers) = 0;

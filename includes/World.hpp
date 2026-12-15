@@ -77,6 +77,9 @@ public:
 	// Drawn entities. [0] is the local player, copied from the camera each frame
 	// (StoneEngine::updatePlayerEntity); remote players and mobs come after it.
 	std::vector<Entity> entities{Entity{}};
+	std::vector<net::FallingBlocks::Instance> fallingBlocks;
+	double fallingSnapshotTime = 0.0;
+	float fallingFraction(double now) const { return std::clamp(float((now - fallingSnapshotTime) * tickRate), 0.0f, 1.0f); }
 
 	std::atomic_int timeValue{52000};
 	// The shared weather (Weather.hpp): the clock from the server's Time, stepped

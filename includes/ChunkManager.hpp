@@ -156,6 +156,7 @@ public:
 	bool raycastDeleteOne(const glm::vec3& originWorld,
 		const glm::vec3& dirWorld,
 		float maxDistance = 5.0f);
+	void setPlacementOccupancyTest(std::function<bool(ivec3)> test) { _raycaster.placementOccupied = std::move(test); }
 	bool raycastPlaceOne(const glm::vec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance,

@@ -178,7 +178,10 @@ bool ChunkLoader::setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType valu
 }
 
 bool ChunkLoader::playerSetBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value) {
-	if (_server.edit) _server.edit(worldPos, value);
+	if (_server.edit) {
+		_server.edit(worldPos, value);
+		if (_server.mode == ServerLink::HOST && value != AIR) return true;
+	}
 	return setBlockOrQueue(chunkPos, worldPos, value, /*byPlayer=*/true);
 }
 
@@ -215,6 +218,7 @@ void ChunkLoader::stepLiquids(std::vector<std::pair<ivec3, BlockType>> &changed)
 
 // Edits (queue if chunk not ready)
 void ChunkLoader::applyPendingFor(const ivec2& pos) {
+	std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 	auto* chunk = getChunk(pos);
 	if (!chunk || chunk->isBuilding()) return;
 	std::vector<PendingBlock> edits;

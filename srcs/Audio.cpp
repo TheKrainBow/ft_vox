@@ -545,7 +545,7 @@ Audio::Family Audio::familyOf(BlockType block)
 	switch (block) {
 	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case OAK_PLANKS: case SPRUCE_PLANKS: case CACTUS: case CRAFTING_TABLE: return WOOD_F;
 	case GRASS: case DIRT: return GRASS_F;
-	case SAND: case SNOW: return SAND_F;
+	case GRAVEL: case SAND: case SNOW: return SAND_F;
 	case LEAF: case SAVANNAH_LEAF: return LEAVES_F;
 	default: return STONE_F; // stone, cobble, ores, bedrock, lava
 	}

@@ -59,6 +59,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				SubChunk_faces.cpp		\
 				ServerChunks.cpp		\
 				ServerCore.cpp			\
+				FallingBlocks.cpp			\
 				WorldSave.cpp			\
 				Net.cpp					\
 				NoiseGenerator.cpp		\
@@ -91,7 +92,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o FallingBlocks.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o OreGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -837,3 +838,10 @@ test-server-core: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
 	timeout 60s /tmp/ft_vox-server-core-test
 
 test: test-server-core
+
+.PHONY: test-falling-block-render
+test-falling-block-render: $(addprefix $(OBJ_PATH),EntityRenderer.o Shader.o stb_truetype.o)
+	$(CC) $(CFLAGS) $(INCLUDES) tests/falling_block_render.cpp $^ -o /tmp/ft_vox-falling-block-render $(LDFLAGS) -lEGL
+	/tmp/ft_vox-falling-block-render
+
+test: test-falling-block-render

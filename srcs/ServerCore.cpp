@@ -1,5 +1,6 @@
 #include "ServerCore.hpp"
 #include "Inventory.hpp"
+#include "Placement.hpp"
 #include "Lightning.hpp"
 #include "Utf8.hpp"
 #include "Version.hpp"
@@ -37,7 +38,7 @@ std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, Blo
 bool placeable(BlockType b)
 {
 	switch (b) {
-	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case WATER: case LAVA:
+	case STONE: case COBBLE: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
 	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case LEAF: case SAVANNAH_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
 	default: return isFlower(b) || isOre(b);
 	}
@@ -68,6 +69,8 @@ ServerCore::~ServerCore()
 void ServerCore::load()
 {
 	if (_config.saveDir.empty()) return;
+	std::ifstream gravity(_config.saveDir + "/falling-blocks.txt");
+	_blockGravity.load(gravity);
 	for (const Edits &e : save::readRegions(_config.saveDir)) {
 		std::vector<std::pair<ivec3, BlockType>> edits;
 		for (const Edits::Cell &cell : e.cells)
@@ -95,6 +98,9 @@ void ServerCore::save()
 		}
 		for (ivec2 r : regions) save::writeRegion(_config.saveDir, r.x, r.y, byRegion[r]);
 	}
+	std::ostringstream gravity;
+	_blockGravity.save(gravity, _tick);
+	save::writeFile(_config.saveDir + "/falling-blocks.txt", gravity.str());
 	for (auto &client : _clients) savePlayer(*client);
 }
 
@@ -188,6 +194,7 @@ void ServerCore::run()
 	auto nextSecond = next + std::chrono::seconds(1);
 	auto nextSave = next + SAVE_INTERVAL;
 	while (_running) {
+		++_tick;
 		{
 			std::lock_guard<std::mutex> lock(_pendingMutex);
 			for (auto &client : _pending) _clients.push_back(std::move(client));
@@ -262,14 +269,13 @@ void ServerCore::run()
 			[](const std::unique_ptr<Client> &c) { return c->conn->closed(); }), _clients.end());
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
 		updateCenters();
-		for (auto &[p, block] : _world->stepLiquids()) {
-			const ivec2 c = columnOf(p);
-			_outbox[c].push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
-			_unsaved.insert(c);
-		}
+		for (auto &[p, block] : _world->stepLiquids()) recordChange(p, block);
 		stepBreaks();
+		BlockGravity::Snapshot falling;
+		for (auto &[p, block] : _blockGravity.step(*_world, _tick, falling)) recordChange(p, block);
 		stepLightning();
 		flushEdits();
+		sendFallingBlocks(falling);
 		updateVoice();
 		if (Clock::now() >= nextSave) {
 			save();
@@ -582,7 +588,16 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		if (--held.count == 0) held = {};
 		syncInventory(client);
 	};
+	const bool occupied = block != AIR && (_blockGravity.occupies(p) ||
+		std::any_of(_clients.begin(), _clients.end(), [&](const auto &other) {
+			return other->joined && other->hasState && placement::playerOccupies(p, other->state.position);
+		}));
 	if (client.host) {
+		// The host sends placements before writing to its shared voxel grid.
+		if (block != AIR && (occupied || !client.hasState)) {
+			if (!creative) syncInventory(client);
+			return;
+		}
 		edit(p, block);
 		if (block == AIR) dropUnsupported(p);
 		if (owned) use();
@@ -602,7 +617,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		bool touches = false;
 		for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
 			touches = touches || _world->getBlock(p + d) != AIR;
-		ok = ok && (placeable(block) || block == BEDROCK) && touches && (current == AIR || isLiquid(current) || isFlower(current));
+		ok = ok && !occupied && (placeable(block) || block == BEDROCK) && touches && (current == AIR || isLiquid(current) || isFlower(current));
 	}
 	if (!ok) {
 		sendEdits(client, c, {{uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(current)}});
@@ -620,7 +635,6 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 // shortcut: plants and cacti that fall with it (dropUnsupported) drop nothing.
 void ServerCore::stepBreaks()
 {
-	++_tick;
 	std::unordered_map<ivec3, std::vector<Client *>, ivec3_hash> hitters;
 	for (auto &client : _clients) {
 		if (!client->breaking) continue;
@@ -710,6 +724,12 @@ void ServerCore::dropUnsupported(ivec3 broken)
 void ServerCore::edit(ivec3 p, BlockType block)
 {
 	_world->setBlock(p, block);
+	recordChange(p, block);
+}
+
+void ServerCore::recordChange(ivec3 p, BlockType block)
+{
+	_blockGravity.notify(p, _tick);
 	const ivec2 c = columnOf(p);
 	_unsaved.insert(c);
 	_outbox[c].push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
@@ -724,6 +744,30 @@ void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cel
 		Edits m{c.x, c.y, version, {}};
 		m.cells.assign(cells.begin() + i, cells.begin() + std::min(cells.size(), i + PER_MESSAGE));
 		client.conn->send(encode(m));
+	}
+}
+
+void ServerCore::sendFallingBlocks(const BlockGravity::Snapshot &snapshot)
+{
+	for (auto &client : _clients) {
+		if (!client->joined) continue;
+		FallingBlocks batch;
+		constexpr size_t batchSize = 4096;
+		for (const auto &[column, instances] : snapshot) {
+			if (!client->host && !client->subscribed.count(column)) continue;
+			for (const auto &instance : instances) {
+				batch.instances.push_back(instance);
+				if (batch.instances.size() == batchSize) {
+					client->conn->send(encode(batch));
+					batch.first = false;
+					batch.instances.clear();
+				}
+			}
+		}
+		const bool visible = !batch.first || !batch.instances.empty();
+		if (!batch.instances.empty() || (!visible && client->sawFallingBlocks))
+			client->conn->send(encode(batch));
+		client->sawFallingBlocks = visible;
 	}
 }
 

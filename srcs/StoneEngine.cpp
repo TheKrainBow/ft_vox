@@ -584,6 +584,7 @@ void StoneEngine::pollServer()
 		net::EntityState state;
 		net::Refuse refuse;
 		net::Edits edits;
+		net::FallingBlocks falling;
 		net::Ping ping;
 		net::PlayerList list;
 		net::Op op;
@@ -620,6 +621,15 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::Ping && net::decode(payload, ping))
 			_world->link->send(net::encode(ping)); // the server measures the round trip
+		else if (type == net::Msg::FallingBlocks && net::decode(payload, falling))
+		{
+			if (falling.first) {
+				_world->fallingBlocks.clear();
+				_world->fallingSnapshotTime = glfwGetTime();
+			}
+			for (const auto &b : falling.instances)
+				if (affectedByGravity(BlockType(b.block))) _world->fallingBlocks.push_back(b);
+		}
 		else if (type == net::Msg::Edits && net::decode(payload, edits))
 		{
 			for (const net::Edits::Cell &cell : edits.cells)
@@ -1097,6 +1107,7 @@ void StoneEngine::initTextures()
 		{T_DRY_GRASS_SIDE, "textures/grass_block_side.ppm"},
 		{T_DRY_GRASS_TOP, "textures/grass_block_top_colored.ppm"},
 		{T_GRASS_TOP, "textures/grass_block_top_colored.ppm"},
+		{T_GRAVEL, "textures/gravel.ppm"},
 		{T_SAND, "textures/sand.ppm"},
 		{T_WATER, "textures/water.ppm"},
 		{T_SNOW, "textures/snow.ppm"},
@@ -1661,7 +1672,7 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves", "Gravel"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -5385,6 +5396,8 @@ void StoneEngine::renderEntities()
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos, glfwGetTime());
+	const float fraction = _world->fallingFraction(glfwGetTime());
+	_entityRenderer.renderFallingBlocks(_world->fallingBlocks, fraction, _viewPos);
 	if (!_thirdPerson)
 		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _viewPos);
 }
@@ -6335,10 +6348,10 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			_audio.blockPlaced(placedAt, selectedBlock);
 			consumeHeld();
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
-			if (!isFlower(selectedBlock))
+			if (!_world->hostWorld && !isFlower(selectedBlock))
 				removeFlowerAtCell(placedAt);
 			int typeId = plantLayer(selectedBlock, placedAt);
-			if (typeId >= 0)
+			if (!_world->hostWorld && typeId >= 0)
 			{
 				static std::mt19937 rng{std::random_device{}()};
 				std::uniform_real_distribution<float> rotD(-0.26f, 0.26f);
@@ -6952,7 +6965,7 @@ static std::string iconPath(uint8_t id)
 		return std::string("textures/items/") + info->icon + ".png";
 	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
-		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"},
+		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"}, {GRAVEL, "textures/gravel.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {SPRUCE_LOG, "textures/log_side.ppm"}, {OAK_LOG, "textures/oak_log_side.ppm"},
 		{SAVANNAH_LOG, "textures/log_side.ppm"}, {SAVANNAH_LEAF, "textures/leave.png"},
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},

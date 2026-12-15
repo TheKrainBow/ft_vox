@@ -59,9 +59,23 @@ bool ServerChunks::generated(ivec2 c) const
 bool ServerChunks::isReady(ivec2 c)
 {
 	std::lock_guard<std::mutex> lock(_mutex);
+	return readyLocked(c);
+}
+
+bool ServerChunks::readyLocked(ivec2 c) const
+{
 	for (int dz = -1; dz <= 1; ++dz)
 		for (int dx = -1; dx <= 1; ++dx)
 			if (!generated({c.x + dx, c.y + dz})) return false;
+	return true;
+}
+
+bool ServerChunks::withGravityColumn(ivec2 column, const ColumnStep &step)
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	if (!readyLocked(column)) return false;
+	step([&](ivec3 p) { return blockAt(p); },
+		[&](ivec3 p, BlockType block) { setBlockLocked(p, block); });
 	return true;
 }
 

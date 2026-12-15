@@ -30,6 +30,7 @@ struct HostWorldTest {
 		for (int x = 2; x <= 8; ++x) host.setBlock({x, 31, 2}, AIR);
 		const ivec3 source{1, 31, 2};
 		assert(loader.playerSetBlock({0, 0}, source, WATER));
+		assert(loader.getBlock({0,0}, source) == STONE); // server validates before the shared grid changes
 		assert(reported.size() == 1 && reported[0].first == source && reported[0].second == WATER);
 		host.setBlock(source, WATER); // what ServerCore does with the host's request
 
@@ -42,6 +43,66 @@ struct HostWorldTest {
 		bool recorded = false;
 		for (auto &[p, b] : host.edits({0, 0})) recorded = recorded || (p == ivec3(5, 31, 2) && isWater(b));
 		assert(recorded && "the flow is not recorded as an edit");
+
+		// A side update across x=-1/0 wakes a stack across a vertical chunk seam.
+		// Generation alone leaves the second floating stack untouched.
+		const ivec3 base{0, 63, 3};
+		const ivec3 untouched{3, 70, 5};
+		for (int y = 41; y < 72; ++y) host.setBlock({base.x, y, base.z}, AIR);
+		host.setBlock({base.x, 40, base.z}, STONE);
+		host.setBlock({base.x, 41, base.z}, WATER);
+		host.setBlock({base.x, 42, base.z}, LAVA);
+		host.setBlock(untouched - ivec3(0,1,0), AIR);
+		host.setBlock(untouched, SAND);
+		host.setBlock(base, GRAVEL);
+		host.setBlock(base + ivec3(0,1,0), SAND);
+		BlockGravity gravity;
+		BlockGravity::Snapshot visible;
+		auto step = [&](int tick) {
+			auto changes = gravity.step(host, tick, visible);
+			for (auto &[p, block] : changes) gravity.notify(p, tick);
+			return changes;
+		};
+		assert(step(0).empty());
+		gravity.notify(base - ivec3(1,0,0), 0);
+		assert(step(1).empty());
+		assert(step(2).size() == 1 && host.getBlock(base) == AIR);
+		const auto &first = visible.at({0,0}).front();
+		assert(gravity.occupies(base) && gravity.occupies(base - ivec3(0,1,0)));
+		assert(!gravity.occupies(base + ivec3(1,0,0)) && !gravity.occupies(base + ivec3(0,1,0)));
+		assert(first.block == GRAVEL && first.previousY == 63 && std::abs(first.y - 62.96f) < 0.0001f);
+		assert(step(3).empty() && host.getBlock(base + ivec3(0,1,0)) == SAND);
+		assert(step(4).size() == 1 && visible.at({0,0}).size() == 2);
+
+		// Unload during descent, then save and restore the pending simulation.
+		loader._displayedChunks.erase({0,0});
+		assert(evict(loader, {0,0}));
+		assert(step(5).empty() && visible.empty());
+		std::stringstream saved;
+		gravity.save(saved, 5);
+		gravity = BlockGravity{};
+		gravity.load(saved);
+		load(loader, {0,0});
+		for (int tick = 1; tick <= 100; ++tick) step(tick);
+		assert(visible.empty() && host.getBlock({0,41,3}) == GRAVEL && host.getBlock({0,42,3}) == SAND);
+		assert(host.getBlock(untouched) == SAND);
+
+		// At near-terminal speed, a one-block shelf between endpoints must catch
+		// the entity. A solid placed inside a falling entity cannot be overwritten.
+		std::stringstream fast;
+		fast << "F 4 3 66.2 -1.95 " << int(GRAVEL) << '\n'
+		     << "F 5 3 65.2 -1.95 " << int(SAND) << '\n';
+		gravity.load(fast);
+		for (int x : {4,5}) {
+			for (int y = 63; y <= 67; ++y) host.setBlock({x,y,3}, AIR);
+			host.setBlock({x,65,3}, STONE);
+		}
+		assert(step(101).empty());
+		assert(visible.at({0,0}).size() == 1 && visible.at({0,0}).front().y == 66.0f);
+		auto impacts = step(102);
+		assert(impacts.size() == 1 && impacts.front().first == ivec3(4,66,3));
+		assert(host.getBlock({4,66,3}) == GRAVEL && host.getBlock({5,66,3}) == AIR);
+		assert(visible.empty());
 
 		// Edited columns may be evicted: the recorded edits come back on load.
 		loader._displayedChunks.erase({0, 0});
@@ -91,6 +152,28 @@ static void streamed(ThreadPool &pool) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	}
 	world.stop();
+
+	// Both normal placement and flower replacement consult the visible hitboxes
+	// before sending a request. Touching the top face still permits placement.
+	const ivec3 cell{8, 201, 8};
+	const vec3 origin = vec3(cell) + vec3(-1.5f, 0.5f, 0.5f);
+	auto place = [&] { return world.chunkMgr.raycastPlaceOne(origin, {1,0,0}, 5, STONE); };
+	assert(loader.setBlock({0,0}, cell - ivec3(1,0,0), AIR, true));
+	assert(loader.setBlock({0,0}, cell + ivec3(1,0,0), STONE, true));
+	for (BlockType before : {BlockType(AIR), BlockType(FLOWER_POPPY)}) {
+		assert(loader.setBlock({0,0}, cell, before, true));
+		world.player.setPosition(vec3(cell) + vec3(-0.15f, -1.5f, 0.5f));
+		assert(!place()); // head and side overlap
+		world.player.setPosition(vec3(cell) + vec3(0.5f, 1, 0.5f));
+		world.entities.emplace_back();
+		world.entities.back().position = vec3(cell) + vec3(1.15f, 0, 0.5f);
+		assert(!place());
+		world.entities.pop_back();
+		world.fallingBlocks = {{cell.x, cell.z, 200.25f, 200.25f, GRAVEL}};
+		assert(!place());
+		world.fallingBlocks.clear();
+		assert(place() && loader.getBlock({0,0}, cell) == before); // awaits host validation
+	}
 }
 
 // A remote player far from the host: the host's loader keeps the columns around it

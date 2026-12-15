@@ -334,6 +334,7 @@ inline BlockRule ruleOf(BlockType block)
 	switch (block) {
 	case LEAF: case SAVANNAH_LEAF: return {0.2f, SWORD, -1};
 	case CACTUS: return {0.4f, NO_TOOL, -1};
+	case GRAVEL: return {0.6f, SHOVEL, -1};
 	case DIRT: case SAND: return {0.5f, SHOVEL, -1};
 	case GRASS: return {0.6f, SHOVEL, -1};
 	case SNOW: return {0.2f, SHOVEL, 0};

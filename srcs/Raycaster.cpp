@@ -1,5 +1,6 @@
 #include "Raycaster.hpp"
 #include "ChunkLoader.hpp"
+#include "Placement.hpp"
 
 Raycaster::Raycaster(ChunkLoader &chunkLoader, Camera &camera) : _chunkLoader(chunkLoader), _camera(camera) { }
 Raycaster::~Raycaster() { }
@@ -330,82 +331,23 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 		);
 		BlockType b = _chunkLoader.getBlock(chunkPos, voxel);
 
-		// Special case: if we hit a decorative plant (billboard) and the player is placing a non-flower, non-air block,
-		// replace the flower instead of placing above it.
-		if (isFlower(b)) {
-			bool placingNonFlower = (block != AIR && !isFlower(block));
-			if (placingNonFlower) {
-				// Prevent placing a block inside the player's occupied cells (feet/head)
-				{
-					glm::vec3 camW = _camera.getWorldPosition();
-					int px = static_cast<int>(std::floor(camW.x));
-					int pz = static_cast<int>(std::floor(camW.z));
-					int footY = static_cast<int>(std::floor(camW.y - EYE_HEIGHT + EPS));
-					glm::ivec3 feet = { px, footY, pz };
-					glm::ivec3 head = { px, footY + 1, pz };
-					if (voxel == feet || voxel == head) {
-						return false; // would collide with player
-					}
-				}
+		if (b != BEDROCK && !isSolidDeletable(b)) continue;
+		const bool replaceFlower = isFlower(b) && block != AIR && !isFlower(block);
+		const ivec3 target = replaceFlower ? voxel : prev;
+		const ivec2 placeChunk(glm::floor(glm::dvec2(target.x, target.z) / double(CHUNK_SIZE)));
+		if (placementOccupied ? placementOccupied(target) :
+			placement::playerOccupies(target, _camera.getWorldPosition() - vec3(0, EYE_HEIGHT, 0))) return false;
 
-				ivec2 placeChunk(
-					(int)std::floor((float)voxel.x / (float)CHUNK_SIZE),
-					(int)std::floor((float)voxel.z / (float)CHUNK_SIZE)
-				);
-
-				_chunkLoader.playerSetBlock(placeChunk, voxel, block);
-
-				outPlaced = voxel;
-				return true;
-			}
-			// else: placing a flower or air -> fall through to default behavior (place on prev if empty)
-		}
-
-		if (b == BEDROCK || isSolidDeletable(b)) {
-			// Place into the previous (empty) voxel before entering the hit voxel
-			ivec2 placeChunk(
-				(int)std::floor((float)prev.x / (float)CHUNK_SIZE),
-				(int)std::floor((float)prev.z / (float)CHUNK_SIZE)
-			);
-
-			// Prevent placing a block inside the player's occupied cells (feet/head)
-			{
-				glm::vec3 camW = _camera.getWorldPosition();
-				int px = static_cast<int>(std::floor(camW.x));
-				int pz = static_cast<int>(std::floor(camW.z));
-				int footY = static_cast<int>(std::floor(camW.y - EYE_HEIGHT + EPS));
-				glm::ivec3 feet = { px, footY, pz };
-				glm::ivec3 head = { px, footY + 1, pz };
-				if (prev == feet || prev == head) {
-					return false; // would collide with player
-				}
-			}
-
-			// Only place if target is empty or replaceable (AIR/WATER).
-			BlockType current = _chunkLoader.getBlock(placeChunk, prev);
-
-			// If placing a flower/plant, use flowerPlaceCondition rules:
-			// - Target cell must be AIR (not water)
-			// - Support below must satisfy flowerPlaceCondition for the block type
+		if (!replaceFlower) {
+			const BlockType current = _chunkLoader.getBlock(placeChunk, target);
 			if (isPlantPlaceable(block)) {
-				if (current != AIR) return false;
-				glm::ivec3 below = prev; below.y -= 1;
-				ivec2 belowChunk(
-					(int)std::floor((float)below.x / (float)CHUNK_SIZE),
-					(int)std::floor((float)below.z / (float)CHUNK_SIZE)
-				);
-				BlockType support = _chunkLoader.getBlock(belowChunk, below);
-				if (!flowerPlaceCondition(support, block)) return false;
-			} else {
-				if (!(current == AIR || isLiquid(current))) return false;
-			}
-
-			_chunkLoader.playerSetBlock(placeChunk, prev, block);
-
-			// Return the actual placed cell from this first pass
-			outPlaced = prev;
-			return true;
+				const BlockType support = _chunkLoader.getBlock(placeChunk, target - ivec3(0,1,0));
+				if (current != AIR || !flowerPlaceCondition(support, block)) return false;
+			} else if (current != AIR && !isLiquid(current)) return false;
 		}
+		_chunkLoader.playerSetBlock(placeChunk, target, block);
+		outPlaced = target;
+		return true;
 	}
 	return false;
 }

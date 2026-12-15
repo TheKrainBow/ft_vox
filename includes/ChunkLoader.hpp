@@ -53,6 +53,7 @@ class ChunkLoader final : public GenerationHost
 	friend struct BuildLockFairnessTest;
 	friend struct BuildLockConcurrencyTest;
 	friend struct HostWorldTest;
+	friend class HostWorld;
 private:
 	std::set<WaterPos> _lavaBlocks;
 	std::atomic_uint64_t _lavaLightRevision{1};
@@ -301,7 +302,7 @@ public:
 		std::function<std::vector<std::pair<ivec3, BlockType>>(ivec2 column)> editsOf;
 	};
 	void setServerLink(ServerLink link) { _server = std::move(link); }
-	// A player edit: applied at once and reported to the server.
+	// The host shares the server grid, so placement requests are applied there after validation.
 	bool playerSetBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value);
 	bool serverLinked() const { return _server.mode != ServerLink::NONE; }
 	// HOST: one tick of liquids; the blocks it changed are appended to `changed`.

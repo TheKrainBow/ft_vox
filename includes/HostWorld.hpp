@@ -34,6 +34,21 @@ public:
 		}
 		_wake.notify_one();
 	}
+	bool withGravityColumn(ivec2 c, const ColumnStep &step) override {
+		std::lock_guard<std::recursive_mutex> lock(_loader._blockEditMutex);
+		Chunk *chunk = _loader.getChunk(c);
+		if (!chunk || chunk->getResolution() != 1 || !chunk->hasBlockData()) return false;
+		_loader.applyPendingFor(c); // apply queued placements before checking support
+		step([&](ivec3 p) {
+			return chunk->needsGeneration(p.y / CHUNK_SIZE) ? WATER_UNKNOWN : _loader.getBlock(c, p);
+		}, [&](ivec3 p, BlockType block) {
+			_loader.setBlock(c, p, block, true);
+			record(p, block);
+			_loader.markBlockDirty(p, true);
+			_loader.scheduleDisplayUpdate();
+		});
+		return true;
+	}
 	bool isReady(ivec2 c) override { return _loader.fullyLoaded(c); }
 	BlockType getBlock(ivec3 p) override { return _loader.getBlock(columnOf(p), p); }
 	void setBlock(ivec3 p, BlockType block) override {

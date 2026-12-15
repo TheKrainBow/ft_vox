@@ -2,6 +2,10 @@
 Movement
 • Players fall more slowly than before, with a little more acceleration as they descend
 
+Blocks
+• Sand and gravel fall when their support changes. Stacked blocks settle in order, even through water and lava.
+• Block placement now respects the full hitbox of every player and falling sand or gravel.
+
 [v1.10.0]
 World
 • Oak forests now grow in clusters with natural clearings, varied tree heights and rounded, uneven canopies

@@ -8,6 +8,7 @@
 #include "Net.hpp"
 #include "Protocol.hpp"
 #include "ServerChunks.hpp"
+#include "FallingBlocks.hpp"
 #include "VoiceRelay.hpp"
 #include <atomic>
 #include <chrono>
@@ -100,6 +101,7 @@ private:
 		std::unique_ptr<Connection> conn;
 		net::Framer framer;
 		bool host = false, op = false, joined = false, hasState = false;
+		bool sawFallingBlocks = false;
 		bool statusQuery = false; // asked the server list's status: not logged
 		uint32_t id = 0;
 		std::string name;
@@ -137,6 +139,9 @@ private:
 	struct Break { BlockType block = AIR; float progress = 0.0f; uint8_t stage = net::BreakProgress::NONE; };
 	std::unordered_map<ivec3, Break, ivec3_hash> _breaks; // blocks players are hitting
 	uint64_t _tick = 0;
+	BlockGravity _blockGravity;
+	void recordChange(ivec3 pos, BlockType block);
+	void sendFallingBlocks(const BlockGravity::Snapshot &snapshot);
 	std::mutex _pendingMutex;
 	std::vector<std::unique_ptr<Client>> _pending;
 	std::unique_ptr<net::TcpListener> _listener; // set under _pendingMutex, used on the server thread

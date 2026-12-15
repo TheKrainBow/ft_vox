@@ -36,6 +36,7 @@ public:
 	// Column coordinates of the players. Columns no center needs are evicted.
 	void setCenters(const std::vector<ivec2> &centers) override;
 	bool isReady(ivec2 column) override;
+	bool withGravityColumn(ivec2 column, const ColumnStep &step) override;
 	size_t generatedCount();
 	// AIR when the column is not generated.
 	BlockType getBlock(ivec3 worldPos) override;
@@ -87,6 +88,7 @@ private:
 	std::unordered_map<ivec2, std::set<WaterPos>, ivec2_hash> _liquidsWaiting;
 
 	void run();
+	bool readyLocked(ivec2 column) const;
 	bool wanted(ivec2 column) const;              // caller holds _mutex
 	bool generated(ivec2 column) const;           // caller holds _mutex
 	bool nearPlayer(ivec3 worldPos) const;        // caller holds _mutex; its liquids run first

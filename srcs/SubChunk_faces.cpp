@@ -639,6 +639,9 @@ void SubChunk::sendFacesToDisplay()
 							side, side, side, side);
 						break;
 					}
+					case GRAVEL:
+						addBlock(GRAVEL, ivec3(x, y, z), T_GRAVEL, T_GRAVEL, T_GRAVEL, T_GRAVEL, T_GRAVEL, T_GRAVEL);
+						break;
 					case SAND:
 						addBlock(SAND, ivec3(x, y, z), T_SAND, T_SAND, T_SAND, T_SAND, T_SAND, T_SAND);
 						break;

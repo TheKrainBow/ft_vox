@@ -1,4 +1,5 @@
 #include "World.hpp"
+#include "Placement.hpp"
 
 World::World(int seed, ThreadPool &pool, Chrono &chrono)
 	: seed(seed),
@@ -8,6 +9,15 @@ World::World(int seed, ThreadPool &pool, Chrono &chrono)
 	  chunkMgr(seed, &_running, camera, chrono, pool),
 	  player(camera, chunkMgr)
 {
+	chunkMgr.setPlacementOccupancyTest([this](ivec3 cell) {
+		if (placement::playerOccupies(cell, player.position())) return true;
+		for (size_t i = 1; i < entities.size(); ++i)
+			if (placement::playerOccupies(cell, entities[i].position)) return true;
+		const float fraction = fallingFraction(glfwGetTime());
+		for (const auto &b : fallingBlocks)
+			if (placement::fallingBlockOccupies(cell, b.x, glm::mix(b.previousY, b.y, fraction), b.z)) return true;
+		return false;
+	});
 }
 
 World::~World()

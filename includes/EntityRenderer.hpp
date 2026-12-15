@@ -1,6 +1,7 @@
 #pragma once
 #include "ft_vox.hpp"
 #include "Entity.hpp"
+#include "Protocol.hpp"
 #include <functional>
 #include <unordered_map>
 
@@ -26,6 +27,7 @@ public:
 	// The held item seen from the eye (first person), over everything: the bottom right
 	// of the view, swinging with e.swing and bobbing with the walk. Same program state as render.
 	void renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos);
+	void renderFallingBlocks(const std::vector<net::FallingBlocks::Instance> &blocks, float fraction, const glm::vec3 &camera);
 	GLuint program() const { return _program; }
 
 	// 16x16 RGBA of an item (face 0) or of a block's top, side and bottom (faces 0, 1, 2);
@@ -51,6 +53,7 @@ private:
 	struct ArmorBox { int part; glm::vec3 lo, hi; };
 	std::vector<ArmorBox> _armorBoxes[4]; // per piece, in model space, from the parts' sizes
 	std::unordered_map<uint8_t, GLuint> _armorTex; // per armour item, made from its icon's colours
+	GLuint _fallingInstances = 0;
 	GLuint _cubeVao = 0, _cubeVbo = 0;   // a unit cube, uv 0..1 on each face
 	bool loadModel(const std::string &path, GpuModel &out);
 	static FaceSheet loadFaceSheet(const std::string &path);

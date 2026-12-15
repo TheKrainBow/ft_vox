@@ -13,20 +13,20 @@
 
 namespace net {
 
-constexpr uint16_t PROTOCOL_VERSION = 10;
+constexpr uint16_t PROTOCOL_VERSION = 11;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
 constexpr uint16_t GENERATOR_VERSION = 36;
 // A generation change is a protocol change (Version.hpp): bump GENERATOR_VERSION each time,
 // PROTOCOL_VERSION only once per release (+1 over the last published one: CLAUDE.md, Versioning).
-static_assert(PROTOCOL_VERSION == 10 && GENERATOR_VERSION == 36, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 11 && GENERATOR_VERSION == 36, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
 	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
-	OpenTable, Lightning,
+	OpenTable, Lightning, FallingBlocks,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -159,6 +159,14 @@ struct Edits {
 	int32_t x = 0, z = 0;
 	uint32_t version = 0;
 	std::vector<Cell> cells;
+};
+
+// Server -> client each game tick while falling blocks are visible, then an empty snapshot.
+struct FallingBlocks {
+	static constexpr Msg TYPE = Msg::FallingBlocks;
+	struct Instance { int32_t x, z; float previousY, y; uint8_t block; };
+	bool first = true; // clear the previous tick's instances before this batch
+	std::vector<Instance> instances;
 };
 
 // Server -> client every second; the client sends it straight back (ping in the Tab list).
@@ -313,6 +321,8 @@ template <class IO> void io(IO &x, PlayerList &m) { x(m.players); }
 template <class IO> void io(IO &x, Subscribe &m) { x(m.x); x(m.z); }
 template <class IO> void io(IO &x, Unsubscribe &m) { x(m.x); x(m.z); }
 template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m.block); }
+template <class IO> void io(IO &x, FallingBlocks::Instance &m) { x(m.x); x(m.z); x(m.previousY); x(m.y); x(m.block); }
+template <class IO> void io(IO &x, FallingBlocks &m) { x(m.first); x(m.instances); }
 template <class IO> void io(IO &x, Edits::Cell &m) { x(m.x); x(m.z); x(m.y); x(m.block); }
 template <class IO> void io(IO &x, Edits &m) { x(m.x); x(m.z); x(m.version); x(m.cells); }
 template <class IO> void io(IO &x, Ping &m) { x(m.sequence); }

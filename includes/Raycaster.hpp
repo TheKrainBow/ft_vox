@@ -21,6 +21,7 @@ private:
 	// Camera shared data
 	Camera		&_camera;
 public:
+	std::function<bool(ivec3)> placementOccupied;
 	Raycaster(ChunkLoader &chunkLoader, Camera &_camera);
 	~Raycaster();
 

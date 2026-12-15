@@ -132,6 +132,8 @@ void EntityRenderer::destroy()
 	_armorTex.clear();
 	for (auto &boxes : _armorBoxes) boxes.clear();
 	if (_cubeVao) glDeleteVertexArrays(1, &_cubeVao);
+	if (_fallingInstances) glDeleteBuffers(1, &_fallingInstances);
+	_fallingInstances = 0;
 	if (_cubeVbo) glDeleteBuffers(1, &_cubeVbo);
 	_cubeVao = _cubeVbo = 0;
 	if (_program) glDeleteProgram(_program);
@@ -458,6 +460,43 @@ void EntityRenderer::drawHeld(uint8_t id, const glm::mat4 &model)
 	glDisable(GL_CULL_FACE);
 	glDrawArrays(GL_TRIANGLES, 0, h->count);
 	glEnable(GL_CULL_FACE);
+}
+
+// The held-block mesh is already a textured, centred unit cube. Stream the
+// interpolated translations once per material into the same entity shader.
+void EntityRenderer::renderFallingBlocks(const std::vector<net::FallingBlocks::Instance> &blocks,
+	float fraction, const glm::vec3 &camera)
+{
+	if (blocks.empty() || !_program) return;
+	std::unordered_map<uint8_t, std::vector<glm::vec3>> batches;
+	for (const auto &b : blocks) {
+		const float y = glm::mix(b.previousY, b.y, fraction);
+		batches[b.block].push_back(glm::vec3(b.x, y, b.z) - camera + glm::vec3(0.5f));
+	}
+	if (!_fallingInstances) glGenBuffers(1, &_fallingInstances);
+	const glm::mat4 identity(1.0f);
+	const GLint instanced = glGetUniformLocation(_program, "instanced");
+	glUniform1i(instanced, GL_TRUE);
+	glUniformMatrix4fv(glGetUniformLocation(_program, "model"), 1, GL_FALSE, glm::value_ptr(identity));
+	glCullFace(GL_BACK);
+	glActiveTexture(GL_TEXTURE1);
+	for (const auto &[block, offsets] : batches) {
+		const HeldMesh *mesh = heldMesh(block);
+		if (!mesh) continue;
+		glBindVertexArray(mesh->vao);
+		glBindBuffer(GL_ARRAY_BUFFER, _fallingInstances);
+		glBufferData(GL_ARRAY_BUFFER, offsets.size() * sizeof(glm::vec3), offsets.data(), GL_STREAM_DRAW);
+		glEnableVertexAttribArray(3);
+		glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+		glVertexAttribDivisor(3, 1);
+		glBindTexture(GL_TEXTURE_2D, mesh->texture);
+		glDrawArraysInstanced(GL_TRIANGLES, 0, mesh->count, GLsizei(offsets.size()));
+		glDisableVertexAttribArray(3);
+	}
+	glBindVertexArray(0);
+	glUniform1i(instanced, GL_FALSE);
+	glCullFace(GL_FRONT);
+	glActiveTexture(GL_TEXTURE0);
 }
 
 // From the hand point (bottom of the arm) to a held item: a block sits in the palm; an

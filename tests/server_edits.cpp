@@ -63,9 +63,9 @@ struct TestClient {
 	}
 };
 
-static TestClient connect(ServerCore &server, const std::string &name) {
+static TestClient connect(ServerCore &server, const std::string &name, bool host = false) {
 	auto [serverEnd, clientEnd] = memoryPipe();
-	server.addConnection(std::move(serverEnd), false);
+	server.addConnection(std::move(serverEnd), host);
 	TestClient c{std::move(clientEnd), {}, {}};
 	Hello h; h.username = name;
 	c.send(h);
@@ -164,10 +164,52 @@ int main() {
 		alice.send(request(bedrock, AIR));
 		assert(bob.gets(bedrock, AIR));
 
+		// The shelf cell overlaps Alice, then the edge of Bob's hitbox. Both a
+		// remote request and a host request must leave it empty.
+		const ivec3 occupied = ground + ivec3(0,1,0);
+		alice.send(request(occupied, COBBLE));
+		assert(alice.gets(occupied, AIR) && !bob.gets(occupied, COBBLE, 100));
+		s.position.x -= 2.0f;
+		alice.send(s);
+		EntityState edge = s;
+		edge.position.x = ground.x + 1.15f;
+		bob.send(edge);
+		assert(alice.last<EntityState>([&](const EntityState &e) { return e.position == edge.position; }));
+		alice.send(request(occupied, COBBLE));
+		assert(!bob.gets(occupied, COBBLE, 150));
+		TestClient host = connect(server, "host", true);
+		assert(host.last<Welcome>([](const Welcome &) { return true; }));
+		host.send(s);
+		host.send(request(occupied, COBBLE));
+		assert(!bob.gets(occupied, COBBLE, 150));
+		edge.position.z += 2.0f;
+		bob.send(edge);
+		assert(alice.last<EntityState>([&](const EntityState &e) { return e.position == edge.position; }));
+
+		// Build a temporary shelf over the edited hole, then break it. Subscribers
+		// see the entity in flight and the settled voxel; other columns see neither.
+		const ivec3 shelf = ground + ivec3(0,1,0), sand = shelf + ivec3(0,1,0);
+		alice.send(request(ground, STONE));
+		assert(bob.gets(ground, STONE));
+		alice.send(request(shelf, COBBLE));
+		assert(bob.gets(shelf, COBBLE));
+		alice.send(request(sand, SAND));
+		assert(bob.gets(sand, SAND));
+		alice.send(request(shelf, AIR));
+		assert(bob.last<FallingBlocks>([&](const FallingBlocks &f) {
+			for (const auto &b : f.instances)
+				if (b.block == SAND && b.x == sand.x && b.z == sand.z && b.y < b.previousY) return true;
+			return false;
+		}));
+		alice.send(request(shelf, COBBLE)); // falling sand currently spans shelf and sand
+		assert(!carol.last<FallingBlocks>([](const FallingBlocks &) { return true; }, 50));
+		assert(bob.gets(sand, AIR) && bob.gets(shelf, SAND));
+		assert(bob.last<FallingBlocks>([](const FallingBlocks &f) { return f.first && f.instances.empty(); }));
+
 		// A late subscriber gets the column's edits at once.
 		carol.send(Unsubscribe{column.x + 5, column.y});
 		carol.send(Subscribe{column.x, column.y});
-		assert(carol.gets(target, AIR) && carol.gets(placed, COBBLE));
+		assert(carol.gets(sand, AIR) && carol.gets(placed, COBBLE));
 	}
 
 	// --- ServerCore: survival ---
@@ -207,6 +249,18 @@ int main() {
 		assert(dave.holds(0, Slot{drop, 1}));
 		assert(erin.last<BreakProgress>([](const BreakProgress &m) { return m.stage == BreakProgress::NONE; }));
 
+		// Erin steps into the hole. A refused survival placement returns the
+		// authoritative air cell and keeps the item available for the next try.
+		EntityState inHole = s;
+		inHole.position.y -= 1.0f;
+		erin.send(inHole);
+		assert(dave.last<EntityState>([&](const EntityState &e) { return e.position == inHole.position; }));
+		dave.got.clear();
+		dave.send(request(ground, BlockType(drop)));
+		assert(dave.gets(ground, AIR) && dave.holds(0, Slot{drop, 1}));
+		erin.send(s);
+		assert(dave.last<EntityState>([&](const EntityState &e) { return e.position == s.position; }));
+
 		// Placing it uses it.
 		dave.send(request(ground, BlockType(drop)));
 		assert(erin.gets(ground, BlockType(drop)));
@@ -239,7 +293,7 @@ int main() {
 		config.simulationDistance = 1;
 		ServerCore server(config);
 		TestClient fay = connect(server, "fay");
-		EntityState s; s.position = glm::vec3(ground) + glm::vec3(0.5f, 1.0f, 0.5f);
+		EntityState s; s.position = glm::vec3(ground) + glm::vec3(-0.5f, 1.0f, 0.5f);
 		fay.send(s);
 		fay.send(Subscribe{column.x, column.y});
 		assert(fay.last<Welcome>([](const Welcome &) { return true; })); // joined: the command finds her
