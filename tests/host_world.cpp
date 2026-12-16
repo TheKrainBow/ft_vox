@@ -22,8 +22,15 @@ struct HostWorldTest {
 		link.editsOf = [&](ivec2 c) { return host.edits(c); };
 		loader.setServerLink(std::move(link));
 
+		assert(!host.surfaceY({0, 0}));
 		load(loader, {0, 0});
 		assert(host.isReady({0, 0}));
+		const auto surface = host.surfaceY({0, 0});
+		assert(surface && *surface >= OCEAN_HEIGHT);
+		host.setBlock({0, *surface + 1, 0}, STONE);
+		assert(host.surfaceY({0, 0}) == *surface + 1);
+		host.setBlock({0, *surface + 1, 0}, AIR);
+		assert(host.surfaceY({0, 0}) == surface);
 		// A stone block with a channel along x at y 31, z 2; a source at its start.
 		for (int x = 0; x <= 10; ++x) for (int z = 0; z <= 4; ++z) for (int y = 29; y <= 33; ++y)
 			host.setBlock({x, y, z}, STONE);

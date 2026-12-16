@@ -102,6 +102,7 @@ private:
 		std::unique_ptr<Connection> conn;
 		net::Framer framer;
 		bool host = false, op = false, joined = false, hasState = false;
+		bool awaitingSpawn = false;
 		bool sawFallingBlocks = false;
 		bool statusQuery = false; // asked the server list's status: not logged
 		uint32_t id = 0;
@@ -133,6 +134,7 @@ private:
 	std::unique_ptr<ThreadPool> _ownPool;
 	std::unique_ptr<ServerChunks> _ownWorld;
 	ServerWorld *_world; // server thread only, after construction
+	std::optional<int> _spawnFeetY;
 	std::vector<ivec2> _centers;
 	// Edits of this tick by column, sent to its subscribers at the end of the tick.
 	std::unordered_map<ivec2, std::vector<net::Edits::Cell>, ivec2_hash> _outbox;

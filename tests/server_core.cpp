@@ -247,6 +247,32 @@ int main() {
 	assert(alice.waitFor<PlayerList>(l, [](const PlayerList &p) { return p.players.size() == 2; }));
 	assert(bob.conn->closed() && server.playerCount() == 2);
 	{
+		// An unloaded spawn at a chunk corner, with a higher block under one
+		// side of the hitbox. The second trip works after the origin is evicted.
+		ThreadPool pool(4);
+		ServerChunks world(42, pool, 0);
+		world.restore({0, 0}, 1, {{{0, 320, 0}, STONE}});
+		world.restore({-1, -1}, 1, {{{-1, 322, -1}, STONE}});
+		assert(!world.surfaceY({0, 0}));
+		ServerConfig spawnConfig = config;
+		spawnConfig.simulationDistance = 0;
+		ServerCore spawnServer(spawnConfig, &world);
+		TestClient host = connect(spawnServer, true, named("traveler"));
+		assert(host.waitFor(w));
+		for (int trip = 0; trip < 2; ++trip) {
+			host.send(Chat{0, "", "/tp 1000 100 1000"});
+			assert(host.waitFor<EntityState>(s, [](const EntityState &e) { return e.position.x == 1000; }));
+			for (int i = 0; i < 300 && world.surfaceY({0, 0}); ++i)
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			assert(!world.surfaceY({0, 0}));
+			host.got.clear();
+			host.send(Chat{0, "", "/spawn"});
+			assert(host.waitFor<EntityState>(s, [&](const EntityState &e) {
+				return e.id == w.playerId && e.position == glm::vec3(0, 323, 0) && e.velocity == glm::vec3(0);
+			}));
+		}
+	}
+	{
 		// debugLogs off: nothing is written.
 		const std::string offDir = "/tmp/ft_vox-server-core-logs-off";
 		std::filesystem::remove_all(offDir);
@@ -280,5 +306,5 @@ int main() {
 		Chat said;
 		assert(host.waitFor<Chat>(said, [](const Chat &m) { return m.text.rfind("Broadcast on", 0) == 0; }));
 	}
-	std::cout << "Server core handshake, relay, range, speed check, op rules, time, tp, list, join/leave lines, debug log and voice checks passed" << std::endl;
+	std::cout << "Server core handshake, relay, range, speed check, op rules, time, tp, spawn, list, join/leave lines, debug log and voice checks passed" << std::endl;
 }

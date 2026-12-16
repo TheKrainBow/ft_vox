@@ -4,6 +4,7 @@
 // dedicated server, HostWorld (the host client's own ChunkLoader) when a client
 // hosts, so the host's world is generated and kept once. GL-free.
 #include "Core.hpp"
+#include <optional>
 #include <utility>
 #include <functional>
 #include <vector>
@@ -20,6 +21,8 @@ public:
 	virtual void setCenters(const std::vector<ivec2> &centers) = 0;
 	// The column and its blocks are there: edits in it can be checked.
 	virtual bool isReady(ivec2 column) = 0;
+	// Top block including liquids, once the column is ready.
+	virtual std::optional<int> surfaceY(ivec2 xz) = 0;
 	// AIR when the column is not there.
 	virtual BlockType getBlock(ivec3 worldPos) = 0;
 	// A validated edit: written, kept (also across eviction), bumps the column version.

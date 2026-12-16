@@ -35,6 +35,7 @@ public:
 
 	// Column coordinates of the players. Columns no center needs are evicted.
 	void setCenters(const std::vector<ivec2> &centers) override;
+	std::optional<int> surfaceY(ivec2 xz) override;
 	bool isReady(ivec2 column) override;
 	bool withGravityColumn(ivec2 column, const ColumnStep &step) override;
 	size_t generatedCount();

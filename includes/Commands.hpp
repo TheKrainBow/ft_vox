@@ -15,6 +15,7 @@ inline constexpr const char *usage[] = {
 	"op <name>",
 	"reload",
 	"say <text>",
+	"spawn",
 	"stop",
 	"time get|set day|night|<0-86399>",
 	"tp <player> <player> or tp [player] <x> <y> <z>",

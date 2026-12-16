@@ -50,6 +50,13 @@ public:
 		return true;
 	}
 	bool isReady(ivec2 c) override { return _loader.fullyLoaded(c); }
+	std::optional<int> surfaceY(ivec2 xz) override {
+		std::lock_guard<std::recursive_mutex> lock(_loader._blockEditMutex);
+		const ivec2 c = columnOf({xz.x, 0, xz.y});
+		if (!isReady(c)) return std::nullopt;
+		_loader.applyPendingFor(c);
+		return _loader.findTopBlockY(c, xz, true).height;
+	}
 	BlockType getBlock(ivec3 p) override { return _loader.getBlock(columnOf(p), p); }
 	void setBlock(ivec3 p, BlockType block) override {
 		record(p, block);

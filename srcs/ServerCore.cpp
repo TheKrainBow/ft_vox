@@ -730,6 +730,8 @@ void ServerCore::edit(ivec3 p, BlockType block)
 
 void ServerCore::recordChange(ivec3 p, BlockType block)
 {
+	if (_spawnFeetY && p.y >= *_spawnFeetY - 1 && p.x >= -1 && p.x <= 0 && p.z >= -1 && p.z <= 0)
+		_spawnFeetY.reset();
 	_blockGravity.notify(p, _tick);
 	const ivec2 c = columnOf(p);
 	_unsaved.insert(c);
@@ -781,12 +783,44 @@ void ServerCore::flushEdits()
 }
 
 // The server generates (and flows liquids) around every player.
+namespace {
+// At exactly (0,0) the player's feet straddle four blocks. Standing above
+// the highest surface leaves the entire hitbox clear, including the head.
+const ivec2 spawnFootprint[] = {{0, 0}, {-1, 0}, {0, -1}, {-1, -1}};
+
+std::optional<int> spawnFeetY(ServerWorld &world)
+{
+	int feet = 0;
+	for (ivec2 xz : spawnFootprint) {
+		const auto top = world.surfaceY(xz);
+		if (!top) return std::nullopt;
+		feet = std::max(feet, *top + 1);
+	}
+	return feet;
+}
+}
+
 void ServerCore::updateCenters()
 {
 	std::vector<ivec2> centers;
-	for (const auto &c : _clients)
-		if (c->joined && c->hasState)
+	bool loadingSpawn = false;
+	for (const auto &c : _clients) {
+		if (!c->joined) continue;
+		if (c->awaitingSpawn && !loadingSpawn) {
+			if (!_spawnFeetY) _spawnFeetY = spawnFeetY(*_world);
+			if (_spawnFeetY) doTeleport({c->name, "", {0, *_spawnFeetY, 0}}, c.get());
+			else loadingSpawn = true;
+		}
+		if (c->hasState)
 			centers.push_back({int(std::floor(c->state.position.x / CHUNK_SIZE)), int(std::floor(c->state.position.z / CHUNK_SIZE))});
+	}
+	// Ask the generation worker for the origin even if everyone is far away.
+	if (loadingSpawn) {
+		if (_config.simulationDistance == 0)
+			centers.insert(centers.end(), std::begin(spawnFootprint), std::end(spawnFootprint));
+		else
+			centers.push_back({0, 0});
+	}
 	if (centers == _centers) return;
 	_centers = centers;
 	_world->setCenters(centers);
@@ -956,6 +990,9 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		const std::string what = force ? std::string(words[1]) + (words.size() == 3 ? " for " + words[2] + " min" : "") : "auto";
 		log("Weather set to " + what + " by " + by);
 		if (from) reply(from, "Weather set to " + what);
+	} else if (cmd == "spawn" && words.size() == 1) {
+		if (!from) return reply(from, "spawn is for players");
+		from->awaitingSpawn = true;
 	} else if (cmd == "tp" && words.size() == 3) {
 		doTeleport({words[1], words[2], {}}, from);
 	} else if (cmd == "tp") {
@@ -1033,6 +1070,7 @@ void ServerCore::doTeleport(const Teleport &t, Client *from)
 	if (!who) return reply(from, "tp: no player named " + t.name);
 	if (!t.toName.empty() && (!target || !target->hasState)) return reply(from, "tp: no player named " + t.toName + " in game");
 	const glm::vec3 to = target ? target->state.position : t.to;
+	who->awaitingSpawn = false;
 	who->state.id = who->id;
 	who->state.position = to;
 	who->state.velocity = glm::vec3(0.0f);

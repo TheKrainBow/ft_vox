@@ -56,6 +56,15 @@ bool ServerChunks::generated(ivec2 c) const
 	return it != _columns.end() && it->second.chunk;
 }
 
+std::optional<int> ServerChunks::surfaceY(ivec2 xz)
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	const ivec2 c = columnOf({xz.x, 0, xz.y});
+	if (!readyLocked(c)) return std::nullopt;
+	const ivec2 local = xz - c * CHUNK_SIZE;
+	return _columns.at(c).chunk->getTopBlock(local.x, local.y, true).height;
+}
+
 bool ServerChunks::isReady(ivec2 c)
 {
 	std::lock_guard<std::mutex> lock(_mutex);
