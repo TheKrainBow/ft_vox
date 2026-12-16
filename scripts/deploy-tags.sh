@@ -19,6 +19,8 @@
 # What happens goes to <updates>/deploy.log, served with the updates, for collaborators.
 #   deploy-tags.sh install <repo checkout>   (make deploy-install)
 #   deploy-tags.sh                           poll once (the timer)
+#   deploy-tags.sh server <snapshot name>    the production server on that snapshot's
+#                                            pushed tag, whatever it runs (make prod-snapshot)
 set -euo pipefail
 DEPLOY_DIR=${DEPLOY_DIR:-$HOME/ft_vox-deploy}
 UPDATES_DIR=${UPDATES_DIR:-$HOME/ft_vox-updates}
@@ -51,9 +53,20 @@ if [ "${1:-}" = install ]; then
 	exit 0
 fi
 
-# deploy-tags.sh one <commit> <tag>: handles one tag (its own process: set -e holds).
+if [ "${1:-}" = server ]; then
+	tag=snapshot/${2:-}
+	git -C "$repo" fetch -q --prune --prune-tags origin '+refs/heads/main:refs/heads/main' '+refs/tags/*:refs/tags/*'
+	commit=$(git -C "$repo" rev-parse --verify --quiet "refs/tags/$tag^{commit}") \
+		|| { echo "No tag $tag on GitHub: make snapshot first." >&2; exit 1; }
+	exec "$0" one "$commit" "$tag" server
+fi
+
+# deploy-tags.sh one <commit> <tag> [server]: handles one tag (its own process: set -e
+# holds); with server, a snapshot tag only replaces the production server.
 if [ "${1:-}" = one ]; then
 	commit=$2 tag=$3
+	# Its own build folder: the timer may be building a tag at the same time.
+	[ "${4:-}" != server ] || work=$DEPLOY_DIR/work-server
 	fail() { log "$tag: $*"; exit 1; }
 	# Builds <commit> in the sandbox: make <targets> in $work.
 	build() {
@@ -97,6 +110,18 @@ if [ "${1:-}" = one ]; then
 	elif [[ $tag == snapshot/* ]]; then
 		name=${tag#snapshot/}
 		[[ $name =~ ^[A-Za-z0-9._/-]{1,64}$ ]] || fail "snapshot name: letters, digits, . _ / - only (64 at most)"
+		if [ "${4:-}" = server ]; then
+			build ft_vox_server
+			cp "$work/ft_vox_server" "$DEPLOY_DIR/ft_vox_server"
+			# server.txt: the latest version of its protocol, else 1.<protocol>.0, so the
+			# launcher marks what can join.
+			served=$(awk -v p="1.$protocol." 'index($1, p) == 1 { v = $1 } END { print v }' "$UPDATES_DIR/versions.txt" 2>/dev/null || true)
+			SNAPSHOT=$name SERVER_VERSION=${served:-1.$protocol.0} PROD_DIR=$PROD_DIR UPDATES_DIR=$UPDATES_DIR \
+				"$bin/prod-server.sh" deploy || fail "the server was not restarted"
+			rm -rf "$work"
+			log "$tag: server restarted on this snapshot"
+			exit 0
+		fi
 		"$bin/changelog-section.sh" "$DEPLOY_DIR/CHANGELOG.md" next > "$notes"
 		[ -s "$notes" ] || echo "No notes in this snapshot's [next]." > "$notes"
 		build ft_vox-windows.zip

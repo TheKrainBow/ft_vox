@@ -26,10 +26,13 @@ install_binary() {
 	cp "$REPO/ft_vox_server" "$PROD_DIR/.ft_vox_server.new"
 	mv -f "$PROD_DIR/.ft_vox_server.new" "$PROD_DIR/ft_vox_server"
 	# The server runs the latest published version (make prod publishes first); the
-	# launcher reads server.txt to mark the versions that can join.
-	version=$(tail -n 1 "$UPDATES_DIR/versions.txt" 2>/dev/null | cut -d' ' -f1 || true)
+	# launcher reads server.txt to mark the versions that can join. A snapshot
+	# (make prod-snapshot) gives SERVER_VERSION, a version of its protocol, and SNAPSHOT:
+	# its version.txt then names no version (the server shows 1.<p>.dev), so the next
+	# published version's tag puts the server back on it.
+	version=${SERVER_VERSION:-$(tail -n 1 "$UPDATES_DIR/versions.txt" 2>/dev/null | cut -d' ' -f1 || true)}
 	if [ -n "$version" ]; then
-		echo "$version" > "$PROD_DIR/version.txt"
+		echo "${SNAPSHOT:+snapshot/}${SNAPSHOT:-$version}" > "$PROD_DIR/version.txt"
 		echo "$version" > "$UPDATES_DIR/.server.txt.tmp"
 		mv "$UPDATES_DIR/.server.txt.tmp" "$UPDATES_DIR/server.txt"
 	fi

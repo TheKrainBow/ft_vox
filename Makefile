@@ -294,12 +294,14 @@ test-launcher:
 #   make prod-install         once: PROD_DIR, both services, started
 #   make prod                 new version: launcher update + server binary, restart
 #   make prod-server          server binary only, restart
+#   make prod-snapshot [SNAPSHOT=<name>]  server on that snapshot's pushed tag (default:
+#                             the current branch's), until the next published version
 #   make prod-cmd CMD="..."   console command (op <name>, list, say ..., stop)
 #   make prod-console         attach to the server console: live output, type commands
 #   make prod-log / prod-status
 PROD_DIR		?=	$(HOME)/ft_vox-server
 PROD_ENV		=	PROD_DIR=$(PROD_DIR) UPDATES_DIR=$(UPDATES_DIR) UPDATES_PORT=$(UPDATES_PORT)
-.PHONY: prod prod-install prod-server prod-cmd prod-console prod-log prod-status
+.PHONY: prod prod-install prod-server prod-snapshot prod-cmd prod-console prod-log prod-status
 prod-install: server
 	$(PROD_ENV) scripts/prod-server.sh install
 
@@ -309,6 +311,11 @@ prod: publish $(if $(wildcard $(UPDATES_DIR)),prod-server)
 
 prod-server: server
 	$(PROD_ENV) scripts/prod-server.sh deploy
+
+# Built from GitHub's snapshot/<name> in the deploy sandbox, like the timer does
+# (scripts/deploy-tags.sh); after a change to scripts/, make deploy-install first.
+prod-snapshot:
+	DEPLOY_DIR=$(DEPLOY_DIR) $(PROD_ENV) scripts/deploy-tags.sh server "$(or $(SNAPSHOT),$(shell git rev-parse --abbrev-ref HEAD))"
 
 prod-cmd:
 	$(PROD_ENV) scripts/prod-server.sh cmd "$(CMD)"
