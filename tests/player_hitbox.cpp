@@ -52,7 +52,7 @@ struct PlayerHitboxTest {
 		for (int y : {29, 30}) assert(loader.setBlock({-1, -1}, {-6, y, -6}, AIR, true));
 		const glm::vec3 end = walk(p, camera, {-5.5f, 31.0f, -3.5f});
 		assert(std::abs(end.y - 29.0f) < 1e-3f && end.z < -5.0f && end.z > -6.0f);
-		// Flying forward (middle button): along the look direction, here 45 degrees up.
+		// Ctrl flight follows the look direction, here 45 degrees up.
 		gravity = false;
 		p.setGravity(gravity);
 		p.setPosition({-5.5f, 31.0f, -3.5f});
@@ -78,6 +78,18 @@ struct PlayerHitboxTest {
 		p.setFlyForward(false);
 		const float fast = MOVEMENT_SPEED * 20.0f * 10.0f * p._deltaTime; // Ctrl fast fly, legacy units x10
 		assert(p._deltaTime >= 0.05f && std::abs(glm::length(p.position() - glm::vec3(-5.5f, 31.0f, -3.5f)) - fast) < 1e-3f * fast);
+		// S reverses the full look vector, including pitch. Releasing it resumes forward flight.
+		p.setFlyForward(true);
+		const glm::vec3 start = p.position();
+		p.keyStates[GLFW_KEY_S] = true;
+		p.updatePlayerDirection();
+		p.updateMovement();
+		assert(glm::length(p.position() - start + camera.getDirection() * fast) < 1e-3f);
+		p.keyStates[GLFW_KEY_S] = false;
+		p.updatePlayerDirection();
+		p.updateMovement();
+		assert(glm::length(p.position() - start) < 1e-3f);
+		p.setFlyForward(false);
 		gravity = true;
 		p.setGravity(gravity);
 

@@ -12,6 +12,9 @@ World
 • Choose Survival or Creative when creating a world. New players start in the selected mode.
 
 Movement
+• Hold Ctrl + S to fly backward at sprint speed. Release S while holding Ctrl to fly forward again.
+• Your head stays aligned with your body while flying and follows the mouse again when you hover in place.
+• In both F5 views, your character turns smoothly toward the direction you press and follows the mouse again when you release the movement keys. While flying with Ctrl, your character still faces the direction of flight.
 • Players fall more slowly than before, with a little more acceleration as they descend
 
 Blocks

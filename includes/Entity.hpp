@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 // Something drawn in the world with a model: the local player now, remote players
@@ -72,6 +73,13 @@ inline float wrapDegrees(float a)
 	return a - 180.0f;
 }
 
+// Movement uses camera-relative axes, with positive strafe to the left.
+inline float thirdPersonYaw(float cameraYaw, float forward, float strafe)
+{
+	if (forward == 0.0f && strafe == 0.0f) return cameraYaw;
+	return wrapDegrees(cameraYaw + glm::degrees(std::atan2(strafe, forward)));
+}
+
 // Face (textures/face/): eyes.png and mouths.png, 16x16 frames side by side.
 // Eyes: frame 0 open; a blink every 2 to 6 s plays frames 0..2 and back in BLINK_SECONDS
 // (later frames are free for expressions). `seed` makes each entity blink on its own.
@@ -106,7 +114,7 @@ inline int mouthFrame(float voice, int frames)
 
 // Procedural walk: limbs swing with the horizontal speed, the body turns toward
 // where the head looks (at once past 50 degrees, smoothly below, faster while moving).
-inline void animateEntity(Entity &e, float dt)
+inline void animateEntity(Entity &e, float dt, std::optional<float> thirdPersonTarget = std::nullopt)
 {
 	constexpr float MAX_HEAD_TURN = 50.0f;
 	dt = std::clamp(dt, 0.0f, 0.1f);
@@ -141,7 +149,12 @@ inline void animateEntity(Entity &e, float dt)
 	if (e.swimming) // crawl strokes per second
 		e.swimPhase = std::fmod(e.swimPhase + dt * 2.0f * float(M_PI) * 1.2f, 2.0f * float(M_PI));
 
-	if ((superman || crawl) && moving) {
+	if (thirdPersonTarget) {
+		// Follow the shortest arc, with the head leading the body slightly.
+		const float turn = wrapDegrees(*thirdPersonTarget - e.headYaw);
+		e.headYaw = wrapDegrees(e.headYaw + turn * (1.0f - std::exp(-18.0f * dt)));
+		e.bodyYaw += wrapDegrees(e.headYaw - e.bodyYaw) * (1.0f - std::exp(-14.0f * dt));
+	} else if ((superman || crawl) && moving) {
 		// Face the horizontal motion: camera yaw a looks along (-sin a, -cos a).
 		const float heading = glm::degrees(std::atan2(-e.velocity.x, -e.velocity.z));
 		e.bodyYaw += wrapDegrees(heading - e.bodyYaw) * std::min(1.0f, dt * 6.0f);
@@ -211,9 +224,14 @@ inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<gl
 		glm::mat4 r(1.0f);
 		int limb = -1;
 		if (p.name == "head") {
-			// Turned at most 80 degrees from the body; pitched back up by the body's lean.
-			r = glm::rotate(r, glm::radians(std::clamp(wrapDegrees(e.headYaw - e.bodyYaw), -80.0f, 80.0f)), glm::vec3(0, 1, 0));
-			r = glm::rotate(r, glm::radians(-std::min(e.headPitch + e.tilt, 85.0f)), glm::vec3(1, 0, 0));
+			// Lock the neck during travel, then ease mouse look back in as the body returns upright.
+			const bool flyingMove = e.flying && glm::dot(e.velocity, e.velocity) > 0.0f;
+			const float look = flyingMove ? 0.0f : (e.flying ? 1.0f - e.flyAmount : 1.0f);
+			const float yaw = look * std::clamp(wrapDegrees(e.headYaw - e.bodyYaw), -80.0f, 80.0f);
+			const float pitch = e.flying ? 85.0f * e.flyAmount + look * std::min(e.headPitch, 85.0f)
+				: std::min(e.headPitch + e.tilt, 85.0f);
+			r = glm::rotate(r, glm::radians(yaw), glm::vec3(0, 1, 0));
+			r = glm::rotate(r, glm::radians(-pitch), glm::vec3(1, 0, 0));
 		}
 		else if (p.name == "arm_l") limb = ARM_L;
 		else if (p.name == "arm_r") {

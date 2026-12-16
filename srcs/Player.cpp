@@ -413,11 +413,12 @@ void Player::updateMovement()
 	}
 	else
 	{
-		// Flying forward: along the look direction, so looking up climbs (legacy offsets are sign-flipped).
-		// W/S add nothing on top; strafing and up/down only steer, at the same speed.
-		if (_flyForward)
-			moveVec = glm::normalize(-_cam.getDirection() * _moveSpeed + _cam.getStrafeVector() * _playerDir.strafe
+		// Ctrl flies along the look direction. S reverses only that axis (legacy offsets are sign-flipped).
+		if (_flyForward) {
+			const float alongLook = _playerDir.forward < 0.0f ? _moveSpeed : -_moveSpeed;
+			moveVec = glm::normalize(_cam.getDirection() * alongLook + _cam.getStrafeVector() * _playerDir.strafe
 				+ glm::vec3(0, 1, 0) * _playerDir.up) * _moveSpeed;
+		}
 		setPosition(_position + legacyToWorld(moveVec));
 	}
 }

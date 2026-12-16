@@ -78,6 +78,7 @@ public:
 	void keyAction(int key, int scancode, int action, int mods);
 	bool tryMoveStepwise(const glm::vec3 &moveVec, float stepSize);
 	bool isSprinting() const;
+	movedir movementDirection() const { return _playerDir; }
 	bool hasGravity() const { return _gravity; }
 	bool isSwimming() const { return _gravity && _swimming; }
 	// Front crawl: swimming, sprinting and pressing forward. Moves along the look
@@ -98,6 +99,7 @@ public:
 	void setPlaceCd();
 	void setPlacing(bool placing);
 	void setFlyForward(bool on) { _flyForward = on; }
+	bool isSprintFlying() const { return _flyForward; }
 	void toggleSprint();
 	void toggleGravity();
 private:

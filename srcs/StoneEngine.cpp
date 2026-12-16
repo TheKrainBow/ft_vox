@@ -740,7 +740,7 @@ void StoneEngine::sendPlayerState()
 	s.position = e.position;
 	s.velocity = e.velocity;
 	s.bodyYaw = e.bodyYaw;
-	s.headYaw = e.headYaw;
+	s.headYaw = _world->camera.getAngles().x; // Server aim and saved look direction stay with the camera.
 	s.headPitch = e.headPitch;
 	s.flags = (e.flying ? s.FLAG_FLYING : 0) | (e.swimming ? s.FLAG_SWIMMING : 0) | (e.crawling ? s.FLAG_CRAWLING : 0);
 	s.swing = e.swing;
@@ -5931,7 +5931,13 @@ void StoneEngine::updatePlayerEntity(float dt)
 	if (dt > 0.0f) e.velocity = (feet - e.position) / dt;
 	e.position = feet;
 	const fvec2 angles = _world->camera.getAngles();
-	e.headYaw = angles.x;
+	std::optional<float> thirdPersonTarget;
+	if (_thirdPerson && !_world->player.isSprintFlying()) {
+		const movedir dir = _world->player.movementDirection();
+		thirdPersonTarget = thirdPersonYaw(angles.x, dir.forward, dir.strafe);
+	} else {
+		e.headYaw = angles.x;
+	}
 	e.headPitch = angles.y;
 	e.flying = !_world->player.hasGravity();
 	e.swimming = _world->player.isSwimming();
@@ -5950,7 +5956,7 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.beltInUse = beltOut ? uint8_t(_beltSlot + 1) : 0;
 	// A camera pulled in close to the head would only show the inside of the model.
 	e.visible = !_thirdPerson || _viewDistance > THIRD_PERSON_HIDE_DISTANCE;
-	animateEntity(e, dt);
+	animateEntity(e, dt, thirdPersonTarget);
 }
 
 void StoneEngine::updateViewPosition(float dt)
