@@ -32,6 +32,7 @@ public:
 	// The position past the newest command holds the original search text.
 	bool browse(bool older)
 	{
+		if (showingCommands()) return cycle(older);
 		if (_cursor == _history.size()) _draft = text;
 		size_t i = _cursor;
 		while (older ? i > 0 : i < _history.size()) {
@@ -47,29 +48,27 @@ public:
 		return false;
 	}
 
-	bool complete(const net::PlayerList &players)
+	bool complete(const net::PlayerList &players, bool backwards = false)
 	{
+		if (!_matches.empty()) return cycle(backwards);
 		const size_t start = text.find_last_of(' ') + 1;
-		if (_matches.empty()) {
-			const std::string prefix = lower(text.substr(start));
-			_commands = start == 0 && !prefix.empty() && prefix[0] == '/';
-			if (_commands) {
-				for (std::string entry : commands::usage) {
-					const std::string name = "/" + entry.substr(0, entry.find(' '));
-					if (name.compare(0, prefix.size(), prefix) == 0) _matches.push_back(name);
-				}
-			} else {
-				for (const auto &p : players.players)
-					if (start + p.name.size() <= net::Chat::MAX_TEXT && lower(p.name).compare(0, prefix.size(), prefix) == 0)
-						_matches.push_back(p.name);
-				std::sort(_matches.begin(), _matches.end());
+		const std::string prefix = lower(text.substr(start));
+		_commands = start == 0 && !prefix.empty() && prefix[0] == '/';
+		if (_commands) {
+			for (std::string entry : commands::usage) {
+				const std::string name = "/" + entry.substr(0, entry.find(' '));
+				if (name.compare(0, prefix.size(), prefix) == 0) _matches.push_back(name);
 			}
-			if (_matches.empty()) return false;
-			_selected = 0;
-		} else
-			_selected = (_selected + 1) % _matches.size();
-		text.replace(start, std::string::npos, _matches[_selected]);
+		} else {
+			for (const auto &p : players.players)
+				if (start + p.name.size() <= net::Chat::MAX_TEXT && lower(p.name).compare(0, prefix.size(), prefix) == 0)
+					_matches.push_back(p.name);
+			std::sort(_matches.begin(), _matches.end());
+		}
+		if (_matches.empty()) return false;
+		_selected = backwards ? _matches.size() - 1 : 0;
 		_cursor = _history.size();
+		text.replace(start, std::string::npos, _matches[_selected]);
 		return true;
 	}
 
@@ -78,6 +77,14 @@ public:
 	size_t selected() const { return _selected; }
 
 private:
+	bool cycle(bool backwards)
+	{
+		const size_t count = _matches.size();
+		_selected = (_selected + (backwards ? count - 1 : 1)) % count;
+		text.replace(text.find_last_of(' ') + 1, std::string::npos, _matches[_selected]);
+		return true;
+	}
+
 	static std::string lower(std::string s)
 	{
 		for (char &c : s) c = char(std::tolower(static_cast<unsigned char>(c)));

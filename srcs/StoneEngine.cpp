@@ -5759,10 +5759,10 @@ void StoneEngine::drawChat()
 		_ui.focus("chat");
 		const bool sent = _ui.textField("chat", _chatInput.text, left + width * 0.5f, fieldY, width, fieldH,
 			net::Chat::MAX_TEXT, [](char c) { return c >= ' ' || static_cast<unsigned char>(c) >= 0x80; }, // accents too
-			[this](int key, bool edited) {
+			[this](const textedit::Input &in, bool edited) {
 				if (edited) _chatInput.reset();
-				if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN) return _chatInput.browse(key == GLFW_KEY_UP);
-				if (key == GLFW_KEY_TAB) return _chatInput.complete(_world->players);
+				if (in.key == GLFW_KEY_UP || in.key == GLFW_KEY_DOWN) return _chatInput.browse(in.key == GLFW_KEY_UP);
+				if (in.key == GLFW_KEY_TAB) return _chatInput.complete(_world->players, in.mods & GLFW_MOD_SHIFT);
 				return false;
 			});
 		if (sent && !_chatJustOpened)

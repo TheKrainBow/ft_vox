@@ -53,10 +53,10 @@ public:
 	// Centered at (cx, cy). Returns true on click: pressed and released on it.
 	bool button(const std::string &id, const std::string &label, float cx, float cy, float w, float h, bool enabled = true);
 	// Single-line text field; accept filters typed characters. Returns true
-	// when Enter is pressed while it has focus. onInput(key, edited) runs after
+	// when Enter is pressed while it has focus. onInput(input, edited) runs after
 	// each queued input and returns true if it replaced the field contents.
 	bool textField(const std::string &id, std::string &value, float cx, float cy, float w, float h,
-		size_t maxLength, bool (*accept)(char), const std::function<bool(int, bool)> &onInput = {});
+		size_t maxLength, bool (*accept)(char), const std::function<bool(const textedit::Input &, bool)> &onInput = {});
 	void focus(const std::string &id) { _focusId = id; }
 	bool focused(const std::string &id) const { return _focusId == id; }
 	// Horizontal slider: drag, or click to jump. value snaps to step in

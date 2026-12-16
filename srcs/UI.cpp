@@ -359,7 +359,7 @@ bool UI::button(const std::string &id, const std::string &label, float cx, float
 }
 
 bool UI::textField(const std::string &id, std::string &value, float cx, float cy, float w, float h,
-	size_t maxLength, bool (*accept)(char), const std::function<bool(int, bool)> &onInput)
+	size_t maxLength, bool (*accept)(char), const std::function<bool(const textedit::Input &, bool)> &onInput)
 {
 	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
 	const float px = h * 0.45f, pad = h * 0.3f;
@@ -412,7 +412,7 @@ bool UI::textField(const std::string &id, std::string &value, float cx, float cy
 		for (const textedit::Input &in : _input)
 		{
 			textedit::apply(_edit, value, in, maxLength, accept, clipboard);
-			if (onInput && onInput(in.key, value != _editValue))
+			if (onInput && onInput(in, value != _editValue))
 				_edit.caret = _edit.anchor = value.size();
 			_editValue = value;
 		}
