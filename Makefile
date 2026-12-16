@@ -776,6 +776,13 @@ test-server-list: $(OBJ_PATH)Net.o
 
 test: test-server-list
 
+.PHONY: test-chat-input
+test-chat-input: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/chat_input.cpp -o /tmp/ft_vox-chat-input-test
+	/tmp/ft_vox-chat-input-test
+
+test: test-chat-input
+
 .PHONY: test-text-edit
 test-text-edit: | deps
 	$(CC) $(CFLAGS) $(INCLUDES) tests/text_edit.cpp -o /tmp/ft_vox-text-edit-test

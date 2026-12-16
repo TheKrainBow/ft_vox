@@ -198,6 +198,14 @@ int main() {
 	for (int i = 0; i < 100 && (server.time() < 86399 && server.time() > 100); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	assert(server.time() >= 86399 || server.time() < 100);
 
+	// Chat coordinates without a target move the sender. A named target still works.
+	alice.send(Chat{0, "", "/tp -12.5 89 7"});
+	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position == glm::vec3(-12.5f, 89, 7); }));
+	alice.send(Chat{0, "", "/tp dave 15 90 2"});
+	assert(dave.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == daveId && e.position == glm::vec3(15, 90, 2); }));
+	alice.send(Chat{0, "", "/tp bad 90 2"});
+	assert(alice.waitFor<Chat>(c, [](const Chat &m) { return m.text.find("Usage: tp") == 0; }));
+
 	// The console's `tp`: to a position, then dave to alice; each gets its own id.
 	alice.got.clear();
 	server.teleport("alice", "", {40.5f, 90.0f, -3.0f});

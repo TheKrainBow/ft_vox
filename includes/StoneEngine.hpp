@@ -7,6 +7,7 @@
 #include "SubChunk.hpp"
 #include "TextureManager.hpp"
 #include "UI.hpp"
+#include "ChatInput.hpp"
 #include "ClientSettings.hpp"
 #include "Atmosphere.hpp"
 #include "define.hpp"
@@ -388,9 +389,7 @@ class StoneEngine {
 		std::string _refuseReason;                 // the server's last Refuse, shown when the link closes
 		bool _chatOpen = false;                    // Enter: typing a chat line
 		bool _chatJustOpened = false;              // the Enter that opened it is not a send
-		std::string _chatText;
-		std::string _tabPrefix, _tabResult;        // Tab completion: the typed start, the last completed text
-		size_t _tabIndex = 0;                      // next match to show on another Tab
+		ChatInput _chatInput;
 
 		// Client settings: applied, and edited on the Settings screen until Apply.
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";
@@ -612,7 +611,6 @@ class StoneEngine {
 		glm::vec2 cursorPixels() const;
 		void scrollAction(double yoffset);
 		void openChat(bool open);
-		void completeName();
 		void sendPlayerState();
 		void sendDebugLogs();
 		void updateViewPosition(float dt);

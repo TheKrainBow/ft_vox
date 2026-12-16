@@ -4,6 +4,7 @@
 // tick at the rules' tick rate. Handshake, time of day, rules, and the relay of
 // entity states to players in range. Runs inside ft_vox (single-player, through a
 // memory pipe, or TCP once opened to others) and in ft_vox_server. GL-free.
+#include "Commands.hpp"
 #include "Connection.hpp"
 #include "Net.hpp"
 #include "Protocol.hpp"
@@ -63,8 +64,7 @@ public:
 	static constexpr float CHAT_BURST = 5.0f;
 	// Commands of the console and of ops in the chat (runCommand). stop and reload
 	// belong to the dedicated server: takeHostCommands hands them over.
-	static constexpr const char *COMMANDS = "list, say <text>, kick <name>, op <name>, deop <name>, fly <name>, "
-		"gamemode survival|creative [name], broadcast (your voice to everyone), time get, time set day|night|<0-86399>, weather [clear|cloudy|rain|storm|cumulus|stratus|altocumulus [minutes]|auto], lightning [name|x y z] (the block you aim at, a player, a position), tp <player> <player>|<x y z>, reload, stop";
+	inline static const std::string COMMANDS = commands::help();
 
 	// world: the host client's blocks (HostWorld), outliving the core; null: the
 	// core generates its own (ServerChunks, on its own pool).

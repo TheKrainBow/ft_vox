@@ -958,11 +958,14 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		if (from) reply(from, "Weather set to " + what);
 	} else if (cmd == "tp" && words.size() == 3) {
 		doTeleport({words[1], words[2], {}}, from);
-	} else if (cmd == "tp" && words.size() == 5) {
+	} else if (cmd == "tp") {
+		const bool self = words.size() == 4 && from;
+		const size_t i = self ? 1 : 2;
 		glm::vec3 to;
-		if (!number(words[2], to.x) || !number(words[3], to.y) || !number(words[4], to.z))
-			return reply(from, "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>");
-		doTeleport({words[1], "", to}, from);
+		if (words.size() != i + 3 || !number(words[i], to.x) || !number(words[i + 1], to.y) || !number(words[i + 2], to.z))
+			return reply(from, from ? "Usage: tp <player> <player>  or  tp [player] <x> <y> <z>"
+			                        : "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>");
+		doTeleport({self ? from->name : words[1], "", to}, from);
 	} else if (cmd == "lightning" && (words.size() <= 2 || words.size() == 4)) {
 		glm::ivec3 block;
 		std::string where;
@@ -1000,7 +1003,7 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 		_hostCommands.push_back(cmd);
 		reply(from, cmd == "stop" ? "Stopping the server" : "Reloading server.cfg");
 	} else
-		reply(from, "Commands: " + std::string(COMMANDS));
+		reply(from, "Commands: " + COMMANDS);
 }
 
 net::Time ServerCore::timeMessage() const

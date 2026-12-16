@@ -5735,42 +5735,14 @@ void StoneEngine::openChat(bool open)
 {
 	_chatOpen = open;
 	_chatJustOpened = open;
-	_chatText.clear();
+	_chatInput.text.clear();
+	_chatInput.reset();
 	if (open)
 	{
 		_world->player.releaseKeys();
 		_ui.focus("chat");
 	}
 	applyMouseCapture();
-}
-
-// Tab in the chat: completes the last word with the names of the players whose
-// name starts with it (any case); Tab again shows the next one.
-void StoneEngine::completeName()
-{
-	const size_t start = _chatText.find_last_of(' ') + 1; // 0 when there is no space
-	if (_chatText != _tabResult)
-	{
-		_tabPrefix = _chatText.substr(start);
-		_tabIndex = 0;
-	}
-	auto lower = [](std::string s) {
-		for (char &c : s)
-			c = char(std::tolower(static_cast<unsigned char>(c)));
-		return s;
-	};
-	const std::string prefix = lower(_tabPrefix);
-	std::vector<std::string> matches;
-	for (const auto &p : _world->players.players)
-		if (lower(p.name).compare(0, prefix.size(), prefix) == 0)
-			matches.push_back(p.name);
-	if (matches.empty())
-		return;
-	std::sort(matches.begin(), matches.end());
-	const std::string next = _chatText.substr(0, start) + matches[_tabIndex++ % matches.size()];
-	if (next.size() > net::Chat::MAX_TEXT)
-		return;
-	_chatText = _tabResult = next;
 }
 
 // Bottom left: the last lines for CHAT_S after they came, all of the last ones
@@ -5785,17 +5757,40 @@ void StoneEngine::drawChat()
 	if (_chatOpen)
 	{
 		_ui.focus("chat");
-		const bool sent = _ui.textField("chat", _chatText, left + width * 0.5f, fieldY, width, fieldH,
-			net::Chat::MAX_TEXT, [](char c) { return c >= ' ' || static_cast<unsigned char>(c) >= 0x80; }); // accents too
+		const bool sent = _ui.textField("chat", _chatInput.text, left + width * 0.5f, fieldY, width, fieldH,
+			net::Chat::MAX_TEXT, [](char c) { return c >= ' ' || static_cast<unsigned char>(c) >= 0x80; }, // accents too
+			[this](int key, bool edited) {
+				if (edited) _chatInput.reset();
+				if (key == GLFW_KEY_UP || key == GLFW_KEY_DOWN) return _chatInput.browse(key == GLFW_KEY_UP);
+				if (key == GLFW_KEY_TAB) return _chatInput.complete(_world->players);
+				return false;
+			});
 		if (sent && !_chatJustOpened)
 		{
-			if (!_chatText.empty())
-				_world->link->send(net::encode(net::Chat{0, "", _chatText}));
+			if (!_chatInput.text.empty())
+			{
+				_world->link->send(net::encode(net::Chat{0, "", _chatInput.text}));
+				_chatInput.remember();
+			}
 			openChat(false);
 		}
 		_chatJustOpened = false;
 	}
 	float y = fieldY - fieldH * 0.5f - row * 0.5f - 10.0f * s;
+	if (_chatOpen && _chatInput.showingCommands())
+	{
+		const auto &matches = _chatInput.matches();
+		y -= float(matches.size() - 1) * row;
+		for (size_t i = 0; i < matches.size(); ++i)
+		{
+			const float cy = y + float(i) * row;
+			const bool selected = i == _chatInput.selected();
+			_ui.rect(left, cy - row * 0.5f, 260.0f * s, row, selected
+				? glm::vec4(0.18f, 0.35f, 0.63f, 0.95f) : glm::vec4(0.0f, 0.0f, 0.0f, 0.8f));
+			_ui.text(matches[i], left + 10.0f * s, cy, UI::REGULAR, px, glm::vec4(1.0f));
+		}
+		y -= row;
+	}
 	const auto &chat = _world->chat;
 	for (size_t k = 0; k < std::min(SHOWN, chat.size()); ++k)
 	{
@@ -6473,8 +6468,6 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		saveSettings();
 	}
 	// Menus take no game keys (text goes to the UI through the char callback).
-	if (_screen == SCREEN_GAME && _chatOpen && key == GLFW_KEY_TAB && action != GLFW_RELEASE)
-		return completeName();
 	if (_screen != SCREEN_GAME || _chatOpen)
 		return;
 	if (_inventoryOpen)
