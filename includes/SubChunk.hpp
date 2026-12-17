@@ -90,7 +90,6 @@ class SubChunk
 		void loadDesert(int x, int z, size_t ground);
 		void loadSnowForest(int x, int z, size_t ground);
 		void loadSpruces();
-		void loadSavannahTree(const TreeSite& site, std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
 		void loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
 		ivec3 getPosition(void);
 		char getBlock(ivec3 position);

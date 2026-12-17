@@ -17,6 +17,7 @@ void main()
 {
 	float scale = iScaleHeights.x;
 	float hscale = iScaleHeights.y;
+	if ((iType & 256) != 0) hscale *= 1.35;
 
 	float c = cos(iPosRot.w);
 	float s = sin(iPosRot.w);

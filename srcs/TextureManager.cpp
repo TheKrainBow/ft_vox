@@ -44,7 +44,7 @@ void TextureManager::savannahBark(unsigned char *rgba, int width, int height)
 {
 	for (int i = 0; i < width * height; ++i) {
 		auto* p = rgba + 4 * i;
-		const int gray = 48 + p[0];
+		const int gray = 12 + p[0];
 		p[0] = gray + 5;
 		p[1] = gray + 2;
 		p[2] = gray;
@@ -56,9 +56,10 @@ void TextureManager::savannahRings(unsigned char *rgba, int width, int height)
 	for (int i = 0; i < width * height; ++i) {
 		auto* p = rgba + 4 * i;
 		const int grain = p[0];
-		p[0] = 62 + grain;
-		p[1] = 37 + grain * 3 / 4;
-		p[2] = 22 + grain / 2;
+		const bool bark = i % width == 0 || i % width == width-1 || i < width || i >= (height-1)*width;
+		p[0] = bark ? grain : grain + 52;
+		p[1] = bark ? grain : grain * 3 / 5;
+		p[2] = bark ? grain : grain / 4;
 	}
 }
 
@@ -71,6 +72,17 @@ void TextureManager::savannahLeaves(unsigned char *rgba, int width, int height)
 		p[0] = std::min(255, 54 + green);
 		p[1] = std::min(255, 67 + green);
 		p[2] = 18 + green / 2;
+	}
+}
+
+void TextureManager::tintAcaciaPlanks(unsigned char *rgba, int width, int height)
+{
+	for (int i = 0; i < width * height; ++i) {
+		auto* p = rgba + 4*i;
+		const int grain = p[0];
+		p[0] = grain + 36;
+		p[1] = grain * 3 / 5;
+		p[2] = grain / 4;
 	}
 }
 
@@ -188,11 +200,20 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 			for (int i = 0; i < TEXTURE_SIZE * TEXTURE_SIZE; ++i) {
 				auto* pixel = tex.get() + 4 * i;
 				if (pixel[1] <= pixel[0]) continue; // Keep the dirt on the sides.
-				pixel[0] = pixel[1] + 14;
-				pixel[2] = pixel[1] / 2;
+				pixel[0] = pixel[1] + 12;
+				pixel[2] = pixel[1] * 2 / 5;
 			}
 		}
-		if (tex && texture == T_SAVANNAH_SIDE) savannahBark(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
+		if (tex && (texture == T_SAVANNAH_SIDE || texture == T_ACACIA_HORIZONTAL)) {
+			savannahBark(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
+			// Transpose the grain for faces running along a horizontal limb.
+			if (texture == T_ACACIA_HORIZONTAL)
+				for (int y = 0; y < TEXTURE_SIZE; ++y)
+				for (int x = 0; x < y; ++x)
+				for (int c = 0; c < 4; ++c)
+					std::swap(tex[4*(y*TEXTURE_SIZE+x)+c], tex[4*(x*TEXTURE_SIZE+y)+c]);
+		}
+		if (tex && texture == T_ACACIA_PLANKS) tintAcaciaPlanks(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
 		if (tex && texture == T_SAVANNAH_TOP) savannahRings(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
 		if (tex && texture == T_SPRUCE_PLANKS) tintSprucePlanks(tex.get(), TEXTURE_SIZE, TEXTURE_SIZE);
 		if (!tex) {

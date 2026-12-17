@@ -2,6 +2,7 @@
 #include "DetMath.hpp"
 #include "Jungle.hpp"
 #include "Woodland.hpp"
+#include "Acacia.hpp"
 #include "SubChunk.hpp"
 #include "Chunk.hpp"
 #include "GenerationHost.hpp"
@@ -192,8 +193,10 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 		return;
 	}
 	if (shaded) return;
-	if (_map->biomeMap[index] == SAVANNAH && draw(102) < 0.012) {
-		setBlock(x, y + 1, z, FLOWER_DEAD_BUSH);
+	if (_map->biomeMap[index] == SAVANNAH && draw(104) < 0.95) {
+		const double cover = glm::smoothstep(0.32, 0.68, grass);
+		if (draw(102) < 0.012) setBlock(x, y + 1, z, FLOWER_DEAD_BUSH);
+		else if (draw(103) < 0.12 + 0.48 * cover) setBlock(x, y + 1, z, FLOWER_SHORT_GRASS);
 		return;
 	}
 
@@ -215,11 +218,6 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 	}
 
 	if (roll >= density * (1.0 + bloom)) return;
-	// Replace 60% of patch flowers with grass, preserving scattered singles.
-	if (_map->biomeMap[index] == SAVANNAH && roll >= singles && draw(13) < 0.60) {
-		setBlock(x, y + 1, z, FLOWER_SHORT_GRASS);
-		return;
-	}
 	const double red = _map->flowerR ? _map->flowerR[index] : 0.33;
 	const double yellow = _map->flowerY ? _map->flowerY[index] : 0.33;
 	const double blue = _map->flowerB ? _map->flowerB[index] : 0.34;
@@ -272,71 +270,6 @@ void SubChunk::loadSnowForest(int x, int z, size_t ground)
 		setBlock(x, y + 1, z, SNOW_BUSH);
 }
 
-// Build in local forward/side coordinates, then rotate the whole silhouette.
-// Each chunk draws only its own slice, including crowns rooted across a border.
-void SubChunk::loadSavannahTree(const TreeSite& site, std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
-{
-	const uint64_t shape = site.variant;
-	constexpr ivec2 directions[] = {{0,-1}, {1,0}, {0,1}, {-1,0}};
-	const ivec2 forward = directions[shape & 3];
-	const ivec2 side(-forward.y, forward.x);
-	const int fork = 3 + int((shape >> 2) % 3);
-	const int length = 3 + int((shape >> 5) % 3);
-	const int bend = (shape & 256) ? 1 : -1;
-	const int ground = site.ground.y - site.ground.y % _resolution;
-	const int bottom = _position.y * CHUNK_SIZE;
-	auto put = [&](int along, int across, int h, char block, bool requireLeafBelow = false) {
-		const ivec2 cell = ivec2(site.ground.x, site.ground.z) + along * forward + across * side;
-		if (cell.x < 0 || cell.y < 0 || cell.x >= CHUNK_SIZE || cell.y >= CHUNK_SIZE) return;
-		const int x = cell.x - cell.x % _resolution, z = cell.y - cell.y % _resolution;
-		const int index = z * CHUNK_SIZE + x;
-		const int lowest = ground + h - (requireLeafBelow ? 1 : 0);
-		if (lowest <= _map->groundAt(index, _resolution)) return;
-		shade[index] = true;
-		setBlockInLayer(x, ground + h - bottom, z, block);
-	};
-	auto crown = [&](int along, int across, int h, int radius) {
-		for (int layer = 0; layer < 2; ++layer) {
-			const int r = radius - layer;
-			for (int dz = -r; dz <= r; ++dz)
-			for (int dx = -r; dx <= r; ++dx) {
-				const int d = dx*dx + dz*dz;
-				if (d > r*r + 1) continue;
-				const uint64_t edge = detmath::splitmix64(shape ^ uint64_t((dx+5)*32 + dz+5 + layer*512));
-				if (d > 1 && d >= r*r - 1 && (edge & 3) == 0) continue;
-				put(along + dx, across + dz + layer * bend, h + layer, SAVANNAH_LEAF);
-			}
-		}
-		// The center and its four direct neighbors always have leaves underneath.
-		const uint64_t cap = detmath::splitmix64(shape ^ uint64_t(along));
-		const int direction = cap & 3;
-		auto tip = [&](ivec2 offset) {
-			put(along + offset.x, across + bend + offset.y, h + 2, SAVANNAH_LEAF, true);
-		};
-		tip({0, 0});
-		tip(directions[direction]);
-		if (cap & 4) tip(directions[(direction + 1 + (cap >> 3) % 3) % 4]);
-	};
-	for (int h = 1; h <= fork; ++h) put(0, 0, h, SAVANNAH_LOG);
-	auto branch = [&](int direction, int reach, int rise, int drift, int radius) {
-		int h = fork, offset = 0;
-		for (int step = 1; step <= reach; ++step) {
-			const int along = direction * step;
-			put(along, offset, h, SAVANNAH_LOG);
-			if (step == 2 && drift) {
-				offset = drift;
-				put(along, offset, h, SAVANNAH_LOG);
-			}
-			const int next = fork + step * rise / reach;
-			while (h < next) put(along, offset, ++h, SAVANNAH_LOG);
-		}
-		crown(direction * reach, offset, h, radius);
-	};
-	const bool split = (shape >> 10) % 5 < 2;
-	branch(1, length, 3 + int((shape >> 14) & 1), (shape & 512) ? bend : 0, split ? 3 : 4);
-	if (split) branch(-1, 3 + int((shape >> 15) & 1), 2, -bend, 2 + int((shape >> 16) & 1));
-}
-
 void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade)
 {
 	const int bottom = _position.y * CHUNK_SIZE;
@@ -347,9 +280,9 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 		// Keep the original height distribution for oaks mixed into jungles.
 		constexpr int exposedLogs[] = {1, 2, 2, 2, 2, 3, 3, 4};
 		const bool oak = site.kind == TreeSite::Oak || site.kind == TreeSite::PlainsOak;
-		const int height = oak ? woodland::oakHeight
+		const int height = (oak || site.kind == TreeSite::SavannahOak) ? woodland::oakHeight
 			: site.kind == TreeSite::Jungle ? jungle::maxHeight
-			: site.kind == TreeSite::Bush ? 2 : site.kind == TreeSite::Savannah ? 11
+			: site.kind == TreeSite::Bush ? 2 : site.kind == TreeSite::Savannah ? woodland::Acacia::maxHeight
 			: exposedLogs[(site.variant >> 16) % 8] + 4;
 		if (bottom > ground + height || bottom + CHUNK_SIZE <= ground) continue;
 		if (CAVES && _resolution == 1) {
@@ -358,7 +291,7 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 			if (_caveGen.classify(column, ground) != CaveKind::Solid) continue;
 		}
 
-		if (oak || site.kind == TreeSite::Jungle || site.kind == TreeSite::Bush) {
+		if (site.kind != TreeSite::JungleOak) {
 			auto put = [&](ivec2 offset, int h, char block) {
 				int x = cx + offset.x, z = cz + offset.y;
 				if (x < 0 || z < 0 || x >= CHUNK_SIZE || z >= CHUNK_SIZE) return;
@@ -372,14 +305,11 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 				setBlockInLayer(x, y - bottom, z, block);
 			};
 			if (oak) woodland::Oak(site.variant, site.kind == TreeSite::PlainsOak).grow(put);
+			else if (site.kind == TreeSite::SavannahOak) woodland::savannahOak(site.variant).grow(put);
+			else if (site.kind == TreeSite::Savannah) woodland::Acacia(site.variant).grow(put);
 			else jungle::grow(site.variant, site.kind == TreeSite::Bush, put);
 			continue;
 		}
-		if (site.kind == TreeSite::Savannah) {
-			loadSavannahTree(site, shade);
-			continue;
-		}
-
 		// Half the crowns lose a single outer leaf on one of the three tiers.
 		const int clippedTier = (site.variant & 1) ? 1 + int((site.variant >> 1) % 3) : -1;
 		constexpr ivec2 edges[] = {{1,0}, {-1,0}, {0,1}, {0,-1}};

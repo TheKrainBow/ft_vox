@@ -368,7 +368,7 @@ int main() {
 		world.setBlock(cell(-2), LEAF);
 		world.setBlock(cell(-7), AIR);
 		assert(world.getBlock(cell(-6)) == SAVANNAH_LEAF);
-		world.setBlock(cell(1), SAVANNAH_LOG);
+		world.setBlock(cell(1), SAVANNAH_LOG_X);
 		std::vector<std::pair<ivec3, BlockType>> decayed;
 		auto tickLeaves = [&] { for (int i = 0; i < 3000; ++i) world.stepLeaves(decayed); };
 		const size_t delay = 12 * (10 + ivec3_hash{}(cell(-6)) % 80);

@@ -35,7 +35,8 @@ out vec3 vWorldPos;
 
 void main() {
 	float scale = iScaleHeights.x;
-	float hscale = iScaleHeights.y; // 1.0 or 2.0 for tall plants
+	float hscale = iScaleHeights.y;
+	if ((iType & 256) != 0) hscale *= 1.35;
 
 	// Rotate around Y (jitter) + build X-shaped cross from base mesh
 	float c = cos(iPosRot.w);

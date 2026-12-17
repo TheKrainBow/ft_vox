@@ -1125,6 +1125,8 @@ void StoneEngine::initTextures()
 		{T_JUNGLE_GRASS_TOP, "textures/grass_block_top_colored.ppm"},
 		{T_JUNGLE_GRASS_SIDE, "textures/grass_block_side.ppm"},
 		{T_SAVANNAH_SIDE, "textures/log_side.ppm"},
+		{T_ACACIA_HORIZONTAL, "textures/log_side.ppm"},
+		{T_ACACIA_PLANKS, "textures/planks.ppm"},
 		{T_SAVANNAH_TOP, "textures/log_top.ppm"},
 		{T_SAVANNAH_LEAF, "textures/leave.png"},
 		{T_CACTUS_SIDE, "textures/cactus_side.ppm"},
@@ -1681,14 +1683,15 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves", "Gravel", "Sandstone",
-	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Acacia log", "Acacia leaves", "Gravel", "Sandstone",
+	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
 static const char *itemName(uint8_t block)
 {
 	if (isVine(block)) block = VINE;
+	if (isAcaciaLog(block)) block = SAVANNAH_LOG;
 	if (const items::Info *info = items::info(block))
 		return info->name;
 	for (int i = 0; i < NB_BLOCKS; ++i)
@@ -6416,6 +6419,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		blockFound = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, hit, true);
 
 		if (isVine(blockFound)) blockFound = VINE;
+		if (isAcaciaLog(blockFound)) blockFound = SAVANNAH_LOG;
 		if (inventory::isItem(uint8_t(blockFound)))
 			pickItem(blockFound);
 	}
@@ -7004,7 +7008,7 @@ static std::string iconPath(uint8_t id)
 		{SANDSTONE, "textures/sandstone.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {SPRUCE_LOG, "textures/log_side.ppm"}, {OAK_LOG, "textures/oak_log_side.ppm"},
 		{JUNGLE_LOG, "textures/jungle_log.png"}, {JUNGLE_LEAF, "textures/jungle_leaves.png"},
-		{JUNGLE_PLANKS, "textures/jungle_planks.png"}, {FERN, "textures/flowers/fern.png"},
+		{ACACIA_PLANKS, "textures/planks.ppm"}, {JUNGLE_PLANKS, "textures/jungle_planks.png"}, {FERN, "textures/flowers/fern.png"},
 		{SAVANNAH_LOG, "textures/log_side.ppm"}, {SAVANNAH_LEAF, "textures/leave.png"},
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
@@ -7025,6 +7029,7 @@ static auto itemTint(uint8_t id, int face = 1) -> void (*)(unsigned char*, int, 
 {
 	if (id == SAVANNAH_LOG) return face == 1 ? TextureManager::savannahBark : TextureManager::savannahRings;
 	if (id == SAVANNAH_LEAF) return TextureManager::savannahLeaves;
+	if (id == ACACIA_PLANKS) return TextureManager::tintAcaciaPlanks;
 	if (id == SPRUCE_PLANKS) return TextureManager::tintSprucePlanks;
 	return isFlower(BlockType(id)) ? carveBackground : nullptr;
 }

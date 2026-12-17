@@ -543,7 +543,8 @@ Audio::Family Audio::familyOf(BlockType block)
 	if (isWater(block)) return WATER_F;
 	if (isFlower(block)) return LEAVES_F;
 	switch (block) {
-	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: case CACTUS: case CRAFTING_TABLE: return WOOD_F;
+	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
+	case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: case CACTUS: case CRAFTING_TABLE: return WOOD_F;
 	case GRASS: case DIRT: return GRASS_F;
 	case GRAVEL: case SAND: case SNOW: return SAND_F;
 	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return LEAVES_F;

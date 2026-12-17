@@ -1,5 +1,6 @@
 #include "NoiseGenerator.hpp"
 #include "Jungle.hpp"
+#include "Acacia.hpp"
 #include "DetMath.hpp"
 
 NoiseGenerator::NoiseGenerator(size_t seed): _surface(seed), _seed(seed)
@@ -644,7 +645,7 @@ template<class Tree>
 static bool treeFits(NoiseGenerator& noise, const PerlinMap& map, ivec3 root, const Tree& tree)
 {
 	if (map.resolution != 1) return true;
-	constexpr int reach = std::max(woodland::oakReach, woodland::spruceReach);
+	constexpr int reach = std::max({woodland::oakReach, woodland::spruceReach, woodland::Acacia::reach});
 	constexpr int span = 2*reach + 1;
 	std::array<int, span*span> lowest{};
 	tree.grow([&](ivec2 d, int h, char) {
@@ -861,10 +862,11 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		const double grove = singleNoise(pos.x / 96.0 + 37.5, pos.y / 96.0 - 14.5);
 		const double group = singleNoise(pos.x / 29.0 - 21.5, pos.y / 29.0 + 83.5);
 		const double variation = 6.0 * grove + 4.0 * group;
+		if (biome == SAVANNAH && grove + 0.4 * group > 0.30) return false;
 		if (forest && grove + 0.5 * group > 0.38) return false;
 		if (biome == JUNGLE && grove + 0.45 * group > 0.34) return false;
 		const int spacing = biome == JUNGLE ? std::clamp(int(4.5 + variation), 3, 7)
-			: biome == SAVANNAH ? std::clamp(int(16 + variation), 13, 21)
+			: biome == SAVANNAH ? std::clamp(int(15 + variation * 3.5), 8, 21)
 			: forest ? std::clamp(int(6.5 + variation * 1.4), 5, 10)
 			: std::clamp(int(10.0 + variation), 7, 14);
 		for (int dz = 1 - spacing; dz < spacing; ++dz)
@@ -875,7 +877,7 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		return true;
 	};
 	const int size = map->size;
-	constexpr int margin = std::max({jungle::reach, TreeSite::savannahReach, woodland::oakReach});
+	constexpr int margin = std::max({jungle::reach, woodland::Acacia::reach, woodland::oakReach});
 	for (int z = -margin; z < size + margin; ++z)
 	for (int x = -margin; x < size + margin; ++x) {
 		const ivec2 pos = map->position * size + ivec2(x, z);
@@ -894,7 +896,7 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		const bool bush = band < 62;
 		if (bush && getGrassNoise(pos) < -0.07) continue;
 		const int reach = bush ? 2 : jungle ? jungle::reach
-			: biome == SAVANNAH ? TreeSite::savannahReach : woodland::oakReach;
+			: biome == SAVANNAH ? woodland::Acacia::reach : woodland::oakReach;
 		if (x < -reach || z < -reach || x >= size + reach || z >= size + reach) continue;
 		if (isPlains(biome) && 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
 		if (!bush && !wins(pos, score, biome)) continue;
@@ -913,7 +915,15 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		if (biome == FOREST || isPlains(biome)) {
 			kind = isPlains(biome) ? TreeSite::PlainsOak : TreeSite::Oak;
 			if (!treeFits(*this, *map, {x,ground,z}, woodland::Oak(variant, isPlains(biome)))) continue;
-		} else if (biome == SAVANNAH) kind = TreeSite::Savannah;
+		} else if (biome == SAVANNAH) {
+			if (variant % 12 == 0) {
+				kind = TreeSite::SavannahOak;
+				if (!treeFits(*this, *map, {x,ground,z}, woodland::savannahOak(variant))) continue;
+			} else {
+				kind = TreeSite::Savannah;
+				if (!treeFits(*this, *map, {x,ground,z}, woodland::Acacia(variant))) continue;
+			}
+		}
 		if (bush) kind = TreeSite::Bush;
 		else if (jungle && variant % 13 != 0) {
 			// Near the edge, mix shorter oaks into the canopy. Probe one

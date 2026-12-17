@@ -1,4 +1,5 @@
 #include "ChunkLoader.hpp"
+#include "Acacia.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -164,7 +165,7 @@ int main()
 		});
 	}
 	assert(straddles);
-	// Seed 42: a north-facing savannah tree inside a desert, with a lower crown.
+	// Seed 42: an acacia inside a warm savannah pocket.
 	ivec2 savannah(-11, -30);
 	SpawnFloraTest::load(loader, savannah);
 	auto* dryMap = loader.getNoiseGenerator().getPerlinMap(savannah, 1);
@@ -181,25 +182,60 @@ int main()
 		if (distance2 <= 32*32) assert(biome == SAVANNAH || biome == DESERT);
 	}
 	assert(loader.getBlock(savannah, root + ivec3(0, 1, 0)) == SAVANNAH_LOG);
-	for (int direction : {-1, 1}) {
-		int logs = 0, leaves = 0, top = 0, tips = 0;
-		for (int h = 3; h <= 11; ++h)
-		for (int x = -5; x <= 5; ++x)
-		for (int z = 1; z <= 9; ++z) {
-			const auto block = loader.getBlock(savannah, root + ivec3(x, h, direction * z));
-			if (block == SAVANNAH_LOG) ++logs;
-			if (block == SAVANNAH_LEAF) {
-				++leaves;
-				if (h > top) {
-					top = h;
-					tips = 0;
-				}
-				++tips;
+	// Inspect the packed greedy mesh for each bark axis and a merged plank pair.
+	{
+		Chunk chunk(savannah, dryMap, caves, loader, pool, 1);
+		SubChunk layer({savannah.x,0,savannah.y}, dryMap, caves, chunk, loader);
+		layer.setBlockLocal(5,5,5,SAVANNAH_LOG);
+		layer.setBlockLocal(8,5,5,SAVANNAH_LOG_X);
+		layer.setBlockLocal(11,5,5,SAVANNAH_LOG_Z);
+		layer.setBlockLocal(14,5,5,ACACIA_PLANKS);
+		layer.setBlockLocal(15,5,5,ACACIA_PLANKS);
+		layer.markLoaded();
+		layer.sendFacesToDisplay();
+		size_t i = 0;
+		for (int dir = NORTH; dir <= UP; ++dir) {
+			assert(layer.getDirCounts()[dir] == 4);
+			const bool x = dir == WEST || dir == EAST;
+			const bool y = dir == UP || dir == DOWN;
+			const TextureType expected[] = {
+				y ? T_SAVANNAH_TOP : T_SAVANNAH_SIDE,
+				x ? T_SAVANNAH_TOP : T_ACACIA_HORIZONTAL,
+				x ? T_ACACIA_HORIZONTAL : y ? T_SAVANNAH_SIDE : T_SAVANNAH_TOP,
+				T_ACACIA_PLANKS
+			};
+			int seen = 0;
+			for (int j = 0; j < 4; ++j) {
+				const uint32_t face = layer.getVertices().at(i++);
+				const unsigned index = ((face & 31u) - 5u) / 3u;
+				assert(index < 4 && int(face >> 25) == blockTextureLayer(expected[index]));
+				seen |= 1 << index;
 			}
+			assert(seen == 15);
 		}
-		assert(logs >= 3 && leaves >= 10);
-		assert(tips == 2 || tips == 3);
 	}
+	// One stand contains all three acacia shapes. Generate surrounding
+	// columns independently and compare both the bark axes and crowns.
+	ivec2 grove(-114,-170);
+	for (int z = -1; z <= 1; ++z)
+	for (int x = -1; x <= 1; ++x)
+		SpawnFloraTest::load(loader, grove + ivec2(x,z));
+	const auto* trees = loader.getNoiseGenerator().getPerlinMap(grove,1);
+	int kinds = 0, crossing = 0;
+	for (const TreeSite& site : trees->broadleafSites) {
+		const ivec3 p = site.ground;
+		if (site.kind != TreeSite::Savannah || p.x < 0 || p.x >= CHUNK_SIZE || p.z < 0 || p.z >= CHUNK_SIZE) continue;
+		const woodland::Acacia tree(site.variant);
+		kinds |= 1 << tree.kind;
+		tree.grow([&](ivec2 d, int h, char expected) {
+			const auto cell = ivec3(grove.x,0,grove.y)*CHUNK_SIZE + p + ivec3(d.x,h,d.y);
+			const auto owner = LeafDecay::column(cell);
+			const auto block = loader.getBlock(owner,cell);
+			assert(block == expected || (expected == SAVANNAH_LEAF && isAcaciaLog(block)));
+			if (owner != grove) ++crossing;
+		});
+	}
+	assert(kinds == 7 && crossing > 0);
 	// Seed 42: a shallow savannah pool with a sealed sandy bed.
 	ivec2 pondColumn(-107, -169);
 	SpawnFloraTest::load(loader, pondColumn);

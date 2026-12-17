@@ -349,6 +349,11 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 				if (current != AIR || !flowerPlaceCondition(support, block)) return false;
 			} else if (current != AIR && !isLiquid(current)) return false;
 		}
+		if (block == SAVANNAH_LOG && !replaceFlower) {
+			const ivec3 d = target - voxel;
+			if (d.x) block = SAVANNAH_LOG_X;
+			if (d.z) block = SAVANNAH_LOG_Z;
+		}
 		_chunkLoader.playerSetBlock(placeChunk, target, block);
 		outPlaced = target;
 		return true;

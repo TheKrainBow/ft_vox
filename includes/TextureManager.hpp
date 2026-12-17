@@ -18,6 +18,7 @@ class TextureManager {
 		static void savannahBark(unsigned char *rgba, int width, int height);
 		static void savannahRings(unsigned char *rgba, int width, int height);
 		static void savannahLeaves(unsigned char *rgba, int width, int height);
+		static void tintAcaciaPlanks(unsigned char *rgba, int width, int height);
 		static void tintSprucePlanks(unsigned char *rgba, int width, int height);
 		TextureManager();
 		~TextureManager();

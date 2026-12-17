@@ -69,10 +69,9 @@ struct SplineData {
 
 struct TreeSite {
 	static constexpr int oakRadius = 3;
-	static constexpr int savannahReach = 9; // Five blocks of branch plus four of foliage.
 	ivec3 ground; // Local x/z, world elevation. Nearby crowns can reach into this column.
 	uint64_t variant;
-	enum Kind { Oak, PlainsOak, JungleOak, Savannah, Jungle, Bush } kind;
+	enum Kind { Oak, PlainsOak, JungleOak, SavannahOak, Savannah, Jungle, Bush } kind;
 };
 
 class NoiseGenerator {

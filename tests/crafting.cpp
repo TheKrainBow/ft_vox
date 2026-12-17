@@ -29,7 +29,9 @@ int main()
 	}
 	assert(isBlock(uint8_t(CRAFTING_TABLE)) && isItem(uint8_t(CRAFTING_TABLE)) && isItem(DIAMOND));
 
-	assert(craftResult(grid("X        ", SAVANNAH_LOG)) == item(OAK_PLANKS, 4));
+	assert(dropOf(SAVANNAH_LOG_X) == SAVANNAH_LOG && dropOf(SAVANNAH_LOG_Z) == SAVANNAH_LOG);
+	assert(craftResult(grid("X  X     ", ACACIA_PLANKS)) == item(STICK,4));
+	assert(craftResult(grid("X        ", SAVANNAH_LOG)) == item(ACACIA_PLANKS, 4));
 	assert(craftResult(grid("X        ", JUNGLE_LOG)) == item(JUNGLE_PLANKS, 4));
 
 	// Pickaxe: needs the table (3 wide); anywhere it fits, in any material.

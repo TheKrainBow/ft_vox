@@ -338,7 +338,8 @@ inline BlockRule ruleOf(BlockType block)
 	case DIRT: case SAND: return {0.5f, SHOVEL, -1};
 	case GRASS: return {0.6f, SHOVEL, -1};
 	case SNOW: return {0.2f, SHOVEL, 0};
-	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: return {2.0f, AXE, -1};
+	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
+	case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: return {2.0f, AXE, -1};
 	case CRAFTING_TABLE: return {2.5f, AXE, -1};
 	case SANDSTONE: return {0.8f, PICKAXE, 0};
 	case STONE: return {1.5f, PICKAXE, 0};
@@ -379,6 +380,7 @@ inline uint8_t dropOf(BlockType block)
 {
 	switch (block) {
 	case STONE: return uint8_t(COBBLE);
+	case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: return uint8_t(SAVANNAH_LOG);
 	case VINE: case VINE+1: case VINE+2: case VINE+3: return uint8_t(VINE);
 	case GRASS: return uint8_t(DIRT);
 	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return uint8_t(AIR);

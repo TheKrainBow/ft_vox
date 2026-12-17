@@ -663,10 +663,12 @@ void SubChunk::sendFacesToDisplay()
 					case WATER:
 						addBlock(WATER, ivec3(x, y, z), T_WATER, T_WATER, T_WATER, T_WATER, T_WATER, T_WATER, true);
 						break;
+					case ACACIA_PLANKS:
 					case JUNGLE_PLANKS:
 					case OAK_PLANKS:
 					case SPRUCE_PLANKS: {
-						const TextureType wood = block == JUNGLE_PLANKS ? T_JUNGLE_PLANKS : block == SPRUCE_PLANKS ? T_SPRUCE_PLANKS : T_PLANKS;
+						const TextureType wood = block == ACACIA_PLANKS ? T_ACACIA_PLANKS
+							: block == JUNGLE_PLANKS ? T_JUNGLE_PLANKS : block == SPRUCE_PLANKS ? T_SPRUCE_PLANKS : T_PLANKS;
 						addBlock(block, ivec3(x, y, z), wood, wood, wood, wood, wood, wood);
 						break;
 					}
@@ -675,6 +677,14 @@ void SubChunk::sendFacesToDisplay()
 						break;
 					case SNOW:
 						addBlock(SNOW, ivec3(x, y, z), T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW, T_SNOW);
+						break;
+					case SAVANNAH_LOG_X:
+						addBlock(block, ivec3(x, y, z), T_ACACIA_HORIZONTAL, T_ACACIA_HORIZONTAL,
+							T_ACACIA_HORIZONTAL, T_ACACIA_HORIZONTAL, T_SAVANNAH_TOP, T_SAVANNAH_TOP);
+						break;
+					case SAVANNAH_LOG_Z:
+						addBlock(block, ivec3(x, y, z), T_SAVANNAH_SIDE, T_SAVANNAH_SIDE,
+							T_SAVANNAH_TOP, T_SAVANNAH_TOP, T_ACACIA_HORIZONTAL, T_ACACIA_HORIZONTAL);
 						break;
 					case SAVANNAH_LOG:
 						addBlock(block, ivec3(x, y, z), T_SAVANNAH_TOP, T_SAVANNAH_TOP,
