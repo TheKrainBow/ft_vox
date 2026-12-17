@@ -1,4 +1,6 @@
 [next]
+
+[v1.11.0]
 Chat
 • Use Up and Down to browse your last 25 commands. Type part of a command to filter the list. Down brings you back to your draft.
 • Press Tab after / or part of a command name to see matches and fill in the first one. Use Down or Tab for the next match and Up or Shift+Tab for the previous one.
