@@ -7,6 +7,11 @@ World
 • Natural leaves gradually disappear after losing their connection to a log, with a delay of 120 to 1,068 ticks. Leaves you place stay and can connect nearby foliage to another tree
 • Iron is more common at higher elevations, and more ore veins show through cave walls, floors and ceilings
 
+Movement
+• Hold Ctrl + S to fly backward at sprint speed. Release S while holding Ctrl to fly forward again.
+• Your head stays aligned with your body while flying and follows the mouse again when you hover in place.
+• In both F5 views, your character turns smoothly toward the direction you press and follows the mouse again when you release the movement keys. While flying with Ctrl, your character still faces the direction of flight.
+
 [v1.11.0]
 Chat
 • Use Up and Down to browse your last 25 commands. Type part of a command to filter the list. Down brings you back to your draft.

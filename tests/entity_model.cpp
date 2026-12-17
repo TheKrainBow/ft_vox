@@ -59,6 +59,31 @@ int main(int argc, char **argv)
 	assert(!parses("ftm 1\ntexture t.png\npart a - nan 0 0 3\n", error));
 	assert(!parses(ok + ok.substr(20), error) && error.find("duplicate") != std::string::npos);
 
+	// Both third-person views use the player's camera axes, even against a wall.
+	assert(thirdPersonYaw(270, 0, 0) == 270);
+	assert(thirdPersonYaw(30, 1, 0) == 30);
+	assert(thirdPersonYaw(30, 0, 1) == 120);
+	assert(thirdPersonYaw(30, 0, -1) == -60);
+	assert(thirdPersonYaw(30, -1, 0) == -150);
+	assert(thirdPersonYaw(170, 1, 1) == -145);
+	assert(thirdPersonYaw(30, -1, -1) == -105);
+	Entity local;
+	const float left = thirdPersonYaw(0, 0, 1);
+	animateEntity(local, 0.016f, left);
+	assert(local.headYaw > 0 && local.headYaw < 30);
+	assert(local.bodyYaw > 0 && local.bodyYaw < local.headYaw);
+	local.flying = true;
+	local.velocity = {0, 0, -5};
+	for (int i = 0; i < 60; ++i) animateEntity(local, 0.016f, left);
+	assert(std::abs(local.bodyYaw - 90.0f) < 0.1f);
+	animateEntity(local, 0.016f, thirdPersonYaw(0, 0, 0));
+	assert(local.headYaw > 60 && local.headYaw < local.bodyYaw && local.bodyYaw < 90);
+	for (int i = 0; i < 60; ++i) animateEntity(local, 0.016f, 0.0f);
+	assert(std::abs(local.bodyYaw) < 0.1f);
+	local.headYaw = local.bodyYaw = 175;
+	animateEntity(local, 0.016f, -175.0f);
+	assert(local.headYaw > 175 && local.bodyYaw > 175);
+
 	// Standing still and looking ahead: the rest pose.
 	Entity e;
 	std::vector<glm::mat4> pose;
@@ -145,12 +170,34 @@ int main(int argc, char **argv)
 	poseEntity(player, flyer, pose);
 	assert(apply(pose[size_t(player.partIndex("arm_r"))], hand).y > 1.8f); // both hands above the head
 	assert(apply(pose[size_t(player.partIndex("arm_l"))], {0.34f, 0.75f, 0.0f}).y > 1.8f);
+	// Flight keeps the same neck pose regardless of camera yaw and pitch.
+	Entity steering = flyer;
+	steering.tilt = 45.0f;
+	for (float yaw : {0.0f, -45.0f, 45.0f, 90.0f, 179.9f, -179.9f}) {
+		steering.headPitch = yaw < 0 ? 60.0f : -60.0f;
+		steering.bodyYaw = yaw;
+		poseEntity(player, steering, pose);
+		const glm::mat4 &head = pose[size_t(player.partIndex("head"))];
+		assert(near(glm::vec3(head[0]), {1, 0, 0}));
+		assert(head[2].y > 0.99f);
+	}
 	flyer.velocity = {0.0f, 20.0f, 0.0f}; // straight up: upright again
 	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
 	assert(flyer.tilt < 2.0f);
 	flyer.velocity = glm::vec3(0.0f); // hovering: back to standing
 	for (int i = 0; i < 120; ++i) animateEntity(flyer, 0.016f);
 	assert(flyer.flyAmount < 0.01f);
+	flyer.headYaw = flyer.bodyYaw + 60.0f;
+	flyer.headPitch = 45.0f;
+	poseEntity(player, flyer, pose);
+	const glm::vec3 hoverLook(pose[size_t(player.partIndex("head"))][2]);
+	assert(hoverLook.x > 0.6f && hoverLook.y > 0.7f);
+	flyer.velocity.y = -0.5f; // Even slow vertical movement locks the neck.
+	poseEntity(player, flyer, pose);
+	assert(near(glm::vec3(pose[size_t(player.partIndex("head"))][2]), {0, 0, 1}));
+	flyer.flying = false;
+	poseEntity(player, flyer, pose);
+	assert(near(glm::vec3(pose[size_t(player.partIndex("head"))][2]), hoverLook));
 
 	// Swimming (not crawling): the regular upright pose; rising, the legs flutter.
 	Entity swimmer;
