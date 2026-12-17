@@ -1,6 +1,7 @@
 #include "Lava.hpp"
 #include "DetMath.hpp"
 #include "Jungle.hpp"
+#include "Woodland.hpp"
 #include "SubChunk.hpp"
 #include "Chunk.hpp"
 #include "GenerationHost.hpp"
@@ -137,32 +138,32 @@ void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 void SubChunk::loadSpruces()
 {
 	const int bottom = _position.y * CHUNK_SIZE;
-	for (const ivec3& root : _map->spruces) {
+	for (const auto& site : _map->spruces) {
+		const ivec3 root = site.ground;
+		const auto& tree = site.tree;
 		if (root.y < OCEAN_HEIGHT - OCEAN_HEIGHT % _resolution) continue;
-		const int base = root.y + 1 - bottom;
-		if (base >= CHUNK_SIZE || base + 13 < 0) continue;
+		// Logs win over leaves in a shared coarse voxel. Keep the cap in
+		// the next voxel, even when it belongs to the layer above this one.
+		const int topLog = root.y + tree.trunk;
+		const int cap = topLog - topLog % _resolution + _resolution;
+		if (root.y >= bottom + CHUNK_SIZE || std::max(cap, topLog + tree.tip) < bottom) continue;
 		if (CAVES && _resolution == 1) {
-			const auto column = _caveGen.prepareColumn(_position.x * CHUNK_SIZE + root.x,
-				_position.z * CHUNK_SIZE + root.z, root.y);
-			if (_caveGen.classify(column, root.y) != CaveKind::Solid) continue;
+			bool supported = true;
+			for (int dz = 0; dz < tree.thickness(); ++dz)
+			for (int dx = 0; dx < tree.thickness(); ++dx)
+				if (_caveGen.isAir(_position.x * CHUNK_SIZE + root.x + dx, root.y,
+					_position.z * CHUNK_SIZE + root.z + dz, root.y)) supported = false;
+			if (!supported) continue;
 		}
-		for (int h = 0; h <= 13; ++h) {
-			const int y = base + h;
-			if (y < 0 || y >= CHUNK_SIZE) continue;
-			int radius = 0;
-			if (h >= 4 && h <= 10) radius = 1;
-			if (h >= 5 && h <= 7) radius = 2;
-			for (int dz = -radius; dz <= radius; ++dz)
-			for (int dx = -radius; dx <= radius; ++dx) {
-				if (std::abs(dx) + std::abs(dz) > radius) continue;
-				const int x = root.x + dx, z = root.z + dz;
-				if (x < 0 || x >= CHUNK_SIZE || z < 0 || z >= CHUNK_SIZE) continue;
-				const int index = (z - z % _resolution) * CHUNK_SIZE + x - x % _resolution;
-				if (bottom + y - y % _resolution <= _map->groundAt(index, _resolution)) continue;
-				const bool trunk = dx == 0 && dz == 0 && h <= 10;
-				setBlock(x, y, z, trunk ? SPRUCE_LOG : LEAF);
-			}
-		}
+		tree.grow([&](ivec2 offset, int h, char block) {
+			const int x = root.x + offset.x, z = root.z + offset.y;
+			const int y = (h > tree.trunk && tree.trunk >= _resolution
+				? std::max(cap, root.y + h) : root.y + h) - bottom;
+			if (x < 0 || x >= CHUNK_SIZE || z < 0 || z >= CHUNK_SIZE || y < 0 || y >= CHUNK_SIZE) return;
+			const int index = (z - z % _resolution) * CHUNK_SIZE + x - x % _resolution;
+			if (bottom + y - y % _resolution > _map->groundAt(index, _resolution))
+				setBlock(x, y, z, block);
+		});
 	}
 }
 
@@ -343,9 +344,11 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 		const int cx = site.ground.x, cz = site.ground.z;
 		const int ground = site.ground.y - site.ground.y % _resolution;
 		if (ground < OCEAN_HEIGHT - OCEAN_HEIGHT % _resolution) continue;
-		// Favor the original two exposed logs, with occasional shorter and taller oaks.
+		// Keep the original height distribution for oaks mixed into jungles.
 		constexpr int exposedLogs[] = {1, 2, 2, 2, 2, 3, 3, 4};
-		const int height = site.kind == TreeSite::Jungle ? jungle::maxHeight
+		const bool oak = site.kind == TreeSite::Oak || site.kind == TreeSite::PlainsOak;
+		const int height = oak ? woodland::oakHeight
+			: site.kind == TreeSite::Jungle ? jungle::maxHeight
 			: site.kind == TreeSite::Bush ? 2 : site.kind == TreeSite::Savannah ? 11
 			: exposedLogs[(site.variant >> 16) % 8] + 4;
 		if (bottom > ground + height || bottom + CHUNK_SIZE <= ground) continue;
@@ -355,8 +358,8 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 			if (_caveGen.classify(column, ground) != CaveKind::Solid) continue;
 		}
 
-		if (site.kind == TreeSite::Jungle || site.kind == TreeSite::Bush) {
-			jungle::grow(site.variant, site.kind == TreeSite::Bush, [&](ivec2 offset, int h, char block) {
+		if (oak || site.kind == TreeSite::Jungle || site.kind == TreeSite::Bush) {
+			auto put = [&](ivec2 offset, int h, char block) {
 				int x = cx + offset.x, z = cz + offset.y;
 				if (x < 0 || z < 0 || x >= CHUNK_SIZE || z >= CHUNK_SIZE) return;
 				if (_resolution != 1 && isVine(block)) return;
@@ -367,7 +370,9 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 				if (y <= _map->groundAt(i, _resolution) || y <= OCEAN_HEIGHT) return;
 				if (isLeaf(block)) shade[i] = true;
 				setBlockInLayer(x, y - bottom, z, block);
-			});
+			};
+			if (oak) woodland::Oak(site.variant, site.kind == TreeSite::PlainsOak).grow(put);
+			else jungle::grow(site.variant, site.kind == TreeSite::Bush, put);
 			continue;
 		}
 		if (site.kind == TreeSite::Savannah) {

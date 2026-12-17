@@ -45,6 +45,32 @@ int main()
 		assert(plants.empty());
 	}
 	SpawnFloraTest::load(loader, neighbor);
+	// Inspect actual trunk tops before any simulation tick, including the
+	// topmost cell of one layer and the first cell of the next.
+	for (int step : {1,2,4,8,16}) {
+		int tops = 0, exposed = 0;
+		for (ivec2 pos : {ivec2(-65,-116), {-64,-116}, {54,38}, {55,38}, {54,39}, {55,39},
+			{61,-180}, {-180,-178}, {64,-180}, {-84,-69}}) {
+			std::unique_ptr<PerlinMap> map(loader.getNoiseGenerator().buildPerlinMap(pos, CHUNK_SIZE, step));
+			Chunk chunk(pos, map.get(), caves, loader, pool, step);
+			char above[CHUNK_SIZE][CHUNK_SIZE]{};
+			for (int layer = chunk.maxGenerationLayer(); layer >= chunk.lowestSurfaceLayer(); --layer) {
+				auto sub = chunk.generateLayer(layer);
+				for (int y = CHUNK_SIZE-step; y >= 0; y -= step)
+				for (int z = 0; z < CHUNK_SIZE; z += step)
+				for (int x = 0; x < CHUNK_SIZE; x += step) {
+					const char block = sub->getBlock({x,y,z});
+					if (block == SPRUCE_LOG && above[x][z] != SPRUCE_LOG) {
+						++tops;
+						if (!isLeaf(above[x][z])) ++exposed;
+					}
+					above[x][z] = block;
+				}
+			}
+		}
+		std::cout << "Step " << step << ": " << exposed << " exposed of " << tops << " spruce tops" << std::endl;
+		assert(tops > 0 && exposed == 0);
+	}
 	// This seed 42 column is inside an inland snow forest.
 	glm::ivec2 snowyForest(53, 35);
 	SpawnFloraTest::load(loader, snowyForest);
@@ -56,10 +82,7 @@ int main()
 			snowyForest.y * CHUNK_SIZE + z);
 		BlockType plant = loader.getBlock(snowyForest, cell);
 		if (isSnowForest(snowMap->biomeMap[i])) assert(plant != OAK_LOG);
-		if (plant == SPRUCE_LOG) {
-			assert(loader.getBlock(snowyForest, cell + ivec3(0,13,0)) == LEAF);
-			++trunks;
-		}
+		if (plant == SPRUCE_LOG) ++trunks;
 		if (plant == SNOW_BUSH) {
 			assert(isSnowForest(snowMap->biomeMap[i]));
 			assert(loader.getBlock(snowyForest, cell - ivec3(0,1,0)) == SNOW);
@@ -70,7 +93,7 @@ int main()
 	// Compare two 2x2 stands fully inside their respective seed 42 biomes.
 	auto countSpruces = [&](ivec2 start, Biome biome) {
 		int count = 0, borderLeaves = 0;
-		std::unordered_set<ivec2, ivec2_hash> denseRoots;
+		std::unordered_set<ivec2, ivec2_hash> roots;
 		for (int dz = 0; dz < 2; ++dz) for (int dx = 0; dx < 2; ++dx) {
 			ivec2 column = start + ivec2(dx, dz);
 			SpawnFloraTest::load(loader, column);
@@ -78,30 +101,39 @@ int main()
 			for (int z = 0; z < CHUNK_SIZE; ++z) for (int x = 0; x < CHUNK_SIZE; ++x) {
 				const int i = z * CHUNK_SIZE + x;
 				assert(terrain->biomeMap[i] == biome);
-				ivec3 cell(column.x * CHUNK_SIZE + x, int(terrain->heightMap[i]) + 1,
-					column.y * CHUNK_SIZE + z);
-				if (loader.getBlock(column, cell) != SPRUCE_LOG) continue;
-				if (biome == DENSE_SNOW_FOREST) {
-					const ivec2 root(cell.x, cell.z);
-					for (int rz = -1; rz <= 1; ++rz)
-					for (int rx = -1; rx <= 1; ++rx)
-						assert(!denseRoots.count(root + ivec2(rx, rz)));
-					denseRoots.insert(root);
-				}
+			}
+			for (const auto& site : terrain->spruces) {
+				const auto root = site.ground;
+				if (root.x < 0 || root.z < 0 || root.x >= CHUNK_SIZE || root.z >= CHUNK_SIZE) continue;
+				const ivec3 ground = root + ivec3(column.x,0,column.y)*CHUNK_SIZE;
+				if (loader.getBlock(column, ground + ivec3(0,1,0)) != SPRUCE_LOG) continue;
+				const ivec2 base(ground.x,ground.z);
+				for (int rz = -2; rz <= 2; ++rz)
+				for (int rx = -2; rx <= 2; ++rx)
+					assert(!roots.count(base + ivec2(rx, rz)));
+				roots.insert(base);
 				++count;
 				// Rebuild the far side of the crown in isolation. No queued
 				// writes from the trunk column can fill missing leaves here.
-				for (ivec3 offset : {ivec3(2,0,0), ivec3(-2,0,0), ivec3(0,0,2), ivec3(0,0,-2)}) {
-					const ivec3 leaf = cell + offset + ivec3(0,6,0);
-					ivec2 pos(leaf.x / CHUNK_SIZE, leaf.z / CHUNK_SIZE);
-					if (pos == column) continue;
-					auto* adjacent = loader.getNoiseGenerator().getPerlinMap(pos, 1);
-					Chunk rebuilt(pos, adjacent, caves, loader, pool, 1);
-					auto layer = rebuilt.generateLayer(leaf.y / CHUNK_SIZE);
-					const char block = layer->getBlock(leaf % CHUNK_SIZE);
-					assert(block == LEAF || block == SPRUCE_LOG);
-					++borderLeaves;
-				}
+				std::vector<std::unique_ptr<Chunk>> rebuilt;
+				std::map<std::tuple<int,int,int>, std::unique_ptr<SubChunk>> layers;
+				site.tree.grow([&](ivec2 d, int h, char expected) {
+					const ivec3 cell = ground + ivec3(d.x,h,d.y);
+					ivec2 pos = LeafDecay::column(cell);
+					char block;
+					if (pos == column) block = loader.getBlock(pos, cell);
+					else {
+						auto& layer = layers[{pos.x,pos.y,cell.y/CHUNK_SIZE}];
+						if (!layer) {
+							auto* adjacent = loader.getNoiseGenerator().getPerlinMap(pos, 1);
+							rebuilt.push_back(std::make_unique<Chunk>(pos, adjacent, caves, loader, pool, 1));
+							layer = rebuilt.back()->generateLayer(cell.y / CHUNK_SIZE);
+						}
+						block = layer->getBlock(cell % CHUNK_SIZE);
+						if (expected == LEAF) ++borderLeaves;
+					}
+					assert(block == expected || (expected == LEAF && block == SPRUCE_LOG));
+				});
 			}
 		}
 		assert(borderLeaves > 0);
@@ -111,6 +143,27 @@ int main()
 	const int dense = countSpruces({54, 38}, DENSE_SNOW_FOREST);
 	std::cout << "Spruces in four chunks: " << regular << " regular, " << dense << " dense" << std::endl;
 	assert(regular > 0 && regular < dense);
+	// A seed-42 mega pine rooted on the east edge of a negative column.
+	// Load the other half first, with no trunk column available.
+	const ivec2 west(-65,-116), east = west + ivec2(1,0);
+	for (ivec2 column : {east, west}) SpawnFloraTest::load(loader, column);
+	ivec2 source = west;
+	const auto* stand = loader.getNoiseGenerator().getPerlinMap(source,1);
+	bool straddles = false;
+	for (const auto& site : stand->spruces) {
+		if (site.ground != ivec3(31,192,6)) continue;
+		assert(site.tree.kind == woodland::Spruce::MegaPine);
+		const ivec3 root = site.ground + ivec3(west.x,0,west.y)*CHUNK_SIZE;
+		site.tree.grow([&](ivec2 d, int h, char expected) {
+			const ivec3 cell = root + ivec3(d.x,h,d.y);
+			const auto owner = LeafDecay::column(cell);
+			assert(owner == west || owner == east);
+			const auto block = loader.getBlock(owner,cell);
+			assert(block == expected || (expected == LEAF && block == SPRUCE_LOG));
+			if (expected == SPRUCE_LOG && owner == east) straddles = true;
+		});
+	}
+	assert(straddles);
 	// Seed 42: a north-facing savannah tree inside a desert, with a lower crown.
 	ivec2 savannah(-11, -30);
 	SpawnFloraTest::load(loader, savannah);

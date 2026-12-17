@@ -637,6 +637,33 @@ double NoiseGenerator::getTreeProbability(ivec2 pos)
 	return 0.5 * (getTreeNoise(pos) + 1.0);
 }
 
+// Reject a whole tree if terrain would cut through a branch or crown.
+// Test each footprint cell once, sampling outside this column directly so
+// the decision is the same on both sides of a seam.
+template<class Tree>
+static bool treeFits(NoiseGenerator& noise, const PerlinMap& map, ivec3 root, const Tree& tree)
+{
+	if (map.resolution != 1) return true;
+	constexpr int reach = std::max(woodland::oakReach, woodland::spruceReach);
+	constexpr int span = 2*reach + 1;
+	std::array<int, span*span> lowest{};
+	tree.grow([&](ivec2 d, int h, char) {
+		int& first = lowest[(d.y+reach)*span + d.x+reach];
+		if (!first || h < first) first = h;
+	});
+	for (int i = 0; i < span*span; ++i) {
+		if (!lowest[i]) continue;
+		const int x = root.x + i%span - reach, z = root.z + i/span - reach;
+		const int top = x >= 0 && x < map.size && z >= 0 && z < map.size
+			? int(map.heightMap[z*map.size+x])
+			: noise.getSurfaceColumn(map.position * map.size + ivec2(x,z)).top;
+		if (top >= root.y + lowest[i]) return false;
+		// All four feet of a giant need firm, level ground.
+		if (lowest[i] == 1 && top != root.y) return false;
+	}
+	return true;
+}
+
 void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 {
 	if (!map) return;
@@ -650,7 +677,7 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 		map->treeMap[z * map->size + x] = getTreeProbability(worldXZ);
 	}
 
-	// Include roots up to two blocks outside the column. Each layer builds
+	// Include the widest spruce crowns outside the column. Each layer builds
 	// its own crown slice without waiting for any neighboring chunk.
 	map->spruces.clear();
 	const int size = map->size;
@@ -667,45 +694,41 @@ void NoiseGenerator::buildTreeMap(PerlinMap* map, int resolution)
 		const auto column = getSurfaceColumn(origin + ivec2(x, z));
 		return sampledSurfaceTop(column.top, column.gaps, resolution);
 	};
-	auto fits = [&](int x, int z, float score, int ground, bool dense) {
+	auto wins = [&](int x, int z, float score) {
+		// The same exclusion radius in both stands leaves room for 2x2
+		// trunks. Resolve equal scores in world row order.
 		for (int dz = -2; dz <= 2; ++dz)
 		for (int dx = -2; dx <= 2; ++dx) {
-			if (dx == 0 && dz == 0) continue;
 			const float neighbor = probability(x + dx, z + dz);
-			if (dense && std::abs(dx) <= 1 && std::abs(dz) <= 1) {
-				// Adjacent trunks compete for one spot, even across a chunk edge.
-				// Resolve equal scores in world row order.
-				if (neighbor > score || (neighbor == score && (dz < 0 || (dz == 0 && dx < 0))))
-					return false;
-			} else if (neighbor > score + (dense ? 0.005 : 0.02)) {
+			if (neighbor > score || (neighbor == score && (dz < 0 || (dz == 0 && dx < 0))))
 				return false;
-			}
-		}
-		// Check the lowest leaf at each distance against the terrain.
-		for (int dz = -2; dz <= 2; ++dz)
-		for (int dx = -2; dx <= 2; ++dx) {
-			const int distance = std::abs(dx) + std::abs(dz);
-			if (distance == 0 || distance > 2) continue;
-			if (int(elevation(x + dx, z + dz)) >= ground + 4 + distance) return false;
 		}
 		return true;
 	};
-	for (int z = -2; z < size + 2; ++z)
-	for (int x = -2; x < size + 2; ++x) {
+	constexpr int reach = woodland::spruceReach;
+	for (int z = -reach; z < size + reach; ++z)
+	for (int x = -reach; x < size + reach; ++x) {
 		if (x % resolution || z % resolution) continue;
 		const float score = probability(x, z);
 		if (score <= 0.64) continue;
 		const ivec2 pos = origin + ivec2(x, z);
 		const Biome biome = cached(x, z) ? map->biomeMap[z * size + x] : getBiome(pos, getHeight(pos));
-		if (!isSnowForest(biome)) continue;
+		if (!isSnowForest(biome) || !wins(x,z,score)) continue;
 		const uint64_t cell = (uint64_t(uint32_t(pos.x)) << 32) | uint32_t(pos.y);
 		const uint64_t hash = detmath::splitmix64(cell ^ _seed);
 		if (biome == SNOW_FOREST && (hash & 1)) continue;
-		// Thin both stands independently of the low bit used for regular forests.
-		if ((hash >> 1) % 100 < 15) continue;
+		const double grove = singleNoise(pos.x / 85.0 + 13.7, pos.y / 85.0 - 92.4)
+			+ 0.45 * singleNoise(pos.x / 23.0, pos.y / 23.0);
+		const double opening = glm::smoothstep(-0.15, 0.42, grove);
+		if (double((hash >> 1) % 1000) < opening * 1000) continue;
 		const int ground = elevation(x, z);
-		if (fits(x, z, score, ground, biome == DENSE_SNOW_FOREST)) {
-			map->spruces.push_back({x, ground, z});
+		// Old stands span several chunks and are independent of clearings.
+		const double maturity = glm::smoothstep(0.06, 0.39,
+			singleNoise(pos.x / 190.0 - 38.2, pos.y / 190.0 + 74.6));
+		const woodland::Spruce tree(detmath::splitmix64(hash), biome == DENSE_SNOW_FOREST, maturity);
+		const ivec3 root(x,ground,z);
+		if (treeFits(*this, *map, root, tree)) {
+			map->spruces.push_back({root, tree});
 			// A crown rooted across a cliff can reach above this chunk's terrain.
 			map->heighest = std::max(map->heighest, double(ground));
 		}
@@ -834,14 +857,16 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 	auto wins = [&](ivec2 pos, uint64_t score, Biome biome) {
 		const bool forest = biome == FOREST;
 		// Broad changes in density form groves. A smaller field breaks them
-		// into groups. Seven blocks lets the outer leaves touch.
+		// into groups, with the highest values opening into glades.
 		const double grove = singleNoise(pos.x / 96.0 + 37.5, pos.y / 96.0 - 14.5);
 		const double group = singleNoise(pos.x / 29.0 - 21.5, pos.y / 29.0 + 83.5);
 		const double variation = 6.0 * grove + 4.0 * group;
+		if (forest && grove + 0.5 * group > 0.38) return false;
 		if (biome == JUNGLE && grove + 0.45 * group > 0.34) return false;
 		const int spacing = biome == JUNGLE ? std::clamp(int(4.5 + variation), 3, 7)
 			: biome == SAVANNAH ? std::clamp(int(16 + variation), 13, 21)
-			: std::clamp(int((forest ? 8.5 : 10.0) + variation), 7, forest ? 11 : 14);
+			: forest ? std::clamp(int(6.5 + variation * 1.4), 5, 10)
+			: std::clamp(int(10.0 + variation), 7, 14);
 		for (int dz = 1 - spacing; dz < spacing; ++dz)
 		for (int dx = 1 - spacing; dx < spacing; ++dx) {
 			if (dx*dx + dz*dz >= spacing*spacing) continue;
@@ -850,7 +875,7 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		return true;
 	};
 	const int size = map->size;
-	constexpr int margin = std::max(jungle::reach, TreeSite::savannahReach);
+	constexpr int margin = std::max({jungle::reach, TreeSite::savannahReach, woodland::oakReach});
 	for (int z = -margin; z < size + margin; ++z)
 	for (int x = -margin; x < size + margin; ++x) {
 		const ivec2 pos = map->position * size + ivec2(x, z);
@@ -863,11 +888,13 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 		const bool cached = x >= 0 && z >= 0 && x < size && z < size && !(x % res || z % res);
 		const Biome biome = cached ? map->biomeMap[z * size + x] : getBiome(pos, getHeight(pos));
 		const bool jungle = biome == JUNGLE;
-		if (!jungle && (band != 63 || (biome != SAVANNAH && biome != FOREST && !isPlains(biome)))) continue;
+		// Forest groves get twice the candidate density of open plains.
+		if (!jungle && !(biome == FOREST && band >= 62)
+			&& !(band == 63 && (biome == SAVANNAH || isPlains(biome)))) continue;
 		const bool bush = band < 62;
 		if (bush && getGrassNoise(pos) < -0.07) continue;
 		const int reach = bush ? 2 : jungle ? jungle::reach
-			: biome == SAVANNAH ? TreeSite::savannahReach : TreeSite::oakRadius;
+			: biome == SAVANNAH ? TreeSite::savannahReach : woodland::oakReach;
 		if (x < -reach || z < -reach || x >= size + reach || z >= size + reach) continue;
 		if (isPlains(biome) && 0.5 * (getFlowerBaseNoise(pos) + 1.0) < 0.48) continue;
 		if (!bush && !wins(pos, score, biome)) continue;
@@ -882,7 +909,11 @@ void NoiseGenerator::buildBroadleafSites(PerlinMap *map)
 			const auto column = getSurfaceColumn(map->position * size + ivec2(sx, sz));
 			ground = sampledSurfaceTop(column.top, column.gaps, res);
 		}
-		TreeSite::Kind kind = biome == SAVANNAH ? TreeSite::Savannah : TreeSite::Oak;
+		TreeSite::Kind kind = TreeSite::JungleOak;
+		if (biome == FOREST || isPlains(biome)) {
+			kind = isPlains(biome) ? TreeSite::PlainsOak : TreeSite::Oak;
+			if (!treeFits(*this, *map, {x,ground,z}, woodland::Oak(variant, isPlains(biome)))) continue;
+		} else if (biome == SAVANNAH) kind = TreeSite::Savannah;
 		if (bush) kind = TreeSite::Bush;
 		else if (jungle && variant % 13 != 0) {
 			// Near the edge, mix shorter oaks into the canopy. Probe one

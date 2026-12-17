@@ -4,6 +4,7 @@
 #include "define.hpp"
 #include "SplineInterpolator.hpp"
 #include "SurfaceTerrain.hpp"
+#include "Woodland.hpp"
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
@@ -71,14 +72,15 @@ struct TreeSite {
 	static constexpr int savannahReach = 9; // Five blocks of branch plus four of foliage.
 	ivec3 ground; // Local x/z, world elevation. Nearby crowns can reach into this column.
 	uint64_t variant;
-	enum Kind { Oak, Savannah, Jungle, Bush } kind;
+	enum Kind { Oak, PlainsOak, JungleOak, Savannah, Jungle, Bush } kind;
 };
 
 class NoiseGenerator {
 	public:
 		struct PerlinMap {
 			std::vector<TreeSite> broadleafSites;
-			std::vector<ivec3> spruces; // Local x/z, world ground height
+			struct SpruceSite { ivec3 ground; woodland::Spruce tree; };
+			std::vector<SpruceSite> spruces;
 			double *heightMap = nullptr; // highest solid density sample, before cave carving
 			std::unordered_map<int, SurfaceGaps> gaps; // only columns with an undercut
 			const SurfaceGaps& gapsAt(int index) const {

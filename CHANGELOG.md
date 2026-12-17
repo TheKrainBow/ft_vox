@@ -1,6 +1,8 @@
 [next]
 
 World
+• Spruces and pines keep their leafy tips when viewed from a distance, and giant trees have foliage over all four trunk blocks.
+• Forests now grow in dense groves around open glades. Look for branching and round-crowned oaks, slender pines and stands of giant spruces and pines.
 • Explore warm, rainy jungles with towering branched trees, hanging vines, ferns and their own music. Craft jungle logs into reddish planks
 • Rock shelves and overhangs now appear across the world, from grass-topped plains and sandy banks to snowy hills and the sea floor. Rock formations vary from rounded outcrops to slanted shelves. Plains and forests are gentler, with fewer floating rocks
 • Desert cliffs and underground rock are sandstone beneath the sand. Shelves and overhangs are slightly more common across all biomes

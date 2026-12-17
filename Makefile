@@ -751,7 +751,7 @@ test: test-server-chunks
 .PHONY: test-server
 test-server: $(SERVER_NAME)
 	! ldd ./$(SERVER_NAME) | grep -iE 'libGL|glfw|X11'
-	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = ba659a2b39fb0338
+	test "$$(./$(SERVER_NAME) --gen-hash 42 | tail -1)" = 6bb5cf55059265e6
 	@echo "Server builds without GL and matches the golden hash passed"
 
 test: test-server
@@ -867,3 +867,10 @@ test-jungle: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
 	/tmp/ft_vox-jungle-test
 
 test: test-jungle
+
+.PHONY: test-woodland
+test-woodland: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/woodland.cpp -o /tmp/ft_vox-woodland-test
+	/tmp/ft_vox-woodland-test
+
+test: test-woodland
