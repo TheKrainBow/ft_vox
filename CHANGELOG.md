@@ -1,5 +1,11 @@
 [next]
 
+World
+• Rock shelves and overhangs now appear across the world, from grass-topped plains and sandy banks to snowy hills and the sea floor. Rock formations vary from rounded outcrops to slanted shelves. Plains and forests are gentler, with fewer floating rocks
+• Desert cliffs and underground rock are sandstone beneath the sand. Shelves and overhangs are slightly more common across all biomes
+• Natural leaves gradually disappear after losing their connection to a log, with a delay of 120 to 1,068 ticks. Leaves you place stay and can connect nearby foliage to another tree
+• Iron is more common at higher elevations, and more ore veins show through cave walls, floors and ceilings
+
 [v1.11.0]
 Chat
 • Use Up and Down to browse your last 25 commands. Type part of a command to filter the list. Down brings you back to your draft.
@@ -19,12 +25,6 @@ Movement
 Blocks
 • Sand and gravel fall when their support changes. Stacked blocks settle in order, even through water and lava.
 • Block placement now respects the full hitbox of every player and falling sand or gravel.
-
-World
-• Rock shelves and overhangs now appear across the world, from grass-topped plains and sandy banks to snowy hills and the sea floor. Rock formations vary from rounded outcrops to slanted shelves. Plains and forests are gentler, with fewer floating rocks
-• Desert cliffs and underground rock are sandstone beneath the sand. Shelves and overhangs are slightly more common across all biomes
-• Natural leaves gradually disappear after losing their connection to a log, with a delay of 120 to 1,068 ticks. Leaves you place stay and can connect nearby foliage to another tree
-• Iron is more common at higher elevations, and more ore veins show through cave walls, floors and ceilings
 
 [v1.10.0]
 World
