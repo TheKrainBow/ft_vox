@@ -637,8 +637,9 @@ void SubChunk::sendFacesToDisplay()
 						break;
 					case GRASS: {
 						const bool dry = _map->biomeMap && _map->biomeMap[z * CHUNK_SIZE + x] == SAVANNAH;
-						const auto side = dry ? T_DRY_GRASS_SIDE : T_GRASS_SIDE;
-						addBlock(GRASS, ivec3(x, y, z), T_DIRT, dry ? T_DRY_GRASS_TOP : T_GRASS_TOP,
+						const bool jungle = _map->biomeMap && _map->biomeMap[z * CHUNK_SIZE + x] == JUNGLE;
+						const auto side = jungle ? T_JUNGLE_GRASS_SIDE : dry ? T_DRY_GRASS_SIDE : T_GRASS_SIDE;
+						addBlock(GRASS, ivec3(x, y, z), T_DIRT, jungle ? T_JUNGLE_GRASS_TOP : dry ? T_DRY_GRASS_TOP : T_GRASS_TOP,
 							side, side, side, side);
 						break;
 					}
@@ -662,9 +663,10 @@ void SubChunk::sendFacesToDisplay()
 					case WATER:
 						addBlock(WATER, ivec3(x, y, z), T_WATER, T_WATER, T_WATER, T_WATER, T_WATER, T_WATER, true);
 						break;
+					case JUNGLE_PLANKS:
 					case OAK_PLANKS:
 					case SPRUCE_PLANKS: {
-						const TextureType wood = block == SPRUCE_PLANKS ? T_SPRUCE_PLANKS : T_PLANKS;
+						const TextureType wood = block == JUNGLE_PLANKS ? T_JUNGLE_PLANKS : block == SPRUCE_PLANKS ? T_SPRUCE_PLANKS : T_PLANKS;
 						addBlock(block, ivec3(x, y, z), wood, wood, wood, wood, wood, wood);
 						break;
 					}
@@ -678,6 +680,10 @@ void SubChunk::sendFacesToDisplay()
 						addBlock(block, ivec3(x, y, z), T_SAVANNAH_TOP, T_SAVANNAH_TOP,
 							T_SAVANNAH_SIDE, T_SAVANNAH_SIDE, T_SAVANNAH_SIDE, T_SAVANNAH_SIDE);
 						break;
+					case JUNGLE_LOG:
+						addBlock(block, ivec3(x, y, z), T_JUNGLE_TOP, T_JUNGLE_TOP,
+							T_JUNGLE_SIDE, T_JUNGLE_SIDE, T_JUNGLE_SIDE, T_JUNGLE_SIDE);
+						break;
 					case OAK_LOG:
 						addBlock(OAK_LOG, ivec3(x, y, z), T_OAK_LOG_TOP, T_OAK_LOG_TOP,
 							T_OAK_LOG_SIDE, T_OAK_LOG_SIDE, T_OAK_LOG_SIDE, T_OAK_LOG_SIDE);
@@ -686,10 +692,11 @@ void SubChunk::sendFacesToDisplay()
 						addBlock(SPRUCE_LOG, ivec3(x, y, z), T_LOG_TOP, T_LOG_TOP, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE, T_LOG_SIDE);
 						break;
 					case LEAF:
+					case JUNGLE_LEAF:
 					case SAVANNAH_LEAF: {
 						// Solid leaves (SubChunk.hpp) go to the solid pass: drawn once, merged
 						// into big quads, and they hide what is behind them.
-						const TextureType leaf = block == LEAF ? T_LEAF : T_SAVANNAH_LEAF;
+						const TextureType leaf = block == JUNGLE_LEAF ? T_JUNGLE_LEAF : block == LEAF ? T_LEAF : T_SAVANNAH_LEAF;
 						addBlock(block, ivec3(x, y, z), leaf, leaf, leaf, leaf, leaf, leaf, !solidLeaves());
 						break;
 					}
@@ -754,7 +761,7 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 	// direction is per draw, or for solid faces from the draw's header (terrain.vert).
 	newVertex |= (lengthX & 0x1F) << 15;
 	newVertex |= (lengthY & 0x1F) << 20;
-	const int material = vertexData == &_vertexData || face.texture == T_SAVANNAH_LEAF
+	const int material = vertexData == &_vertexData || face.texture == T_SAVANNAH_LEAF || face.texture == T_JUNGLE_LEAF
 		? blockTextureLayer(face.texture) : textureID;
 	newVertex |= uint32_t(material) << 25;
 	vertexData->push_back(static_cast<int>(newVertex));
@@ -781,8 +788,8 @@ void SubChunk::mergeOpaqueFaces(Direction dir, std::vector<Face>& faces, std::ve
 	// Axes as ivec3 indices: the face plane P, the first merge axis A, then B.
 	const bool vertical = dir == UP || dir == DOWN, ns = dir == NORTH || dir == SOUTH;
 	const int P = vertical ? 1 : ns ? 2 : 0, A = vertical ? 2 : ns ? 0 : 1, B = vertical ? 0 : ns ? 1 : 2;
-	auto isTop = [](int t) { return t == T_LOG_TOP || t == T_CACTUS_TOP; };
-	auto isSide = [](int t) { return t == T_LOG_SIDE || t == T_CACTUS_SIDE; };
+	auto isTop = [](int t) { return t == T_JUNGLE_TOP || t == T_LOG_TOP || t == T_CACTUS_TOP; };
+	auto isSide = [](int t) { return t == T_JUNGLE_SIDE || t == T_LOG_SIDE || t == T_CACTUS_SIDE; };
 	auto alone1 = [&](int t) { return vertical ? isTop(t) : ns && isSide(t); };
 	auto alone2 = [&](int t) { return vertical ? isTop(t) : !ns && isSide(t); };
 

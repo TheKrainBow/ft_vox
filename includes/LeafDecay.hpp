@@ -13,7 +13,7 @@
 class LeafDecay {
 public:
 	static constexpr int RANGE = 6;
-	static bool treeBlock(char b) { return isLeaf(b) || isLog(b); }
+	static bool treeBlock(char b) { return isLeaf(b) || isTreeLog(b) || isVine(b); }
 	static ivec2 column(ivec3 p) {
 		auto div = [](int v) { return v / CHUNK_SIZE - (v % CHUNK_SIZE < 0); };
 		return {div(p.x), div(p.z)};
@@ -26,6 +26,10 @@ public:
 		walk(p, [&](ivec3 q) {
 			auto block = read(q);
 			if (!block) _waiting[column(q)].insert(q);
+			else if (isVine(*block)) {
+				if (_pending.insert(q).second) _due.emplace(_tick + 1, q);
+				return Skip;
+			}
 			else if (isLeaf(*block)) schedule(q);
 			else return Skip;
 			return Traverse;
@@ -48,12 +52,23 @@ public:
 			_pending.erase(p);
 			auto block = read(p);
 			if (!block) { _waiting[column(p)].insert(p); continue; }
+			// Vines do not bridge leaves. A strand survives if attached to
+			// its wall or hanging from the same face in the cell above.
+			if (isVine(*block)) {
+				constexpr ivec3 outward[] = {{1,0,0}, {0,0,1}, {-1,0,0}, {0,0,-1}};
+				const ivec3 wall = p - outward[*block - VINE], above = p + ivec3(0,1,0);
+				const auto side = read(wall), top = read(above);
+				if (!side || !top) _waiting[column(!side ? wall : above)].insert(p);
+				else if ((*side == AIR || isFlower(*side) || isLiquid(*side)) && *top != *block)
+					remove(p);
+				continue;
+			}
 			if (!isLeaf(*block) || persistent(p)) continue;
 			std::optional<ivec2> missing;
 			const bool supported = walk(p, [&](ivec3 q) {
 				auto neighbor = read(q);
 				if (!neighbor) missing = column(q);
-				else if (isLog(*neighbor)) return Stop;
+				else if (isTreeLog(*neighbor)) return Stop;
 				else if (isLeaf(*neighbor)) return Traverse;
 				return Skip;
 			});
@@ -63,7 +78,6 @@ public:
 		}
 	}
 private:
-	static bool isLog(char b) { return b == SPRUCE_LOG || b == OAK_LOG || b == SAVANNAH_LOG; }
 	uint64_t _tick = 0;
 	std::multimap<uint64_t, ivec3> _due;
 	using Positions = std::unordered_set<ivec3, ivec3_hash>;

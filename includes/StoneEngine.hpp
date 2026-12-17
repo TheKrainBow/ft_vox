@@ -118,6 +118,7 @@ class StoneEngine {
 		int _layerPoppy = -1;
 		int _layerDandelion = -1;
 		int _layerCyan = -1;
+		int _layerFern = -1, _layerVine = -1;
 		int _layerDeadBush = -1;
 		int _layerRedMushroom = -1, _layerBrownMushroom = -1;
 		int _layerSnowBush = -1;

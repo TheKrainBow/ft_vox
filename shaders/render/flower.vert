@@ -58,6 +58,18 @@ void main() {
 	vec3 swayOffset = foliageSway ? vec3(sway, 0.0, 0.0) * clamp(p.y, 0.0, 1.0) : vec3(0.0);
 
 	vec3 worldP = iPosRot.xyz + rotY * (p + swayOffset);
+	int face = iType >> 9;
+	if (face != 0) {
+		// Collapse the second quad. Adjacent segments share their exact edges.
+		vec2 n = face == 1 ? vec2(1,0) : face == 2 ? vec2(0,1)
+			: face == 3 ? vec2(-1,0) : vec2(0,-1);
+		worldP = iPosRot.xyz;
+		worldP.xz -= n * 0.475;
+		if (gl_VertexID < 6) {
+			worldP.xz += vec2(-n.y, n.x) * (aUV.x - 0.5);
+			worldP.y += aUV.y;
+		}
+	}
 
 	// Camera-relative to match terrain path
 	vec3 relP = worldP - cameraPos;

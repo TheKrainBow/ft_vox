@@ -39,7 +39,7 @@ bool placeable(BlockType b)
 {
 	switch (b) {
 	case STONE: case SANDSTONE: case COBBLE: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
-	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case LEAF: case SAVANNAH_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
+	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case JUNGLE_LOG: case JUNGLE_PLANKS: case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
 	default: return isFlower(b) || isOre(b);
 	}
 }
@@ -584,7 +584,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	const bool creative = client.gamemode == GameMode::CREATIVE;
 	Slot &held = client.inventory.slots[client.inventory.selected];
 	// Survival places what the selected slot holds and breaks only by hitting (BreakStart).
-	const bool owned = (creative || (block != AIR && held.block == m.block && !inventory::empty(held)))
+	const bool owned = (creative || (block != AIR && held.block == (isVine(block) ? VINE : m.block) && !inventory::empty(held)))
 		&& (block == AIR || inventory::isBlock(m.block)); // items are never placed
 	auto use = [&] {
 		if (creative || block == AIR) return;
@@ -720,7 +720,7 @@ void ServerCore::dropUnsupported(ivec3 broken)
 	const BlockType above = _world->getBlock(q);
 	if (above == CACTUS)
 		for (; _world->getBlock(q) == CACTUS; ++q.y) edit(q, AIR);
-	else if (isFlower(above))
+	else if (isFlower(above) && !isVine(above))
 		edit(q, AIR);
 }
 

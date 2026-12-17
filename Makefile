@@ -860,3 +860,10 @@ test-falling-block-render: $(addprefix $(OBJ_PATH),EntityRenderer.o Shader.o stb
 	/tmp/ft_vox-falling-block-render
 
 test: test-falling-block-render
+
+.PHONY: test-jungle
+test-jungle: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/jungle.cpp $^ -o /tmp/ft_vox-jungle-test -pthread
+	/tmp/ft_vox-jungle-test
+
+test: test-jungle

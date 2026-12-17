@@ -225,7 +225,7 @@ bool Raycaster::raycastDeleteOne(const glm::vec3& originWorld,
 			// Coalesce display update once
 			_chunkLoader.scheduleDisplayUpdate();
 		}
-		else if (isFlower(aboveType))
+		else if (isFlower(aboveType) && !isVine(aboveType))
 		{
 			// Remove a single billboard plant above when breaking its support
 			_chunkLoader.setBlockOrQueue(aboveChunk, above, AIR, /*byPlayer=*/true);
@@ -340,7 +340,11 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 
 		if (!replaceFlower) {
 			const BlockType current = _chunkLoader.getBlock(placeChunk, target);
-			if (isPlantPlaceable(block)) {
+			if (isVine(block)) {
+				const ivec3 d = target - voxel;
+				if (current != AIR || d.y || isFlower(b)) return false;
+				block = VINE + (d.x > 0 ? 0 : d.z > 0 ? 1 : d.x < 0 ? 2 : 3);
+			} else if (isPlantPlaceable(block)) {
 				const BlockType support = _chunkLoader.getBlock(placeChunk, target - ivec3(0,1,0));
 				if (current != AIR || !flowerPlaceCondition(support, block)) return false;
 			} else if (current != AIR && !isLiquid(current)) return false;

@@ -114,6 +114,7 @@ void main() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
 	glUniform1i(loc("shadowMap"), 1);
+	glUniform1i(loc("shadowsEnabled"), 1);
 
 	GLuint output, fbo, vao;
 	glGenTextures(1, &output);

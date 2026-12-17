@@ -175,6 +175,15 @@ void TextureManager::loadTexturesArray(std::vector<std::pair<TextureType, std::s
 		}
 
 		auto tex = loadTextureGeneric(path);
+		if (tex && (texture == T_JUNGLE_GRASS_TOP || texture == T_JUNGLE_GRASS_SIDE)) {
+			for (int i = 0; i < TEXTURE_SIZE * TEXTURE_SIZE; ++i) {
+				auto* pixel = tex.get() + 4 * i;
+				if (pixel[1] <= pixel[0]) continue;
+				pixel[0] = pixel[1] * 5 / 9;
+				pixel[2] = pixel[1] / 4;
+				pixel[1] = std::min(255, pixel[1] + 24);
+			}
+		}
 		if (tex && (texture == T_DRY_GRASS_TOP || texture == T_DRY_GRASS_SIDE)) {
 			for (int i = 0; i < TEXTURE_SIZE * TEXTURE_SIZE; ++i) {
 				auto* pixel = tex.get() + 4 * i;

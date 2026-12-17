@@ -1,5 +1,6 @@
 #include "Lava.hpp"
 #include "DetMath.hpp"
+#include "Jungle.hpp"
 #include "SubChunk.hpp"
 #include "Chunk.hpp"
 #include "GenerationHost.hpp"
@@ -180,6 +181,11 @@ void SubChunk::loadGroundCover(int x, int z, int ground, bool shaded)
 		const uint64_t hash = detmath::splitmix64(cell ^ (salt * 0x9e3779b97f4a7c15ULL));
 		return (hash >> 11) * (1.0 / 9007199254740992.0);
 	};
+	if (_map->biomeMap[index] == JUNGLE) {
+		if (draw(37) < glm::smoothstep(0.25, 0.75, grass) * 0.68 + 0.08)
+			setBlock(x, y + 1, z, draw(38) < (shaded ? 0.69 : 0.32) ? FERN : FLOWER_SHORT_GRASS);
+		return;
+	}
 	if (forest && grass > 0.48 && draw(19) < 0.026) {
 		setBlock(x, y + 1, z, draw(3) < 0.45 ? RED_MUSHROOM : BROWN_MUSHROOM);
 		return;
@@ -339,7 +345,9 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 		if (ground < OCEAN_HEIGHT - OCEAN_HEIGHT % _resolution) continue;
 		// Favor the original two exposed logs, with occasional shorter and taller oaks.
 		constexpr int exposedLogs[] = {1, 2, 2, 2, 2, 3, 3, 4};
-		const int height = site.savannah ? 11 : exposedLogs[(site.variant >> 16) % 8] + 4;
+		const int height = site.kind == TreeSite::Jungle ? jungle::maxHeight
+			: site.kind == TreeSite::Bush ? 2 : site.kind == TreeSite::Savannah ? 11
+			: exposedLogs[(site.variant >> 16) % 8] + 4;
 		if (bottom > ground + height || bottom + CHUNK_SIZE <= ground) continue;
 		if (CAVES && _resolution == 1) {
 			const auto column = _caveGen.prepareColumn(_position.x * CHUNK_SIZE + cx,
@@ -347,7 +355,22 @@ void SubChunk::loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& sha
 			if (_caveGen.classify(column, ground) != CaveKind::Solid) continue;
 		}
 
-		if (site.savannah) {
+		if (site.kind == TreeSite::Jungle || site.kind == TreeSite::Bush) {
+			jungle::grow(site.variant, site.kind == TreeSite::Bush, [&](ivec2 offset, int h, char block) {
+				int x = cx + offset.x, z = cz + offset.y;
+				if (x < 0 || z < 0 || x >= CHUNK_SIZE || z >= CHUNK_SIZE) return;
+				if (_resolution != 1 && isVine(block)) return;
+				x -= x % _resolution;
+				z -= z % _resolution;
+				const int i = z * CHUNK_SIZE + x;
+				const int y = ground + h - h % _resolution;
+				if (y <= _map->groundAt(i, _resolution) || y <= OCEAN_HEIGHT) return;
+				if (isLeaf(block)) shade[i] = true;
+				setBlockInLayer(x, y - bottom, z, block);
+			});
+			continue;
+		}
+		if (site.kind == TreeSite::Savannah) {
 			loadSavannahTree(site, shade);
 			continue;
 		}

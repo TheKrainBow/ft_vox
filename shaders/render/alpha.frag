@@ -156,7 +156,7 @@ vec3 lavaRadiance(vec3 worldPos) {
 
 void main() {
 	// Only leaves reach this shader, but keep guard
-	if (TextureID != 11 && TextureID != 26) discard;
+	if (TextureID != 11 && TextureID != 26 && TextureID != 31) discard;
 
 	vec4 texColor = texture(textureArray, vec3(TexCoord, TextureID));
 	// In wireframe mode, don't discard by alpha so edges remain visible

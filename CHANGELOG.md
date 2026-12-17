@@ -1,6 +1,7 @@
 [next]
 
 World
+• Explore warm, rainy jungles with towering branched trees, hanging vines, ferns and their own music. Craft jungle logs into reddish planks
 • Rock shelves and overhangs now appear across the world, from grass-topped plains and sandy banks to snowy hills and the sea floor. Rock formations vary from rounded outcrops to slanted shelves. Plains and forests are gentler, with fewer floating rocks
 • Desert cliffs and underground rock are sandstone beneath the sand. Shelves and overhangs are slightly more common across all biomes
 • Natural leaves gradually disappear after losing their connection to a log, with a delay of 120 to 1,068 ticks. Leaves you place stay and can connect nearby foliage to another tree

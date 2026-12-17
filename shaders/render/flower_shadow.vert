@@ -29,6 +29,18 @@ void main()
 	p.y  *= hscale;
 
 	vec3 worldP = iPosRot.xyz + rotY * p;
+	int face = iType >> 9;
+	if (face != 0) {
+		// Collapse the second quad. Adjacent segments share their exact edges.
+		vec2 n = face == 1 ? vec2(1,0) : face == 2 ? vec2(0,1)
+			: face == 3 ? vec2(-1,0) : vec2(0,-1);
+		worldP = iPosRot.xyz;
+		worldP.xz -= n * 0.475;
+		if (gl_VertexID < 6) {
+			worldP.xz += vec2(-n.y, n.x) * (aUV.x - 0.5);
+			worldP.y += aUV.y;
+		}
+	}
 	gl_Position = lightSpaceMatrix * vec4(worldP, 1.0);
 	vUV = vec2(aUV.x, 1.0 - aUV.y);
 	vType = iType & 255; // Strip the grass tint flag.

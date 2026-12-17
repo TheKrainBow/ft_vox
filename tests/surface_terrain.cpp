@@ -22,7 +22,7 @@ int main() {
 	// One seed-42 density overhang in every biome, including submerged shelves.
 	const ivec2 sites[NB_BIOMES] = {{-2424,-5328}, {2568,-6120}, {-1896,-5856}, {-1848,-5904},
 		{-2376,-3576}, {5544,-6144}, {216,-5880}, {2544,-5976}, {3072,-5016},
-		{1944,-5664}, {-4488,-840}, {-3624,-5520}};
+		{1944,-5664}, {-4488,-840}, {-3624,-5520}, {264,-3672}};
 	for (int biome = 0; biome < NB_BIOMES; ++biome) {
 		const ivec2 p = sites[biome];
 		ivec2 pos = glm::floor(glm::dvec2(p) / double(CHUNK_SIZE));

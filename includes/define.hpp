@@ -105,7 +105,12 @@ constexpr char SPRUCE_LOG = 'l', OAK_LOG = 'O';
 constexpr char LOG = SPRUCE_LOG;
 # define LEAF 'L'
 constexpr char SAVANNAH_LOG = 'A', SAVANNAH_LEAF = 'a';
-constexpr bool isLeaf(char block) { return block == LEAF || block == SAVANNAH_LEAF; }
+constexpr char JUNGLE_LOG = 'J', JUNGLE_LEAF = 'K', JUNGLE_PLANKS = 'U', FERN = 'F';
+// Outward direction from the support: +X, +Z, -X, -Z.
+constexpr char VINE = 90;
+constexpr bool isVine(char b) { return b >= VINE && b < VINE + 4; }
+constexpr bool isTreeLog(char b) { return b == SPRUCE_LOG || b == OAK_LOG || b == SAVANNAH_LOG || b == JUNGLE_LOG; }
+constexpr bool isLeaf(char block) { return block == LEAF || block == SAVANNAH_LEAF || block == JUNGLE_LEAF; }
 # define CACTUS 'k'
 constexpr char OAK_PLANKS = 'P', SPRUCE_PLANKS = 'p';
 constexpr char PLANKS = OAK_PLANKS; // Original saved plank ID
@@ -127,7 +132,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 33
+#define NB_BLOCKS 38
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -160,7 +165,7 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		oak_log,
 		spruce_planks,
 		savannah_log,
-		savannah_leaf, gravel, sandstone
+		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern
 };
 struct block_correspondance
 {
@@ -201,6 +206,8 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{savannah_log, SAVANNAH_LOG},
 	{savannah_leaf, SAVANNAH_LEAF},
 	{gravel, GRAVEL},
-	{sandstone, SANDSTONE}
+	{sandstone, SANDSTONE},
+	{jungle_log, JUNGLE_LOG}, {jungle_leaf, JUNGLE_LEAF},
+	{jungle_planks, JUNGLE_PLANKS}, {vine, VINE}, {fern, FERN}
 };
 // AND blockNames in srcs/StoneEngine.cpp

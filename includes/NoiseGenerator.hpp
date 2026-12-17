@@ -7,7 +7,7 @@
 #include <unordered_map>
 
 // Update nb_biomes when adding a new one for debug box
-#define NB_BIOMES 12
+#define NB_BIOMES 13
 enum Biome {
 	PLAINS,
 	DESERT,
@@ -20,7 +20,8 @@ enum Biome {
 	SNOW_FOREST,
 	DENSE_SNOW_FOREST,
 	FLOWER_PLAINS,
-	SAVANNAH
+	SAVANNAH,
+	JUNGLE
 };
 
 inline constexpr bool isPlains(int biome) {
@@ -48,6 +49,7 @@ inline constexpr BiomeWeather BIOME_WEATHER[NB_BIOMES] = {
 	{}, {}, {}, // River and both snow forests
 	PLAINS_WEATHER, // FLOWER_PLAINS
 	{26.0, 17.0, -0.15, 0.25, 0.2, 1}, // SAVANNAH
+	{28.0, 2.5, 0.18, 0.82, 0.35, 1}, // JUNGLE
 };
 
 struct NoiseData {
@@ -69,7 +71,7 @@ struct TreeSite {
 	static constexpr int savannahReach = 9; // Five blocks of branch plus four of foliage.
 	ivec3 ground; // Local x/z, world elevation. Nearby crowns can reach into this column.
 	uint64_t variant;
-	bool savannah;
+	enum Kind { Oak, Savannah, Jungle, Bush } kind;
 };
 
 class NoiseGenerator {

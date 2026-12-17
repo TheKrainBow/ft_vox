@@ -116,7 +116,7 @@ class SubChunk
 		// depends on threads: log > leaf > plant, whatever came first. Players only place
 		// over air, liquids and plants, so their edits are never refused.
 		static char treeMerge(char current, char incoming) {
-			auto rank = [](char b) { return (b == SPRUCE_LOG || b == OAK_LOG || b == SAVANNAH_LOG) ? 3 : isLeaf(b) ? 2 : isFlower(b) ? 1 : 0; };
+			auto rank = [](char b) { return isTreeLog(b) ? 3 : isLeaf(b) ? 2 : isFlower(b) ? 1 : 0; };
 			return rank(incoming) && rank(incoming) < rank(current) ? current : incoming;
 		}
 		void sendFacesToDisplay();

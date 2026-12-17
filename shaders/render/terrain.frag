@@ -18,7 +18,7 @@ void main() {
 	// Solid leaves (SubChunk_faces.cpp) keep their texture; its holes take the mean
 	// leaf green, darker like the canopy depth see-through leaves show there.
 	// Transparent texels are stored black, so rgb is already weighted by alpha.
-	if (TextureID == 11 || TextureID == 26) {
+	if (TextureID == 11 || TextureID == 26 || TextureID == 31) {
 		vec4 mean = textureLod(textureArray, vec3(TexCoord, TextureID), 16.0);
 		vec3 fill = 0.7 * mean.rgb / max(mean.a, 0.01);
 		texColor = vec4(texColor.rgb + fill * (1.0 - texColor.a), 1.0);

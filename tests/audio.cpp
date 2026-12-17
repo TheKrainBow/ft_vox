@@ -9,6 +9,8 @@ int main()
 	// Material families.
 	assert(Audio::familyOf(STONE) == Audio::STONE_F && Audio::familyOf(DIAMOND_ORE) == Audio::STONE_F);
 	assert(Audio::familyOf(PLANKS) == Audio::WOOD_F && Audio::familyOf(LOG) == Audio::WOOD_F);
+	assert(Audio::familyOf(JUNGLE_PLANKS) == Audio::WOOD_F && Audio::familyOf(JUNGLE_LOG) == Audio::WOOD_F);
+	assert(Audio::familyOf(JUNGLE_LEAF) == Audio::LEAVES_F && Audio::familyOf(VINE) == Audio::LEAVES_F);
 	assert(Audio::familyOf(GRASS) == Audio::GRASS_F && Audio::familyOf(DIRT) == Audio::GRASS_F);
 	assert(Audio::familyOf(SAND) == Audio::SAND_F && Audio::familyOf(LEAF) == Audio::LEAVES_F);
 	assert(Audio::familyOf(FLOWER_POPPY) == Audio::LEAVES_F && Audio::familyOf(WATER) == Audio::WATER_F);
@@ -41,7 +43,9 @@ int main()
 	audio.setMusic(0, 1.0);  // from the menu: at once
 	audio.setMusic(1, 2.0);  // a new biome waits a few seconds
 	audio.setMusic(1, 6.0);
-	audio.setMusic(-1, 7.0);
+	audio.setMusic(Audio::JUNGLE_TRACK, 7.0);
+	audio.setMusic(Audio::JUNGLE_TRACK, 11.0);
+	audio.setMusic(-1, 12.0);
 	audio.lightningBlast({5, 70, 5});
 	for (int frame = 0; frame < 200; ++frame) // rain starts, then stops and frees its loop
 		audio.setRain(frame < 100 ? 1.0f : 0.0f);

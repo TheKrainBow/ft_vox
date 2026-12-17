@@ -25,6 +25,7 @@ The others are placeholders until our own sounds replace them: drop files into a
 | `music/snowy.ogg` | Snow Globe (expanded) | [OpenGameArt](https://opengameart.org/content/snow-globe) (Bobjt) |
 | `music/mountains.ogg` | Harmony in the Mists | [OpenGameArt](https://opengameart.org/content/harmony-in-the-mists) (Tsorthan Grove) |
 | `music/forest.mp3` | The Field Of Dreams | [OpenGameArt](https://opengameart.org/content/the-field-of-dreams) (pauliuw) |
+| `music/jungle.ogg` | Canopy | Original synthesized loop for ft_vox with soft drums, shakers, layered pads, wooden mallets and flute |
 | `music/ocean.ogg` | Eyes of the Ocean | [OpenGameArt](https://opengameart.org/content/eyes-of-the-ocean) (Tsorthan Grove) |
 | `music/beach.mp3` | Crystal Beach | [OpenGameArt](https://opengameart.org/content/crystal-beach) (iamoneabe) |
 | `music/menu.mp3` | Menu theme | Our own: written for ft_vox by the project's author (not CC0) |

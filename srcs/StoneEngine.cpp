@@ -1118,6 +1118,12 @@ void StoneEngine::initTextures()
 		{T_LOG_SIDE, "textures/log_side.ppm"},
 		{T_LOG_TOP, "textures/log_top.ppm"},
 		{T_LEAF, "textures/leave.png"},
+		{T_JUNGLE_SIDE, "textures/jungle_log.png"},
+		{T_JUNGLE_TOP, "textures/jungle_rings.png"},
+		{T_JUNGLE_LEAF, "textures/jungle_leaves.png"},
+		{T_JUNGLE_PLANKS, "textures/jungle_planks.png"},
+		{T_JUNGLE_GRASS_TOP, "textures/grass_block_top_colored.ppm"},
+		{T_JUNGLE_GRASS_SIDE, "textures/grass_block_side.ppm"},
 		{T_SAVANNAH_SIDE, "textures/log_side.ppm"},
 		{T_SAVANNAH_TOP, "textures/log_top.ppm"},
 		{T_SAVANNAH_LEAF, "textures/leave.png"},
@@ -1675,12 +1681,14 @@ void StoneEngine::initFboShaders()
 static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves", "Gravel", "Sandstone"};
+	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Savannah log", "Savannah leaves", "Gravel", "Sandstone",
+	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
 static const char *itemName(uint8_t block)
 {
+	if (isVine(block)) block = VINE;
 	if (const items::Info *info = items::info(block))
 		return info->name;
 	for (int i = 0; i < NB_BLOCKS; ++i)
@@ -1689,7 +1697,7 @@ static const char *itemName(uint8_t block)
 	return "None";
 }
 static const char *const biomeNames[NB_BIOMES] = {
-	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Snow forest", "Dense snow forest", "Flower Plains", "Savannah"};
+	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Snow forest", "Dense snow forest", "Flower Plains", "Savannah", "Jungle"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
 
@@ -3182,7 +3190,9 @@ void StoneEngine::initFlowerResources()
 		"textures/flowers/dead_bush.png",
 		"textures/flowers/red_mushroom.png",
 		"textures/flowers/brown_mushroom.png",
-		"textures/flowers/snow_bush.png"};
+		"textures/flowers/snow_bush.png",
+		"textures/flowers/fern.png",
+		"textures/flowers/vine.png"};
 	// Keep only files that exist
 	std::vector<std::string> files;
 	for (const auto &f : fileList)
@@ -3284,6 +3294,10 @@ void StoneEngine::initFlowerResources()
 				_layerRedMushroom = i;
 			else if (nm.find("brown_mushroom") != std::string::npos)
 				_layerBrownMushroom = i;
+			else if (nm.find("fern") != std::string::npos)
+				_layerFern = i;
+			else if (nm.find("vine") != std::string::npos)
+				_layerVine = i;
 			else if (nm.find("snow_bush") != std::string::npos)
 				_layerSnowBush = i;
 		}
@@ -3300,7 +3314,10 @@ void StoneEngine::initFlowerResources()
 }
 int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 {
+	// Bits 9..11 select one of four vine faces (zero for crossed plants).
+	if (isVine(block)) return _layerVine | ((1 + block - VINE) << 9);
 	switch (block) {
+		case FERN: return _layerFern;
 		case FLOWER_POPPY: return _layerPoppy;
 		case FLOWER_DANDELION: return _layerDandelion;
 		case FLOWER_CYAN: return _layerCyan;
@@ -3866,6 +3883,12 @@ void StoneEngine::renderAimHighlight()
 		bboxOffset.z += inset;
 		bboxScale.x = 1.0f - 2.0f * inset;
 		bboxScale.z = 1.0f - 2.0f * inset;
+	}
+	else if (isVine(hitBlock))
+	{
+		const int axis = (hitBlock - VINE) % 2 == 0 ? 0 : 2;
+		bboxScale[axis] = 0.05f;
+		if (hitBlock >= VINE + 2) bboxOffset[axis] += 0.95f;
 	}
 	// Decorative plants (flowers/short grass) render as X-cross quads of width ~0.70m.
 	// Adapt the aim highlight to their smaller footprint so the wireframe hugs the plant.
@@ -6027,7 +6050,7 @@ void StoneEngine::updateAudio()
 			rain *= 0.35f;
 	}
 	_audio.setRain(rain);
-	_audio.setMusic(_biome == RIVER ? OCEAN : isSnowForest(_biome) ? SNOWY : (isPlains(_biome) || _biome == SAVANNAH) ? PLAINS : _biome, now);
+	_audio.setMusic(_biome == JUNGLE ? Audio::JUNGLE_TRACK : _biome == RIVER ? OCEAN : isSnowForest(_biome) ? SNOWY : (isPlains(_biome) || _biome == SAVANNAH) ? PLAINS : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
@@ -6296,7 +6319,7 @@ void StoneEngine::breakTargetedBlock()
 		{
 			removeFlowerAtCell(peek);
 		}
-		if (isFlower(aboveBefore))
+		if (isFlower(aboveBefore) && !isVine(aboveBefore))
 		{
 			removeFlowerAtCell(abovePeek);
 		}
@@ -6354,7 +6377,9 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
 			if (!_world->hostWorld && !isFlower(selectedBlock))
 				removeFlowerAtCell(placedAt);
-			int typeId = plantLayer(selectedBlock, placedAt);
+			const BlockType placedBlock = isVine(selectedBlock) ? _world->chunkMgr.getBlock(
+				ivec2(glm::floor(glm::dvec2(placedAt.x, placedAt.z) / double(CHUNK_SIZE))), placedAt) : selectedBlock;
+			int typeId = plantLayer(placedBlock, placedAt);
 			if (!_world->hostWorld && typeId >= 0)
 			{
 				static std::mt19937 rng{std::random_device{}()};
@@ -6384,6 +6409,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 
 		blockFound = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, hit, true);
 
+		if (isVine(blockFound)) blockFound = VINE;
 		if (inventory::isItem(uint8_t(blockFound)))
 			pickItem(blockFound);
 	}
@@ -6965,11 +6991,14 @@ static std::string iconPath(uint8_t id)
 {
 	if (const items::Info *info = items::info(id))
 		return std::string("textures/items/") + info->icon + ".png";
+	if (isVine(id)) return "textures/flowers/vine.png";
 	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"}, {GRAVEL, "textures/gravel.ppm"},
 		{SANDSTONE, "textures/sandstone.ppm"},
 		{WATER, "textures/water.ppm"}, {SNOW, "textures/snow.ppm"}, {SPRUCE_LOG, "textures/log_side.ppm"}, {OAK_LOG, "textures/oak_log_side.ppm"},
+		{JUNGLE_LOG, "textures/jungle_log.png"}, {JUNGLE_LEAF, "textures/jungle_leaves.png"},
+		{JUNGLE_PLANKS, "textures/jungle_planks.png"}, {FERN, "textures/flowers/fern.png"},
 		{SAVANNAH_LOG, "textures/log_side.ppm"}, {SAVANNAH_LEAF, "textures/leave.png"},
 		{LEAF, "textures/leave.png"}, {FLOWER_POPPY, "textures/flowers/poppy.png"},
 		{FLOWER_DANDELION, "textures/flowers/dandelion.png"}, {FLOWER_CYAN, "textures/flowers/cyan_flower.png"},
@@ -7001,10 +7030,12 @@ static std::vector<uint8_t> itemImage(uint8_t id, int face)
 	std::string path = iconPath(id);
 	if (face == 0 && EntityRenderer::isCube(id))
 		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : (id == SPRUCE_LOG || id == SAVANNAH_LOG) ? "textures/log_top.ppm"
+			: id == JUNGLE_LOG ? "textures/jungle_rings.png"
 			: id == uint8_t(OAK_LOG) ? "textures/oak_log_top.ppm"
 			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/crafting_table_top.png" : path;
 	if (face == 2)
 		path = id == uint8_t(GRASS) ? "textures/dirt.ppm" : (id == SPRUCE_LOG || id == SAVANNAH_LOG) ? "textures/log_top.ppm"
+			: id == JUNGLE_LOG ? "textures/jungle_rings.png"
 			: id == uint8_t(OAK_LOG) ? "textures/oak_log_top.ppm"
 			: id == uint8_t(CACTUS) ? "textures/cactus_top.ppm" : id == uint8_t(CRAFTING_TABLE) ? "textures/planks.ppm" : path;
 	int w = 0, h = 0, ch = 0;

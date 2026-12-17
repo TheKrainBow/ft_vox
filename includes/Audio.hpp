@@ -18,7 +18,7 @@ public:
 	// Material families: sounds/<step|break|place>/<family>/.
 	enum Family { STONE_F, WOOD_F, GRASS_F, SAND_F, LEAVES_F, WATER_F, FAMILY_COUNT };
 	// Music: one track per biome (NoiseGenerator.hpp's Biome order), then the menu's.
-	static constexpr int MENU_TRACK = 7;
+	static constexpr int JUNGLE_TRACK = 7, MENU_TRACK = 8;
 	static constexpr double HIT_INTERVAL = 0.25; // seconds between hit sounds on a block being broken
 
 	Audio();

@@ -332,13 +332,13 @@ inline BlockRule ruleOf(BlockType block)
 	if (isFlower(block)) return {0.0f, NO_TOOL, -1};
 	if (isOre(block)) return {3.0f, PICKAXE, block == COAL_ORE ? 0 : block == IRON_ORE ? 1 : 2};
 	switch (block) {
-	case LEAF: case SAVANNAH_LEAF: return {0.2f, SWORD, -1};
+	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return {0.2f, SWORD, -1};
 	case CACTUS: return {0.4f, NO_TOOL, -1};
 	case GRAVEL: return {0.6f, SHOVEL, -1};
 	case DIRT: case SAND: return {0.5f, SHOVEL, -1};
 	case GRASS: return {0.6f, SHOVEL, -1};
 	case SNOW: return {0.2f, SHOVEL, 0};
-	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case OAK_PLANKS: case SPRUCE_PLANKS: return {2.0f, AXE, -1};
+	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: return {2.0f, AXE, -1};
 	case CRAFTING_TABLE: return {2.5f, AXE, -1};
 	case SANDSTONE: return {0.8f, PICKAXE, 0};
 	case STONE: return {1.5f, PICKAXE, 0};
@@ -379,8 +379,9 @@ inline uint8_t dropOf(BlockType block)
 {
 	switch (block) {
 	case STONE: return uint8_t(COBBLE);
+	case VINE: case VINE+1: case VINE+2: case VINE+3: return uint8_t(VINE);
 	case GRASS: return uint8_t(DIRT);
-	case LEAF: case SAVANNAH_LEAF: return uint8_t(AIR);
+	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return uint8_t(AIR);
 	case COAL_ORE: return items::COAL;
 	case IRON_ORE: return items::IRON_INGOT;
 	case GOLD_ORE: return items::GOLD_INGOT;

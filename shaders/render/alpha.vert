@@ -52,7 +52,7 @@ void main()
 	int textureID = (instanceData >> 25) & 0x7F;
 
 	// Only render leaf layers.
-	if (textureID != 11 && textureID != 26) {
+	if (textureID != 11 && textureID != 26 && textureID != 31) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 		TexCoord = vec2(0.0); TextureID = textureID; Normal = vec3(0.0); FragPos = vec3(0.0);
 		return;

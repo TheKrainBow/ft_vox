@@ -15,7 +15,7 @@
 
 namespace {
 const char *const FAMILY_NAMES[Audio::FAMILY_COUNT] = {"stone", "wood", "grass", "sand", "leaves", "water"};
-const char *const TRACK_NAMES[Audio::MENU_TRACK + 1] = {"plains", "desert", "snowy", "mountains", "forest", "ocean", "beach", "menu"};
+const char *const TRACK_NAMES[Audio::MENU_TRACK + 1] = {"plains", "desert", "snowy", "mountains", "forest", "ocean", "beach", "jungle", "menu"};
 constexpr float HEARING_DISTANCE = 32.0f;  // blocks: effects fade to silence here
 constexpr float FULL_VOLUME_DISTANCE = 2.0f;
 constexpr ma_uint64 MUSIC_FADE_MS = 5000;
@@ -543,10 +543,10 @@ Audio::Family Audio::familyOf(BlockType block)
 	if (isWater(block)) return WATER_F;
 	if (isFlower(block)) return LEAVES_F;
 	switch (block) {
-	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case OAK_PLANKS: case SPRUCE_PLANKS: case CACTUS: case CRAFTING_TABLE: return WOOD_F;
+	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: case CACTUS: case CRAFTING_TABLE: return WOOD_F;
 	case GRASS: case DIRT: return GRASS_F;
 	case GRAVEL: case SAND: case SNOW: return SAND_F;
-	case LEAF: case SAVANNAH_LEAF: return LEAVES_F;
+	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return LEAVES_F;
 	default: return STONE_F; // stone, cobble, ores, bedrock, lava
 	}
 }
