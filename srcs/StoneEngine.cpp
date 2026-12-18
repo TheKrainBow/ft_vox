@@ -3746,6 +3746,13 @@ void StoneEngine::display()
 	perf::mark("lava");
 
 	renderCloudShadow();
+	// Reflections, refreshed shadow tiles and visible leaves use the same wind.
+	const float leafTime = float(glfwGetTime());
+	for (GLuint program : {alphaShaderProgram, shadowShaderProgram}) {
+		if (!program) continue;
+		glProgramUniform1f(program, glGetUniformLocation(program, "time"), leafTime);
+		glProgramUniform1i(program, glGetUniformLocation(program, "foliageSway"), _settings.foliageSway);
+	}
 	// Pass 0: shadow map
 	renderShadowMap();
 	if (_settings.shadows)
@@ -3762,8 +3769,7 @@ void StoneEngine::display()
 	for (GLuint program : {shaderProgram, waterShaderProgram, alphaShaderProgram, flowerProgram})
 		glProgramUniform1ui(program, glGetUniformLocation(program, "revealNowMs"), revealNow);
 	// Settings > Shaders toggles read by the shaders.
-	for (GLuint program : {alphaShaderProgram, flowerProgram})
-		glProgramUniform1i(program, glGetUniformLocation(program, "foliageSway"), _settings.foliageSway);
+	glProgramUniform1i(flowerProgram, glGetUniformLocation(flowerProgram, "foliageSway"), _settings.foliageSway);
 	glProgramUniform1i(waterShaderProgram, glGetUniformLocation(waterShaderProgram, "waterEffects"), _settings.waterEffects);
 	const GLuint fogProgram = postProcessShaders[FOG].program;
 	glProgramUniform1i(fogProgram, glGetUniformLocation(fogProgram, "distanceFog"), _settings.fog);
@@ -4445,7 +4451,6 @@ void StoneEngine::renderPlanarReflection()
 	glUniformMatrix4fv(glGetUniformLocation(alphaShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(glm::mat4(1.0f)));
 	glUniform3fv(glGetUniformLocation(alphaShaderProgram, "cameraPos"), 1, glm::value_ptr(camMir));
 	glUniform3fv(glGetUniformLocation(alphaShaderProgram, "lightColor"), 1, glm::value_ptr(glm::vec3(1.0f, 0.95f, 0.95f)));
-	glUniform1f(glGetUniformLocation(alphaShaderProgram, "time"), (float)glfwGetTime());
 	glUniform1i(glGetUniformLocation(alphaShaderProgram, "timeValue"), _world->timeValue);
 	glUniform1i(glGetUniformLocation(alphaShaderProgram, "showtrianglemesh"), showTriangleMesh ? 1 : 0);
 	glActiveTexture(GL_TEXTURE0);
@@ -5662,7 +5667,6 @@ void StoneEngine::renderTransparentObjects()
 		glUniformMatrix4fv(glGetUniformLocation(alphaShaderProgram, "view"), 1, GL_FALSE, value_ptr(viewRot));
 		glUniform3fv(glGetUniformLocation(alphaShaderProgram, "cameraPos"), 1, value_ptr(viewPos));
 		glUniform3fv(glGetUniformLocation(alphaShaderProgram, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
-		glUniform1f(glGetUniformLocation(alphaShaderProgram, "time"), (float)glfwGetTime());
 		glUniform1i(glGetUniformLocation(alphaShaderProgram, "timeValue"), _world->timeValue);
 		// Ensure leaves render in wireframe when toggled
 		glUniform1i(glGetUniformLocation(alphaShaderProgram, "showtrianglemesh"), showTriangleMesh ? 1 : 0);

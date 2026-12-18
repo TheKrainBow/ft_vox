@@ -16,6 +16,8 @@ layout(std430, binding = 4) readonly buffer instBuf {
 };
 layout(std430, binding = 7) readonly buffer drawMetaBuf { uint drawMeta[]; };
 
+#include "leaf_sway.glsl"
+
 uniform mat4 lightSpaceMatrix;
 uniform bool solidFaces; // solid faces get their direction from the draw header (solidDirection)
 
@@ -102,13 +104,10 @@ void main() {
 	if (textureID == 40) basePos.y *= 0.125; // T_SNOW_LAYER
 
 	vec3 worldPosition = ssboValue.xyz + basePos + instancePos;
-	// Slightly shrink leaves toward their block center like alpha.vert
-	if (textureID == 11 || textureID == 26 || textureID == 31) {
-		const float LEAF_SCALE = 0.98;
-		vec3 blockCenter = ssboValue.xyz + instancePos + vec3(0.5 * res);
-		worldPosition = blockCenter + (worldPosition - blockCenter) * LEAF_SCALE;
-	}
 	finalUV *= vec2(float(lengthX), float(lengthY));
+	// Distant solid leaves use the unmodified terrain mesh.
+	if (!solidFaces && (textureID == 11 || textureID == 26 || textureID == 31))
+		worldPosition += leafOffset(basePos, worldPosition, res, direction, finalUV);
 
 	gl_Position = lightSpaceMatrix * vec4(worldPosition, 1.0);
 	TexCoord = finalUV;

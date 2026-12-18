@@ -6,6 +6,7 @@ Controls
 • The view widens when sprinting and narrows slightly when sneaking. Adjust both effects in Settings > Controls.
 
 World
+• Leaves sway without flickering through nearby logs.
 • Hanging vines sway in the breeze while sections attached to walls stay still.
 • Underwater fog now follows the third-person camera. Looking across the waterline no longer cuts a hole in the surface.
 • Fixed bright sky pixels along block edges against water and around players, held items, falling sand and gravel, grass, flowers, kelp and leaves.

@@ -12,8 +12,7 @@ uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
 uniform vec3 cameraPos; // world-space camera position
-uniform float time;     // seconds, for subtle wind sway
-uniform bool foliageSway; // Settings > Shaders
+#include "leaf_sway.glsl"
 
 layout(std430, binding = 3) readonly buffer ssbo1 { vec4 ssbo[]; };
 layout(std430, binding = 4) readonly buffer instBuf { int inst[]; };
@@ -80,28 +79,11 @@ void main()
 	if (direction == 4) { basePos.z = -basePos.z + lengthY; normal = vec3(0,-1,0); }
 	if (direction == 5) { basePos.y += res; normal = vec3(0,1,0); }
 
-	vec3 worldPosition = ssboValue.xyz + basePos + instancePos;
-	// Slightly shrink leaves toward their block center to avoid z-fighting
-	const float LEAF_SCALE = 0.98; // 98% of block size
-	vec3 blockCenter = ssboValue.xyz + instancePos + vec3(0.5 * res);
-	worldPosition = blockCenter + (worldPosition - blockCenter) * LEAF_SCALE;
+	vec3 worldCorner = ssboValue.xyz + instancePos + basePos;
 	finalUV *= vec2(lengthX, lengthY);
-
-	// Subtle wind sway (camera-relative world XZ)
-	// Desync with tiny hash per block instance
-	float hash = fract(dot(instancePos, vec3(0.1031, 0.11369, 0.13787)));
-	float wPhase = time * 1.2 + hash * 6.28318;
-	// Low-frequency global wind direction changes slowly with time
-	vec2 windDir = normalize(vec2(sin(0.27 * time), cos(0.23 * time)));
-	// Keep amplitude tiny and proportional to block size (res)
-	float amp = 0.035 * res; // ~1.2% of block size
-	// Slightly stronger sway higher in world Y (gives a gentle bend feel)
-	float heightMask = clamp((worldPosition.y - (ssboValue.y + instancePos.y)) / max(res, 0.0001), 0.0, 1.0);
-	vec3 swayOffset = vec3(windDir.x, 0.0, windDir.y) * (amp * sin(wPhase)) * (0.5 + 0.5 * heightMask);
-	if (foliageSway) worldPosition += swayOffset;
-
-	// Camera-relative to avoid precision seams
-	vec3 relPos = worldPosition - cameraPos;
+	vec3 offset = leafOffset(basePos, worldCorner, res, direction, finalUV);
+	// Apply the small inset after subtracting the camera to retain precision.
+	vec3 relPos = (worldCorner - cameraPos) + offset;
 	// FragPos stays unanimated: lighting and shadows match the final place, no flash when the rise ends.
 	vec2 rise = revealRise(drawMeta[gl_DrawID]);
 	relPos.y -= rise.x;
@@ -111,5 +93,5 @@ void main()
 	// Matrix by vector only: AMD's compiler does not hoist uniform-only math, so an
 	// inverse() or matrix product here ran for every vertex (model is a rotation at most).
 	Normal = mat3(model) * normal;
-	FragPos = worldPosition;
+	FragPos = worldCorner + offset;
 }

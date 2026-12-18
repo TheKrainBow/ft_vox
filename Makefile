@@ -383,14 +383,16 @@ test-flowing-water: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/flowing_water_meshing.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-flowing-water-test $(LDFLAGS)
 	/tmp/ft_vox-flowing-water-test
 	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
-	glslangValidator shaders/render/water.vert /tmp/ft_vox-$@.frag shaders/render/terrain_shadow.vert
+	$(call expand_glsl,shaders/render/terrain_shadow.vert,/tmp/ft_vox-$@-shadow.vert)
+	glslangValidator shaders/render/water.vert /tmp/ft_vox-$@.frag /tmp/ft_vox-$@-shadow.vert
 
 .PHONY: test-water
 test-water:
 	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes tests/water.cpp -o /tmp/ft_vox-water-test
 	/tmp/ft_vox-water-test
 	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
-	glslangValidator shaders/render/water.vert /tmp/ft_vox-$@.frag shaders/render/terrain_shadow.vert
+	$(call expand_glsl,shaders/render/terrain_shadow.vert,/tmp/ft_vox-$@-shadow.vert)
+	glslangValidator shaders/render/water.vert /tmp/ft_vox-$@.frag /tmp/ft_vox-$@-shadow.vert
 
 .PHONY: test-swimming
 test-swimming:
@@ -476,7 +478,10 @@ test-player-light:
 	$(call expand_glsl,shaders/render/terrain.frag,/tmp/ft_vox-terrain.frag)
 	glslangValidator -l shaders/render/terrain.vert /tmp/ft_vox-terrain.frag
 	$(call expand_glsl,shaders/render/alpha.frag,/tmp/ft_vox-alpha.frag)
-	glslangValidator -l shaders/render/alpha.vert /tmp/ft_vox-alpha.frag
+	$(call expand_glsl,shaders/render/alpha.vert,/tmp/ft_vox-alpha.vert)
+	glslangValidator -l /tmp/ft_vox-alpha.vert /tmp/ft_vox-alpha.frag
+	$(call expand_glsl,shaders/render/terrain_shadow.vert,/tmp/ft_vox-shadow.vert)
+	glslangValidator -l /tmp/ft_vox-shadow.vert shaders/render/terrain_shadow.frag
 	$(call expand_glsl,shaders/render/flower.frag,/tmp/ft_vox-flower.frag)
 	glslangValidator -l shaders/render/flower.vert /tmp/ft_vox-flower.frag
 	glslangValidator -l shaders/render/flower_shadow.vert shaders/render/flower_shadow.frag
