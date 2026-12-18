@@ -10,7 +10,8 @@ World
 • Snow and ice darken more at night. Clear ice now receives cloud and player shadows. Fixed misplaced light and shadows on block sides and leaves.
 • Snow layers cast thin shadows and show a low, full-width outline when targeted.
 • Explore warm turquoise reefs and deep gravel valleys. Look for glowing sea pickle colonies on the seabed.
-• Frozen seas now have ragged floes, low ice ridges and snow-covered icebergs up to twice as tall and wide. Look for split peaks, steep cliffs and rare arches.
+• Cold oceans now fade from muted blue into the blue-green waters around icebergs. Deeper water is darker in both biomes.
+• Frozen seas now have ragged floes and snow-covered icebergs up to twice as tall and wide. Look for low ice ridges, split peaks, steep cliffs and rare arches.
 • Sea ice can reach the shore, with snow spreading up the banks and icebergs extending onto land.
 • Kelp forests are less dense, and the fronds sway gently in the current.
 • Savannas now have taller golden grass, scattered oaks and crooked acacias with wider, flat umbrella crowns. Acacia logs craft into orange planks.

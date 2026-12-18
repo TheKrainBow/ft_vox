@@ -59,10 +59,10 @@ constexpr Profile profile(int b) {
 		return {SAND, 4, .43, deep(b) ? .58 : .19, .0475, 0x45ADF2, false, false, depth};
 	case COLD_OCEAN:
 	case DEEP_COLD_OCEAN:
-		return {GRAVEL, 3, .085, deep(b) ? .45 : .12, .16, 0x3D57D6, false, false, depth};
+		return {GRAVEL, 3, .085, deep(b) ? .45 : .12, .16, deep(b) ? 0x325E7Fu : 0x3D7496u, false, false, depth};
 	case FROZEN_OCEAN:
 	case DEEP_FROZEN_OCEAN:
-		return {GRAVEL, 3, 0, 0, 0, 0x3938C9, false, true, depth};
+		return {GRAVEL, 3, 0, 0, 0, deep(b) ? 0x315968u : 0x3E737Fu, false, true, depth};
 	default:
 		return {GRAVEL, 3, .22, deep(b) ? .54 : .16, .13, 0x3F76E4, false, false, depth};
 	}
