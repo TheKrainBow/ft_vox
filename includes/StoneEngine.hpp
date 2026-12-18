@@ -63,6 +63,7 @@ class StoneEngine {
 			CLOUD_RESOLVE = 12,
 			CLOUD_LIGHT = 13,
 			IMPACT = 14,
+			LIQUID_DEPTH = 15,
 		} ShaderType;
 	private:
 		// Display

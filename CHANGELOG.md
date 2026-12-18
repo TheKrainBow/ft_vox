@@ -5,7 +5,7 @@ Controls
 • The view widens when sprinting and narrows slightly when sneaking. Adjust both effects in Settings > Controls.
 
 World
-• Fixed bright sky pixels along the edges of players, held items, falling sand and gravel, grass, flowers, kelp and leaves.
+• Fixed bright sky pixels along block edges against water and around players, held items, falling sand and gravel, grass, flowers, kelp and leaves.
 • Snow layers now show their texture in the inventory and hotbar.
 • Snow and ice darken more at night. Clear ice now receives cloud and player shadows. Fixed misplaced light and shadows on block sides and leaves.
 • Snow layers cast thin shadows and show a low, full-width outline when targeted.

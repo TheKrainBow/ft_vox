@@ -364,9 +364,42 @@ void main() {
 		glReadPixels(0,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
 		require(depth == (coverage == 1 ? .5f : 1.f),"Crack repair must preserve gaps beside cutouts");
 	}
+	glDeleteProgram(repair);
+
+	// A foreground block covers some samples of a pixel with water behind
+	// it. Only a fully covered pixel can reject the water before compositing.
+	GLuint liquidDepth = programFor("shaders/postProcess/liquidDepth.frag");
+	GLuint sceneFbo, sceneDepth;
+	glGenFramebuffers(1,&sceneFbo);
+	glBindFramebuffer(GL_FRAMEBUFFER,sceneFbo);
+	glGenTextures(1,&sceneDepth);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D_MULTISAMPLE,sceneDepth);
+	glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE,4,GL_DEPTH_COMPONENT24,1,1,GL_TRUE);
+	glFramebufferTexture(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,sceneDepth,0);
+	glDrawBuffer(GL_NONE);
+	glReadBuffer(GL_NONE);
+	require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"MSAA test framebuffer incomplete");
+	for (unsigned mask : {0u,1u,3u,7u,14u,15u}) {
+		glBindFramebuffer(GL_FRAMEBUFFER,sceneFbo);
+		glClear(GL_DEPTH_BUFFER_BIT);
+		glEnable(GL_SAMPLE_MASK);
+		glSampleMaski(0,mask);
+		glUseProgram(terrain);
+		glDrawArrays(GL_TRIANGLES,0,3); // block depth 0.5, clear depth 1
+		glDisable(GL_SAMPLE_MASK);
+		glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+		glUseProgram(liquidDepth);
+		glDrawArrays(GL_TRIANGLES,0,3);
+		float depth = 0;
+		glReadPixels(0,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
+		require(std::abs(depth - (mask == 15 ? .5f : 1.f)) < .0001f,"Water lost at a partial block edge");
+	}
+	glDeleteFramebuffers(1,&sceneFbo);
+	glDeleteTextures(1,&sceneDepth);
+	glDeleteProgram(liquidDepth);
 	glDisable(GL_DEPTH_TEST);
 	glDeleteRenderbuffers(1,&resultDepth);
-	glDeleteProgram(repair);
 
 	// A white cloud sample spans both a nearby sprite and the sky behind it.
 	GLuint composite = programFor("shaders/postProcess/cloudComposite.frag");
@@ -382,7 +415,7 @@ void main() {
 	glTexSubImage2D(GL_TEXTURE_2D,0,1,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
 	require(std::abs(render(composite,false,false,false)-.2f)<.001f,"Cloud must not brighten foreground edges");
 	glDeleteProgram(composite);
-	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, sprite edges and water GPU regressions passed\n";
+	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, sprite and block edges and water GPU regressions passed\n";
 	glDeleteVertexArrays(1,&vao);
 	glDeleteFramebuffers(1,&fbo);
 	glDeleteTextures(8,textures);

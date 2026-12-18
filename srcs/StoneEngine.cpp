@@ -229,6 +229,9 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 	// OpenGL queries are only valid after a context exists and GLEW has loaded
 	// the entry points.
 	glGetIntegerv(GL_MAX_SAMPLES, &_maxSamples);
+	GLint depthSamples;
+	glGetIntegerv(GL_MAX_DEPTH_TEXTURE_SAMPLES, &depthSamples);
+	_maxSamples = std::min(_maxSamples, depthSamples);
 	if (SCHOOL_SAMPLES)
 		_maxSamples = std::min(_maxSamples, 8);
 
@@ -941,7 +944,7 @@ StoneEngine::~StoneEngine()
 	if (msaaFBO.texture)
 		glDeleteRenderbuffers(1, &msaaFBO.texture);
 	if (msaaFBO.depth)
-		glDeleteRenderbuffers(1, &msaaFBO.depth);
+		glDeleteTextures(1, &msaaFBO.depth);
 	destroyLiquidFramebuffers();
 
 	glDeleteTextures(1, &readFBO.texture);
@@ -1526,11 +1529,13 @@ void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
 	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_RGBA8, width, height);
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, fboData.texture);
 
-	// Depth renderbuffer
-	glGenRenderbuffers(1, &fboData.depth);
-	glBindRenderbuffer(GL_RENDERBUFFER, fboData.depth);
-	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_DEPTH_COMPONENT24, width, height);
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, fboData.depth);
+	// Liquid occlusion needs access to every depth sample at a block edge.
+	glCreateTextures(msaaSamples() ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D, 1, &fboData.depth);
+	if (msaaSamples())
+		glTextureStorage2DMultisample(fboData.depth, msaaSamples(), GL_DEPTH_COMPONENT24, width, height, GL_TRUE);
+	else
+		glTextureStorage2D(fboData.depth, 1, GL_DEPTH_COMPONENT24, width, height);
+	glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, fboData.depth, 0);
 
 	GLuint fboStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 	if (fboStatus != GL_FRAMEBUFFER_COMPLETE)
@@ -1638,6 +1643,7 @@ void StoneEngine::initFboShaders()
 	initMsaaFramebuffers(msaaFBO, windowWidth, windowHeight);
 	initLiquidFramebuffers();
 	createPostProcessShader(postProcessShaders[LIQUID_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/liquidComposite.frag");
+	createPostProcessShader(postProcessShaders[LIQUID_DEPTH], "shaders/postProcess/postProcess.vert", "shaders/postProcess/liquidDepth.frag");
 	createPostProcessShader(postProcessShaders[GREEDYFIX], "shaders/postProcess/postProcess.vert", "shaders/postProcess/greedyMeshing.frag");
 	createPostProcessShader(postProcessShaders[FOG], "shaders/postProcess/postProcess.vert", "shaders/postProcess/fog.frag");
 	createPostProcessShader(postProcessShaders[UNDERWATER_FILTER], "shaders/postProcess/postProcess.vert", "shaders/postProcess/underwater.frag");
@@ -5670,6 +5676,25 @@ void StoneEngine::renderTransparentObjects()
 void StoneEngine::renderLiquidLayers()
 {
 	const GLint peel = glGetUniformLocation(waterShaderProgram, "peelLiquidLayer");
+	// A depth blit can pick a foreground sample and hide water for the entire
+	// pixel. Keep the farthest sample for peeling, then test each sample when
+	// compositing into the original scene.
+	if (msaaSamples()) {
+		const auto &depth = postProcessShaders[LIQUID_DEPTH];
+		glBindFramebuffer(GL_FRAMEBUFFER, liquidLayers[0].fbo);
+		glUseProgram(depth.program);
+		glBindTextureUnit(0, msaaFBO.depth);
+		glDepthFunc(GL_ALWAYS);
+		glBindVertexArray(depth.vao);
+		glDrawArrays(GL_TRIANGLES, 0, 6);
+		glBindTextureUnit(0, 0);
+		glUseProgram(waterShaderProgram);
+	} else {
+		glBlitNamedFramebuffer(msaaFBO.fbo, liquidLayers[0].fbo, 0, 0, windowWidth, windowHeight,
+			0, 0, windowWidth, windowHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+	}
+	glBlitNamedFramebuffer(liquidLayers[0].fbo, liquidLayers[1].fbo, 0, 0, windowWidth, windowHeight,
+		0, 0, windowWidth, windowHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 	glDepthFunc(GL_LESS);
 	// Liquid quads are wound inward. Keep entry faces, and allow the
 	// nearest surface to be an exit face when the camera is immersed.
@@ -5680,18 +5705,12 @@ void StoneEngine::renderLiquidLayers()
 
 	// Each layer starts with opaque scene depth. The second keeps the closest
 	// liquid strictly behind the first, regardless of chunk submission order.
-	auto copyDepth = [&](GLuint from, GLuint to) {
-		glBlitNamedFramebuffer(from, to, 0, 0, windowWidth, windowHeight,
-			0, 0, windowWidth, windowHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-	};
-	copyDepth(msaaFBO.fbo, liquidLayers[0].fbo);
-	copyDepth(liquidLayers[0].fbo, liquidLayers[1].fbo);
 	const GLfloat clearColor[4] = {};
 	for (int i = 0; i < 2; ++i)
 	{
 		const auto &layer = liquidLayers[i];
 		glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
-		glClearBufferfv(GL_COLOR, 0, clearColor);
+		if (i != 0 || !msaaSamples()) glClearBufferfv(GL_COLOR, 0, clearColor);
 		glUniform1i(peel, i != 0);
 		if (i != 0)
 		{
@@ -6361,10 +6380,10 @@ void StoneEngine::resetFrameBuffers()
 	glDeleteTextures(1, &writeFBO.texture);
 	glDeleteTextures(1, &writeFBO.depth);
 
-	// Msaa renderbuffers and framebuffer memory free
+	// Scene framebuffer and attachments
 	glDeleteFramebuffers(1, &msaaFBO.fbo);
 	glDeleteRenderbuffers(1, &msaaFBO.texture);
-	glDeleteRenderbuffers(1, &msaaFBO.depth);
+	glDeleteTextures(1, &msaaFBO.depth);
 	destroyLiquidFramebuffers();
 
 	// Init second time
