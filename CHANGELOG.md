@@ -5,6 +5,7 @@ Controls
 • The view widens when sprinting and narrows slightly when sneaking. Adjust both effects in Settings > Controls.
 
 World
+• Snow layers now show their texture in the inventory and hotbar.
 • Fixed striped shadows across clear ice and the snow covering it. Snow carpets now cast thin shadows and show a low, full-width outline when targeted.
 • Explore warm turquoise reefs, deep gravel valleys and frozen seas with snow-covered icebergs. Look for glowing sea pickle colonies on the seabed.
 • Kelp forests are less dense, and the fronds sway gently in the current.

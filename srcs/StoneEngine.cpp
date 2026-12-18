@@ -7171,6 +7171,8 @@ static auto itemTint(uint8_t id, int face = 1) -> void (*)(unsigned char*, int, 
 	if (id == SAVANNAH_LEAF) return TextureManager::savannahLeaves;
 	if (id == ACACIA_PLANKS) return TextureManager::tintAcaciaPlanks;
 	if (id == SPRUCE_PLANKS) return TextureManager::tintSprucePlanks;
+	// Snow layers count as decorations, but their white background is the snow itself.
+	if (id == SNOW_LAYER) return nullptr;
 	return isFlower(BlockType(id)) ? carveBackground : nullptr;
 }
 
