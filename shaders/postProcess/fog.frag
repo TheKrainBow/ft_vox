@@ -11,6 +11,7 @@ uniform sampler2D liquidDepth;
 uniform float loadedDistance;
 uniform mat4 inverseProjection;
 uniform int isUnderwater;
+uniform vec4 waterClimate;
 uniform bool isInLava;
 uniform float nearPlane;
 uniform float farPlane;
@@ -101,6 +102,7 @@ void main() {
 		vec3 shallowAqua = vec3(0.07, 0.24, 0.28);
 		vec3 deepBlue    = vec3(0.00, 0.12, 0.25);
 		vec3 uwTint      = mix(shallowAqua, deepBlue, depthUnder);
+		uwTint = mix(uwTint, waterClimate.rgb * mix(.65, .29, depthUnder), waterClimate.a);
 		uwTint *= underwaterLighting();
 
 		float linDepthUW = linearDepth;

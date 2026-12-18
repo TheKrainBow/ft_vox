@@ -177,7 +177,7 @@ void ServerChunks::scanLiquids(ivec2 c, Chunk &chunk)
 			const char b = sc->getBlock({x, y, z});
 			if (!isLiquid(b)) continue;
 			const ivec3 p{c.x * CHUNK_SIZE + x, layer * CHUNK_SIZE + y, c.y * CHUNK_SIZE + z};
-			bool active = b != (isLava(b) ? LAVA : WATER) || x == 0 || z == 0 || x == CHUNK_SIZE - 1 || z == CHUNK_SIZE - 1;
+			bool active = (!waterlogged(b) && b != (isLava(b) ? LAVA : WATER)) || x == 0 || z == 0 || x == CHUNK_SIZE - 1 || z == CHUNK_SIZE - 1;
 			for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1), ivec3(0, -1, 0)}) {
 				if (active) break;
 				const char n = blockAt(p + d);

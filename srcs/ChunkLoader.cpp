@@ -1,4 +1,5 @@
 #include "ChunkLoader.hpp"
+#include "OceanUpdates.hpp"
 #include "GenerationPriority.hpp"
 #include "PerfLog.hpp"
 #include "Reveal.hpp"
@@ -180,9 +181,21 @@ bool ChunkLoader::setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType valu
 bool ChunkLoader::playerSetBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value) {
 	if (_server.edit) {
 		_server.edit(worldPos, value);
-		if (_server.mode == ServerLink::HOST && value != AIR) return true;
+		// On a shared grid the server must still see what was submerged when
+		// the break arrived. Predicting WATER here would turn its break into AIR.
+		if (_server.mode == ServerLink::HOST && (value != AIR || waterlogged(getBlock(chunkPos, worldPos))))
+			return true;
 	}
-	return setBlockOrQueue(chunkPos, worldPos, value, /*byPlayer=*/true);
+	value = ocean::placed(value, getBlock(chunkPos, worldPos));
+	bool ok = setBlockOrQueue(chunkPos, worldPos, value, true);
+	if (ok && !serverLinked()) {
+		if (value == TALL_BASE) setBlockOrQueue(chunkPos, worldPos + ivec3(0, 1, 0), TALL_TOP, true);
+		auto col = [](ivec3 q) { return ivec2(glm::floor(glm::dvec2(q.x, q.z) / double(CHUNK_SIZE))); };
+		ocean::update(
+			worldPos, [&](ivec3 q) { return getBlock(col(q), q); },
+			[&](ivec3 q, char b) { setBlockOrQueue(col(q), q, b, true); });
+	}
+	return ok;
 }
 
 // Only full-resolution columns get edits: written into coarse layers, they would be
@@ -1423,8 +1436,11 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
 	if (byPlayer && _server.mode != ServerLink::REMOTE && (LeafDecay::treeBlock(previous) || LeafDecay::treeBlock(value)))
 		_leaves.changed(worldPos, [this](ivec3 q) { return leafBlock(q); });
 	WaterPos lavaPos{worldPos.x,worldPos.y,worldPos.z};
-	bool lightingChanged=isLava(previous) || isLava(value);
-	if (isLava(value)) _lavaBlocks.insert(lavaPos); else _lavaBlocks.erase(lavaPos);
+	bool lightingChanged = isLava(previous) || isLava(value) || pickleLight(previous) || pickleLight(value);
+	if (isLava(value) || pickleLight(value))
+		_lavaBlocks.insert(lavaPos);
+	else
+		_lavaBlocks.erase(lavaPos);
 	for (auto d:{WaterPos{1,0,0},WaterPos{-1,0,0},WaterPos{0,1,0},WaterPos{0,-1,0},WaterPos{0,0,1},WaterPos{0,0,-1}})
 		lightingChanged=lightingChanged || _lavaBlocks.count({worldPos.x+d[0],worldPos.y+d[1],worldPos.z+d[2]});
 	if (lightingChanged) ++_lavaLightRevision;
@@ -1948,10 +1964,10 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
         for (int z = 0; z < CHUNK_SIZE; ++z)
         for (int x = 0; x < CHUNK_SIZE; ++x) {
             char b = sc->getBlock({x,y,z});
-            if (isLava(b)) _lavaBlocks.insert({cp.x*32+x,sy*32+y,cp.y*32+z});
+            if (isLava(b) || pickleLight(b)) _lavaBlocks.insert({cp.x*32+x,sy*32+y,cp.y*32+z});
             if (!isLiquid(b)) continue;
             glm::ivec3 p(cp.x*CHUNK_SIZE+x, sy*CHUNK_SIZE+y, cp.y*CHUNK_SIZE+z);
-            bool active = b != (isLava(b) ? LAVA : WATER) || x == 0 || z == 0 ||
+            bool active = (!waterlogged(b) && b != (isLava(b) ? LAVA : WATER)) || x == 0 || z == 0 ||
                 x == CHUNK_SIZE-1 || z == CHUNK_SIZE-1;
             for (auto d : {glm::ivec3(1,0,0), glm::ivec3(-1,0,0),
                 glm::ivec3(0,0,1), glm::ivec3(0,0,-1), glm::ivec3(0,-1,0)}) {
@@ -2110,7 +2126,11 @@ std::vector<LavaEmitter> ChunkLoader::lavaEmitters(glm::ivec2 center, int radius
         // Far lava is skipped before any block read: the scan holds the edit lock.
         if (std::max(std::abs(floor_div(p[0],CHUNK_SIZE)-center.x),std::abs(floor_div(p[2],CHUNK_SIZE)-center.y))>radius) continue;
         char block=read(p);
-        if (!isLava(block)) continue;
+		if (int level = pickleLight(block)) {
+			emitters.push_back({p[0] + .5f, p[1] + .3f, p[2] + .5f, float(level)});
+			continue;
+		}
+		if (!isLava(block)) continue;
         float height=isLava(read({p[0],p[1]+1,p[2]})) ? 1.0f : lavaHeight(block)/15.0f;
         for (auto d:{WaterPos{1,0,0},WaterPos{-1,0,0},WaterPos{0,1,0},WaterPos{0,-1,0},WaterPos{0,0,1},WaterPos{0,0,-1}}) {
             char adjacent=read({p[0]+d[0],p[1]+d[1],p[2]+d[2]});

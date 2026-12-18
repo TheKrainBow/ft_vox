@@ -34,6 +34,17 @@ int main() {
     auto* water = center.getSubChunk(1);
     auto* adjacent = neighbor.getSubChunk(1);
     assert(water && adjacent);
+    // Carpets cast and receive terrain shadows, including when placed over clear ice.
+    fill(*water, AIR);
+    water->setBlockLocal(8, 8, 8, ICE);
+    water->setBlockLocal(8, 9, 8, SNOW_LAYER);
+    water->sendFacesToDisplay();
+    assert(!water->getVertices().empty());
+    for (int face : water->getVertices())
+        assert((uint32_t(face) >> 25) == blockTextureLayer(T_SNOW_LAYER));
+    for (int face : water->getTransparentVertices())
+        assert((uint32_t(face) >> 25) == blockTextureLayer(T_ICE));
+
     fill(*water, WATER);
     fill(*center.getSubChunk(2), AIR);
     fill(*adjacent, WATER);
@@ -85,10 +96,10 @@ int main() {
 
     // A solid ceiling leaves the lower water surface visible. Only water
     // above it culls the top, including across vertical subchunk borders.
-    for (char current : {char(WATER), char(WATER_FLOW_1), char(WATER_FALLING)})
+    for (char current : {char(WATER), char(WATER_FLOW_1), char(WATER_FALLING), KELP_TIP, SEAGRASS, PICKLE, orientedFan(2,3)})
     for (int y : {8, CHUNK_SIZE - 1})
     for (char above : {char(AIR), char(STONE), char(DIRT), char(WATER),
-                       char(WATER_FLOW_3), char(WATER_FALLING)}) {
+                       char(WATER_FLOW_3), char(WATER_FALLING), TALL_TOP, KELP}) {
         fill(*water, AIR);
         auto* upper = center.getSubChunk(2);
         fill(*upper, AIR);

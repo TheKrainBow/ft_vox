@@ -31,6 +31,14 @@ struct HostWorldTest {
 		assert(host.surfaceY({0, 0}) == *surface + 1);
 		host.setBlock({0, *surface + 1, 0}, AIR);
 		assert(host.surfaceY({0, 0}) == surface);
+		// The host and the server share these voxels. Leave a submerged
+		// decoration intact until the authoritative break restores the water.
+		const ivec3 submerged(3,31,2);
+		host.setBlock(submerged, KELP_TIP);
+		assert(loader.playerSetBlock({0,0}, submerged, AIR));
+		assert(reported.size()==1 && reported.front().second==AIR);
+		assert(host.getBlock(submerged)==KELP_TIP);
+		reported.clear();
 		// A stone block with a channel along x at y 31, z 2; a source at its start.
 		for (int x = 0; x <= 10; ++x) for (int z = 0; z <= 4; ++z) for (int y = 29; y <= 33; ++y)
 			host.setBlock({x, y, z}, STONE);

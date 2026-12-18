@@ -65,7 +65,7 @@ void main()
 		lengthY = 0;
 	}
 	// Water and lava share the liquid geometry/ripple pass.
-	if (textureID != 6 && textureID != 15) {
+	if (textureID != 6 && textureID != 15 && textureID != 39) {
 		gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // outside clip
 		TexCoord = vec2(0.0); TextureID = textureID; Normal = vec3(0.0); FragPos = vec3(0.0);
 		return;
@@ -94,7 +94,7 @@ void main()
 	if (direction == 5) { basePos.y += res; normal = vec3(0,1,0); }
 
 	// Four shared corner heights replace the rectangle dimensions for shaped liquids.
-	vec4 heights = vec4(fullWater ? 1.0 : textureID == 15 ? lavaHeight : 13.0 / 15.0);
+	vec4 heights = vec4(textureID == 39 ? 1.0 : fullWater ? 1.0 : textureID == 15 ? lavaHeight : 13.0 / 15.0);
 	if (shapedLiquid) {
 		uint corners = uint(instanceData) >> 15;
 		heights = vec4(float(corners & 15u), float((corners >> 4) & 15u),

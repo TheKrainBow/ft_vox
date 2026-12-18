@@ -208,8 +208,17 @@ ivec2 NoiseGenerator::getBiomeBorderWarping(int x, int z)
 Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 {
 	if (height >= MOUNT_HEIGHT) return MOUNTAINS;
-	if (height < OCEAN_HEIGHT)
-		return getOceanNoise(pos) < -0.10 ? OCEAN : RIVER;
+	if (height < OCEAN_HEIGHT) {
+		const double coast = getOceanNoise(pos);
+		if (coast >= -.10) return RIVER;
+		const bool deep = coast < -.39;
+		const double t = getTemperatureNoise(pos);
+		if (t > .28) return WARM_OCEAN;
+		if (t > .095) return deep ? DEEP_LUKEWARM_OCEAN : LUKEWARM_OCEAN;
+		if (t > -.095) return deep ? DEEP_OCEAN : OCEAN;
+		if (t > -.28) return deep ? DEEP_COLD_OCEAN : COLD_OCEAN;
+		return deep ? DEEP_FROZEN_OCEAN : FROZEN_OCEAN;
+	}
 	const bool shore = height <= OCEAN_HEIGHT + 3 && getOceanNoise(pos) < -0.08;
 
 	// Domain warp to avoid grid-aligned borders for sampling
@@ -297,9 +306,11 @@ NoiseGenerator::SurfaceRegion NoiseGenerator::surfaceRegion(ivec2 pos)
 		auto& entry = _surfaceRegions[(uint32_t(g.x)*73u + uint32_t(g.y)*29u) % _surfaceRegions.size()];
 		if (!entry.valid || entry.pos != p) {
 			// Plains, desert, snow, mountain, forest, ocean, beach, river,
-			// open/dense spruce, flower plains, savannah, jungle (Biome order).
-			constexpr float relief[] = {17, 40, 30, 48, 21, 33, 25, 28, 22, 20, 16, 29, 19};
-			constexpr float layering[] = {.18f,.82f,.42f,.55f,.24f,.62f,.72f,.68f,.32f,.28f,.15f,.66f,.12f};
+			// open/dense spruce, flower plains, savannah, jungle and the ocean variants.
+			constexpr float relief[] = {17, 40, 30, 48, 21, 33, 25, 28, 22, 20, 16,
+										29, 19, 33, 33, 33, 33, 33, 33, 33, 33};
+			constexpr float layering[] = {.18f, .82f, .42f, .55f, .24f, .62f, .72f, .68f, .32f, .28f, .15f,
+										  .66f, .12f, .62f, .62f, .62f, .62f, .62f, .62f, .62f, .62f};
 			static_assert(std::size(relief) == NB_BIOMES && std::size(layering) == NB_BIOMES);
 			const int biome = getBiome(p, getHeight(p));
 			const double geology = singleNoise(p.x * .0031 + 58.2, p.y * .0031 - 17.1);
@@ -388,15 +399,20 @@ double NoiseGenerator::baselineHeight(ivec2 pos, double& roughness, double& eros
 	land = smoothBlend(valley, land, ramp(hills, 205, MOUNT_HEIGHT));
 
 	double coast = getOceanNoise(world);
-	double floor = OCEAN_HEIGHT - 9 - 56 * ramp(-coast, 0.17, 0.75) + 7 * detail;
+	const double basin = ramp(-coast, .33, .45);
+	double floor = OCEAN_HEIGHT - smoothBlend(ocean::shelfDepth + 3, ocean::basinDepth, basin) + 5 * detail;
 	if (coast < 0.04) {
 		// Submerged hills have their own axes and spacing; regional depth
 		// still sets the continental shelf and leaves room above each crest.
 		double mound = singleNoise(u * 0.0038 - 7.4, v * 0.0048 + 9.3);
 		double depth = std::max(1.0, OCEAN_HEIGHT - floor);
-		double seabedRelief = 24 * mound + (11 + 5 * roughness) * rise + 4 * knoll;
+		double seabedRelief =
+			(18 * mound + (10 + 5 * roughness) * rise + 4 * knoll) * (.22 + .78 * ramp(roughness, -.42, .12));
 		// Limit upward displacement smoothly in shallow water.
 		floor += seabedRelief > 0 ? depth * seabedRelief / (depth + seabedRelief) : seabedRelief;
+		// Isolated summits emerge through the shelf, using ordinary land cover.
+		const double summit = singleNoise(world.x * .005 + 19.2, world.y * .005 - 3.1);
+		floor += 51 * ramp(summit, .48, .78) * ramp(-coast, .19, .32);
 	}
 	// The lowest terrain surface sits one block above the bedrock plane.
 	return std::max(1.0, smoothBlend(floor, land, ramp(coast, -0.24, 0.04)));
@@ -441,6 +457,7 @@ void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution
 	buildTreeMap(map, newResolution);
 	buildPlantMaps(map, newResolution);
 	buildBroadleafSites(map);
+	buildOcean(map);
 }
 
 
@@ -485,6 +502,7 @@ PerlinMap *NoiseGenerator::adoptPerlinMap(const PerlinMap &finer)
 	map->broadleafSites = finer.broadleafSites;
 	map->spruces = finer.spruces;
 	map->position = finer.position;
+	map->sea = finer.sea;
 	map->size = finer.size;
 	map->heighest = finer.heighest;
 	map->lowest = finer.lowest;
@@ -520,6 +538,7 @@ PerlinMap *NoiseGenerator::buildPerlinMap(ivec2 pos, int size, int resolution)
 	buildTreeMap(map, resolution);
 	buildPlantMaps(map, resolution);
 	buildBroadleafSites(map);
+	buildOcean(map);
 	return (map);
 }
 

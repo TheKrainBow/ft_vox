@@ -182,8 +182,7 @@ TopBlock Chunk::getTopBlock(int localX, int localZ, bool includeLiquids) {
 	for (int y = CHUNK_SIZE - 1; y >= 0; --y) {
 		uint8_t block = sub->getBlock({localX, y, localZ});
 		// Treat decorative plants as non-solid for ground queries
-		if (block != AIR && (includeLiquids || !isLiquid(block)) &&
-			!isFlower(block))
+		if (block != AIR && ((includeLiquids && isLiquid(block)) || (!isLiquid(block) && !isFlower(block))))
 			return {subY * CHUNK_SIZE + y, (char)block, {0.0, 0.0}};
 	}
 	}

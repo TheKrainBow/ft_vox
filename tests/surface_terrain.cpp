@@ -20,9 +20,11 @@ int main() {
 	ChunkLoader host(42, camera, pool, chrono, &running, draw, solids, transparent);
 
 	// One seed-42 density overhang in every biome, including submerged shelves.
-	const ivec2 sites[NB_BIOMES] = {{-2424,-5328}, {2568,-6120}, {-1896,-5856}, {-1848,-5904},
-		{-2376,-3576}, {5544,-6144}, {216,-5880}, {2544,-5976}, {3072,-5016},
-		{1944,-5664}, {-4488,-840}, {-3624,-5520}, {264,-3672}};
+	const ivec2 sites[NB_BIOMES] = {{-2424,-5328}, {2563,-6115}, {-1896,-5856}, {-1848,-5904},
+		{-2376,-3576}, {-240,-11952}, {233,-5862}, {2543,-5976}, {3074,-5014},
+		{1944,-5664}, {-4488,-840}, {-3624,-5520}, {265,-3667}, {-8160,-11760},
+		{-9168,-12000}, {7920,-9984}, {10704,-6720}, {-8544,-11280}, {-8400,-10896},
+		{-8208,-9984}, {11280,4944}};
 	for (int biome = 0; biome < NB_BIOMES; ++biome) {
 		const ivec2 p = sites[biome];
 		ivec2 pos = glm::floor(glm::dvec2(p) / double(CHUNK_SIZE));
@@ -37,7 +39,7 @@ int main() {
 		auto block = [&](int y) {
 			return chunk.generateLayer(y / CHUNK_SIZE)->getBlock({local.x, y % CHUNK_SIZE, local.y});
 		};
-		assert(block(top) == (sand ? SAND : snow ? SNOW : GRASS));
+		assert(block(top) == (ocean::biome(biome) ? map->sea[i].sediment : sand ? SAND : snow ? SNOW : GRASS));
 		const auto& gap = map->gapsAt(i).front();
 		if (biome == DESERT) {
 			const char floor = block(gap.first - 1);

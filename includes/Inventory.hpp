@@ -36,6 +36,9 @@ inline const std::vector<BlockType> &creativeItems()
 		std::vector<BlockType> v;
 		for (const block_correspondance &b : blockDebugTab)
 			if (b.correspondance != AIR) v.push_back(b.correspondance);
+#define OCEAN_BLOCK(id,name,file) v.push_back(char(id));
+#include "OceanRegistry.inc"
+#undef OCEAN_BLOCK
 		return v;
 	}();
 	return list;
@@ -329,6 +332,7 @@ struct BlockRule {
 inline BlockRule ruleOf(BlockType block)
 {
 	using namespace items;
+	if (oceanSolid(block)) return {0.7f, block==CLAY ? SHOVEL : PICKAXE, -1};
 	if (isFlower(block)) return {0.0f, NO_TOOL, -1};
 	if (isOre(block)) return {3.0f, PICKAXE, block == COAL_ORE ? 0 : block == IRON_ORE ? 1 : 2};
 	switch (block) {
@@ -378,6 +382,7 @@ inline float breakSeconds(BlockType block, uint8_t held = 0)
 // What breaking `block` gives when it drops (AIR: nothing); canHarvest says if it does.
 inline uint8_t dropOf(BlockType block)
 {
+	if (oceanDecoration(block)) return uint8_t(oceanItem(block));
 	switch (block) {
 	case STONE: return uint8_t(COBBLE);
 	case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: return uint8_t(SAVANNAH_LOG);

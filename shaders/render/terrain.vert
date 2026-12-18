@@ -139,6 +139,9 @@ void main() {
 		basePos.z = cz + (basePos.z - cz) * sz;
 	}
 
+	// Snow carpets are opaque, with the same footprint and height in both passes.
+	if (textureID == 40) basePos.y *= 0.125; // T_SNOW_LAYER
+
 	vec3 worldPosition = ssboValue.xyz + basePos + instancePos;
 	#if DEBUG_DRAW_ORIGIN
 		// Override: draw a small 1x1 quad at the subchunk origin to validate positions

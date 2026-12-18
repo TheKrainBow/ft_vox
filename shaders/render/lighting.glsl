@@ -116,14 +116,16 @@ int lavaEmitterAt(ivec3 p) {
 vec3 lavaRadiance(vec3 worldPos) {
 	if (lavaLightMask<=0) return vec3(0.0);
 	ivec3 base=ivec3(floor(worldPos-vec3(0.5)));
-	float light=0.0;
+	vec3 light=vec3(0.0);
 	for (int z=0;z<2;++z) for (int y=0;y<2;++y) for (int x=0;x<2;++x) {
 		int emitter=lavaEmitterAt(base+ivec3(x,y,z));
 		if (emitter<0) continue;
 		float d=distance(worldPos,lavaFaces[emitter].xyz);
-		light=max(light,0.85*(1.0-smoothstep(0.0,4.0,d)));
+		float level=lavaFaces[emitter].w;
+		vec3 color=level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
+		light=max(light,color*0.85*(1.0-smoothstep(0.0,4.0,d)));
 	}
-	return vec3(1.0,0.28,0.04)*light;
+	return light;
 }
 
 // Light reaching a surface at fragPos with normal norm: multiply the albedo by it.

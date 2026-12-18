@@ -3,6 +3,7 @@ in vec2 texCoords;
 out vec4 FragColor;
 uniform sampler2D screenTexture;
 uniform int isUnderwater;
+uniform vec4 waterClimate;
 uniform bool isInLava;
 
 void main() {
@@ -19,7 +20,10 @@ void main() {
 	}
 	// Depth-independent immersion cue: blue/green absorption over the entire
 	// screen, plus a soft vignette. Visible even beside a wall in a shallow pool.
-	vec3 submerged = scene * vec3(0.38, 0.72, 0.90);
+	// Clearer warm water transmits more of the reef's red and green.
+	float clarity = smoothstep(.22, .83, waterClimate.g);
+	vec3 oceanTransmission = mix(vec3(.48,.70,.94), vec3(.90,.98,.98), clarity);
+	vec3 submerged = scene * mix(vec3(.38,.72,.90), oceanTransmission, waterClimate.a);
 	submerged = mix(submerged, vec3(0.0, 0.055, 0.09), 0.12);
 	float edge = smoothstep(0.15, 0.70, length(texCoords - vec2(0.5)));
 	submerged *= 1.0 - 0.25 * edge;

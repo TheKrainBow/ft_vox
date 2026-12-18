@@ -51,7 +51,7 @@ void BlockGravity::detach(Column &work, const ServerWorld::ReadCell &read, const
 		edit(p, AIR);
 		ivec3 above = p + ivec3(0,1,0);
 		while (read(above) == CACTUS) { edit(above, AIR); ++above.y; }
-		if (isFlower(read(above)) && !isVine(read(above))) edit(above, AIR);
+		if (isFlower(read(above)) && !oceanDecoration(read(above)) && !isVine(read(above))) edit(above, AIR);
 		work.blocks.push_back(b);
 	}
 }

@@ -191,10 +191,17 @@ vec3 toneReflection(vec3 color) {
 	return toned;
 }
 
+layout(binding=12) uniform sampler2D oceanTint;
+uniform vec2 tintOrigin;
+uniform bool hasOceanTint;
 vec3 distanceTint(vec3 cam, vec3 frag) {
 	float d = length(cam - frag);
 	float t = smoothstep(TINT_NEAR_DIST, TINT_FAR_DIST, d); // 0 near → 1 far
-	return mix(NEAR_TURQUOISE, FAR_DEEP_BLUE, t);
+	vec3 base=mix(NEAR_TURQUOISE, FAR_DEEP_BLUE, t);
+	if (!hasOceanTint) return base;
+	vec2 uv=((frag.xz-tintOrigin)/16.0+0.5)/vec2(textureSize(oceanTint,0));
+	vec4 sampleColor=texture(oceanTint,uv);
+	return mix(base,sampleColor.rgb*(1.0-.45*t),sampleColor.a);
 }
 
 float distanceAlpha(vec3 cam, vec3 frag) {
@@ -272,19 +279,21 @@ int lavaEmitterAt(ivec3 p) {
 vec3 lavaRadiance(vec3 worldPos) {
 	if (lavaLightMask<=0) return vec3(0.0);
 	ivec3 base=ivec3(floor(worldPos-vec3(0.5)));
-	float light=0.0;
+	vec3 light=vec3(0.0);
 	for (int z=0;z<2;++z) for (int y=0;y<2;++y) for (int x=0;x<2;++x) {
 		int emitter=lavaEmitterAt(base+ivec3(x,y,z));
 		if (emitter<0) continue;
 		float d=distance(worldPos,lavaFaces[emitter].xyz);
-		light=max(light,0.85*(1.0-smoothstep(0.0,4.0,d)));
+		float level=lavaFaces[emitter].w;
+		vec3 color=level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
+		light=max(light,color*0.85*(1.0-smoothstep(0.0,4.0,d)));
 	}
-	return vec3(1.0,0.28,0.04)*light;
+	return light;
 }
 
 void main() {
 	// Non-water transparent surfaces (e.g., leaves) rendered with terrain atlas
-	if (TextureID != 6 && TextureID != 15) {
+	if (TextureID != 6 && TextureID != 15 && TextureID != 39) {
 		vec4 tex = texture(textureArray, vec3(TexCoord, TextureID));
 		// Masked alpha: discard fully/mostly transparent texels so depth works
 		if (tex.a < 0.5) discard;
@@ -340,6 +349,11 @@ void main() {
 	float waterLight = fullBright ? 1.0 : 0.025 + exposure * (0.55 + 0.37 * diffuse) + calculatePlayerLight(FragPos);
 
 	vec3 viewDir = normalize(waveFragPos - viewPos);
+	if (TextureID == 39) {
+		vec3 tex = texture(textureArray, vec3(TexCoord, TextureID)).rgb;
+		FragColor = vec4(tex * (lightColor * waterLight + lavaRadiance(FragPos)), .68);
+		return;
+	}
 	NormalInfo nfo = computeWaterNormal(waveFragPos);
 	// Orient ripples and reflections to the actual sloped surface.
 	vec3 surfaceNormal = normalize(Normal);

@@ -18,18 +18,19 @@ constexpr char WATER_UNKNOWN = '?';
 constexpr int WATER_MAX_DISTANCE = 7;
 constexpr int WATER_TICK_DELAY = 5;
 constexpr int WATER_SLOPE_DISTANCE = 4;
+constexpr bool sourceWater(char b) { return b == WATER || waterlogged(b); }
 constexpr bool isWater(char b) {
-    return b == WATER || (b >= WATER_FLOW_1 && b <= WATER_FLOW_7);
+    return sourceWater(b) || (b >= WATER_FLOW_1 && b <= WATER_FLOW_7);
 }
 constexpr bool isFlower(char b) {
-    return b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH
+    return oceanDecoration(b) || b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH
         || b == RED_MUSHROOM || b == BROWN_MUSHROOM || b == SNOW_BUSH || b == FERN || isVine(b);
 }
 constexpr bool waterReplaceable(char b) {
     return b == AIR || isWater(b) || isFlower(b);
 }
 constexpr int waterDistance(char b) {
-    return b == WATER || b == WATER_FALLING ? 0 : b == WATER_FLOW_7 ? 7 :
+    return sourceWater(b) || b == WATER_FALLING ? 0 : b == WATER_FLOW_7 ? 7 :
         (b >= WATER_FLOW_1 && b <= WATER_FLOW_6 ? b - WATER_FLOW_1 + 1 : 8);
 }
 constexpr int waterAmount(char b) { return 8 - waterDistance(b); }
@@ -39,7 +40,7 @@ constexpr char waterFromAmount(int amount) {
 }
 constexpr bool waterSupport(char b) {
     return b != WATER_UNKNOWN && b != LAVA && !(b>=LAVA_FLOW_FIRST && b<=LAVA_FLOW_LAST) &&
-        (!waterReplaceable(b) || b == WATER);
+        (!waterReplaceable(b) || sourceWater(b));
 }
 
 // Fifteenths are the renderer's existing four-bit corner format. Approximate
@@ -92,7 +93,10 @@ std::array<int, 4> waterSurfaceCorners(Read read) {
         for (int dz = -1; dz <= 0; ++dz) for (int dx = -1; dx <= 0; ++dx) {
             char b = read(x + dx, 0, z + dz);
             if (!isWater(b)) continue;
-            full = full || isWater(read(x + dx, 1, z + dz));
+            if (!full) {
+                char above = read(x + dx, 1, z + dz);
+                full = isWater(above) || above == ICE || above == PACKED_ICE || above == BLUE_ICE;
+            }
             total += waterHeight(b);
             ++count;
         }

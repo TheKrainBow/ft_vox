@@ -59,6 +59,19 @@ void main() {
 	vec3 swayOffset = foliageSway ? vec3(sway, 0.0, 0.0) * clamp(p.y, 0.0, 1.0) : vec3(0.0);
 
 	vec3 worldP = iPosRot.xyz + rotY * (p + swayOffset);
+	int layer=iType & 255;
+	if (layer>=10) {
+		// Connected segments share their edges, no per-instance wind/jitter.
+		worldP=iPosRot.xyz+aPos;
+		if (layer>=15 && layer<19) worldP=iPosRot.xyz+rotY*p;
+		if (layer>=29 && layer<39) {
+			worldP=iPosRot.xyz;
+			if (gl_VertexID<6) {
+				worldP.xz+=aUV-.5;
+				worldP.y+=.045+.15*aUV.y;
+			}
+		}
+	}
 	int face = iType >> 9;
 	if (face != 0) {
 		// Collapse the second quad. Adjacent segments share their exact edges.

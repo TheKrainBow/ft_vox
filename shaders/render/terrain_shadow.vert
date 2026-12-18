@@ -98,6 +98,9 @@ void main() {
 		basePos.z = cz + (basePos.z - cz) * sz;
 	}
 
+	// Snow carpets are opaque, with the same footprint and height in both passes.
+	if (textureID == 40) basePos.y *= 0.125; // T_SNOW_LAYER
+
 	vec3 worldPosition = ssboValue.xyz + basePos + instancePos;
 	// Slightly shrink leaves toward their block center like alpha.vert
 	if (textureID == 11 || textureID == 26 || textureID == 31) {

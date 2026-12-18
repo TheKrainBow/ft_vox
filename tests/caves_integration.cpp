@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
 	// Check real surface caps, including two seed 42 shores next to ocean water.
 	struct SurfaceSite { ivec2 pos; Biome biome; char cap; };
 	for (const SurfaceSite& site : {SurfaceSite{{1630,241}, DESERT, SAND},
-			SurfaceSite{{-9856,-3745}, SNOWY, SNOW}, SurfaceSite{{-1295,-12064}, BEACH, SAND}}) {
+			SurfaceSite{{-9894,-3810}, SNOWY, SNOW}, SurfaceSite{{-1286,-12077}, BEACH, SAND}}) {
 		ivec2 column = glm::floor(glm::dvec2(site.pos) / double(CHUNK_SIZE));
 		const ivec2 local = site.pos - column * CHUNK_SIZE;
 		double height = terrain.getHeight(site.pos);

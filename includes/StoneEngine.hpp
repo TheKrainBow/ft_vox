@@ -98,6 +98,11 @@ class StoneEngine {
 		float _shadowFar  = 500.0f;
 
 		GLuint waterShaderProgram = 0;
+		GLuint _oceanTint = 0;
+		std::vector<glm::u8vec4> _tintPixels;
+		glm::vec4 _waterClimate{0.f};
+		ivec2 _tintOrigin{};
+		size_t _tintSeed = 0;
 		GLuint waterNormalMap = 0;
 		GLuint _lavaLightCellsBuffer=0, _lavaEmittersBuffer=0;
 		GLsizeiptr _lavaCellsCapacity=0, _lavaEmittersCapacity=0; // bytes

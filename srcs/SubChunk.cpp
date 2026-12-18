@@ -101,9 +101,9 @@ void SubChunk::scanLiquids()
 	for (int x = 0; x < CHUNK_SIZE; ++x) {
 		char b = at(x, y, z);
 		uint16_t index = uint16_t(x + z*CHUNK_SIZE + y*CHUNK_SIZE*CHUNK_SIZE);
-		if (isLava(b)) lavaCells.push_back(index);
+		if (isLava(b) || pickleLight(b)) lavaCells.push_back(index);
 		if (!isLiquid(b)) continue;
-		bool active = b != (isLava(b) ? LAVA : WATER) || x == 0 || z == 0 ||
+		bool active = (!waterlogged(b) && b != (isLava(b) ? LAVA : WATER)) || x == 0 || z == 0 ||
 			x == CHUNK_SIZE-1 || z == CHUNK_SIZE-1;
 		auto open = [&](char n) { return waterReplaceable(n) && !isWater(n); };
 		// Neighbors outside the column are skipped, as in the install-time scan.
@@ -123,6 +123,40 @@ void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 	const int top = std::min(seaLevel, bottom + CHUNK_SIZE - _resolution);
 	for (int y = std::max(ground + _resolution, bottom); y <= top; y += _resolution)
 		setBlockInLayer(x, y - bottom, z, WATER);
+
+	const int i = z * CHUNK_SIZE + x;
+	if (ocean::biome(_map->biomeMap[i]) && !_map->sea.empty()) {
+		const auto &col = _map->seaAt(i);
+		const auto &gaps = _map->gapsAt(i);
+		const bool mouth = CAVES && _resolution == 1 && _chunk.surfaceCave(x, z);
+		if (mouth && bottom <= ground) {
+			// Flood only the connected shaft. Never fill through a rock floor.
+			const auto &c = _chunk.caveColumn(x, z);
+			for (int y = ground; y >= std::max(bottom, 1); --y) {
+				if (!inSurfaceGap(gaps, y) && _caveGen.classify(c, y) == CaveKind::Solid) break;
+				setBlockInLayer(x, y - bottom, z, WATER);
+			}
+		} else if (!mouth) {
+			const int backing = col.sediment == SAND && (col.layers >= 4 || seaLevel - ground < 5) ? 3 : 0;
+			for (int d = 0; d < col.layers + backing; d += _resolution) {
+				int y = ground - d;
+				if (y <= 0 || inSurfaceGap(gaps, y)) break;
+				if (y >= bottom && y < bottom + CHUNK_SIZE && isTerrainRock(getBlock({x, y - bottom, z})))
+					setBlockInLayer(x, y - bottom, z, d < col.layers ? col.sediment : SANDSTONE);
+			}
+			for (int j = std::max(1, bottom - ground);
+				 j <= std::min(col.height, bottom + CHUNK_SIZE - 1 - ground); ++j) {
+				char b = col.plant;
+				if (b == KELP && j == col.height) b = KELP_TIP;
+				if (b == TALL_BASE && j == 2) b = TALL_TOP;
+				setBlockInLayer(x, ground + j - bottom, z, b);
+			}
+		}
+		for (auto [y, b] : col.formations)
+			if (y > ground && y >= bottom && y < bottom + CHUNK_SIZE && y % _resolution == 0)
+				setBlockInLayer(x, y - bottom, z, b);
+		return;
+	}
 
 	// Sediment is measured in world blocks, including at coarse resolutions.
 	int sandLayers = std::clamp((seaLevel - ground) / 3, 1, 2);
@@ -417,7 +451,7 @@ void SubChunk::loadBiome(int prevResolution)
 				const int last = std::min({seaLevel, gap.last, bottom + CHUNK_SIZE - 1});
 				for (int y = first; y <= last; y += _resolution) setBlockInLayer(x, y-bottom, z, WATER);
 			}
-			if (biome == OCEAN || biome == RIVER || ground < seaLevel) {
+			if (ocean::biome(biome) || biome == RIVER || ground < seaLevel) {
 				loadOcean(x, z, ground, seaLevel);
 				continue;
 			}
@@ -710,7 +744,7 @@ void SubChunk::findFlowers(int step, std::vector<std::pair<ivec3, BlockType>>& o
 		for (int y = 0; y < CHUNK_SIZE; y += step)
 			for (int x = 0; x < CHUNK_SIZE; x += step) {
 				char b = lookupBlock(_blocks.get(), _chunkSize, {x, y, z});
-				if (isFlower(b)) out.emplace_back(ivec3(x, y, z), BlockType(b));
+				if (isFlower(b) && b!=SNOW_LAYER) out.emplace_back(ivec3(x, y, z), BlockType(b));
 			}
 }
 

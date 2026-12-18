@@ -38,6 +38,13 @@ int main() {
     assert(hit == glm::ivec3(2, 5, 2));
     assert(raycaster.raycastHitFetch({2.5f, 5.5f, 2.5f}, {1, 0, 0}, 5.0f, hit, true) == STONE && hit == glm::ivec3(2, 5, 2));
     assert(loader.getBlock({0, 0}, {2, 0, 2}) == BEDROCK);
+    // A snow carpet has a full footprint but leaves the upper 7/8 empty.
+    assert(loader.setBlock({0, 0}, {2, 1, 2}, SNOW_LAYER, false));
+    assert(loader.setBlock({0, 0}, {3, 1, 2}, STONE, false));
+    assert(raycaster.raycastHit({1.5f, 1.5f, 2.5f}, {1, 0, 0}, 5.f, hit) && hit == glm::ivec3(3, 1, 2));
+    assert(raycaster.raycastHitFetch({1.5f, 1.1f, 2.02f}, {1, 0, 0}, 5.f, hit) == SNOW_LAYER);
+    assert(!raycaster.raycastHit({2.5f, 1.9f, 2.5f}, {0, -1, 0}, .5f, hit));
+    assert(raycaster.raycastHitFetch({2.5f, 1.9f, 2.5f}, {0, -1, 0}, 1.f, hit) == SNOW_LAYER);
     // Empty space above the generated terrain remains a miss too.
     assert(!raycaster.raycastHit({1.5f, 10000.5f, 2.5f}, {1, 0, 0}, 5.0f, hit));
     std::cout << "Below-bedrock block lookup and raycast checks passed\n";

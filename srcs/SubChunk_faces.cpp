@@ -604,7 +604,17 @@ void SubChunk::sendFacesToDisplay()
 				const char block = meshRead({x, y, z});
 				if (isOre(block)) // the F8 view draws these as cubes, without remeshing
 					_ores.push_back({_position * CHUNK_SIZE + ivec3(x, y, z), _resolution, block});
-				switch (block)
+				if (oceanSolid(block) || block == SNOW_LAYER) {
+					TextureType t = block == ICE		  ? T_ICE
+									: block == SNOW_LAYER ? T_SNOW_LAYER
+									: block == PACKED_ICE ? T_PACKED_ICE
+									: block == BLUE_ICE	  ? T_BLUE_ICE
+									: block == CLAY		  ? T_CLAY
+														  : TextureType(T_CORAL + block - CORAL);
+					addBlock(block, {x, y, z}, t, t, t, t, t, t, block == ICE);
+					continue;
+				}
+				switch (waterlogged(block) ? WATER : block)
 				{
 					case 0:
 						break;
@@ -772,6 +782,7 @@ void SubChunk::addTextureVertex(Face face, std::vector<int> *vertexData)
 	newVertex |= (lengthX & 0x1F) << 15;
 	newVertex |= (lengthY & 0x1F) << 20;
 	const int material = vertexData == &_vertexData || face.texture == T_SAVANNAH_LEAF || face.texture == T_JUNGLE_LEAF
+		|| face.texture == T_ICE
 		? blockTextureLayer(face.texture) : textureID;
 	newVertex |= uint32_t(material) << 25;
 	vertexData->push_back(static_cast<int>(newVertex));

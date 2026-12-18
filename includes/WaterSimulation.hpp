@@ -45,8 +45,7 @@ public:
 };
 
 
-// The current block set has full blockers and replaceable decorations, no
-// waterlogging. Keep both faces/positions in this API for future partial blocks.
+// Waterlogged cells pass water like sources but keep their decoration.
 template<class Read>
 bool canWaterPass(Read& read, WaterPos from, WaterPos to) {
     return waterReplaceable(read(from)) && waterReplaceable(read(to));
@@ -55,13 +54,13 @@ bool canWaterPass(Read& read, WaterPos from, WaterPos to) {
 template<class Read>
 char computeWaterStateAt(Read& read, WaterPos p, bool sourceConversion = true) {
     char current = read(p);
-    if (!waterReplaceable(current) || current == WATER) return current;
+    if (!waterReplaceable(current) || sourceWater(current)) return current;
     int sources = 0, amount = 0;
     for (int d = 0; d < 4; ++d) {
         auto q = waterSide(p, d);
         if (!canWaterPass(read, q, p)) continue;
         char b = read(q);
-        sources += b == WATER;
+        sources += sourceWater(b);
         amount = std::max(amount, waterAmount(b));
     }
     if (sourceConversion && sources >= 2 && waterSupport(read(waterOffset(p, 0,-1,0))))
@@ -84,7 +83,7 @@ int findWaterSlope(Read& read, WaterPos p, int back, int depth) {
     for (int d = 0; d < 4; ++d) {
         if (d == back) continue;
         auto q = waterSide(p, d);
-        if (!canWaterPass(read, p, q) || read(q) == WATER) continue;
+        if (!canWaterPass(read, p, q) || sourceWater(read(q))) continue;
         if (waterHole(read, q)) best = std::min(best, depth);
         else if (depth < WATER_SLOPE_DISTANCE)
             best = std::min(best, findWaterSlope(read, q, d ^ 1, depth + 1));
@@ -98,7 +97,7 @@ std::array<bool, 4> waterSpreadDirections(Read& read, WaterPos p) {
     int best = 1000;
     for (int d = 0; d < 4; ++d) {
         auto q = waterSide(p, d);
-        if (!canWaterPass(read, p, q) || read(q) == WATER) continue;
+        if (!canWaterPass(read, p, q) || sourceWater(read(q))) continue;
         scores[d] = waterHole(read, q) ? 0 : findWaterSlope(read, q, d ^ 1, 1);
         best = std::min(best, scores[d]);
     }
@@ -121,7 +120,7 @@ template<class Read, class Write>
 void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion = true, bool lava = false) {
     char current = read(p);
     if (!isWater(current)) return;
-    if (current != WATER) {
+    if (!sourceWater(current)) {
         char next = computeWaterStateAt(read, p, sourceConversion);
         if (next != current) write(p, next);
         current = next;
@@ -129,16 +128,17 @@ void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion
     }
     auto below = waterOffset(p, 0,-1,0);
     bool hole = waterHole(read, p) && !(lava && filledLavaPit(read, below));
-    bool down = hole && read(below) != WATER;
+    bool down = hole && !sourceWater(read(below));
     if (down) {
         char next = computeWaterStateAt(read, below, sourceConversion);
+        if (!lava && isWater(next) && (dryCoral(read(below)) || dryPickle(read(below)))) next=withWater(read(below));
         if (next != read(below)) write(below, next);
     }
     int sources = 0;
-    for (int d = 0; d < 4; ++d) sources += read(waterSide(p, d)) == WATER;
+    for (int d = 0; d < 4; ++d) sources += sourceWater(read(waterSide(p, d)));
     // Pouring cells spread sideways only with three source neighbors. When
     // downward replacement is blocked, sources may still feed their banks.
-    if (down ? sources < 3 : (current != WATER && hole)) return;
+    if (down ? sources < 3 : (!sourceWater(current) && hole)) return;
     if (waterAmount(current) <= 1) return;
     auto directions = waterSpreadDirections(read, p);
     for (int d = 0; d < 4; ++d) if (directions[d]) {
@@ -147,6 +147,7 @@ void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion
         char old = read(q);
         // Horizontal spreading only replaces weaker fluid. Decay belongs to
         // that cell's own scheduled tick, preventing stale neighbors reviving it.
+        if (!lava && isWater(next) && (dryCoral(old) || dryPickle(old))) next=withWater(old);
         if (isWater(next) && (next == WATER || !isWater(old) ||
             waterAmount(next) > waterAmount(old)) && next != old) write(q, next);
     }

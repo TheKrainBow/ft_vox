@@ -1,13 +1,22 @@
 #include "Raycaster.hpp"
 #include "ChunkLoader.hpp"
 #include "Placement.hpp"
+#include "OceanUpdates.hpp"
 
 Raycaster::Raycaster(ChunkLoader &chunkLoader, Camera &camera) : _chunkLoader(chunkLoader), _camera(camera) { }
 Raycaster::~Raycaster() { }
 
 static inline bool isSolidDeletable(BlockType b) {
 	// Flowers are deletable but non-solid in physics; still considered here
-	return (b != AIR && !isLiquid(b) && b != BEDROCK);
+	return (b != AIR && (!isLiquid(b) || waterlogged(b)) && b != BEDROCK);
+}
+
+// Only the lowest eighth of a snow voxel can be targeted. Check the lowest
+// point reached before the DDA exits this cell or runs out of reach.
+static bool hitsSnowLayer(int y, float originY, float dirY, float entry, const vec3& next, float reach) {
+	const float exit = std::min({next.x, next.y, next.z, reach});
+	const float lowest = originY + dirY * (dirY < 0.f ? exit : entry);
+	return lowest <= float(y) + SNOW_LAYER_HEIGHT;
 }
 
 // Any plant-like block that obeys the flowerPlaceCondition rules
@@ -84,7 +93,7 @@ bool Raycaster::raycastHit(const glm::vec3& originWorld,
 			(int)std::floor((float)voxel.z / (float)CHUNK_SIZE)
 		);
 		BlockType b = _chunkLoader.getBlock(chunkPos, voxel);
-		if (isSolidDeletable(b)) {
+		if (isSolidDeletable(b) && (b != SNOW_LAYER || hitsSnowLayer(voxel.y, ro.y, dir.y, t, tMaxV, maxDistance))) {
 			outBlock = voxel;
 			return true;
 		}
@@ -155,7 +164,8 @@ BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
 			(int)std::floor((float)voxel.z / (float)CHUNK_SIZE)
 		);
 		BlockType b = _chunkLoader.getBlock(chunkPos, voxel);
-		if (isSolidDeletable(b) || (includeWaterSources && (b == WATER || isLava(b)))) {
+		if ((isSolidDeletable(b) || (includeWaterSources && (b == WATER || isLava(b)))) &&
+			(b != SNOW_LAYER || hitsSnowLayer(voxel.y, ro.y, dir.y, t, tMaxV, maxDistance))) {
 			outBlock = voxel;
 			return b;
 		}
@@ -225,7 +235,7 @@ bool Raycaster::raycastDeleteOne(const glm::vec3& originWorld,
 			// Coalesce display update once
 			_chunkLoader.scheduleDisplayUpdate();
 		}
-		else if (isFlower(aboveType) && !isVine(aboveType))
+		else if (isFlower(aboveType) && !isVine(aboveType) && !oceanDecoration(aboveType))
 		{
 			// Remove a single billboard plant above when breaking its support
 			_chunkLoader.setBlockOrQueue(aboveChunk, above, AIR, /*byPlayer=*/true);
@@ -332,6 +342,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 		BlockType b = _chunkLoader.getBlock(chunkPos, voxel);
 
 		if (b != BEDROCK && !isSolidDeletable(b)) continue;
+		if (b == SNOW_LAYER && !hitsSnowLayer(voxel.y, ro.y, dir.y, t, tMaxV, maxDistance)) continue;
 		const bool replaceFlower = isFlower(b) && block != AIR && !isFlower(block);
 		const ivec3 target = replaceFlower ? voxel : prev;
 		const ivec2 placeChunk(glm::floor(glm::dvec2(target.x, target.z) / double(CHUNK_SIZE)));
@@ -340,14 +351,34 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 
 		if (!replaceFlower) {
 			const BlockType current = _chunkLoader.getBlock(placeChunk, target);
-			if (isVine(block)) {
+			if (oceanDecoration(block)) {
+				const ivec3 d = target - voxel;
+				if (current != AIR && current != WATER) return false;
+				if (wallFan(block)) {
+					if (d.y || !ocean::substrate(b)) return false;
+					block = orientedFan(oceanItem(block) - WALL_FAN, d.x > 0   ? 0
+																	 : d.z > 0 ? 1
+																	 : d.x < 0 ? 2
+																			   : 3);
+				} else {
+					char support = _chunkLoader.getBlock(placeChunk, target - ivec3(0, 1, 0));
+					if (!ocean::substrate(support) && !(kelp(block) && kelp(support))) return false;
+					if (block == TALL_BASE &&
+						_chunkLoader.getBlock(placeChunk, target + ivec3(0, 1, 0)) != WATER)
+						return false;
+					if (block == TALL_TOP) block = TALL_BASE;
+					if (waterlogged(block) && !wetCoral(block) && !pickle(block) && current != WATER)
+						return false;
+				}
+			} else if (isVine(block)) {
 				const ivec3 d = target - voxel;
 				if (current != AIR || d.y || isFlower(b)) return false;
 				block = VINE + (d.x > 0 ? 0 : d.z > 0 ? 1 : d.x < 0 ? 2 : 3);
 			} else if (isPlantPlaceable(block)) {
 				const BlockType support = _chunkLoader.getBlock(placeChunk, target - ivec3(0,1,0));
 				if (current != AIR || !flowerPlaceCondition(support, block)) return false;
-			} else if (current != AIR && !isLiquid(current)) return false;
+			} else if (current != AIR && !isLiquid(current))
+				return false;
 		}
 		if (block == SAVANNAH_LOG && !replaceFlower) {
 			const ivec3 d = target - voxel;

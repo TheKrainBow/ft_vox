@@ -62,6 +62,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				FallingBlocks.cpp			\
 				WorldSave.cpp			\
 				Net.cpp					\
+				Ocean.cpp				\
 				NoiseGenerator.cpp		\
 				SurfaceTerrain.cpp		\
 				UI.cpp					\
@@ -93,7 +94,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o FallingBlocks.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o SurfaceTerrain.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o FallingBlocks.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o Ocean.o SurfaceTerrain.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o OreGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -476,6 +477,7 @@ test-player-light:
 	glslangValidator -l shaders/render/alpha.vert /tmp/ft_vox-alpha.frag
 	$(call expand_glsl,shaders/render/flower.frag,/tmp/ft_vox-flower.frag)
 	glslangValidator -l shaders/render/flower.vert /tmp/ft_vox-flower.frag
+	glslangValidator -l shaders/render/flower_shadow.vert shaders/render/flower_shadow.frag
 	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
 
 .PHONY: test-spawn-flora
@@ -874,3 +876,9 @@ test-woodland: | deps
 	/tmp/ft_vox-woodland-test
 
 test: test-woodland
+
+.PHONY: test-ocean
+test-ocean: $(addprefix $(OBJ_PATH),Ocean.o NoiseGenerator.o SurfaceTerrain.o Noise3DGenerator.o SplineInterpolator.o)
+	$(CC) $(CFLAGS) $(INCLUDES) tests/ocean.cpp $^ -o /tmp/ft_vox-ocean-test
+	timeout 30s /tmp/ft_vox-ocean-test
+test: test-ocean

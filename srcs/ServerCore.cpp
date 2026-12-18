@@ -1,4 +1,5 @@
 #include "ServerCore.hpp"
+#include "OceanUpdates.hpp"
 #include "Inventory.hpp"
 #include "Placement.hpp"
 #include "Lightning.hpp"
@@ -41,7 +42,7 @@ bool placeable(BlockType b)
 	case STONE: case SANDSTONE: case COBBLE: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
 	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
 	case JUNGLE_LOG: case JUNGLE_PLANKS: case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
-	default: return isFlower(b) || isOre(b);
+	default: return isFlower(b) || isOre(b) || oceanSolid(b);
 	}
 }
 }
@@ -591,8 +592,13 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	const bool creative = client.gamemode == GameMode::CREATIVE;
 	Slot &held = client.inventory.slots[client.inventory.selected];
 	// Survival places what the selected slot holds and breaks only by hitting (BreakStart).
-	const bool owned = (creative || (block != AIR && held.block == (isVine(block) ? VINE : isAcaciaLog(block) ? SAVANNAH_LOG : m.block) && !inventory::empty(held)))
-		&& (block == AIR || inventory::isBlock(m.block)); // items are never placed
+	const uint8_t item = uint8_t(oceanItem(block));
+	const bool owned = (creative || (block != AIR &&
+									 held.block == (isVine(block)		 ? VINE
+													: isAcaciaLog(block) ? SAVANNAH_LOG
+																		 : item) &&
+									 !inventory::empty(held))) &&
+					   (block == AIR || inventory::isBlock(item)); // items are never placed
 	auto use = [&] {
 		if (creative || block == AIR) return;
 		if (--held.count == 0) held = {};
@@ -623,7 +629,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	const glm::vec3 eye = playerEye(client.state);
 	bool ok = owned && client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
 	if (block == AIR)
-		ok = ok && current != AIR && !isLiquid(current);
+		ok = ok && current != AIR && (!isLiquid(current) || waterlogged(current));
 	else {
 		bool touches = false;
 		for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
@@ -728,13 +734,22 @@ void ServerCore::dropUnsupported(ivec3 broken)
 	const BlockType above = _world->getBlock(q);
 	if (above == CACTUS)
 		for (; _world->getBlock(q) == CACTUS; ++q.y) edit(q, AIR);
-	else if (isFlower(above) && !isVine(above))
+	else if (isFlower(above) && !isVine(above) && !oceanDecoration(above))
 		edit(q, AIR);
 }
 
 void ServerCore::edit(ivec3 p, BlockType block)
 {
-	_world->setBlock(p, block);
+	if (block == AIR || block == WATER || oceanDecoration(block))
+		block = ocean::placed(block, _world->getBlock(p));
+	if (block == TALL_BASE) {
+		const ivec3 top = p + ivec3(0, 1, 0);
+		if (_world->getBlock(top) != WATER) return;
+		_world->setBlock(p, block);
+		_world->setBlock(top, TALL_TOP);
+		recordChange(top, TALL_TOP);
+	} else
+		_world->setBlock(p, block);
 	recordChange(p, block);
 }
 
@@ -744,8 +759,24 @@ void ServerCore::recordChange(ivec3 p, BlockType block)
 		_spawnFeetY.reset();
 	_blockGravity.notify(p, _tick);
 	const ivec2 c = columnOf(p);
-	_unsaved.insert(c);
-	_outbox[c].push_back({uint8_t(p.x - c.x * CHUNK_SIZE), uint8_t(p.z - c.y * CHUNK_SIZE), p.y, uint8_t(block)});
+	auto publish = [&](ivec3 q, char value) {
+		const ivec2 col = columnOf(q);
+		_unsaved.insert(col);
+		_outbox[col].push_back(
+			{uint8_t(q.x - col.x * CHUNK_SIZE), uint8_t(q.z - col.y * CHUNK_SIZE), q.y, uint8_t(value)});
+	};
+	publish(p, block);
+	ocean::update(
+		p,
+		[&](ivec3 q) -> char {
+			if (columnOf(q) != c && !_world->isReady(columnOf(q))) return WATER_UNKNOWN;
+			return _world->getBlock(q);
+		},
+		[&](ivec3 q, char value) {
+			_world->setBlock(q, value);
+			_blockGravity.notify(q, _tick);
+			publish(q, value);
+		});
 }
 
 void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cell> &cells)

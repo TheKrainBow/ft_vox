@@ -869,6 +869,7 @@ StoneEngine::~StoneEngine()
 
 	glDeleteProgram(shaderProgram);
 	glDeleteProgram(waterShaderProgram);
+	glDeleteTextures(1,&_oceanTint);
 	GLuint lavaBuffers[]{_lavaLightCellsBuffer,_lavaEmittersBuffer};
 	glDeleteBuffers(2,lavaBuffers);
 	glDeleteProgram(alphaShaderProgram);
@@ -1103,6 +1104,21 @@ void StoneEngine::initTextures()
 {
 	glEnable(GL_TEXTURE_2D);
 	_textureManager.loadTexturesArray({
+		{T_ICE, "textures/ocean/ice.png"},
+		{T_SNOW_LAYER, "textures/ocean/snow_layer.png"},
+		{T_PACKED_ICE, "textures/ocean/packed.png"},
+		{T_BLUE_ICE, "textures/ocean/blue.png"},
+		{T_CLAY, "textures/ocean/clay.png"},
+		{TextureType(T_CORAL + 0), "textures/ocean/block0.png"},
+		{TextureType(T_CORAL + 1), "textures/ocean/block1.png"},
+		{TextureType(T_CORAL + 2), "textures/ocean/block2.png"},
+		{TextureType(T_CORAL + 3), "textures/ocean/block3.png"},
+		{TextureType(T_CORAL + 4), "textures/ocean/block4.png"},
+		{TextureType(T_CORAL + 5), "textures/ocean/block5.png"},
+		{TextureType(T_CORAL + 6), "textures/ocean/block6.png"},
+		{TextureType(T_CORAL + 7), "textures/ocean/block7.png"},
+		{TextureType(T_CORAL + 8), "textures/ocean/block8.png"},
+		{TextureType(T_CORAL + 9), "textures/ocean/block9.png"},
 		{T_DIRT, "textures/dirt.ppm"},
 		{T_COBBLE, "textures/cobble.ppm"},
 		{T_STONE, "textures/stone.ppm"},
@@ -1691,6 +1707,11 @@ static void carveBackground(unsigned char *data, int w, int h);
 // A block code's name (the toolbar, the inventory, the debug overlay).
 static const char *itemName(uint8_t block)
 {
+	switch (oceanItem(char(block))) {
+#define OCEAN_BLOCK(id, name, file) case id: return name;
+#include "OceanRegistry.inc"
+#undef OCEAN_BLOCK
+	}
 	if (isVine(block)) block = VINE;
 	if (isAcaciaLog(block)) block = SAVANNAH_LOG;
 	if (const items::Info *info = items::info(block))
@@ -1700,8 +1721,27 @@ static const char *itemName(uint8_t block)
 			return blockNames[blockDebugTab[i].block];
 	return "None";
 }
-static const char *const biomeNames[NB_BIOMES] = {
-	"Plains", "Desert", "Snow", "Mountains", "Forest", "Ocean", "Beach", "River", "Snow forest", "Dense snow forest", "Flower Plains", "Savannah", "Jungle"};
+static const char *const biomeNames[NB_BIOMES] = {"Plains",
+												  "Desert",
+												  "Snow",
+												  "Mountains",
+												  "Forest",
+												  "Ocean",
+												  "Beach",
+												  "River",
+												  "Snow forest",
+												  "Dense snow forest",
+												  "Flower Plains",
+												  "Savannah",
+												  "Jungle",
+												  "Warm Ocean",
+												  "Lukewarm Ocean",
+												  "Cold Ocean",
+												  "Frozen Ocean",
+												  "Deep Lukewarm Ocean",
+												  "Deep Ocean",
+												  "Deep Cold Ocean",
+												  "Deep Frozen Ocean"};
 static const char *const directionNames[8] = {
 	"North", "North West", "West", "South West", "South", "South East", "East", "North East"};
 
@@ -2778,9 +2818,11 @@ void StoneEngine::renderShadowMap()
 		glEnable(GL_POLYGON_OFFSET_FILL);
 		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 1);
 		_world->chunkMgr.renderSolidBlocks();
-		glDisable(GL_POLYGON_OFFSET_FILL);
+		// Clear ice casts from the transparent batch. Keep the same slope bias
+		// so adjacent shadow samples don't darken the ice or thin snow above it.
 		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
 		_world->chunkMgr.renderTransparentBlocksForShadow();
+		glDisable(GL_POLYGON_OFFSET_FILL);
 	};
 	auto beginPass = [&](GLuint fbo, const glm::mat4 &lightSpace) {
 		glUseProgram(shadowShaderProgram);
@@ -3016,6 +3058,43 @@ void StoneEngine::activateTransparentShader()
 
 	glUseProgram(waterShaderProgram);
 	setLightingUniforms(waterShaderProgram);
+	// A world-aligned climate grid. Linear filtering spans chunk edges and
+	// rivers retain the original tint. Reuse it until the camera crosses a tile.
+	constexpr int width = 129, stride = 16;
+	const ivec2 origin =
+		ivec2(glm::floor(glm::vec2(viewPos.x, viewPos.z) / 128.f)) * 128 - ivec2(width / 2 * stride);
+	if (!_oceanTint || origin != _tintOrigin || _tintSeed != _world->noise.getSeed()) {
+		_tintOrigin = origin;
+		_tintSeed = _world->noise.getSeed();
+		NoiseGenerator sampler(_tintSeed);
+		_tintPixels.resize(width * width);
+		for (int z = 0; z < width; ++z)
+			for (int x = 0; x < width; ++x) {
+				auto b = sampler.getBiome(origin + ivec2(x, z) * stride, OCEAN_HEIGHT - 1);
+				unsigned rgb = ocean::profile(b).tint;
+				_tintPixels[z * width + x] = {uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb),
+											  uint8_t(ocean::biome(b) ? 255 : 0)};
+			}
+		if (!_oceanTint) {
+			glCreateTextures(GL_TEXTURE_2D, 1, &_oceanTint);
+			glTextureStorage2D(_oceanTint, 1, GL_RGBA8, width, width);
+			glTextureParameteri(_oceanTint, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTextureParameteri(_oceanTint, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTextureParameteri(_oceanTint, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTextureParameteri(_oceanTint, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		}
+		glTextureSubImage2D(_oceanTint, 0, 0, 0, width, width, GL_RGBA, GL_UNSIGNED_BYTE, _tintPixels.data());
+	}
+	// Use the very same bilinear sample for the submerged camera and fog.
+	const vec2 grid = (vec2(viewPos.x, viewPos.z) - vec2(origin)) / float(stride);
+	const ivec2 cell = ivec2(glm::floor(grid));
+	const vec2 t = glm::fract(grid);
+	auto sample = [&](int x, int z) { return vec4(_tintPixels[(cell.y + z) * width + cell.x + x]) / 255.f; };
+	_waterClimate =
+		glm::mix(glm::mix(sample(0, 0), sample(1, 0), t.x), glm::mix(sample(0, 1), sample(1, 1), t.x), t.y);
+	glBindTextureUnit(12, _oceanTint);
+	glUniform1i(glGetUniformLocation(waterShaderProgram, "hasOceanTint"), 1);
+	glUniform2f(glGetUniformLocation(waterShaderProgram, "tintOrigin"), origin.x, origin.y);
 
 	// Matrices & camera
 	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
@@ -3204,13 +3283,18 @@ void StoneEngine::initFlowerResources()
 		"textures/flowers/snow_bush.png",
 		"textures/flowers/fern.png",
 		"textures/flowers/vine.png"};
-	// Keep only files that exist
+	for (auto name : {"seagrass", "lower", "upper", "kelp", "tip", "pickle1", "pickle2", "pickle3", "pickle4"})
+		fileList.push_back(std::string("textures/ocean/") + name + ".png");
+	for (auto name : {"sprig", "fan", "wall"})
+		for (int i = 0; i < 10; ++i)
+			fileList.push_back(std::string("textures/ocean/") + name + std::to_string(i) + ".png");
+	// The shader and plantLayer share the order of the array.
 	std::vector<std::string> files;
 	for (const auto &f : fileList)
 	{
 		std::ifstream s(f, std::ios::binary);
-		if (s.good())
-			files.push_back(f);
+		if (!s.good()) std::cerr << "Missing plant texture " << f << std::endl;
+		files.push_back(f); // preserve sprite layer indices even for an incomplete install
 	}
 	if (files.empty())
 	{
@@ -3325,6 +3409,12 @@ void StoneEngine::initFlowerResources()
 }
 int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 {
+	if (block >= SEAGRASS && block <= KELP_TIP) return 10 + block - SEAGRASS;
+	if (pickle(block) || dryPickle(block)) return 15 + oceanItem(block) - PICKLE;
+	if (wetCoral(block) || dryCoral(block)) {
+		const int layer = 19 + oceanItem(block) - UPRIGHT;
+		return wallFan(block) ? layer | ((1 + wallDirection(block)) << 9) : layer;
+	}
 	// Bits 9..11 select one of four vine faces (zero for crossed plants).
 	if (isVine(block)) return _layerVine | ((1 + block - VINE) << 9);
 	switch (block) {
@@ -3385,7 +3475,7 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 		for (auto &[cell, bt] : edits)
 		{
 			removeFlowerAtCell(cell);
-			if (!isFlower(bt))
+			if (!isFlower(bt) || bt==SNOW_LAYER)
 				continue;
 			const int layer = plantLayer(bt, cell);
 			glm::vec3 center(cell.x + 0.5f, cell.y + 0.0f, cell.z + 0.5f);
@@ -3441,8 +3531,26 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 			{
 				if (!visIt->second.count(subY))
 					continue;
-				for (const auto &f : flowers)
-					buffer.push_back({{f.pos.x, f.pos.y, f.pos.z, f.rot, f.scale, f.heightScale}, f.typeId, reveal});
+				for (const auto &f : flowers) {
+					// Expand a colony only for visible layers. Each stalk has its own
+					// crossed quads, with a stable arrangement after a reload.
+					if (f.typeId >= 15 && f.typeId <= 18) {
+						const int count = f.typeId - 14;
+						const unsigned hash =
+							uint32_t(int(f.pos.x)) * 73856093u ^ uint32_t(int(f.pos.z)) * 19349663u;
+						constexpr float offsets[4][2] = {
+							{-.18f, -.15f}, {.16f, .19f}, {.17f, -.17f}, {-.2f, .15f}};
+						for (int k = 0; k < count; ++k) {
+							int j = (k + hash) % 4;
+							float x = count == 1 ? 0 : offsets[j][0], z = count == 1 ? 0 : offsets[j][1];
+							float h = .68f + float((hash >> (4 * k)) & 15) * .027f;
+							buffer.push_back(
+								{{f.pos.x + x, f.pos.y, f.pos.z + z, float(j) * .4f, .84f, h}, 15, reveal});
+						}
+					} else
+						buffer.push_back(
+							{{f.pos.x, f.pos.y, f.pos.z, f.rot, f.scale, f.heightScale}, f.typeId, reveal});
+				}
 			}
 		}
 	});
@@ -3881,7 +3989,9 @@ void StoneEngine::renderAimHighlight()
 	glm::vec3 bboxScale = glm::vec3(1.0f, 1.0f, 1.0f);
 	glm::vec4 topHeights(1.0f);
 
-	if (isLiquid(hitBlock))
+	if (hitBlock == SNOW_LAYER)
+		bboxScale.y = SNOW_LAYER_HEIGHT;
+	else if (isLiquid(hitBlock) && !waterlogged(hitBlock))
 	{
 		// Use the same corner heights as the liquid mesh, including sloping flows.
 		const auto heights = isLava(hitBlock) ? lavaSurfaceCorners(read) : waterSurfaceCorners(read);
@@ -4056,6 +4166,7 @@ void StoneEngine::postProcessUnderwaterFilter()
 	glUniform1i(glGetUniformLocation(shader.program, "screenTexture"), 0);
 	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _world->player.isUnderWater());
 	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_world->player.isUnderLava());
+	glUniform4fv(glGetUniformLocation(shader.program,"waterClimate"),1,value_ptr(_waterClimate));
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	glDepthMask(GL_TRUE);
 	glCleanupTextureState();
@@ -4110,6 +4221,7 @@ void StoneEngine::postProcessFog()
 
 	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _world->player.isUnderWater());
 	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_world->player.isUnderLava());
+	glUniform4fv(glGetUniformLocation(shader.program,"waterClimate"),1,value_ptr(_waterClimate));
 	glUniform1f(glGetUniformLocation(shader.program, "waterHeight"), _world->player.underwaterSurfaceHeight());
 	glUniform3fv(glGetUniformLocation(shader.program, "viewPos"), 1, glm::value_ptr(_viewPos));
 	setLightingUniforms(shader.program);
@@ -6069,7 +6181,7 @@ void StoneEngine::updateAudio()
 			rain *= 0.35f;
 	}
 	_audio.setRain(rain);
-	_audio.setMusic(_biome == JUNGLE ? Audio::JUNGLE_TRACK : _biome == RIVER ? OCEAN : isSnowForest(_biome) ? SNOWY : (isPlains(_biome) || _biome == SAVANNAH) ? PLAINS : _biome, now);
+	_audio.setMusic(_biome == JUNGLE ? Audio::JUNGLE_TRACK : (_biome == RIVER || ocean::biome(_biome)) ? OCEAN : isSnowForest(_biome) ? SNOWY : (isPlains(_biome) || _biome == SAVANNAH) ? PLAINS : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
@@ -6396,7 +6508,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
 			if (!_world->hostWorld && !isFlower(selectedBlock))
 				removeFlowerAtCell(placedAt);
-			const BlockType placedBlock = isVine(selectedBlock) ? _world->chunkMgr.getBlock(
+			const BlockType placedBlock = (isVine(selectedBlock) || oceanDecoration(selectedBlock)) ? _world->chunkMgr.getBlock(
 				ivec2(glm::floor(glm::dvec2(placedAt.x, placedAt.z) / double(CHUNK_SIZE))), placedAt) : selectedBlock;
 			int typeId = plantLayer(placedBlock, placedAt);
 			if (!_world->hostWorld && typeId >= 0)
@@ -6430,6 +6542,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 
 		if (isVine(blockFound)) blockFound = VINE;
 		if (isAcaciaLog(blockFound)) blockFound = SAVANNAH_LOG;
+		blockFound=oceanItem(blockFound);
 		if (inventory::isItem(uint8_t(blockFound)))
 			pickItem(blockFound);
 	}
@@ -6462,7 +6575,7 @@ void StoneEngine::reshapeAction(int width, int height)
 	resetFrameBuffers();
 	float y = NEAR_PLANE;
 	projectionMatrix = perspective(radians(_fov), float(width) / float(height), y, FAR_PLANE);
-	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
+	glProgramUniformMatrix4fv(shaderProgram, glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
 
 	// Update post-process shaders with new texel size so screen-space effects (e.g., crosshair)
 	// remain correctly centered after a resize.
@@ -7023,6 +7136,11 @@ static std::string iconPath(uint8_t id)
 {
 	if (const items::Info *info = items::info(id))
 		return std::string("textures/items/") + info->icon + ".png";
+	switch (oceanItem(char(id))) {
+#define OCEAN_BLOCK(code, name, file) case code: return "textures/ocean/" file ".png";
+#include "OceanRegistry.inc"
+#undef OCEAN_BLOCK
+	}
 	if (isVine(id)) return "textures/flowers/vine.png";
 	static const std::pair<BlockType, const char *> files[] = {
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
@@ -7219,7 +7337,7 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
 	const bool survivalScreen = !creative || _survivalTab || _tableOpen;
 	const float s = _ui.scale(), pad = 20.0f * s, title = 40.0f * s, gap = 24.0f * s;
-	l.size = 64.0f * s;
+	l.size = (survivalScreen ? 64.0f : std::min(64.f,850.f/(GRID_ROWS+1))) * s;
 	const float top = survivalScreen ? 4.0f * l.size + gap : title + GRID_ROWS * l.size + gap;
 	const float rows = survivalScreen ? 3.0f * l.size + 10.0f * s : 0.0f; // storage
 	l.w = net::TOOLBAR_SLOTS * l.size + 2.0f * pad;
@@ -7491,6 +7609,7 @@ void StoneEngine::selectSlot(int index)
 // in the selected slot (as the grid's 1-9 keys do).
 void StoneEngine::pickItem(BlockType block)
 {
+	block=oceanItem(block);
 	const net::Inventory &inv = _world->inventory;
 	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
 		if (inv.slots[i].block == uint8_t(block))
