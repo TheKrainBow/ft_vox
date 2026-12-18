@@ -1,5 +1,9 @@
 [next]
 
+Controls
+• Hold Left Shift to sneak, stay on ledges and build bridges. Sneaking cancels sprinting.
+• The view widens when sprinting and narrows slightly when sneaking. Adjust both effects in Settings > Controls.
+
 World
 • Savannas now have taller golden grass, scattered oaks and crooked acacias with wider, flat umbrella crowns. Acacia logs craft into orange planks.
 • Spruces and pines keep their leafy tips when viewed from a distance, and giant trees have foliage over all four trunk blocks.

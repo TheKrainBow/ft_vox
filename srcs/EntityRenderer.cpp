@@ -573,7 +573,7 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	// hand as on the model. In view space (x right, y up, -z ahead), then back to
 	// camera-relative world.
 	const float swing = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;
-	const float bob = e.walkAmount * (1.0f - e.flyAmount);
+	const float bob = e.walkAmount * (1.0f - e.flyAmount) * (1.0f - 0.7f * e.sneakAmount);
 	// Changing to or from a belt tool: the arm dips out of view and comes back with the other.
 	const float dip = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) * 0.5f : 0.0f;
 	glm::mat4 arm = glm::translate(glm::mat4(1.0f), glm::vec3(

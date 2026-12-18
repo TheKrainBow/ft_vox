@@ -2,6 +2,7 @@
 
 #include "ft_vox.hpp"
 #include "Camera.hpp"
+#include "MovementView.hpp"
 #include "Swimming.hpp"
 #include "define.hpp"
 #include "ChunkManager.hpp"
@@ -24,8 +25,9 @@ private:
 	bool _swimmingInLava = false;
 	float _underwaterSurfaceHeight = 0.0f;
 	float _submerged = 0.0f; // liquid depth over the body, feet to eyes
-	bool _ascending;
 	bool _sprinting;
+	bool _sneaking = false;
+	ViewTransition _eyeHeight{EYE_HEIGHT};
 	bool _gravity;
 
 	// Player speed
@@ -34,7 +36,7 @@ private:
 	float _fallSpeed = 0.0f;
 	glm::vec3 _waterCurrent{0.0f};
 	glm::vec3 _currentVelocity{0.0f};
-	float _deltaTime;
+	float _deltaTime = 0.0f;
 	std::chrono::steady_clock::time_point _lastSpeedTime = std::chrono::steady_clock::now();
 
 	// Selected block for placement
@@ -54,15 +56,14 @@ private:
 	// Movement info
 	movedir _playerDir;
 
-	// Game info
-	TopBlock _camTopBlock;
-
-	// Feet, world. The camera follows it (eye = feet + EYE_HEIGHT), so chunk
+	// Feet, world. The camera follows it, so chunk
 	// streaming and rendering keep reading the camera.
 	glm::vec3 _position{0.0f};
 public:
 	glm::vec3 position() const { return _position; }
-	glm::vec3 eyePosition() const { return _position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f); }
+	glm::vec3 eyePosition() const { return _position + glm::vec3(0.0f, _eyeHeight.value(), 0.0f); }
+	bool isSneaking() const { return _sneaking; }
+	float height() const { return _sneaking ? SNEAK_HEIGHT : PLAYER_HEIGHT; }
 	void setPosition(const glm::vec3 &feet);
 		// Forget held keys, so a key released while a menu was open does not stick.
 		void releaseKeys() { std::fill(std::begin(keyStates), std::end(keyStates), false); _placing = false; }
@@ -105,13 +106,16 @@ public:
 private:
 	// Movement check
 	bool liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec3* current = nullptr, bool columnSurface = false, char* fluid = nullptr);
-	bool canMove(const glm::vec3& offset);
+	void updateStance();
+	bool hasSupport(const glm::vec3 &feet);
+	glm::vec3 clampToEdge(glm::vec3 move);
 	bool slideIntoGap(const glm::vec3 &worldMove);
-	bool boxFits(const glm::vec3 &feet);
-	TopBlock groundUnder(const glm::vec3 &eye);
+	bool boxFits(const glm::vec3 &feet) { return boxFits(feet, height()); }
+	bool boxFits(const glm::vec3 &feet, float boxHeight);
+	TopBlock groundUnder(const glm::vec3 &feet);
 
 	// Udate player states
-	void updateFalling(vec3 &worldPos, int &blockHeight);
+	void updateFalling(int blockHeight);
 	void updateSwimming(BlockType block);
 	void updateJumping();
 

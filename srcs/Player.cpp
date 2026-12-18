@@ -16,14 +16,30 @@ Player::~Player()
 static constexpr float LEGACY_MOVE_SCALE = 10.0f;
 static glm::vec3 legacyToWorld(const glm::vec3 &offset) { return -offset * LEGACY_MOVE_SCALE; }
 
-// Hitbox: PLAYER_WIDTH wide, PLAYER_HEIGHT tall, centered on the feet.
-static constexpr float HALF_WIDTH = PLAYER_WIDTH * 0.5f;
+// Hitbox: PLAYER_WIDTH wide, stance height, centered on the feet.
+// Use the same half-open footprint for walls, landings and ledges. Compute
+// bounds in double so a face exactly on a chunk seam excludes the next column.
+struct Footprint {
+	static constexpr double half = PLAYER_WIDTH * 0.5;
+	int x0, x1, z0, z1;
+	explicit Footprint(const glm::vec3 &feet)
+		: x0(int(std::floor(feet.x - half))), x1(int(std::ceil(feet.x + half)) - 1),
+		  z0(int(std::floor(feet.z - half))), z1(int(std::ceil(feet.z + half)) - 1) {}
+};
 
 void Player::setPosition(const glm::vec3 &feet)
 {
 	_position = feet;
-	const glm::vec3 eye = eyePosition();
-	_cam.setPos(-eye);
+	// A jump can reach a low ceiling before the eye finishes lowering.
+	// Keep the usual head clearance and continue easing from that height.
+	constexpr float clearance = PLAYER_HEIGHT - EYE_HEIGHT;
+	if (_sneaking && _eyeHeight.value() + clearance > SNEAK_HEIGHT) {
+		const float ceiling = std::ceil(feet.y + SNEAK_HEIGHT - 1e-4f);
+		if (feet.y + _eyeHeight.value() + clearance > ceiling
+			&& !boxFits(feet, _eyeHeight.value() + clearance))
+			_eyeHeight.limitAbove(ceiling - feet.y - clearance);
+	}
+	_cam.setPos(-eyePosition());
 }
 
 static int chunkOf(int block) { return int(std::floor(float(block) / float(CHUNK_SIZE))); }
@@ -34,13 +50,12 @@ static bool passable(BlockType b)
 }
 
 // True if no solid block overlaps the hitbox standing at feet.
-bool Player::boxFits(const glm::vec3 &feet)
+bool Player::boxFits(const glm::vec3 &feet, float boxHeight)
 {
-	const int x0 = int(std::floor(feet.x - HALF_WIDTH)), x1 = int(std::floor(feet.x + HALF_WIDTH - 1e-4f));
-	const int z0 = int(std::floor(feet.z - HALF_WIDTH)), z1 = int(std::floor(feet.z + HALF_WIDTH - 1e-4f));
-	const int y0 = int(std::floor(feet.y + EPS)), y1 = int(std::floor(feet.y + PLAYER_HEIGHT - EPS));
-	for (int x = x0; x <= x1; ++x)
-	for (int z = z0; z <= z1; ++z)
+	const Footprint bounds(feet);
+	const int y0 = int(std::floor(feet.y + EPS)), y1 = int(std::floor(feet.y + boxHeight - 1e-4f));
+	for (int x = bounds.x0; x <= bounds.x1; ++x)
+	for (int z = bounds.z0; z <= bounds.z1; ++z)
 	{
 		const ivec2 chunkPos(chunkOf(x), chunkOf(z));
 		for (int y = y0; y <= y1; ++y)
@@ -50,16 +65,16 @@ bool Player::boxFits(const glm::vec3 &feet)
 	return true;
 }
 
-// Highest ground under the hitbox's footprint (up to 4 columns), searched down from the eye.
-TopBlock Player::groundUnder(const glm::vec3 &eye)
+// Highest ground under the hitbox's footprint (up to 4 columns), searched down from the feet.
+TopBlock Player::groundUnder(const glm::vec3 &feet)
 {
 	TopBlock best;
 	bool found = false;
-	const int y = int(std::floor(eye.y));
-	for (float dx : {-HALF_WIDTH, HALF_WIDTH - 1e-4f})
-	for (float dz : {-HALF_WIDTH, HALF_WIDTH - 1e-4f})
+	const Footprint bounds(feet);
+	const int y = int(std::floor(feet.y)) + 1; // findBlockUnderPlayer excludes its starting cell
+	for (int x = bounds.x0; x <= bounds.x1; ++x)
+	for (int z = bounds.z0; z <= bounds.z1; ++z)
 	{
-		const int x = int(std::floor(eye.x + dx)), z = int(std::floor(eye.z + dz));
 		const TopBlock t = _chunkMgr.findBlockUnderPlayer({chunkOf(x), chunkOf(z)}, {x, y, z});
 		if (!found || t.height > best.height) { best = t; found = true; }
 	}
@@ -105,8 +120,19 @@ void Player::updateWaterImmersion()
 	_isUnderLava=immersed && isLava(fluid);
 }
 
+void Player::updateStance()
+{
+	_sneaking = _gravity && (keyStates[GLFW_KEY_LEFT_SHIFT]
+		|| (_sneaking && !boxFits(_position, PLAYER_HEIGHT)));
+	if (_sneaking) _sprinting = false;
+	const float before = _eyeHeight.value();
+	_eyeHeight.advance(EYE_HEIGHT - (_sneaking ? SNEAK_EYE_DROP : 0.0f), _deltaTime, 0.15f);
+	if (before != _eyeHeight.value()) setPosition(_position);
+}
+
 void Player::updatePlayerStates()
 {
+	updateStance();
 	vec3 worldPos = eyePosition();
 	updateWaterImmersion();
 	_waterCurrent = glm::vec3(0.0f);
@@ -117,13 +143,13 @@ void Player::updatePlayerStates()
 		return;
 	}
 
-	int footCell = static_cast<int>(std::floor(worldPos.y - EYE_HEIGHT + EPS));
-	_camTopBlock = groundUnder(worldPos);
+	int footCell = static_cast<int>(std::floor(_position.y + EPS));
+	const int groundBlock = groundUnder(_position).height;
 
 	// Keep the original surface pulses, lowering their exit height in shallow flow.
 	bool inWater = false;
 	_swimmingInLava=false;
-	float feetY = worldPos.y - EYE_HEIGHT;
+	float feetY = _position.y;
 	float submerged = 0.0f;
 	for (int y = footCell - 2; y <= static_cast<int>(std::floor(worldPos.y)); ++y)
 	{
@@ -145,26 +171,45 @@ void Player::updatePlayerStates()
 	_submerged = submerged;
 	// The surface contact alone also held for feet on the shore beside the water:
 	// the body must really be in it (see SWIM_ENTER_DEPTH).
-	const bool onGround = !_falling && feetY <= _camTopBlock.height + 1 + 2 * EPS;
+	const bool onGround = !_falling && feetY <= groundBlock + 1 + 2 * EPS;
 	if (inWater && !(submerged >= SWIM_ENTER_DEPTH || (_swimming && (submerged > SWIM_EXIT_DEPTH || !onGround))))
 		inWater = false;
 	if (!inWater) { _currentVelocity = glm::vec3(0.0f); _swimmingInLava = false; }
 
-	_ascending = _fallSpeed > 0.0f;
-	// Rising into a ceiling: the hitbox one step higher would not fit.
-	if (_ascending && !boxFits(_position + glm::vec3(0.0f, 0.1f, 0.0f)))
-	{
-		_falling = false;
-		_fallSpeed = 0.0;
-	}
-	updateFalling(worldPos, _camTopBlock.height);
+	updateFalling(groundBlock);
 	updateSwimming(inWater ? (_swimmingInLava ? LAVA : WATER) : AIR);
 	updateJumping();
 }
 
-bool Player::canMove(const glm::vec3& offset)
+// Probe only the slab below the footprint. A wall alongside the body cannot
+// support it, and liquids and decorative plants use the same rules as collision.
+bool Player::hasSupport(const glm::vec3 &feet)
 {
-	return boxFits(_position + legacyToWorld(offset));
+	constexpr float drop = 0.6f;
+	const int y = int(std::floor(feet.y)) - 1;
+	if (feet.y > y + 1 + drop) return false;
+	const Footprint bounds(feet);
+	for (int x = bounds.x0; x <= bounds.x1; ++x)
+	for (int z = bounds.z0; z <= bounds.z1; ++z)
+		if (!passable(_chunkMgr.getBlock({chunkOf(x), chunkOf(z)}, {x, y, z})))
+			return true;
+	return false;
+}
+
+// Each horizontal substep starts where the previous axis actually landed.
+// Bisect only at an edge, retaining the last supported fraction even at low FPS.
+glm::vec3 Player::clampToEdge(glm::vec3 move)
+{
+	if (!_sneaking || _falling || _swimming || _fallSpeed > 0.0f
+		|| hasSupport(_position + move) || !hasSupport(_position))
+		return move;
+	float lo = 0.0f, hi = 1.0f;
+	for (int i = 0; i < 12; ++i) {
+		const float mid = (lo + hi) * 0.5f;
+		if (hasSupport(_position + move * mid)) lo = mid;
+		else hi = mid;
+	}
+	return move * lo;
 }
 
 // A horizontal move into a wall that a small sideways shift would clear (a door or
@@ -182,7 +227,7 @@ bool Player::slideIntoGap(const glm::vec3 &worldMove)
 			if (!boxFits(_position + shift) || !boxFits(_position + shift + worldMove))
 				continue;
 			shift[side] = sign * std::min(d, speed);
-			setPosition(_position + shift);
+			setPosition(_position + clampToEdge(shift));
 			return true;
 		}
 	return false;
@@ -206,14 +251,17 @@ bool Player::tryMoveStepwise(const glm::vec3 &moveVec, float stepSize)
 		float step = std::min(stepSize, distance - moved);
 		glm::vec3 offset = direction * step;
 
-		if (!canMove(offset))
+		const glm::vec3 move = legacyToWorld(offset);
+		const glm::vec3 allowed = offset.y == 0.0f ? clampToEdge(move) : move;
+		if (!boxFits(_position + allowed))
 		{
 			if (offset.y == 0.0f)
-				slideIntoGap(legacyToWorld(offset));
+				slideIntoGap(allowed);
 			return false;
 		}
 
-		setPosition(_position + legacyToWorld(offset));
+		setPosition(_position + allowed);
+		if (allowed != move) return false;
 		moved += step;
 	}
 	return true;
@@ -227,7 +275,6 @@ void Player::initPlayerStates()
 	_swimming			= SWIMMING;
 	_jumping			= JUMPING;
 	_isUnderWater		= UNDERWATER;
-	_ascending			= ASCENDING;
 	_sprinting			= SPRINTING;
 	_selectedBlock		= AIR;
 	_placing			= KEY_INIT;
@@ -274,53 +321,31 @@ void Player::findMoveRotationSpeed()
 }
 
 // Player states updaters
-void Player::updateFalling(vec3 &worldPos, int &blockHeight)
+void Player::updateFalling(int blockHeight)
 {
-	// Target eye height above the ground block
-	const float eyeTarget = blockHeight + 1 + EYE_HEIGHT;
+	const float ground = blockHeight + 1.0f;
+	if (_position.y > ground + EPS) _falling = true;
 
-	// Start falling if above ground
-	if (!_falling && worldPos.y > eyeTarget + EPS)
-		_falling = true;
-
-	// Apply gravity only when enabled, not swimming, and currently falling
 	if (_gravity && !_swimming && _falling)
 	{
-		// Update vertical velocity (per-second units)
 		const float acceleration = _fallSpeed <= 0.0f ? 1.1f * GRAVITY_PER_SEC : GRAVITY_PER_SEC;
 		_fallSpeed -= acceleration * _deltaTime;
-		float decay = std::pow(FALL_DAMP_PER_TICK, TICK_RATE * _deltaTime);
-		_fallSpeed *= decay;
-
-		// Predict next camera world Y using the same scaling as Camera::move via moveCheck
-		const float verticalSpeed = _fallSpeed < 0.0f ? 0.6f * _fallSpeed : _fallSpeed;
-		glm::vec3 offset(0.0f, -(verticalSpeed * _deltaTime), 0.0f);
-		float nextEyeY = worldPos.y + legacyToWorld(offset).y;
-
-		// If next step would cross the ground, snap this frame and stop falling
-		if (nextEyeY <= eyeTarget + EPS)
-		{
-			_falling = false;
-			_fallSpeed = 0.0f;
-			setPosition({worldPos.x, eyeTarget - EYE_HEIGHT, worldPos.z});
-			return;
-		}
-
-		// Otherwise integrate normally this frame
-		setPosition(_position + legacyToWorld(offset));
+		_fallSpeed *= std::pow(FALL_DAMP_PER_TICK, TICK_RATE * _deltaTime);
+	}
+	const float scale = _swimming ? (_swimmingInLava ? LAVA_SWIM_SPEED_FACTOR : 1.0f)
+		: (_fallSpeed < 0.0f ? 0.6f : 1.0f);
+	glm::vec3 next = _position;
+	next.y += _fallSpeed * _deltaTime * LEGACY_MOVE_SCALE * scale;
+	if (next.y > _position.y && !boxFits(next)) {
+		_fallSpeed = 0.0f;
 		return;
 	}
-
-	// If not falling (or gravity/swimming disabled), ensure we don't drift below ground
-	if (_falling && worldPos.y <= eyeTarget + EPS)
-	{
+	if (_falling && next.y <= ground + EPS && _fallSpeed <= 0.0f) {
+		next.y = ground;
 		_falling = false;
 		_fallSpeed = 0.0f;
-		setPosition({worldPos.x, eyeTarget - EYE_HEIGHT, worldPos.z});
 	}
-
-	// Integrate vertical position
-	setPosition(_position + legacyToWorld({0.0f, -(_fallSpeed * _deltaTime)*(_swimmingInLava ? LAVA_SWIM_SPEED_FACTOR : 1.0f), 0.0f}));
+	setPosition(next);
 }
 
 void Player::updateSwimming(BlockType block)
@@ -362,6 +387,10 @@ void Player::updatePlayerDirection()
 		_playerDir.forward *= float(M_SQRT1_2);
 		_playerDir.strafe *= float(M_SQRT1_2);
 	}
+	if (_sneaking) {
+		_playerDir.forward *= 0.3f;
+		_playerDir.strafe *= 0.3f;
+	}
 	if (!_gravity && keyStates[GLFW_KEY_SPACE])
 		_playerDir.up += -_moveSpeed;
 	if (!_gravity && keyStates[GLFW_KEY_LEFT_SHIFT])
@@ -398,7 +427,8 @@ void Player::updateMovement()
 			moveVec.y -= advanceCurrent(_waterCurrent.y * SWIM_FALLING_CURRENT_SPEED,
 				_deltaTime, _currentVelocity.y, 12.0f) / scale;
 		}
-		float stepSize = 0.5f;
+		// Less than the 0.4-block unsupported span across a one-block gap.
+		constexpr float stepSize = 0.25f / LEGACY_MOVE_SCALE;
 
 		glm::vec3 moveX(moveVec.x, 0.0f, 0.0f);
 		glm::vec3 moveZ(0.0f, 0.0f, moveVec.z);
@@ -464,8 +494,10 @@ void Player::keyAction(int key, int scancode, int action, int mods)
 {
 	(void)scancode;
 	(void)mods;
-	if (action == GLFW_PRESS)
+	if (action == GLFW_PRESS) {
 		keyStates[key] = true;
+		if (_gravity && key == GLFW_KEY_LEFT_SHIFT) _sprinting = false;
+	}
 	else if (action == GLFW_RELEASE)
 		keyStates[key] = false;
 }
@@ -483,7 +515,9 @@ BlockType Player::getSelectedBlock() const { return _selectedBlock; }
 bool Player::isPlacing() const { return _placing; }
 
 // Toggles
-void Player::toggleSprint() { _sprinting = !_sprinting; }
+void Player::toggleSprint() {
+	if (!_sneaking && !keyStates[GLFW_KEY_LEFT_SHIFT]) _sprinting = !_sprinting;
+}
 void Player::toggleGravity() {
 	_gravity = !_gravity;
 	

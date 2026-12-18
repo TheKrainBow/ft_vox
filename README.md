@@ -51,6 +51,7 @@ Basic Controls
 - Move: W / A / S / D 
 - Look: Mouse (toggle capture with M or ;) 
 - Jump: Space (with gravity on) 
+- Hold Left Shift to sneak and stop at ledges. Jump to leave an edge. In Settings > Controls, set Sneaking FOV to 100% to keep the normal view while sneaking, or Movement FOV effects to 0% to disable both sprint and sneak effects.
 - Fly up/down: Space / Left Shift (with gravity off) 
 - Sprint: Left Ctrl (toggle when gravity on; hold for fast fly when off) 
 - Swim: Space to rise; with sprint on, forward swims a front crawl that follows the mouse (dive or climb where you look)

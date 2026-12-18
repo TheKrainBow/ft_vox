@@ -55,7 +55,7 @@ struct WaterIntegrationTest {
             player.updateDeltaTime(dt);
             auto pos=camera.getWorldPosition();
             int floor=30;
-            player.updateFalling(pos,floor);
+            player.updateFalling(floor);
             return camera.getWorldPosition().y-pos.y;
         };
         assert(std::abs(vertical(true)*2-vertical(false))<0.00001f);

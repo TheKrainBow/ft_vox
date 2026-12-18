@@ -120,6 +120,16 @@ int main(int argc, char **argv)
 	const glm::vec3 footR = apply(pose[size_t(player.partIndex("leg_r"))], {-0.125f, 0.0f, 0.0f});
 	assert(footL.z * footR.z < 0.0f);
 
+	// A crouch plants the feet and lowers the head without tilting the gaze.
+	Entity crouch;
+	crouch.sneaking = true;
+	for (int i = 0; i < 60; ++i) animateEntity(crouch, 1.0f / 60.0f);
+	poseEntity(player, crouch, pose);
+	const auto &headPose = pose[size_t(player.partIndex("head"))];
+	assert(std::abs(apply(pose[size_t(player.partIndex("leg_l"))], {0.125f, 0, 0}).y) < 1e-4f);
+	assert(std::abs(apply(headPose, {0, 1.82f, 0}).y - 1.5f) < 0.01f);
+	assert(std::abs(headPose[2].y) < 1e-4f);
+
 	// Sprinting: longer, wider strides, so the legs cycle barely faster than walking.
 	auto cyclesPerSecond = [](float speed, float &amplitudeAt) {
 		Entity r;
