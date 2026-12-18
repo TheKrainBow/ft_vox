@@ -3109,12 +3109,12 @@ void StoneEngine::activateTransparentShader()
 	glUniform3fv(glGetUniformLocation(waterShaderProgram, "cameraPos"), 1, value_ptr(viewPos));
 	glUniform3fv(glGetUniformLocation(waterShaderProgram, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 	glUniform1f(glGetUniformLocation(waterShaderProgram, "time"), _world->timeValue);
-	glUniform1i(glGetUniformLocation(waterShaderProgram, "isUnderwater"), _world->player.isUnderWater());
+	glUniform1i(glGetUniformLocation(waterShaderProgram, "isUnderwater"), _viewImmersion.underwater);
 	// In wireframe/triangle-mesh mode, force water to render flat deep blue with no reflections
 	glUniform1i(glGetUniformLocation(waterShaderProgram, "showtrianglemesh"), showTriangleMesh ? 1 : 0);
 
-	// Underwater depth follows the actual pool/stream surface at the _world->camera.
-	glUniform1f(glGetUniformLocation(waterShaderProgram, "waterHeight"), _world->player.underwaterSurfaceHeight());
+	// Underwater depth follows the actual pool/stream surface at the camera.
+	glUniform1f(glGetUniformLocation(waterShaderProgram, "waterHeight"), _viewImmersion.surfaceHeight);
 
 	// 2: water normal map
 	glActiveTexture(GL_TEXTURE2);
@@ -3752,8 +3752,9 @@ void StoneEngine::display()
 	const GLuint fogProgram = postProcessShaders[FOG].program;
 	glProgramUniform1i(fogProgram, glGetUniformLocation(fogProgram, "distanceFog"), _settings.fog);
 
-	// Refresh immersion after movement so the filter follows this frame’s _world->camera.
-	_world->player.updateWaterImmersion();
+	// F5 can put the camera and the player's eyes on opposite sides of the surface.
+	const auto eyes = _world->player.updateWaterImmersion();
+	_viewImmersion = _viewDistance > 0.0f ? _world->player.immersionAt(_viewPos) : eyes;
 	renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
@@ -3818,7 +3819,7 @@ void StoneEngine::display()
 	displayCelestialBodies(writeFBO);
 	blitColor(writeFBO, readFBO);
 
-	_cloudsDrawn = _settings.clouds && !showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava()
+	_cloudsDrawn = _settings.clouds && !showTriangleMesh && !_viewImmersion.immersed()
 		&& renderClouds();
 	if (_cloudsDrawn)
 		blitColor(writeFBO, readFBO);
@@ -3837,12 +3838,12 @@ void StoneEngine::display()
 			blitColor(writeFBO, readFBO);
 		}
 	}
-	if (!showTriangleMesh && !_world->player.isUnderWater() && !_world->player.isUnderLava())
+	if (!showTriangleMesh && !_viewImmersion.immersed())
 		postProcessGlare();
 	perf::mark("clouds");
 
 	// Apply the immersion filter after sun/moon compositing, before the UI.
-	if ((_world->player.isUnderWater() || _world->player.isUnderLava()) && !showTriangleMesh) {
+	if (_viewImmersion.immersed() && !showTriangleMesh) {
 		postProcessUnderwaterFilter();
 		blitColor(writeFBO, readFBO);
 	}
@@ -4173,8 +4174,8 @@ void StoneEngine::postProcessUnderwaterFilter()
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
 	glUniform1i(glGetUniformLocation(shader.program, "screenTexture"), 0);
-	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _world->player.isUnderWater());
-	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_world->player.isUnderLava());
+	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _viewImmersion.underwater);
+	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_viewImmersion.inLava);
 	glUniform4fv(glGetUniformLocation(shader.program,"waterClimate"),1,value_ptr(_waterClimate));
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	glDepthMask(GL_TRUE);
@@ -4228,10 +4229,10 @@ void StoneEngine::postProcessFog()
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
 	glUniform3f(glGetUniformLocation(shader.program, "fogColor"),sky[0],sky[1],sky[2]);
 
-	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _world->player.isUnderWater());
-	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_world->player.isUnderLava());
+	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _viewImmersion.underwater);
+	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_viewImmersion.inLava);
 	glUniform4fv(glGetUniformLocation(shader.program,"waterClimate"),1,value_ptr(_waterClimate));
-	glUniform1f(glGetUniformLocation(shader.program, "waterHeight"), _world->player.underwaterSurfaceHeight());
+	glUniform1f(glGetUniformLocation(shader.program, "waterHeight"), _viewImmersion.surfaceHeight);
 	glUniform3fv(glGetUniformLocation(shader.program, "viewPos"), 1, glm::value_ptr(_viewPos));
 	setLightingUniforms(shader.program);
 
@@ -4324,14 +4325,14 @@ void StoneEngine::postProcessGodRays()
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "view"), 1, GL_FALSE, glm::value_ptr(viewMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniform3fv(glGetUniformLocation(shader.program, "sunPos"), 1, glm::value_ptr(sunPos));
-	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _world->player.isUnderWater());
-	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_world->player.isUnderLava());
+	glUniform1i(glGetUniformLocation(shader.program, "isUnderwater"), _viewImmersion.underwater);
+	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_viewImmersion.inLava);
 
 	// Intensity scales with sun altitude and underwater state
 	float sunHeight = glm::clamp((sunPos.y - camPos.y) / 6000.0f, 0.0f, 1.0f);
 	// Boost underwater so rays are more visible while submerged, avoid overexposure
 	float rayIntensity = 1.25f * sunHeight;
-	if (!_world->player.isUnderWater())
+	if (!_viewImmersion.underwater)
 	{
 		// Above water the shafts are crepuscular rays: strongest with a low sun, as the light
 		// crosses more air (they only show through gaps in clouds and trees).
@@ -4368,7 +4369,7 @@ void StoneEngine::renderPlanarReflection()
 	const float verticalDistance = glm::abs(camPos.y - waterY);
 	const float planarUpdateMaxDistance = 256.0f;
 
-	if (!_world->player.isUnderWater() && verticalDistance > planarUpdateMaxDistance)
+	if (!_viewImmersion.underwater && verticalDistance > planarUpdateMaxDistance)
 	{
 		return;
 	}
@@ -5698,13 +5699,16 @@ void StoneEngine::renderLiquidLayers()
 	glDepthFunc(GL_LESS);
 	// Liquid quads are wound inward. Keep entry faces, and allow the
 	// nearest surface to be an exit face when the camera is immersed.
-	const bool immersed = _world->player.isUnderWater() || _world->player.isUnderLava();
+	const bool immersed = _viewImmersion.immersed();
 	glCullFace(GL_FRONT);
 	if (!immersed)
 		glEnable(GL_CULL_FACE);
 
 	// Each layer starts with opaque scene depth. The second keeps the closest
 	// liquid strictly behind the first, regardless of chunk submission order.
+	// The near plane can straddle the surface at any pitch. Keep intersections
+	// between the eye and that plane, or those pixels see straight through water.
+	glEnable(GL_DEPTH_CLAMP);
 	const GLfloat clearColor[4] = {};
 	for (int i = 0; i < 2; ++i)
 	{
@@ -5721,6 +5725,7 @@ void StoneEngine::renderLiquidLayers()
 		if (i == 0)
 			drawnTriangles += draws;
 	}
+	glDisable(GL_DEPTH_CLAMP);
 	glBindTextureUnit(10, 0);
 
 	// Test the composite against opaque MSAA coverage without writing liquid depth.

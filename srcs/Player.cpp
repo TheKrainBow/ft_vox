@@ -109,15 +109,19 @@ bool Player::liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec
 	return true;
 }
 
-void Player::updateWaterImmersion()
+LiquidImmersion Player::immersionAt(const glm::vec3& worldPos)
 {
-	vec3 worldPos = eyePosition();
-	// Underwater effects follow the visible surface, including shallow slopes.
-	_underwaterSurfaceHeight = worldPos.y;
-	char fluid=AIR;
-	bool immersed=liquidSurfaceAt(worldPos,_underwaterSurfaceHeight,nullptr,true,&fluid) && worldPos.y<_underwaterSurfaceHeight;
-	_isUnderWater=immersed && isWater(fluid);
-	_isUnderLava=immersed && isLava(fluid);
+	// Follow the visible surface, including shallow slopes.
+	float surface = worldPos.y;
+	char fluid = AIR;
+	const bool immersed = liquidSurfaceAt(worldPos, surface, nullptr, true, &fluid) && worldPos.y < surface;
+	return {immersed && isWater(fluid), immersed && isLava(fluid), surface};
+}
+
+LiquidImmersion Player::updateWaterImmersion()
+{
+	_eyeImmersion = immersionAt(eyePosition());
+	return _eyeImmersion;
 }
 
 void Player::updateStance()
@@ -274,7 +278,7 @@ void Player::initPlayerStates()
 	_falling			= FALLING;
 	_swimming			= SWIMMING;
 	_jumping			= JUMPING;
-	_isUnderWater		= UNDERWATER;
+	_eyeImmersion.underwater		= UNDERWATER;
 	_sprinting			= SPRINTING;
 	_selectedBlock		= AIR;
 	_placing			= KEY_INIT;
@@ -305,7 +309,7 @@ void Player::findMoveRotationSpeed()
 	else if (_gravity && _sprinting)
 	{
 		// Apply half of the normal sprint bonus whenever the player is in water.
-		float sprintMultiplier = (_swimming || _isUnderWater) ? 1.5f : 2.0f;
+		float sprintMultiplier = (_swimming || _eyeImmersion.underwater) ? 1.5f : 2.0f;
 		_moveSpeed = MOVEMENT_SPEED * sprintMultiplier * _deltaTime;
 	}
 	else
@@ -510,7 +514,7 @@ void Player::setSelectedBlock(BlockType block) { _selectedBlock = block; }
 
 // Game state getters
 bool Player::isSprinting() const { return _sprinting; }
-bool Player::isUnderWater() const { return _isUnderWater; }
+bool Player::isUnderWater() const { return _eyeImmersion.underwater; }
 BlockType Player::getSelectedBlock() const { return _selectedBlock; }
 bool Player::isPlacing() const { return _placing; }
 

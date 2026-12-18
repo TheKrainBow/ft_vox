@@ -335,6 +335,7 @@ class StoneEngine {
 		bool _frontView = false; // third person from the front
 		float _viewDistance = 0.0f; // from the eye
 		glm::vec3 _viewPos{0.0f};   // world
+		LiquidImmersion _viewImmersion;
 		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
 
 

@@ -113,6 +113,10 @@ void main()
 	}
 
 	vec3 worldPosition = ssboValue.xyz + basePos + instancePos;
+	// At exact equality the eye is in air, but a plane through the eye
+	// projects to a line. Keep coincident liquid vertices just below it.
+	if (textureID != 39 && worldPosition.y == cameraPos.y)
+		worldPosition.y -= 0.0001;
 	finalUV *= vec2(lengthX, lengthY);
 
 	// Camera-relative to avoid precision seams

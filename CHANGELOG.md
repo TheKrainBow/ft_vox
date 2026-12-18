@@ -5,6 +5,7 @@ Controls
 • The view widens when sprinting and narrows slightly when sneaking. Adjust both effects in Settings > Controls.
 
 World
+• Underwater fog now follows the third-person camera. Looking across the waterline no longer cuts a hole in the surface.
 • Fixed bright sky pixels along block edges against water and around players, held items, falling sand and gravel, grass, flowers, kelp and leaves.
 • Snow layers now show their texture in the inventory and hotbar.
 • Snow and ice darken more at night. Clear ice now receives cloud and player shadows. Fixed misplaced light and shadows on block sides and leaves.

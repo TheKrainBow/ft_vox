@@ -21,12 +21,18 @@ struct WaterIntegrationTest {
         player.updatePlayerStates();
         assert(player.isUnderWater());
         assert(std::abs(player.underwaterSurfaceHeight()-(32.0f+13.0f/15.0f))<0.0001f);
+        // F5 can cross the surface in either direction without changing the player's state.
+        const auto above = player.immersionAt({-2.5f,32.95f,-2.5f});
+        assert(!above.immersed() && player.isUnderWater());
         player.setPosition({-2.5f,32.8f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(player.isUnderWater());
         player.setPosition({-2.5f,32.95f-EYE_HEIGHT,-2.5f});
         player.updateWaterImmersion();
         assert(!player.isUnderWater()); // Eyes above water, body still immersed.
+        const auto below = player.immersionAt({-2.5f,31.5f,-2.5f});
+        assert(below.underwater && !player.isUnderWater());
+        assert(std::abs(below.surfaceHeight-(32.0f+13.0f/15.0f))<0.0001f);
         for (int z=-3; z<=-1; ++z) for (int x=-3; x<=-1; ++x)
             assert(loader.setBlock({-1,-1},{x,32,z},WATER_FLOW_3,true));
         player.setPosition({-2.5f,32.45f-EYE_HEIGHT,-2.5f});

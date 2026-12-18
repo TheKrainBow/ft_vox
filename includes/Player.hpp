@@ -7,6 +7,15 @@
 #include "define.hpp"
 #include "ChunkManager.hpp"
 
+struct LiquidImmersion
+{
+	bool underwater = false;
+	bool inLava = false;
+	float surfaceHeight = 0.0f;
+
+	bool immersed() const { return underwater || inLava; }
+};
+
 class Player
 {
 	friend struct WaterIntegrationTest;
@@ -20,10 +29,8 @@ private:
 	bool _falling;
 	bool _swimming;
 	bool _jumping;
-	bool _isUnderWater;
-	bool _isUnderLava = false;
+	LiquidImmersion _eyeImmersion;
 	bool _swimmingInLava = false;
-	float _underwaterSurfaceHeight = 0.0f;
 	float _submerged = 0.0f; // liquid depth over the body, feet to eyes
 	bool _sprinting;
 	bool _sneaking = false;
@@ -72,7 +79,8 @@ public:
 	
 	// Player states update
 	void updatePlayerStates();
-	void updateWaterImmersion();
+	LiquidImmersion immersionAt(const glm::vec3& worldPos);
+	LiquidImmersion updateWaterImmersion();
 	void updateNow(std::chrono::steady_clock::time_point &now);
 	void setGravity(bool &gravity);
 	void updateDeltaTime(float &newDelta);
@@ -86,8 +94,8 @@ public:
 	// direction (dives and climbs with the mouse) without sinking.
 	bool isCrawling() const { return isSwimming() && _submerged >= SWIM_CRAWL_DEPTH && _sprinting && keyStates[GLFW_KEY_W]; }
 	bool isUnderWater() const;
-	bool isUnderLava() const { return _isUnderLava; }
-	float underwaterSurfaceHeight() const { return _underwaterSurfaceHeight; }
+	bool isUnderLava() const { return _eyeImmersion.inLava; }
+	float underwaterSurfaceHeight() const { return _eyeImmersion.surfaceHeight; }
 	void updateMovement();
 	void updateSwimSpeed();
 	void findMoveRotationSpeed();
