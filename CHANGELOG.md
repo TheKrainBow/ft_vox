@@ -8,7 +8,9 @@ World
 • Fixed bright sky pixels along the edges of players, held items, falling sand and gravel, grass, flowers, kelp and leaves.
 • Snow layers now show their texture in the inventory and hotbar.
 • Fixed striped shadows across clear ice and the snow covering it. Snow carpets now cast thin shadows and show a low, full-width outline when targeted.
-• Explore warm turquoise reefs, deep gravel valleys and frozen seas with snow-covered icebergs. Look for glowing sea pickle colonies on the seabed.
+• Explore warm turquoise reefs and deep gravel valleys. Look for glowing sea pickle colonies on the seabed.
+• Frozen seas now have ragged floes, low ice ridges and snow-covered icebergs up to twice as tall and wide. Look for split peaks, steep cliffs and rare arches.
+• Sea ice can reach the shore, with snow spreading up the banks and icebergs extending onto land.
 • Kelp forests are less dense, and the fronds sway gently in the current.
 • Savannas now have taller golden grass, scattered oaks and crooked acacias with wider, flat umbrella crowns. Acacia logs craft into orange planks.
 • Spruces and pines keep their leafy tips when viewed from a distance, and giant trees have foliage over all four trunk blocks.

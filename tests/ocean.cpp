@@ -71,8 +71,43 @@ static void updates() {
 		assert(unique.insert(b).second);
 }
 
+// A large berg crossing chunk boundaries and the layer starting at y=160.
+static void frozenSea() {
+	NoiseGenerator terrain(843);
+	const ivec2 pos(-146, -168);
+	std::unique_ptr<PerlinMap> region(terrain.buildPerlinMap(pos, 64, 1));
+	int highest = 0, raised = 0, flat = 0;
+	for (int part = 0; part < 4; ++part) {
+		ivec2 offset(part % 2, part / 2);
+		std::unique_ptr<PerlinMap> chunk(terrain.buildPerlinMap(pos * 2 + offset, 32, 1));
+		for (int i = 0; i < 1024; ++i) {
+			int j = i % 32 + 32 * offset.x + (i / 32 + 32 * offset.y) * 64;
+			const auto &cells = chunk->seaAt(i).formations;
+			assert(cells == region->seaAt(j).formations);
+			int previous = int(chunk->heightMap[i]);
+			for (auto [y, block] : cells) {
+				assert(y > previous);
+				if (block == SNOW_LAYER) {
+					assert(y == previous + 1 && y == cells.back().first);
+				} else if (block == ICE) {
+					assert(y <= OCEAN_HEIGHT + 3);
+					if (y > OCEAN_HEIGHT) ++raised;
+					else ++flat;
+				} else {
+					assert(y <= chunk->heighest);
+					highest = std::max(highest, y - OCEAN_HEIGHT);
+				}
+				previous = y;
+			}
+		}
+	}
+	assert(highest >= 49 && highest <= 50);
+	assert(raised && flat > raised);
+}
+
 int main() {
 	updates();
+	frozenSea();
 	NoiseGenerator terrain(42), other(42);
 	int count[NB_BIOMES] = {};
 	double regular = 0, deep = 0;
@@ -96,9 +131,9 @@ int main() {
 		if (ocean::biome(b)) assert(count[b] > 0);
 	assert(std::abs(regular / nr - 18) < 2 && std::abs(deep / nd - 33) < 2);
 	int coral = 0, ice = 0, plants = 0, colonies = 0, coralSeams = 0, iceSeams = 0;
-	int kelpColumns = 0, stalks = 0;
+	int kelpColumns = 0, stalks = 0, snowyBanks = 0, groundedIce = 0;
 	// Compare independent 32-block columns with a single 64-block generation.
-	for (ivec2 center : {ivec2(-128, -184), ivec2(167, -105), ivec2(176, 77), ivec2(-131, -171)}) {
+	for (ivec2 center : {ivec2(-128, -184), ivec2(167, -105), ivec2(176, 77), ivec2(-131, -171), ivec2(51, -71)}) {
 		for (int n = -1; n <= 1; ++n) {
 			auto pos = center + ivec2(n, 0);
 			std::unique_ptr<PerlinMap> region(terrain.buildPerlinMap(pos, 64, 1));
@@ -115,6 +150,11 @@ int main() {
 					assert(a.sediment == ref.sediment && a.layers == ref.layers && a.height == ref.height);
 					assert(a.plant == ref.plant && a.formations == ref.formations);
 					if (ocean::profile(b).frozen) assert(!a.height);
+					if (ocean::profile(b).frozen && map->heightMap[i] >= OCEAN_HEIGHT) {
+						assert(a.sediment == SNOW && a.layers >= 2);
+						++snowyBanks;
+						if (map->heightMap[i] > OCEAN_HEIGHT && !a.formations.empty()) ++groundedIce;
+					}
 					if (b == WARM_OCEAN) assert(!kelp(a.plant));
 					if (ocean::profile(b).kelp > 0) ++kelpColumns;
 					if (kelp(a.plant)) ++stalks;
@@ -146,6 +186,7 @@ int main() {
 			  << " seam), ice " << ice << " (" << iceSeams << " seam), plants " << plants << ", colonies "
 			  << colonies << std::endl;
 	assert(coralSeams && iceSeams && colonies && plants);
+	assert(groundedIce > 0 && groundedIce < snowyBanks);
 	// Count stalks once regardless of height. These samples cover about 10% of the seabed with kelp.
 	assert(stalks > 0 && stalks < .15 * kelpColumns);
 }

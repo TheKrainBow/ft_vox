@@ -129,7 +129,7 @@ void SubChunk::loadOcean(int x, int z, int ground, int seaLevel)
 		const auto &col = _map->seaAt(i);
 		const auto &gaps = _map->gapsAt(i);
 		const bool mouth = CAVES && _resolution == 1 && _chunk.surfaceCave(x, z);
-		if (mouth && bottom <= ground) {
+		if (mouth && bottom <= ground && ground <= seaLevel) {
 			// Flood only the connected shaft. Never fill through a rock floor.
 			const auto &c = _chunk.caveColumn(x, z);
 			for (int y = ground; y >= std::max(bottom, 1); --y) {

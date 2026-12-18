@@ -3,8 +3,8 @@
 #include <map>
 
 namespace {
-constexpr int reefStep = 12, iceStep = 48;
-constexpr double reefDensity = .88, icebergDensity = .64, pickleDensity = .055;
+constexpr int reefStep = 12, iceStep = 64;
+constexpr double reefDensity = .88, icebergDensity = .72, pickleDensity = .055;
 constexpr ivec2 sides[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
 
 // A separate stream per feature. Clipping a shape must never advance its stream.
@@ -103,6 +103,92 @@ Shape reef(Rolls &r, int clearance) {
 	}
 	return shape;
 }
+
+// Each berg has its own axes, cliff steepness and a broken crest of one to
+// four summits. All distances below are in fractions of its two radii.
+struct Iceberg {
+	struct Peak { double u, v, height, slope; };
+	std::array<Peak, 4> peaks;
+	int count, height, keel;
+	double width, length, c, s, corners, cliff, snow, tilt;
+	bool arch;
+	double cut, slant, mouth, roof;
+
+	explicit Iceberg(Rolls &r) {
+		const double size = r.unit();
+		const double relief = r.unit();
+		// Keep low shelves among the taller ridges and spires.
+		height = relief < .18 ? 4 + int(5 * size) : 9 + int(42 * (.38 * size + .62 * (relief - .18) / .82));
+		width = 7 + 31 * size;
+		length = std::min(22., width * (.32 + .6 * r.unit()));
+		keel = 6 + height / 2 + r.pick(12);
+		const double angle = 6.28318530718 * r.unit();
+		c = detmath::cos(angle);
+		s = detmath::sin(angle);
+		corners = r.unit();
+		cliff = 1.2 + 5.5 * r.unit();
+		snow = r.unit() * .55 - .12;
+		tilt = r.unit() * .55 - .275;
+		count = 1 + r.pick(4);
+		peaks[0] = {r.unit() * .8 - .4, r.unit() * .6 - .3, 1., .18 + 1.25 * r.unit()};
+		for (int i = 1; i < count; ++i)
+			peaks[i] = {r.unit() * 1.5 - .75, r.unit() - .5, .45 + .5 * r.unit(), .55 + r.unit()};
+		// Usually just a wave-cut inlet on one face. Only a few large
+		// bergs have a channel cutting all the way through at water level.
+		arch = width > 15 && height > 14 && r.pick(16) == 0;
+		cut = r.unit() - .5;
+		slant = .55 * r.unit() - .275;
+		mouth = .10 + .19 * r.unit();
+		roof = arch || r.pick(3) == 0 ? .13 + .28 * r.unit() : 0.;
+	}
+
+	void column(PerlinMap::SeaColumn &col, ivec2 d, int ground, int step,
+				double warp, double edge, double detail) const {
+		const double u = (c * d.x + s * d.y) / width + .19 * warp;
+		const double v = (c * d.y - s * d.x) / length + .24 * edge;
+		const double a = std::abs(u), b = std::abs(v);
+		// Interpolate between faceted and rounded outlines, then erode the rim.
+		const double facet = std::max({a, b, .72 * (a + b)});
+		const double rim = 1 - facet + corners * (facet - u * u - v * v)
+			+ .23 * edge + .10 * detail;
+		if (rim <= 0) return;
+		double crest = 0;
+		for (int j = 0; j < count; ++j) {
+			const auto &p = peaks[j];
+			const double x = std::abs(u - p.u), z = std::abs(v - p.v);
+			crest = std::max(crest, p.height - p.slope * (std::max(x, z) + .35 * std::min(x, z)));
+		}
+		const double surface = std::min(cliff * rim, crest + tilt * u + .19 * warp + .09 * detail);
+		const int top = int(height * std::clamp(surface, 0., 1.));
+		const int bottom = -1 - int(keel * std::min(1., rim * 1.55));
+		const double channel = std::abs(u - cut + slant * v + .12 * detail) / mouth;
+		const double opening = 1 - channel - (arch ? 0. : std::max(0., .86 - v) * 2.4);
+		const int gap = int(height * roof * std::max(0., opening));
+		const bool cap = top > 0 && snow + edge + .45 * detail > 0;
+		auto &cells = col.formations;
+		const int first = std::max((ground / step + 1) * step, (OCEAN_HEIGHT + bottom) / step * step);
+		const int last = OCEAN_HEIGHT + top;
+		// Merge with the sheet or a neighbouring berg. Keep only the highest
+		// snow cap and never leave a layer of snow inside the ice.
+		if (!cells.empty() && cells.back().second == SNOW_LAYER && cells.back().first <= last + 1)
+			cells.pop_back();
+		auto it = cells.begin();
+		for (int y = first; y <= last; y += step) {
+			const int h = y - OCEAN_HEIGHT;
+			if (gap > 0 && h >= -gap / 2 && h < gap) continue;
+			while (it != cells.end() && it->first < y) ++it;
+			char block = h < bottom / 2 && warp + .4 * detail > .08 ? BLUE_ICE : PACKED_ICE;
+			if (y == last && cap && top > 2 && detail > .1) block = SNOW;
+			if (it != cells.end() && it->first == y) {
+				if (it->second == ICE || it->second == SNOW) it->second = block;
+			} else
+				it = cells.emplace(it, y, block);
+			++it;
+		}
+		if (cap && step == 1 && !cells.empty() && cells.back().first == last)
+			cells.emplace_back(last + 1, SNOW_LAYER);
+	}
+};
 } // namespace
 
 void NoiseGenerator::buildOcean(PerlinMap *map) {
@@ -129,9 +215,15 @@ void NoiseGenerator::buildOcean(PerlinMap *map) {
 			const auto profile = ocean::profile(b);
 			const ivec2 p = origin + ivec2(x, z);
 			const int depth = OCEAN_HEIGHT - int(map->heightMap[i]);
+			// A berg rooted offshore can reach a chunk containing only dry bank.
+			frozen |= profile.frozen;
+			if (profile.frozen && depth <= 0) {
+				col.sediment = SNOW;
+				col.layers = 2 + int(3 * std::clamp(.5 + singleNoise(p.x * .045, p.y * .045), 0., 1.));
+				continue;
+			}
 			if (depth <= 0) continue;
 			warm |= profile.reef;
-			frozen |= profile.frozen;
 			auto field = [&](double scale, double offset) {
 				return singleNoise(p.x * scale + offset, p.y * scale - offset);
 			};
@@ -153,12 +245,26 @@ void NoiseGenerator::buildOcean(PerlinMap *map) {
 				}
 			}
 			if (profile.frozen) {
-				double cover = field(.018, 17.9) + .25 * field(.068, 42.1);
-				// Taper the sheet into open water before the temperature boundary.
-				const double fringe = std::clamp((getTemperatureNoise(p) + .34) / .06, 0., 1.);
-				if (cover > (ocean::deep(b) ? .44 : -.21) + .52 * fringe) {
-					col.formations.emplace_back(OCEAN_HEIGHT / step * step, ICE);
-					if (cover > .08 && step == 1) col.formations.emplace_back(OCEAN_HEIGHT + 1, SNOW_LAYER);
+				// Fade the pack across the shelf break and temperature boundary,
+				// but let it thicken in the shallows against the snowy bank.
+				// Smaller floes and open leads interrupt the wide fields of ice.
+				const double drift = field(.009, 7.4);
+				const double coast = getOceanNoise(p);
+				const double shelf = std::clamp((coast + .43 + .085 * drift) / .08, 0., 1.);
+				const double fringe = std::clamp((getTemperatureNoise(p) + .36) / .08 + .65 * drift, 0., 1.);
+				const double shallows = std::max(0., 1. - depth / 8.);
+				const double rough = field(.074, 42.1) + .42 * field(.18, 8.3);
+				const double cover = field(.018, 17.9) + .45 * rough + .23 * drift
+					+ .64 * shelf - .41 - .6 * fringe + .36 * shallows;
+				if (cover > 0) {
+					// Wind piles up ice in low, broken ridges on thick floes.
+					const double ridge = std::abs(field(.036, 12.7) + .23 * rough);
+					const int rise = std::clamp(int(1.7 + 3 * drift + rough - 9 * ridge), 0, 3);
+					const int top = OCEAN_HEIGHT + std::min(rise, int(cover * 6));
+					for (int y = OCEAN_HEIGHT / step * step; y <= top; y += step)
+						if (y > map->heightMap[i]) col.formations.emplace_back(y, ICE);
+					if (step == 1 && cover + .35 * rough > .26)
+						col.formations.emplace_back(top + 1, SNOW_LAYER);
 				}
 				continue;
 			}
@@ -178,22 +284,22 @@ void NoiseGenerator::buildOcean(PerlinMap *map) {
 
 	// Reconstruct each overlapping anchor from absolute coordinates, including
 	// when its root is outside this map. Never query a loaded neighbor.
-	auto anchors = [&](int spacing, auto generate) {
+	auto anchors = [&](int spacing, int reach, int jitter, auto generate) {
 		ivec2 first = glm::floor(glm::dvec2(origin) / double(spacing));
 		for (int z = first.y - 1; z * spacing < origin.y + size + spacing; ++z)
 			for (int x = first.x - 1; x * spacing < origin.x + size + spacing; ++x) {
 				Rolls r(_seed + spacing, {x, z});
 				ivec2 p = ivec2(x, z) * spacing + ivec2(spacing / 2);
-				p.x += r.pick(spacing == reefStep ? 2 : spacing / 4) - spacing / 8;
-				p.y += r.pick(spacing == reefStep ? 2 : spacing / 4) - spacing / 8;
-				if (p.x + spacing / 2 < origin.x || p.y + spacing / 2 < origin.y ||
-					p.x - spacing / 2 >= origin.x + size || p.y - spacing / 2 >= origin.y + size)
+				p.x += r.pick(2 * jitter) - jitter;
+				p.y += r.pick(2 * jitter) - jitter;
+				if (p.x + reach < origin.x || p.y + reach < origin.y ||
+					p.x - reach >= origin.x + size || p.y - reach >= origin.y + size)
 					continue;
 				generate(p, r);
 			}
 	};
 	if (warm && step == 1)
-		anchors(reefStep, [&](ivec2 p, Rolls &r) {
+		anchors(reefStep, reefStep / 2, 1, [&](ivec2 p, Rolls &r) {
 			const double density = singleNoise(p.x * .006 + 5.3, p.y * .006 - 9.1);
 			if (r.unit() >= reefDensity * std::clamp(.63 + 3 * density, 0., 1.)) return;
 			double base;
@@ -227,46 +333,26 @@ void NoiseGenerator::buildOcean(PerlinMap *map) {
 			}
 		});
 	if (frozen)
-		anchors(iceStep, [&](ivec2 p, Rolls &r) {
-			if (r.unit() > icebergDensity || !ocean::profile(getBiome(p, getHeight(p))).frozen) return;
-			const int kind = r.pick(9); // rounded, spire, ridge, broad mass, occasional arch
-			const int height = kind < 2 ? 4 + r.pick(5) : kind < 4 ? 15 + r.pick(11) : 9 + r.pick(9);
-			const int keel = height + 4 + r.pick(10);
-			const double width = (kind >= 4 ? 14 : 6) + r.pick(6), length = (kind == 4 ? 4 : 7) + r.pick(5);
-			const double skew = r.unit() - .5, snow = r.unit() * .45;
-			const bool swap = r.pick(2);
+		anchors(iceStep, iceStep, iceStep / 4, [&](ivec2 p, Rolls &r) {
+			if (r.unit() > icebergDensity) return;
+			double base;
+			if (getSurfaceColumn(p, &base).top >= OCEAN_HEIGHT || !ocean::profile(getBiome(p, base)).frozen) return;
+			const Iceberg berg(r);
 			for (int z = 0; z < size; z += step)
 				for (int x = 0; x < size; x += step) {
 					const int i = z * size + x;
 					if (!ocean::profile(map->biomeMap[i]).frozen) continue;
-					ivec2 d = origin + ivec2(x, z) - p;
-					if (swap) std::swap(d.x, d.y);
-					const double u = (d.x + skew * d.y) / width, v = (d.y - skew * d.x) / length;
-					if (u * u + v * v > 1.55) continue;
-					auto &cells = map->seaAt(i).formations;
-					const double edge = singleNoise(d.x * .12 + 3.7, d.y * .12 + 2.6);
-					int top = -keel - 1;
-					// A keel may occupy the old sheet and its snow cap. Avoid
-					// leaving a thin snow layer embedded in solid ice at sea level.
-					const auto sheetSize = cells.size();
-					for (int h = -keel; h <= height; ++h) {
-						int y = OCEAN_HEIGHT + h;
-						if (y <= map->heightMap[i] || y % step) continue;
-						double t = h < 0 ? -double(h) / keel : double(h) / height;
-						double a = u + t * skew * .6;
-						double radius =
-							1 + .28 * edge + .18 * singleNoise(d.x * .22 + h * .13, d.y * .25 - h * .09);
-						if (a * a + v * v + (kind >= 2 && kind < 4 && h > 0 ? t : t * t) > radius) continue;
-						if (kind == 8 && h >= -1 && u * u * 7 + t * t * 2.7 < 1) continue;
-						cells.emplace_back(y, h < -keel / 2 && edge > .19 ? BLUE_ICE : PACKED_ICE);
-						top = h;
-					}
-					if (sheetSize > 0 && top >= 0 && cells[sheetSize].first <= OCEAN_HEIGHT)
-						cells.erase(cells.begin(), cells.begin() + sheetSize);
-					if (top > 0 && edge + snow > 0) {
-						if (top > 2 && edge > .1) cells.back().second = SNOW;
-						if (step == 1) cells.emplace_back(OCEAN_HEIGHT + top + 1, SNOW_LAYER);
-					}
+					const ivec2 q = origin + ivec2(x, z), d = q - p;
+					// Conservative bounds include rotation and the warped rim.
+					if (std::abs(berg.c * d.x + berg.s * d.y) > 1.6 * berg.width ||
+						std::abs(berg.c * d.y - berg.s * d.x) > 1.6 * berg.length) continue;
+					auto &col = map->seaAt(i);
+					berg.column(col, d, int(map->heightMap[i]), step,
+						singleNoise(q.x * .045 + 6.7, q.y * .045 - 3.2),
+						singleNoise(q.x * .087 - 7.3, q.y * .087 + 2.6),
+						singleNoise(q.x * .215 + 8.9, q.y * .215 - 2.1));
+					if (!col.formations.empty())
+						map->heighest = std::max(map->heighest, double(col.formations.back().first));
 				}
 		});
 }

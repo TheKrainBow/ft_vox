@@ -208,8 +208,19 @@ ivec2 NoiseGenerator::getBiomeBorderWarping(int x, int z)
 Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 {
 	if (height >= MOUNT_HEIGHT) return MOUNTAINS;
+	const double coast = getOceanNoise(pos);
+	// Follow the sea's temperature across the beach and river mouths before
+	// inland climate takes over. A broken snow belt climbs behind the ice.
+	if ((height >= OCEAN_HEIGHT || coast >= -.10) && coast < -.025 &&
+		height < OCEAN_HEIGHT + 22 && getTemperatureNoise(pos) <= -.28) {
+		const double drift = singleNoise(pos.x * .012 + 7.4, pos.y * .012 - 7.4)
+			+ .4 * singleNoise(pos.x * .057, pos.y * .057);
+		if (coast < -.065 + .025 * drift && height < OCEAN_HEIGHT + 8 + 4 * drift)
+			return FROZEN_OCEAN;
+		if (height >= OCEAN_HEIGHT && coast < -.045 + .015 * drift && height < OCEAN_HEIGHT + 15 + 5 * drift)
+			return SNOWY;
+	}
 	if (height < OCEAN_HEIGHT) {
-		const double coast = getOceanNoise(pos);
 		if (coast >= -.10) return RIVER;
 		const bool deep = coast < -.39;
 		const double t = getTemperatureNoise(pos);
@@ -219,7 +230,7 @@ Biome NoiseGenerator::getBiome(ivec2 pos, double height)
 		if (t > -.28) return deep ? DEEP_COLD_OCEAN : COLD_OCEAN;
 		return deep ? DEEP_FROZEN_OCEAN : FROZEN_OCEAN;
 	}
-	const bool shore = height <= OCEAN_HEIGHT + 3 && getOceanNoise(pos) < -0.08;
+	const bool shore = height <= OCEAN_HEIGHT + 3 && coast < -0.08;
 
 	// Domain warp to avoid grid-aligned borders for sampling
 	pos = getBiomeBorderWarping(pos.x, pos.y);
