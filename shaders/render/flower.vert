@@ -63,6 +63,12 @@ void main() {
 	if (layer>=10) {
 		// Connected segments share their edges, no per-instance wind/jitter.
 		worldP=iPosRot.xyz+aPos;
+		if (foliageSway && (layer == 13 || layer == 14)) {
+			// Sample the current at each joint so stacked kelp bends without gaps.
+			float phase = time * 1.15 + dot(iPosRot.xz, vec2(.37, .23)) - worldP.y * .55;
+			float amplitude = layer == 14 ? .04 + .07 * aPos.y : .04;
+			worldP.xz += amplitude * vec2(sin(phase), .5 * cos(phase));
+		}
 		if (layer>=15 && layer<19) worldP=iPosRot.xyz+rotY*p;
 		if (layer>=29 && layer<39) {
 			worldP=iPosRot.xyz;

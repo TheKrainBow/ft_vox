@@ -96,6 +96,7 @@ int main() {
 		if (ocean::biome(b)) assert(count[b] > 0);
 	assert(std::abs(regular / nr - 18) < 2 && std::abs(deep / nd - 33) < 2);
 	int coral = 0, ice = 0, plants = 0, colonies = 0, coralSeams = 0, iceSeams = 0;
+	int kelpColumns = 0, stalks = 0;
 	// Compare independent 32-block columns with a single 64-block generation.
 	for (ivec2 center : {ivec2(-128, -184), ivec2(167, -105), ivec2(176, 77), ivec2(-131, -171)}) {
 		for (int n = -1; n <= 1; ++n) {
@@ -115,6 +116,8 @@ int main() {
 					assert(a.plant == ref.plant && a.formations == ref.formations);
 					if (ocean::profile(b).frozen) assert(!a.height);
 					if (b == WARM_OCEAN) assert(!kelp(a.plant));
+					if (ocean::profile(b).kelp > 0) ++kelpColumns;
+					if (kelp(a.plant)) ++stalks;
 					if (a.height) {
 						assert(int(map->heightMap[i]) + a.height < OCEAN_HEIGHT);
 						plants += a.height;
@@ -143,4 +146,6 @@ int main() {
 			  << " seam), ice " << ice << " (" << iceSeams << " seam), plants " << plants << ", colonies "
 			  << colonies << std::endl;
 	assert(coralSeams && iceSeams && colonies && plants);
+	// Count stalks once regardless of height. These samples cover about 10% of the seabed with kelp.
+	assert(stalks > 0 && stalks < .15 * kelpColumns);
 }

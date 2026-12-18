@@ -6,7 +6,8 @@ Controls
 
 World
 • Fixed striped shadows across clear ice and the snow covering it. Snow carpets now cast thin shadows and show a low, full-width outline when targeted.
-• Explore warm turquoise reefs, kelp forests, deep gravel valleys and frozen seas with snow-covered icebergs. Look for glowing sea pickle colonies on the seabed.
+• Explore warm turquoise reefs, deep gravel valleys and frozen seas with snow-covered icebergs. Look for glowing sea pickle colonies on the seabed.
+• Kelp forests are less dense, and the fronds sway gently in the current.
 • Savannas now have taller golden grass, scattered oaks and crooked acacias with wider, flat umbrella crowns. Acacia logs craft into orange planks.
 • Spruces and pines keep their leafy tips when viewed from a distance, and giant trees have foliage over all four trunk blocks.
 • Forests now grow in dense groves around open glades. Look for branching and round-crowned oaks, slender pines and stands of giant spruces and pines.
