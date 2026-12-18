@@ -1,6 +1,7 @@
 #include "MouseCapture.hpp"
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <cstring>
 #include <iostream>
 
 #if defined(__linux__)
@@ -34,8 +35,14 @@ void MouseCapture::apply(GLFWwindow* window, bool enabled)
 	glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 #if defined(__linux__)
 	// Other backends handle confinement through GLFW_CURSOR_DISABLED.
+#if defined(GLFW_PLATFORM_X11)
 	if (glfwGetPlatform() != GLFW_PLATFORM_X11)
 		return;
+#else
+	// GLFW 3.3 selects its backend at build time; the platform API is 3.4+.
+	if (!std::strstr(glfwGetVersionString(), "X11"))
+		return;
+#endif
 	Display* display = glfwGetX11Display();
 	if (!display)
 		return;
