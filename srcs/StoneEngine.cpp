@@ -1426,8 +1426,7 @@ float StoneEngine::moonPhase() const
 // leaves 70 % (starlight, airglow), enough to see around you.
 float StoneEngine::moonLight() const
 {
-	const float lit = 0.5f - 0.5f * std::cos(moonPhase() * 6.2831853f);
-	return MOON_LIGHT_STRENGTH * (0.7f + 0.3f * lit);
+	return moonLightForPhase(moonPhase());
 }
 
 // The camera region's temperature carried up to the camera at 6.5 C per km (C).
@@ -3145,7 +3144,7 @@ void StoneEngine::activateTransparentShader()
 		glUniform1i(glGetUniformLocation(waterShaderProgram, "planarTexture"), 3);
 	}
 
-	// Terrain atlas for non-water transparent faces (e.g., leaves)
+	// Terrain atlas for clear ice
 	glActiveTexture(GL_TEXTURE4);
 	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
 	glUniform1i(glGetUniformLocation(waterShaderProgram, "textureArray"), 4);
@@ -5697,13 +5696,13 @@ void StoneEngine::renderLiquidLayers()
 		if (i != 0)
 		{
 			glEnable(GL_CULL_FACE);
-			glBindTextureUnit(6, liquidLayers[0].depth);
+			glBindTextureUnit(10, liquidLayers[0].depth); // 6 holds the entity shadow map
 		}
 		const int draws = _world->chunkMgr.renderTransparentBlocks();
 		if (i == 0)
 			drawnTriangles += draws;
 	}
-	glBindTextureUnit(6, 0);
+	glBindTextureUnit(10, 0);
 
 	// Test the composite against opaque MSAA coverage without writing liquid depth.
 	glBindFramebuffer(GL_FRAMEBUFFER, msaaFBO.fbo);

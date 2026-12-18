@@ -41,6 +41,8 @@ constexpr int blockTextureLayer(TextureType texture) {
 }
 constexpr int N_TEXTURES = blockTextureLayer(T_CORAL_LAST) + 1;
 static_assert(blockTextureLayer(T_ICE)==39 && blockTextureLayer(T_SNOW_LAYER)==40, "water, terrain and shadow vertex shaders");
+static_assert(blockTextureLayer(T_SNOW)==7 && blockTextureLayer(T_PACKED_ICE)==41 && blockTextureLayer(T_BLUE_ICE)==42,
+	"frozen material layers in lighting.glsl");
 static_assert(blockTextureLayer(T_JUNGLE_LEAF) == 31);
 static_assert(blockTextureLayer(T_SAVANNAH_LEAF) == 26, "leaf atlas layer used by terrain and alpha shaders");
 

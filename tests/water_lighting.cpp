@@ -1,13 +1,14 @@
-// Render the real water and fog fragment shaders on a headless EGL context.
+// Render the real terrain, cutout, liquid and sky shaders on a headless EGL context.
 #define GL_GLEXT_PROTOTYPES
 #include <GL/glcorearb.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
+#include "ShaderSource.hpp"
+#include "TextureType.hpp"
+#include "DayNightCycle.hpp"
 #include <iostream>
-#include <sstream>
 
 static void require(bool condition, const char* message)
 {
@@ -62,6 +63,7 @@ out vec2 texCoords;
 out vec2 UV;
 uniform vec2 celestialUV;
 uniform int testTextureID;
+uniform vec3 testNormal;
 flat out int TextureID;
 out vec3 Normal;
 out vec3 FragPos;
@@ -71,16 +73,14 @@ void main() {
     TexCoord = texCoords = vec2(0.5);
     UV = celestialUV;
     TextureID = testTextureID;
-    Normal = vec3(0, 1, 0);
+    Normal = testNormal;
     FragPos = vec3(0);
 })GLSL";
 	GLuint vs = compile(GL_VERTEX_SHADER,vertex);
 	auto programFor = [&](const char* path) {
-		std::ifstream file(path);
-		require(file.is_open(), "Run the test from the repository root");
-		std::stringstream source;
-		source << file.rdbuf();
-		GLuint fs = compile(GL_FRAGMENT_SHADER,source.str());
+		std::string source;
+		require(loadShaderSource(path,source), "Run the test from the repository root");
+		GLuint fs = compile(GL_FRAGMENT_SHADER,source);
 		GLuint program = glCreateProgram();
 		glAttachShader(program,vs);
 		glAttachShader(program,fs);
@@ -92,6 +92,8 @@ void main() {
 		return program;
 	};
 	GLuint water = programFor("shaders/render/water.frag");
+	GLuint terrain = programFor("shaders/render/terrain.frag");
+	GLuint leaves = programFor("shaders/render/alpha.frag");
 	GLuint fog = programFor("shaders/postProcess/fog.frag");
 	GLuint filter = programFor("shaders/postProcess/underwater.frag");
 	GLuint celestial = programFor("shaders/render/sun.frag");
@@ -99,14 +101,14 @@ void main() {
 	// Settings > Shaders defaults: waves, reflection and distance fog on.
 	glProgramUniform1i(water,glGetUniformLocation(water,"waterEffects"),1);
 	glProgramUniform1i(fog,glGetUniformLocation(fog,"distanceFog"),1);
-	for (GLuint program : {water,fog})
+	for (GLuint program : {water,fog,terrain,leaves})
 		glProgramUniform1i(program,glGetUniformLocation(program,"shadowsEnabled"),1);
-	GLuint textures[7];
-	glGenTextures(7,textures);
+	GLuint textures[8];
+	glGenTextures(8,textures);
 	const float scene[] = {0.2f,0.2f,0.2f,1.0f};
 	const float normal[] = {0.5f,1.0f,0.5f,1.0f};
 	const float reflection[] = {1,1,1,1};
-	for (int unit : {0,2,3,6}) {
+	for (int unit : {0,2,3,7}) {
 		glActiveTexture(GL_TEXTURE0+unit);
 		glBindTexture(GL_TEXTURE_2D,textures[unit]);
 		const float* pixel = unit == 2 ? normal : unit == 3 ? reflection : scene;
@@ -114,27 +116,30 @@ void main() {
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
 	}
-	for (int unit : {1,4}) {
+	for (int unit : {1,4,6}) {
 		glActiveTexture(GL_TEXTURE0+unit);
 		glBindTexture(GL_TEXTURE_2D,textures[unit]);
-		float depth = 1;
+		float depth = unit == 6 ? 0.f : 1.f; // Entity shadow independent of the terrain map.
 		glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,1,1,0,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-		if (unit == 4) {
+		if (unit == 4 || unit == 6) {
 			glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
 			glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
 		}
 	}
 	glActiveTexture(GL_TEXTURE5);
 	glBindTexture(GL_TEXTURE_2D_ARRAY,textures[5]);
-	glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_RGBA32F,1,1,7,0,GL_RGBA,GL_FLOAT,nullptr);
+	float atlas[N_TEXTURES][4];
+	for (auto &pixel : atlas)
+		for (float &channel : pixel) channel = 1.f;
+	glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_RGBA32F,1,1,N_TEXTURES,0,GL_RGBA,GL_FLOAT,atlas);
 	glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
 	GLuint fbo,vao;
 	glGenFramebuffers(1,&fbo);
 	glBindFramebuffer(GL_FRAMEBUFFER,fbo);
-	glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,textures[6],0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,textures[7],0);
 	require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Framebuffer incomplete");
 	glGenVertexArrays(1,&vao);
 	glBindVertexArray(vao);
@@ -142,16 +147,20 @@ void main() {
 	GLuint active = water;
 	auto loc = [&](const char* name) { return glGetUniformLocation(active,name); };
 	const float identity[] = {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-	for (GLuint program : {water,fog,filter,celestial,skyGradient}) {
+	for (GLuint program : {water,fog,filter,celestial,skyGradient,terrain,leaves}) {
 		active = program;
 		glUseProgram(active);
 		glUniform2f(loc("celestialUV"),0.5f,0.5f);
 		glUniform1i(loc("testTextureID"),6);
+		glUniform3f(loc("testNormal"),0,1,0);
+		glUniform3f(loc("cameraPos"),0,1,2);
+		glUniform1i(loc("timeValue"),64200);
 		glUniform1i(loc("screenTexture"),0);
 		glUniform1i(loc("depthTexture"),1);
 		glUniform1i(loc("normalMap"),2);
 		glUniform1i(loc("planarTexture"),3);
 		glUniform1i(loc("shadowMap"),4);
+		glUniformMatrix4fv(loc("entityLightSpaceMatrix"),1,GL_FALSE,identity);
 		glUniform1i(loc("textureArray"),5);
 		glUniformMatrix4fv(loc("lightSpaceMatrix"),1,GL_FALSE,identity);
 		for (const char* name : {"viewOpaque","projection","planarView","planarProjection"})
@@ -185,6 +194,47 @@ void main() {
 		require(glGetError()==GL_NO_ERROR,"GPU render error");
 		return lastPixel[1];
 	};
+	// White texels isolate the lighting from the material's own colour.
+	for (auto material : {T_ICE,T_SNOW_LAYER,T_SNOW,T_PACKED_ICE,T_BLUE_ICE,T_LEAF,T_SAVANNAH_LEAF,T_JUNGLE_LEAF}) {
+		const bool leaf = material == T_LEAF || material == T_SAVANNAH_LEAF || material == T_JUNGLE_LEAF;
+		active = material == T_ICE ? water : leaf ? leaves : terrain;
+		glUseProgram(active);
+		glUniform1i(loc("testTextureID"),blockTextureLayer(material));
+		glUniform1f(loc("moonLightStrength"),moonLightForPhase(.5f));
+		glUniform3f(loc("testNormal"),0,1,0);
+		glUniform1i(loc("timeValue"),64200);
+		glUniform3f(loc("sunDir"),0,1,0);
+		float noon = render(active,false,false,false);
+		require(std::abs(lastPixel[3] - (material == T_ICE ? .68f : leaf ? 0.f : 1.f)) < .001f,
+			"Lighting must preserve ice transparency, leaf cutouts and solid snow");
+		require(render(active,true,false,false) < noon * .4f,"Ice, snow and leaves must receive shadows");
+		glUniform1i(loc("entityShadowsEnabled"),1);
+		require(render(active,false,false,false) < noon * .4f,"Players must cast shadows on ice, snow and leaves");
+		glUniform1i(loc("entityShadowsEnabled"),0);
+		glUniform1f(loc("weatherDimming"),.8f);
+		require(render(active,false,false,false) < noon * .7f,"Overcast must dim ice, snow and leaves");
+		glUniform1f(loc("weatherDimming"),0);
+		require(render(active,true,true,false) > .45f,"Player light must reach shaded surfaces");
+		glUniform1i(loc("timeValue"),21000);
+		glUniform3f(loc("sunDir"),0,-1,0);
+		float midnight = render(active,false,false,false);
+		require(midnight < noon * (leaf ? .55f : .3f),"Ice, snow and leaves must darken under a full moon");
+		glUniform1f(loc("moonLightStrength"),moonLightForPhase(0));
+		require(render(active,false,false,false) < midnight,"A new moon must give less light than a full moon");
+		glUniform1i(loc("timeValue"),50000);
+		glUniform3f(loc("sunDir"),.8f,.6f,0);
+		glUniform3f(loc("testNormal"),1,0,0);
+		float east = render(active,false,false,false);
+		glUniform3f(loc("testNormal"),-1,0,0);
+		require(east > render(active,false,false,false) + .1f,"Sun-facing walls must be brighter");
+	}
+	glUseProgram(water);
+	active = water;
+	glUniform1i(loc("testTextureID"),6);
+	glUniform1f(loc("moonLightStrength"),0.06f);
+	glUniform3f(loc("testNormal"),0,1,0);
+	glUniform3f(loc("sunDir"),0,1,0);
+	glUniform1i(loc("timeValue"),64200);
 	for (bool submerged : {false,true}) {
 		float sun = render(water,false,false,submerged);
 		float cave = render(water,true,false,submerged);
@@ -332,11 +382,13 @@ void main() {
 	glTexSubImage2D(GL_TEXTURE_2D,0,1,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
 	require(std::abs(render(composite,false,false,false)-.2f)<.001f,"Cloud must not brighten foreground edges");
 	glDeleteProgram(composite);
-	std::cout << "Lava, celestial halos, sky, sprite edges and water GPU regressions passed\n";
+	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, sprite edges and water GPU regressions passed\n";
 	glDeleteVertexArrays(1,&vao);
 	glDeleteFramebuffers(1,&fbo);
-	glDeleteTextures(7,textures);
+	glDeleteTextures(8,textures);
 	glDeleteProgram(water);
+	glDeleteProgram(terrain);
+	glDeleteProgram(leaves);
 	glDeleteProgram(fog);
 	glDeleteProgram(filter);
 	glDeleteProgram(celestial);

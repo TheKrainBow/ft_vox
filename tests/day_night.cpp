@@ -10,7 +10,9 @@ int main() {
 	assert(noon.sunDirection[1]>0.999f && noon.moonVisibility==0);
 	assert(midnight.moonDirection[1]>0.999f && midnight.sunVisibility==0);
 	assert(brightness(midnight.skyColor)<brightness(noon.skyColor)*0.04f);
-	assert(MOON_LIGHT_STRENGTH>0 && MOON_LIGHT_STRENGTH<0.1f);
+	assert(std::abs(moonLightForPhase(0.5f) - 0.6f) < 0.0001f);
+	assert(std::abs(moonLightForPhase(0.f) - 0.42f) < 0.0001f);
+	assert(moonLightForPhase(0.f) < moonLightForPhase(0.25f) && moonLightForPhase(0.25f) < moonLightForPhase(0.5f));
 	for (int t=-100; t<=86500; ++t) {
 		auto cycle = dayNightCycle(t), next = dayNightCycle(t+1);
 		float norm = 0;

@@ -4,6 +4,10 @@
 #include <cmath>
 
 constexpr float MOON_LIGHT_STRENGTH = 0.6f; // full moon; scaled by the lit fraction (StoneEngine::moonLight)
+inline float moonLightForPhase(float phase) {
+	const float lit = 0.5f - 0.5f * std::cos(phase * 6.2831853f);
+	return MOON_LIGHT_STRENGTH * (0.7f + 0.3f * lit);
+}
 struct DayNightState {
 	std::array<float,3> sunDirection, moonDirection, skyColor, skyTopColor, skyHorizonColor;
 	float sunVisibility, moonVisibility;

@@ -23,7 +23,5 @@ void main() {
 		vec3 fill = 0.7 * mean.rgb / max(mean.a, 0.01);
 		texColor = vec4(texColor.rgb + fill * (1.0 - texColor.a), 1.0);
 	}
-	if (fullBright) { FragColor = vec4(texColor.rgb * lightColor, texColor.a); return; }
-	float specularStrength = (TextureID == 6) ? 0.1 : 0.2;
-	FragColor = vec4(sceneLight(FragPos, normalize(Normal), specularStrength) * texColor.rgb, texColor.a);
+	FragColor = vec4(blockLight(FragPos, normalize(Normal), TextureID) * texColor.rgb, texColor.a);
 }

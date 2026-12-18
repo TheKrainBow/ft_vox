@@ -382,13 +382,15 @@ test-raycast: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 test-flowing-water: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/flowing_water_meshing.cpp $(filter-out $(OBJ_PATH)main.o,$(OBJ)) -o /tmp/ft_vox-flowing-water-test $(LDFLAGS)
 	/tmp/ft_vox-flowing-water-test
-	glslangValidator shaders/render/water.vert shaders/render/water.frag shaders/render/terrain_shadow.vert
+	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
+	glslangValidator shaders/render/water.vert /tmp/ft_vox-$@.frag shaders/render/terrain_shadow.vert
 
 .PHONY: test-water
 test-water:
 	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes tests/water.cpp -o /tmp/ft_vox-water-test
 	/tmp/ft_vox-water-test
-	glslangValidator shaders/render/water.vert shaders/render/water.frag shaders/render/terrain_shadow.vert
+	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
+	glslangValidator shaders/render/water.vert /tmp/ft_vox-$@.frag shaders/render/terrain_shadow.vert
 
 .PHONY: test-swimming
 test-swimming:
@@ -478,7 +480,8 @@ test-player-light:
 	$(call expand_glsl,shaders/render/flower.frag,/tmp/ft_vox-flower.frag)
 	glslangValidator -l shaders/render/flower.vert /tmp/ft_vox-flower.frag
 	glslangValidator -l shaders/render/flower_shadow.vert shaders/render/flower_shadow.frag
-	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
+	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
+	glslangValidator -l shaders/render/water.vert /tmp/ft_vox-$@.frag
 
 .PHONY: test-spawn-flora
 test-spawn-flora: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
@@ -511,9 +514,10 @@ test: test-cloud-bounds
 
 .PHONY: test-water-lighting
 test-water-lighting:
-	$(CC) -std=c++17 -Wall -Wextra -Werror tests/water_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-water-lighting-test
+	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes tests/water_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-water-lighting-test
 	/tmp/ft_vox-water-lighting-test
-	glslangValidator -l shaders/render/water.vert shaders/render/water.frag
+	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
+	glslangValidator -l shaders/render/water.vert /tmp/ft_vox-$@.frag
 	glslangValidator -l shaders/ui/ui.vert shaders/ui/ui.frag
 	glslangValidator -l shaders/render/ores.vert shaders/render/ores.frag
 	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/fog.frag

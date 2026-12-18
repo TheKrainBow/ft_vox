@@ -7,7 +7,8 @@ Controls
 World
 • Fixed bright sky pixels along the edges of players, held items, falling sand and gravel, grass, flowers, kelp and leaves.
 • Snow layers now show their texture in the inventory and hotbar.
-• Fixed striped shadows across clear ice and the snow covering it. Snow carpets now cast thin shadows and show a low, full-width outline when targeted.
+• Snow and ice darken more at night. Clear ice now receives cloud and player shadows. Fixed misplaced light and shadows on block sides and leaves.
+• Snow layers cast thin shadows and show a low, full-width outline when targeted.
 • Explore warm turquoise reefs and deep gravel valleys. Look for glowing sea pickle colonies on the seabed.
 • Frozen seas now have ragged floes, low ice ridges and snow-covered icebergs up to twice as tall and wide. Look for split peaks, steep cliffs and rare arches.
 • Sea ice can reach the shore, with snow spreading up the banks and icebergs extending onto land.

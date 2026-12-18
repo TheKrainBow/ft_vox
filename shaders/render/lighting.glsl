@@ -1,4 +1,4 @@
-// Scene lighting shared by terrain.frag and entity.frag (pulled in with #include,
+// Scene lighting shared by terrain, entities, leaves and liquids (pulled in with #include,
 // Shader.cpp). StoneEngine::setLightingUniforms sets these uniforms.
 uniform vec3 lightColor;
 uniform vec3 auroraLight; // the northern lights' green fill from the sky, 0 without them
@@ -52,7 +52,11 @@ float calculateSpecularLight(vec3 fragPos, vec3 norm, vec3 lightDir, float specu
 float computeShadow(vec3 fragPos, vec3 normal, vec3 lightDir)
 {
 	if (!shadowsEnabled) return 0.0;
-	vec4 fragPosLightSpace = lightSpaceMatrix * vec4(fragPos, 1.0);
+	// At grazing angles a depth bias along the light barely clears a wall.
+	// Move the shadow sample outward by one texel, leaving horizontal faces alone.
+	float grazing = 1.0 - abs(dot(normal, lightDir));
+	vec3 offset = vec3(normal.x, 0.0, normal.z) * shadowTexelWorld * grazing;
+	vec4 fragPosLightSpace = lightSpaceMatrix * vec4(fragPos + offset, 1.0);
 	vec3 proj = fragPosLightSpace.xyz / fragPosLightSpace.w;
 	proj = proj * 0.5 + 0.5;
 
@@ -129,19 +133,19 @@ vec3 lavaRadiance(vec3 worldPos) {
 }
 
 // Light reaching a surface at fragPos with normal norm: multiply the albedo by it.
-vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength) {
+vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStrength) {
 	vec3 lightDir = normalize(sunDir.y >= 0.0 ? sunDir : -sunDir);
 
 	float ambient  = calculateAmbientLight(timeValue);
 	float diffuse  = max(dot(norm, lightDir), 0.0);
-	float specular = calculateSpecularLight(fragPos, norm, lightDir, specularStrength);
+	float specular = diffuse > 0.0 ? calculateSpecularLight(fragPos, norm, lightDir, specularStrength) : 0.0;
 
 	const float pi = 3.14159265359;
 	const float dayStart = 42000.0;
 	const float dayLen   = 86400.0 - dayStart;
 	float dayPhase = clamp((timeValue - dayStart) / dayLen, 0.0, 1.0);
 	float sunAmt = smoothstep(0.0, 0.15, sin(dayPhase * pi));
-	float moonAmt = moonLightStrength * smoothstep(0.0,0.15,-sunDir.y);
+	float moonAmt = moonStrength * smoothstep(0.0,0.15,-sunDir.y);
 	float diffuseFactor = 0.2 * (sunAmt+moonAmt);
 
 	float playerLight = calculatePlayerLight(fragPos);
@@ -164,4 +168,16 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength) {
 		diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
 
 	return totalLight * lightColor + visibility * auroraLight + lavaRadiance(fragPos) + lightningLight(fragPos, norm);
+}
+
+vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength) {
+	return sceneLight(fragPos, norm, specularStrength, moonLightStrength);
+}
+
+vec3 blockLight(vec3 fragPos, vec3 norm, int layer) {
+	if (fullBright) return lightColor;
+	// Snow and ice have very pale albedos. Soften their moonlight without
+	// dimming nearby light sources or changing the rest of the landscape.
+	bool frozen = layer == 7 || (layer >= 39 && layer <= 42);
+	return sceneLight(fragPos, norm, 0.2, moonLightStrength * (frozen ? 0.4 : 1.0));
 }
