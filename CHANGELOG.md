@@ -14,7 +14,7 @@ World
 • Cold oceans now fade from muted blue into the blue-green waters around icebergs. Deeper water is darker in both biomes.
 • Frozen seas now have ragged floes and snow-covered icebergs up to twice as tall and wide. Look for low ice ridges, split peaks, steep cliffs and rare arches.
 • Sea ice can reach the shore, with snow spreading up the banks and icebergs extending onto land.
-• Kelp forests are less dense, and the fronds sway gently in the current.
+• Kelp forests are less dense. Kelp and seagrass sway gently in the current.
 • Savannas now have taller golden grass, scattered oaks and crooked acacias with wider, flat umbrella crowns. Acacia logs craft into orange planks.
 • Spruces and pines keep their leafy tips when viewed from a distance, and giant trees have foliage over all four trunk blocks.
 • Forests now grow in dense groves around open glades. Look for branching and round-crowned oaks, slender pines and stands of giant spruces and pines.
