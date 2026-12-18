@@ -13,7 +13,7 @@ int main()
 	EGLDisplay display = getDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
 	assert(eglInitialize(display, nullptr, nullptr) && eglBindAPI(EGL_OPENGL_API));
 	const EGLint attrs[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-		EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
+		EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_SAMPLES, 4, EGL_NONE};
 	EGLConfig config;
 	EGLint count;
 	assert(eglChooseConfig(display, attrs, &config, 1, &count) && count == 1);
@@ -46,8 +46,19 @@ int main()
 	glViewport(0, 0, 80, 80);
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
-	renderer.render({}, glm::mat4(1), glm::ortho(0.f, 4.f, 0.f, 4.f, 0.f, 8.f), {}, 0);
+	Entity local, remote;
+	local.position = {2.5f, 0, -2};
+	remote.position = {1.5f, 0, -2};
+	remote.id = 1;
+	const auto projection = glm::ortho(0.f, 4.f, -.03f, 3.97f, 0.f, 8.f);
+	const GLint worldPass = glGetUniformLocation(program, "worldPass");
+	glUniform1i(worldPass, GL_TRUE);
+	glDisable(GL_MULTISAMPLE);
+	renderer.render({local, remote}, glm::mat4(1), projection, {}, 0);
+	// Put the falling blocks' top edges inside a pixel, between MSAA samples.
 	renderer.renderFallingBlocks({{0,-2,3,1,SAND}, {2,-2,3,1,GRAVEL}, {3,-2,1,1,SAND}}, 0.5f, {});
+	glEnable(GL_MULTISAMPLE);
+	glUniform1i(worldPass, GL_FALSE);
 	auto pixel = [](int x, int y) {
 		std::array<uint8_t, 4> rgba{};
 		glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
@@ -57,11 +68,18 @@ int main()
 	auto contains = [&](uint8_t block, const std::array<uint8_t, 4> &color) {
 		const auto &image = textures.at(block);
 		for (size_t i = 0; i < image.size(); i += 4)
-			if (std::equal(color.begin(), color.end(), image.begin() + i)) return true;
+			if (std::equal(color.begin(), color.begin() + 3, image.begin() + i)) return true;
 		return false;
 	};
 	assert(sand != gravel && contains(SAND, sand) && contains(GRAVEL, gravel));
 	assert(pixel(70, 30) == sand && pixel(10, 30)[0] == 0);
+	assert(pixel(30, 20)[3] == 0 && pixel(50, 20)[3] == 0);
+	for (int x : {10, 50}) {
+		assert(pixel(x, 60)[3] == 0);
+		assert(pixel(x, 61)[3] == 255);
+	}
+	renderer.render({local}, glm::mat4(1), projection, {}, 0);
+	assert(pixel(50, 20)[3] == 255); // Inventory preview stays opaque.
 	assert(glGetError() == GL_NO_ERROR);
 	renderer.destroy();
 	eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

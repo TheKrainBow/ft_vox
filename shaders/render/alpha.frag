@@ -167,7 +167,8 @@ void main() {
 		if (texColor.a < 0.5) discard;
 	}
 
-	if (fullBright) { FragColor = vec4(texColor.rgb * lightColor, 1.0); return; }
+	// As in flower.frag, mark cutouts for greedyMeshing.frag.
+	if (fullBright) { FragColor = vec4(texColor.rgb * lightColor, 0.0); return; }
 	vec3 lightDir = normalize(sunDir.y >= 0.0 ? sunDir : -sunDir);
 
 	float ambient = calculateAmbientLight(timeValue);
@@ -203,5 +204,5 @@ void main() {
 		diffuse * diffuseWeight * diffuseFactor + specular * specularWeight * (sun+moonAmt)),0.0,1.0) + calculatePlayerLight(FragPos);
 
 	vec3 result = (totalLight * lightColor + visibility * auroraLight + lavaRadiance(FragPos) + lightningLight(FragPos, normalize(Normal))) * texColor.rgb;
-	FragColor = vec4(result, 1.0);
+	FragColor = vec4(result, 0.0);
 }

@@ -5,46 +5,30 @@ in vec2 texCoords;
 
 uniform sampler2D screenTexture;
 uniform sampler2D depthTexture;
-uniform int isUnderwater;
-
 uniform vec2 texelSize;
 
-const float depthSkyThreshold = 1;
+// Cutout draws mark their pixels with zero alpha. Even partial MSAA coverage
+// means this may be a gap in a sprite, not a crack between terrain faces.
+float terrainDepth(vec2 uv)
+{
+	float depth = texture(depthTexture, uv).r;
+	if (depth < 1.0 && texture(screenTexture, uv).a < 1.0) return 1.0;
+	return depth;
+}
 
 void main()
 {
-	vec3 currentColor = texture(screenTexture, texCoords).rgb;
-	float currentDepth = texture(depthTexture, texCoords).r;
-	vec3 finalColor = currentColor;
-	float finalDepth = currentDepth;
-
-	bool isSkyDepth = currentDepth >= depthSkyThreshold;
-
-		if (isSkyDepth)
-		{
-			// Only fix depth discontinuities; preserve color to avoid smearing post-effects like god rays
-			float upDepth		= texture(depthTexture, texCoords + vec2(0.0,  texelSize.y)).r;
-			float downDepth		= texture(depthTexture, texCoords + vec2(0.0,  -texelSize.y)).r;
-			float leftDepth		= texture(depthTexture, texCoords + vec2(-texelSize.x, 0.0)).r;
-			float rightDepth	= texture(depthTexture, texCoords + vec2( texelSize.x, 0.0)).r;
-
-			// Only a crack: geometry on both sides along an axis. A pixel just outside a
-			// silhouette has it on one side; giving it a depth made it "not sky" for the
-			// fog and clouds while its colour stayed sky (a bright line around blocks
-			// against clouds, an aurora behind).
-			bool vertical = upDepth < depthSkyThreshold && downDepth < depthSkyThreshold;
-			bool horizontal = leftDepth < depthSkyThreshold && rightDepth < depthSkyThreshold;
-			finalColor = currentColor; // keep existing color (which may include god rays)
-			if (vertical && horizontal) finalDepth = (upDepth + downDepth + leftDepth + rightDepth) / 4;
-			else if (vertical) finalDepth = (upDepth + downDepth) / 2;
-			else if (horizontal) finalDepth = (leftDepth + rightDepth) / 2;
-		}
-	else
-	{
-		finalColor = currentColor;
-		finalDepth = currentDepth;
+	FragColor = vec4(texture(screenTexture, texCoords).rgb, 1.0);
+	float depth = texture(depthTexture, texCoords).r;
+	if (depth >= 1.0) {
+		vec2 dx = vec2(texelSize.x, 0.0), dy = vec2(0.0, texelSize.y);
+		float up = terrainDepth(texCoords + dy), down = terrainDepth(texCoords - dy);
+		float left = terrainDepth(texCoords - dx), right = terrainDepth(texCoords + dx);
+		bool vertical = up < 1.0 && down < 1.0;
+		bool horizontal = left < 1.0 && right < 1.0;
+		if (vertical && horizontal) depth = (up + down + left + right) * 0.25;
+		else if (vertical) depth = (up + down) * 0.5;
+		else if (horizontal) depth = (left + right) * 0.5;
 	}
-
-	gl_FragDepth = finalDepth;
-	FragColor = vec4(finalColor, 1.0);
+	gl_FragDepth = depth;
 }

@@ -1521,10 +1521,10 @@ void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
 	glGenFramebuffers(1, &fboData.fbo);
 	glBindFramebuffer(GL_FRAMEBUFFER, fboData.fbo);
 
-	// Color renderbuffer
+	// Alpha carries the cutout mask through MSAA resolve and light shafts to greedyMeshing.frag.
 	glGenRenderbuffers(1, &fboData.texture);
 	glBindRenderbuffer(GL_RENDERBUFFER, fboData.texture);
-	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_RGB8, width, height);
+	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_RGBA8, width, height);
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, fboData.texture);
 
 	// Depth renderbuffer
@@ -1549,7 +1549,7 @@ void StoneEngine::initFramebuffers(FBODatas &fboData, int width, int height)
 	// Init framebuffer color texture
 	glGenTextures(1, &fboData.texture);
 	glBindTexture(GL_TEXTURE_2D, fboData.texture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -3599,7 +3599,11 @@ void StoneEngine::renderFlowers()
 	glDisable(GL_CULL_FACE);
 
 	glBindVertexArray(flowerVAO);
+	// Match quad edges to the pixel-centre alpha test. Otherwise a tip can
+	// resolve to mixed sky/plant colour but plant depth before underwater fog.
+	glDisable(GL_MULTISAMPLE);
 	glDrawArraysInstanced(GL_TRIANGLES, 0, 12, flowerInstanceCount);
+	glEnable(GL_MULTISAMPLE);
 	glBindVertexArray(0);
 	glEnable(GL_CULL_FACE);
 	glActiveTexture(GL_TEXTURE0);
@@ -4959,6 +4963,13 @@ bool StoneEngine::renderClouds()
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, _cloudHist[_cloudHistCur]);
 	glUniform1i(glGetUniformLocation(composite.program, "cloudTexture"), 1);
+	glBindTextureUnit(2, readFBO.depth);
+	glBindTextureUnit(3, liquidLayers[0].depth);
+	glUniform1i(glGetUniformLocation(composite.program, "depthTexture"), 2);
+	glUniform1i(glGetUniformLocation(composite.program, "liquidDepth"), 3);
+	glUniformMatrix4fv(glGetUniformLocation(composite.program, "inverseProjection"), 1, GL_FALSE, glm::value_ptr(inverseProjection));
+	glUniformMatrix3fv(glGetUniformLocation(composite.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
+	glUniform1f(glGetUniformLocation(composite.program, "layerOffset"), std::clamp(_viewPos.y, layerMin, layerMax) - _viewPos.y);
 	glBindVertexArray(composite.vao);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	glBindVertexArray(0);
@@ -5551,11 +5562,17 @@ void StoneEngine::renderEntities()
 	glUseProgram(program);
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
+	// As for plants, keep sky colour out of pixels that resolve to entity depth.
+	const GLint worldPass = glGetUniformLocation(program, "worldPass");
+	glUniform1i(worldPass, GL_TRUE);
+	glDisable(GL_MULTISAMPLE);
 	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos, glfwGetTime());
 	const float fraction = _world->fallingFraction(glfwGetTime());
 	_entityRenderer.renderFallingBlocks(_world->fallingBlocks, fraction, _viewPos);
 	if (!_thirdPerson)
 		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _viewPos);
+	glEnable(GL_MULTISAMPLE);
+	glUniform1i(worldPass, GL_FALSE);
 }
 
 void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)

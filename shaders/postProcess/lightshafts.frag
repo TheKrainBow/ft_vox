@@ -47,7 +47,8 @@ float skyMask(vec2 uv)
 
 void main()
 {
-	vec3 base = texture(screenTexture, texCoords).rgb;
+	vec4 scene = texture(screenTexture, texCoords);
+	vec3 base = scene.rgb;
 
 	// Sun to NDC → screen
 	vec4 viewPos = view * vec4(sunPos, 1.0);
@@ -66,7 +67,7 @@ void main()
 
 	// If overall intensity is zero, skip
 	if (rayIntensity <= 0.0001 || visible <= 0.0) {
-		FragColor = vec4(base, 1.0);
+		FragColor = scene;
 		return;
 	}
 
@@ -114,5 +115,5 @@ void main()
 		rays *= mix(0.3, 1.0, smoothstep(0.997, 1.0, texture(depthTexture, texCoords).r));
 	vec3 color = base + rays;
 
-	FragColor = vec4(color, 1.0);
+	FragColor = vec4(color, scene.a);
 }

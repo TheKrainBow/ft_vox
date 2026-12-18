@@ -290,7 +290,49 @@ void main() {
 	render(filter,true,false,false);
 	require(lastPixel[0]>0.50f && lastPixel[1]<0.08f && lastPixel[2]<0.02f,
 		"The final lava immersion filter must remain very opaque after sky/sun compositing");
-	std::cout << "Lava appearance/opacity/fog, celestial halos, sky and water GPU regressions passed\n";
+	// One sky pixel between two faces. Only solid terrain should close the gap.
+	GLuint repair = programFor("shaders/postProcess/greedyMeshing.frag");
+	glUseProgram(repair);
+	glUniform1i(glGetUniformLocation(repair,"depthTexture"),1);
+	glUniform2f(glGetUniformLocation(repair,"texelSize"),1.f/3,1);
+	const float depths[] = {.5f,1,.5f};
+	glActiveTexture(GL_TEXTURE1);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,3,1,0,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
+	GLuint resultDepth;
+	glGenRenderbuffers(1,&resultDepth);
+	glBindRenderbuffer(GL_RENDERBUFFER,resultDepth);
+	glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT32F,1,1);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,resultDepth);
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_ALWAYS);
+	for (float coverage : {0.f,.5f,1.f}) {
+		const float pixels[] = {0,1,0,coverage, .2f,.2f,.2f,1, 0,1,0,1};
+		glActiveTexture(GL_TEXTURE0);
+		glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,3,1,0,GL_RGBA,GL_FLOAT,pixels);
+		render(repair,false,false,false);
+		float depth = 0;
+		glReadPixels(0,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
+		require(depth == (coverage == 1 ? .5f : 1.f),"Crack repair must preserve gaps beside cutouts");
+	}
+	glDisable(GL_DEPTH_TEST);
+	glDeleteRenderbuffers(1,&resultDepth);
+	glDeleteProgram(repair);
+
+	// A white cloud sample spans both a nearby sprite and the sky behind it.
+	GLuint composite = programFor("shaders/postProcess/cloudComposite.frag");
+	glUseProgram(composite);
+	glUniform1i(glGetUniformLocation(composite,"cloudTexture"),3);
+	glUniform1i(glGetUniformLocation(composite,"depthTexture"),1);
+	glUniform1i(glGetUniformLocation(composite,"liquidDepth"),1);
+	glUniformMatrix4fv(glGetUniformLocation(composite,"inverseProjection"),1,GL_FALSE,identity);
+	glUniformMatrix3fv(glGetUniformLocation(composite,"invViewRot"),1,GL_FALSE,upwardRot);
+	glUniform1f(glGetUniformLocation(composite,"layerOffset"),.5f);
+	require(render(composite,false,false,false) == 1,"Cloud must show through sky gaps");
+	glActiveTexture(GL_TEXTURE1);
+	glTexSubImage2D(GL_TEXTURE_2D,0,1,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
+	require(std::abs(render(composite,false,false,false)-.2f)<.001f,"Cloud must not brighten foreground edges");
+	glDeleteProgram(composite);
+	std::cout << "Lava, celestial halos, sky, sprite edges and water GPU regressions passed\n";
 	glDeleteVertexArrays(1,&vao);
 	glDeleteFramebuffers(1,&fbo);
 	glDeleteTextures(7,textures);

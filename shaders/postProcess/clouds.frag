@@ -85,7 +85,16 @@ float jitter()
 void main()
 {
 	vec2 uv = interleaved ? (floor(gl_FragCoord.xy) * 2.0 + vec2(phase) + 0.5) / fullSize : texCoords;
-	float depth = min(texture(depthTexture, uv).r, texture(liquidDepth, uv).r);
+	float depth;
+	if (cameraPos.y < layerMin || cameraPos.y > layerMax) {
+		// Keep the background through small holes in foliage. The composite
+		// clips the cloud against the foreground at full resolution.
+		vec2 center = (floor(gl_FragCoord.xy) * 2.0 + 1.0) / vec2(textureSize(depthTexture, 0));
+		vec4 d = min(textureGather(depthTexture, center), textureGather(liquidDepth, center));
+		depth = max(max(d.x, d.y), max(d.z, d.w));
+	} else {
+		depth = min(texture(depthTexture, uv).r, texture(liquidDepth, uv).r);
+	}
 	vec4 viewPos = inverseProjection * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
 	viewPos.xyz /= viewPos.w;
 	vec3 dir = normalize(invViewRot * viewPos.xyz);

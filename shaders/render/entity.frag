@@ -4,6 +4,7 @@
 #include "lighting.glsl"
 
 uniform sampler2D skin;
+uniform bool worldPass;
 
 in vec2 TexCoord;
 in vec3 Normal;
@@ -14,6 +15,8 @@ out vec4 FragColor;
 void main() {
 	vec4 texColor = texture(skin, TexCoord);
 	if (texColor.a < 0.5) discard;
-	if (fullBright) { FragColor = vec4(texColor.rgb * lightColor, 1.0); return; }
-	FragColor = vec4(sceneLight(FragPos, normalize(Normal), 0.1) * texColor.rgb, 1.0);
+	// Exclude moving entities from terrain crack repair. Only the inventory
+	// preview uses alpha for blending.
+	vec3 light = fullBright ? lightColor : sceneLight(FragPos, normalize(Normal), 0.1);
+	FragColor = vec4(light * texColor.rgb, worldPass ? 0.0 : 1.0);
 }
