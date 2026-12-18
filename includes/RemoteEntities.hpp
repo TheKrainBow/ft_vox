@@ -56,6 +56,7 @@ public:
 			const net::EntityState &latest = k < 0.5f ? a : b;
 			e.flying = latest.flags & net::EntityState::FLAG_FLYING;
 			e.swimming = latest.flags & net::EntityState::FLAG_SWIMMING;
+			e.sneaking = latest.flags & net::EntityState::FLAG_SNEAKING;
 			e.crawling = latest.flags & net::EntityState::FLAG_CRAWLING;
 			e.held = latest.held;
 			std::copy(std::begin(latest.belt), std::end(latest.belt), e.belt);

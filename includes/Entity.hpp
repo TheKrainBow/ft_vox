@@ -25,6 +25,8 @@ struct Entity {
 	bool hideHead = false;    // the local player in first person
 	bool flying = false;      // gravity off: superman pose while moving
 	bool swimming = false;    // upright; the legs flutter while rising
+	bool sneaking = false;
+	float sneakAmount = 0.0f;
 	bool crawling = false;    // swimming while sprinting forward: front crawl
 	float drawBack = 0.0f;    // shift backward along the body when drawn (first person)
 	// Animation state (animateEntity)
@@ -121,6 +123,7 @@ inline void animateEntity(Entity &e, float dt, std::optional<float> thirdPersonT
 	const float speed = std::min(glm::length(glm::vec2(e.velocity.x, e.velocity.z)), 10.0f);
 	const bool moving = speed > 0.3f;
 
+	e.sneakAmount += (float(e.sneaking) - e.sneakAmount) * (1.0f - std::exp(-24.0f * dt));
 	const float target = std::min(speed / 4.0f, 1.0f);
 	e.walkAmount += (target - e.walkAmount) * std::min(1.0f, dt * 10.0f);
 	const float stride = std::clamp((speed - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED), 0.0f, 1.0f);
@@ -218,6 +221,9 @@ inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<gl
 	const float reach = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) : 0.0f;
 	pose[ARM_R] = mix(pose[ARM_R], Limb{35.0f * deg, -20.0f * deg}, reach);
 
+	// Lower the hips and lean the torso forward. Counter-rotate its children
+	// so aiming stays level and the single-piece legs still meet the ground.
+	const float crouch = 27.0f * deg * e.sneakAmount;
 	out.assign(model.parts.size(), glm::mat4(1.0f));
 	for (size_t i = 0; i < model.parts.size(); ++i) {
 		const EntityModel::Part &p = model.parts[i];
@@ -243,6 +249,16 @@ inline void poseEntity(const EntityModel &model, const Entity &e, std::vector<gl
 		if (limb >= 0) { // spread sideways first, so it stays sideways whatever the forward angle
 			r = glm::rotate(r, pose[limb].x, glm::vec3(1, 0, 0));
 			r = glm::rotate(r, pose[limb].z, glm::vec3(0, 0, 1));
+		}
+		if (crouch > 0.0f) {
+			if (p.name == "body") {
+				r = glm::translate(r, glm::vec3(0, -0.25f, -0.20f) * e.sneakAmount);
+				r = glm::rotate(r, crouch, glm::vec3(1, 0, 0));
+			} else if (p.name == "head" || limb >= 0) {
+				r = glm::rotate(glm::mat4(1.0f), -crouch, glm::vec3(1, 0, 0)) * r;
+				if (limb == LEG_L || limb == LEG_R)
+					r = glm::scale(r, glm::vec3(1, 1.0f - e.sneakAmount / 3.0f, 1));
+			}
 		}
 		const glm::mat4 local = glm::translate(glm::mat4(1.0f), p.joint) * r * glm::translate(glm::mat4(1.0f), -p.joint);
 		out[i] = (p.parent >= 0 ? out[size_t(p.parent)] : glm::mat4(1.0f)) * local;

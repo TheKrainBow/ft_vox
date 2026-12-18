@@ -742,7 +742,8 @@ void StoneEngine::sendPlayerState()
 	s.bodyYaw = e.bodyYaw;
 	s.headYaw = _world->camera.getAngles().x; // Server aim and saved look direction stay with the camera.
 	s.headPitch = e.headPitch;
-	s.flags = (e.flying ? s.FLAG_FLYING : 0) | (e.swimming ? s.FLAG_SWIMMING : 0) | (e.crawling ? s.FLAG_CRAWLING : 0);
+	s.flags = (e.flying ? s.FLAG_FLYING : 0) | (e.swimming ? s.FLAG_SWIMMING : 0)
+		| (e.crawling ? s.FLAG_CRAWLING : 0) | (e.sneaking ? s.FLAG_SNEAKING : 0);
 	s.swing = e.swing;
 	s.beltInUse = e.beltInUse;
 	_world->link->send(net::encode(s));
@@ -1779,6 +1780,7 @@ std::vector<std::string> StoneEngine::helpLines()
 		"",
 		"W/A/S/D: Move",
 		"Space: Jump",
+		"Left Shift: Sneak / descend in flight",
 		std::string("Ctrl:  Sprinting ") + onoff(_world->player.isSprinting()),
 		"",
 		std::string("F3:     Debug Overlay ") + onoff(showDebugInfo),
@@ -2187,6 +2189,12 @@ void StoneEngine::drawSettings()
 			ClientSettings::MAX_SENSITIVITY * 100.0f, 5.0f,
 			[](float v) { return "Mouse sensitivity: " + std::to_string(int(std::lround(v))) + "%"; }, cx, row(0), rowW, rowH))
 			p.mouseSensitivity = percent / 100.0f;
+		_ui.slider("settings.fovEffects", p.fovEffects, 0.0f, 1.0f, 0.05f,
+			[](float v) { return "Movement FOV effects: " + std::to_string(int(std::lround(100 * v))) + "%"; },
+			cx, row(1), rowW, rowH);
+		_ui.slider("settings.sneakFov", p.sneakFov, 0.95f, 1.0f, 0.01f,
+			[](float v) { return "Sneaking FOV: " + std::to_string(int(std::lround(100 * v))) + "%"; },
+			cx, row(2), rowW, rowH);
 	}
 	else if (_settingsTab == TAB_SHADERS)
 	{
@@ -2404,7 +2412,7 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		_world->flowersDirty = true;
 	if (next.fov != old.fov)
 	{
-		_fov = next.fov;
+		_fov = effectiveFov();
 		_mouseGlide = fvec2(0.0f);
 		updateProjection();
 	}
@@ -3802,7 +3810,8 @@ void StoneEngine::renderPlayerPreview()
 	e.position = glm::vec3(0.0f);
 	e.velocity = glm::vec3(0.0f);
 	e.visible = true;
-	e.hideHead = e.flying = e.swimming = e.crawling = false;
+	e.hideHead = e.flying = e.swimming = e.crawling = e.sneaking = false;
+	e.sneakAmount = 0.0f;
 	e.drawBack = e.walkAmount = e.strideAmount = e.flyAmount = e.tilt = e.crawlAmount = e.kickAmount = 0.0f;
 	// Facing the viewer (yaw 180 looks along +Z, toward the camera; more yaw turns to
 	// +X, the right of the picture); the head follows the mouse further than the body.
@@ -5615,7 +5624,7 @@ void StoneEngine::renderOverlayAndUI()
 		; // the menu's background world has no HUD
 	else if (_showWaterDebug)
 	{
-		auto p = glm::ivec3(glm::floor(_world->camera.getWorldPosition() - glm::vec3(0,EYE_HEIGHT,0)));
+		auto p = glm::ivec3(glm::floor(_world->player.position()));
 		std::array<std::string,17> rows;
 		_world->chunkMgr.waterDebugSlice(p, rows);
 		std::vector<std::string> lines{
@@ -5971,6 +5980,7 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.flying = !_world->player.hasGravity();
 	e.swimming = _world->player.isSwimming();
 	e.crawling = _world->player.isCrawling();
+	e.sneaking = _world->player.isSneaking();
 	e.hideHead = !_thirdPerson;
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
 	const net::Inventory &inv = _world->inventory;
@@ -6111,7 +6121,6 @@ void StoneEngine::updateBiomeData()
 
 void StoneEngine::update()
 {
-	updateZoom();
 	updateMouseLook();
 	perf::mark("mouse");
 	// Time acceleration (numeric keypad + / -)
@@ -6192,6 +6201,7 @@ void StoneEngine::update()
 		&& glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS);
 	perf::mark("placing");
 	_world->player.updateMovement();
+	updateZoom();
 	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
 	updateBreath(float(delta.count()) / 1000.0f);
@@ -6648,13 +6658,13 @@ void StoneEngine::updateMouseLook()
 	const float elapsed = static_cast<float>(std::max(0.0, now - _mouseLookTime));
 	_mouseLookTime = now;
 	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-		|| _fov >= _settings.fov)
+		|| _zoom == 0.0f)
 	{
 		_mouseGlide = fvec2(0.0f);
 		return;
 	}
 	const float zoomScale = std::min(1.0f,
-		std::tan(radians(_fov) * 0.5f) / std::tan(radians(_settings.fov) * 0.5f));
+		std::tan(radians(_fov) * 0.5f) / std::tan(radians(_settings.fov * _movementFov.value()) * 0.5f));
 	const float glideDuration = 0.3f * (1.0f - zoomScale);
 
 	// Stronger zoom gives a longer tail; finish it within 0.3 seconds of input.
@@ -6690,7 +6700,7 @@ void StoneEngine::mouseAction(double x, double y)
 	updateMouseLook();
 	// Match sensitivity to perspective magnification only on the zoomed-in side.
 	const float zoomScale = std::min(1.0f,
-		std::tan(radians(_fov) * 0.5f) / std::tan(radians(_settings.fov) * 0.5f));
+		std::tan(radians(_fov) * 0.5f) / std::tan(radians(_settings.fov * _movementFov.value()) * 0.5f));
 	const float sensitivity = 0.05f * zoomScale * ROTATION_SPEED * _settings.mouseSensitivity;
 	const fvec2 rotation(xOffset * sensitivity, yOffset * sensitivity);
 	const float glideShare = 0.3f * (1.0f - zoomScale);
@@ -6733,19 +6743,31 @@ void StoneEngine::iconifyCallback(GLFWwindow* window, int iconified)
 	focusCallback(window, !iconified && glfwGetWindowAttrib(window, GLFW_FOCUSED));
 }
 
-// Eases the FOV to a quarter of the setting over 150 ms while Z is held, and back.
+float StoneEngine::effectiveFov() const
+{
+	const float eased = _zoom * _zoom * (3.0f - 2.0f * _zoom);
+	return _settings.fov * _movementFov.value() * (1.0f - 0.75f * eased);
+}
+
+// Compose the 150 ms spyglass zoom and 200 ms movement transition from the base FOV.
 void StoneEngine::updateZoom()
 {
 	const double now = glfwGetTime();
-	const float step = float(std::clamp(now - _zoomTime, 0.0, 0.1) / 0.15);
+	const float dt = float(std::clamp(now - _zoomTime, 0.0, 0.1));
+	const float step = dt / 0.15f;
 	_zoomTime = now;
 	_zoom = std::clamp(_zoom + (_zoomHeld ? step : -step), 0.0f, 1.0f);
-	const float eased = _zoom * _zoom * (3.0f - 2.0f * _zoom);
-	const float fov = _settings.fov * (1.0f - 0.75f * eased);
+	const Player &player = _world->player;
+	const movedir dir = player.movementDirection();
+	const bool sprinting = player.isSprintFlying() || (player.hasGravity() && player.isSprinting()
+		&& (dir.forward != 0.0f || dir.strafe != 0.0f));
+	const float target = movementFovScale(sprinting, player.isSneaking(), _settings.sneakFov, _settings.fovEffects);
+	_movementFov.advance(target, dt, 0.2f);
+	const float fov = effectiveFov();
 	if (fov == _fov)
 		return;
 	_fov = fov;
-	if (_fov >= _settings.fov)
+	if (_zoom == 0.0f)
 		_mouseGlide = fvec2(0.0f);
 	updateProjection();
 }

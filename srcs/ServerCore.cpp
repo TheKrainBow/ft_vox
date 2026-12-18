@@ -517,11 +517,17 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	return true;
 }
 
+static glm::vec3 playerEye(const EntityState &state)
+{
+	const float drop = (state.flags & EntityState::FLAG_SNEAKING) ? SNEAK_EYE_DROP : 0.0f;
+	return state.position + glm::vec3(0.0f, EYE_HEIGHT - drop, 0.0f);
+}
+
 // The crafting table it opened is still there and in reach.
 bool ServerCore::atTable(const Client &client) const
 {
 	if (!client.table || !client.hasState || !_world->isReady(columnOf(*client.table))) return false;
-	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+	const glm::vec3 eye = playerEye(client.state);
 	return _world->getBlock(*client.table) == CRAFTING_TABLE && glm::length(glm::vec3(*client.table) + 0.5f - eye) <= REACH;
 }
 
@@ -594,7 +600,8 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	};
 	const bool occupied = block != AIR && (_blockGravity.occupies(p) ||
 		std::any_of(_clients.begin(), _clients.end(), [&](const auto &other) {
-			return other->joined && other->hasState && placement::playerOccupies(p, other->state.position);
+			return other->joined && other->hasState && placement::playerOccupies(p, other->state.position,
+				(other->state.flags & EntityState::FLAG_SNEAKING) ? SNEAK_HEIGHT : PLAYER_HEIGHT);
 		}));
 	if (client.host) {
 		// The host sends placements before writing to its shared voxel grid.
@@ -613,7 +620,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		return;
 	}
 	const BlockType current = _world->getBlock(p);
-	const glm::vec3 eye = client.state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+	const glm::vec3 eye = playerEye(client.state);
 	bool ok = owned && client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
 	if (block == AIR)
 		ok = ok && current != AIR && !isLiquid(current);
@@ -643,7 +650,7 @@ void ServerCore::stepBreaks()
 	for (auto &client : _clients) {
 		if (!client->breaking) continue;
 		const ivec3 p = *client->breaking;
-		const glm::vec3 eye = client->state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+		const glm::vec3 eye = playerEye(client->state);
 		if (!client->joined || client->gamemode != GameMode::SURVIVAL || !client->hasState
 			|| !_world->isReady(columnOf(p)) || glm::length(glm::vec3(p) + 0.5f - eye) > REACH
 			|| inventory::breakSeconds(_world->getBlock(p)) < 0.0f)
@@ -1014,7 +1021,7 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 			const float yaw = glm::radians(from->state.headYaw), pitch = glm::radians(from->state.headPitch);
 			const glm::vec3 dir(-std::cos(pitch) * std::sin(yaw), std::sin(pitch), -std::cos(pitch) * std::cos(yaw)); // Camera::getDirection
 			if (!lightning::aimedBlock([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
-					from->state.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f), dir, lightning::AIM_DISTANCE, block))
+					playerEye(from->state), dir, lightning::AIM_DISTANCE, block))
 				return reply(from, "No block in sight");
 			where = "the block " + from->name + " aims at";
 		} else if (words.size() == 2) { // on the player: the bolt ends at their feet

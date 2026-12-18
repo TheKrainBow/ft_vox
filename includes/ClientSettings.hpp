@@ -24,6 +24,8 @@ struct ClientSettings {
 	// Video
 	int renderDistance = 15; // chunks across, odd
 	float fov = 80.0f;
+	float fovEffects = 1.0f;
+	float sneakFov = 0.95f;
 	bool fullscreen = true;
 	bool vsync = false;
 	bool lod = true; // far columns use bigger blocks
@@ -68,7 +70,7 @@ struct ClientSettings {
 	std::string lastServer;          // the Multiplayer screen's address
 
 	bool operator==(const ClientSettings &o) const {
-		return renderDistance == o.renderDistance && fov == o.fov && fullscreen == o.fullscreen
+		return renderDistance == o.renderDistance && fov == o.fov && fovEffects == o.fovEffects && sneakFov == o.sneakFov && fullscreen == o.fullscreen
 			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && leafDistance == o.leafDistance && mouseSensitivity == o.mouseSensitivity
 			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume
 			&& voiceVolume == o.voiceVolume && micEnabled == o.micEnabled && pushToTalk == o.pushToTalk
@@ -92,6 +94,8 @@ struct ClientSettings {
 			if (eq == std::string::npos) continue;
 			const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
 			if (key == "renderDistance") readInt(value, renderDistance, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE);
+			else if (key == "fovEffects") readFloat(value, fovEffects, 0.0f, 1.0f);
+			else if (key == "sneakFov") readFloat(value, sneakFov, 0.95f, 1.0f);
 			else if (key == "fov") readFloat(value, fov, MIN_FOV, MAX_FOV);
 			else if (key == "fullscreen") readBool(value, fullscreen);
 			else if (key == "vsync") readBool(value, vsync);
@@ -137,6 +141,8 @@ struct ClientSettings {
 
 	void save(std::ostream &out) const {
 		out << "renderDistance=" << renderDistance << "\n"
+			<< "fovEffects=" << fovEffects << "\n"
+			<< "sneakFov=" << sneakFov << "\n"
 			<< "fov=" << fov << "\n"
 			<< "fullscreen=" << fullscreen << "\n"
 			<< "vsync=" << vsync << "\n"

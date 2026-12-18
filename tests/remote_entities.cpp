@@ -28,9 +28,12 @@ int main() {
 	out.clear();
 	r.update(1.2, 0.016f, out); // nothing for over a second: hidden
 	assert(out.empty() && r.size() == 1);
-	r.receive(at(7, 3.0f), 1.3);
+	auto crouching = at(7, 3.0f);
+	crouching.flags = net::EntityState::FLAG_SNEAKING;
+	r.receive(crouching, 1.3);
 	r.update(1.3, 0.016f, out);
 	assert(out.size() == 1 && out[0].position.x == 3.0f); // back in range
+	assert(out[0].sneaking && out[0].sneakAmount > 0.0f);
 	net::PlayerList list;
 	list.players.push_back({8, "other", 0, {}});
 	r.keep(list);

@@ -149,6 +149,7 @@ class StoneEngine {
 		float _fov = 80.0f; // current projection; _settings.fov at rest
 		// Spyglass zoom while Z is held: 0 at rest, 1 at a quarter of the FOV.
 		bool _zoomHeld = false;
+		ViewTransition _movementFov{1.0f};
 		float _zoom = 0.0f;
 		double _zoomTime = 0.0;
 		fvec2 _mouseGlide = fvec2(0.0f);
@@ -423,6 +424,7 @@ class StoneEngine {
 		void breakTargetedBlock();
 		void reshapeAction(int width, int height);
 		void updateZoom();
+		float effectiveFov() const;
 		void mouseButtonAction(int button, int action, int mods);
 		void postProcessCrosshair();
 		

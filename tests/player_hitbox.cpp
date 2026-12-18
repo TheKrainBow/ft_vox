@@ -4,6 +4,7 @@
 // and down 1x1 holes.
 #include "ChunkLoader.hpp"
 #include "Player.hpp"
+#include "Placement.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -133,9 +134,9 @@ struct PlayerHitboxTest {
 			assert(loader.setBlock({-1, -1}, {x, y, z}, b, true));
 		}
 	}
-	static void frames(Player &p, int n) {
+	static void frames(Player &p, int n, int fps = 60) {
 		for (int i = 0; i < n; ++i) {
-			p._deltaTime = 1.0f / 60.0f;
+			p._deltaTime = 1.0f / fps;
 			p._moveSpeed = MOVEMENT_SPEED * p._deltaTime * (p._sprinting ? 1.5f : 1.0f) * swimmingMoveScale(true, p._swimming, false);
 			p.updatePlayerStates();
 			p.updatePlayerDirection();
@@ -182,6 +183,81 @@ struct PlayerHitboxTest {
 		assert(std::abs(std::hypot(p._playerDir.forward, p._playerDir.strafe) - std::abs(p._moveSpeed)) < 1e-5f);
 		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = false;
 	}
+	static void sneaking(ChunkManager &world, Camera &camera) {
+		ChunkLoader &loader = world._chunkLoader;
+		room(loader);
+		loader.loadChunk(0, 0, 0, {0, -1}, 1);
+		// Floor ends at the chunk seam, with a corner at z=-5.
+		for (int x = -6; x <= 3; ++x) for (int z = -9; z <= -2; ++z)
+			for (int y = 29; y <= 34; ++y)
+				assert(loader.setBlock({x < 0 ? -1 : 0, -1}, {x, y, z},
+					y <= 30 && x < 0 && z >= -5 ? STONE : AIR, true));
+		Player p(camera, world);
+		bool gravity = true;
+		p.setGravity(gravity);
+		camera.rotate(-camera.getAngles().x, -camera.getAngles().y, 1.0);
+		p.setPosition({-1.5f, 31, -3.5f});
+		p.toggleSprint();
+		assert(p.isSprinting());
+		p.keyAction(GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS, 0);
+		p.toggleSprint();
+		assert(!p.isSprinting());
+		frames(p, 1);
+		assert(p.isSneaking() && p.height() == 1.5f && p.position().y == 31);
+		assert(p.eyePosition().y < 31 + EYE_HEIGHT && p.eyePosition().y > 31 + EYE_HEIGHT - 0.35f);
+		p.keyStates[GLFW_KEY_D] = true;
+		frames(p, 30);
+		assert(std::abs(p.position().x + 0.75f) < 1e-4f);
+		assert(std::abs(camera.getWorldPosition().y - 32.27f) < 1e-4f);
+		assert(p.hasSupport({-1, 31.6f, -3}) && !p.hasSupport({-1, 31.61f, -3}));
+		for (int fps : {25, 60, 144}) {
+			p.setPosition({-0.75f, 31, -3.5f});
+			frames(p, fps, fps);
+			assert(p.position().x > 0.299f && p.position().x < 0.3f && p.position().y == 31);
+		}
+		p.keyStates[GLFW_KEY_W] = true;
+		frames(p, 150);
+		assert(p.position().z < -5.299f && p.position().z > -5.3f && p.position().y == 31);
+		p.keyStates[GLFW_KEY_W] = false;
+		p.setPosition({p.position().x, 31, -3.5f});
+		world.setPlacementOccupancyTest([&](ivec3 cell) {
+			return placement::playerOccupies(cell, p.position(), p.height());
+		});
+		glm::ivec3 placed;
+		assert(world.raycastPlaceOne(p.eyePosition(), {-0.3f,-1.7f,0}, 5, STONE, placed));
+		assert(placed == glm::ivec3(0,30,-4));
+		world.setPlacementOccupancyTest({});
+		frames(p, 90);
+		assert(p.position().x > 1.299f && p.position().x < 1.3f && p.position().y == 31);
+		p._jumpCooldown = p._now - std::chrono::seconds(1);
+		p.keyStates[GLFW_KEY_SPACE] = true;
+		frames(p, 1);
+		assert(p.position().x > 1.3f && p.position().y > 31 && p._fallSpeed == 1.2f);
+		p.keyStates[GLFW_KEY_SPACE] = false;
+		p.keyStates[GLFW_KEY_D] = false;
+		frames(p, 35);
+		assert(p.position().y < 31);
+
+		// Release under a ceiling during ascent. The feet stay put until gravity acts.
+		p.setPosition({-1.5f,31.4f,-3.5f});
+		p._fallSpeed = p._deltaTime = 0;
+		assert(loader.setBlock({-1,-1}, {-2,33,-4}, STONE, true));
+		p.keyAction(GLFW_KEY_LEFT_SHIFT, 0, GLFW_RELEASE, 0);
+		p.updatePlayerStates();
+		assert(p.isSneaking() && p.boxFits(p.position()) && !p.boxFits(p.position(), PLAYER_HEIGHT));
+		assert(!placement::playerOccupies({-2,33,-4}, p.position(), p.height()));
+		frames(p, 60);
+		assert(!p.isSneaking() && p.position().y == 31 && std::abs(p.eyePosition().y - 32.62f) < 1e-4f);
+
+		// Start lowering while already on the way up under the same ceiling.
+		p.setPosition({-1.5f,31.18f,-3.5f});
+		p._fallSpeed = 1.2f;
+		p.keyAction(GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS, 0);
+		frames(p, 1, 40);
+		assert(p.position().y > 31.4f && camera.getWorldPosition().y <= 33.0f - NEAR_PLANE);
+		frames(p, 30);
+		assert(p.position().y == 31 && std::abs(p.eyePosition().y - 32.27f) < 1e-4f);
+	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
 		loader.loadChunk(0, 0, 0, {-1, -1}, 1);
@@ -205,7 +281,7 @@ struct PlayerHitboxTest {
 		assert(player.boxFits({-4.5f, 33.15f, -4.5f}));
 
 		// Ground: the highest block under any corner of the footprint.
-		auto ground = [&](float x) { return player.groundUnder({x, 31.0f + EYE_HEIGHT, -4.5f}).height; };
+		auto ground = [&](float x) { return player.groundUnder({x, 31.0f, -4.5f}).height; };
 		assert(ground(-4.5f) == 30);
 		assert(ground(-1.9f) == 30); // center over the pit, box still on the ledge
 		assert(ground(-1.5f) == 28);
@@ -238,5 +314,6 @@ int main() {
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::walking(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore, diagonal" << std::endl;
+	PlayerHitboxTest::sneaking(world, camera);
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore, diagonal, sneak, bridging" << std::endl;
 }
