@@ -46,7 +46,7 @@ static int chunkOf(int block) { return int(std::floor(float(block) / float(CHUNK
 
 static bool passable(BlockType b)
 {
-	return b == AIR || isLiquid(b) || isFlower(b);
+	return b == AIR || isLiquid(b) || isFlower(b) || isClimbable(b);
 }
 
 // True if no solid block overlaps the hitbox standing at feet.
@@ -141,6 +141,7 @@ void Player::updatePlayerStates()
 	updateWaterImmersion();
 	_waterCurrent = glm::vec3(0.0f);
 	if (!_gravity) {
+		_climbing = false;
 		_swimming=false;
 		_swimmingInLava=false;
 		_currentVelocity = glm::vec3(0.0f);
@@ -237,6 +238,24 @@ bool Player::slideIntoGap(const glm::vec3 &worldMove)
 	return false;
 }
 
+// Clamp a blocked single-axis step to the last representable free position.
+// A gap left by a long frame could otherwise break contact on the next short one.
+glm::vec3 Player::stopAtContact(glm::vec3 blocked)
+{
+	glm::vec3 free = _position;
+	// Usually we're already flush against the same wall as last frame.
+	glm::vec3 probe = free;
+	for (int axis = 0; axis < 3; ++axis)
+		probe[axis] = std::nextafter(free[axis], blocked[axis]);
+	if (!boxFits(probe)) return free;
+	for (;;) {
+		const glm::vec3 mid = (free + blocked) * 0.5f;
+		if (mid == free || mid == blocked) return free;
+		if (boxFits(mid)) free = mid;
+		else blocked = mid;
+	}
+}
+
 // Divides every move into smaller steps if necessary typically if the player goes very
 // fast to avoid block skips
 bool Player::tryMoveStepwise(const glm::vec3 &moveVec, float stepSize)
@@ -259,7 +278,12 @@ bool Player::tryMoveStepwise(const glm::vec3 &moveVec, float stepSize)
 		const glm::vec3 allowed = offset.y == 0.0f ? clampToEdge(move) : move;
 		if (!boxFits(_position + allowed))
 		{
-			if (offset.y == 0.0f)
+			// A step can be wider than a vine. Finish the approach flush
+			// against its support so the next frame can register contact.
+			const int face = move.x != 0 ? (move.x < 0 ? 0 : 2) : (move.z < 0 ? 1 : 3);
+			if (_climbing || (offset.y == 0 && (_nearVineFaces & (1u << face))))
+				setPosition(stopAtContact(_position + allowed));
+			else if (offset.y == 0.0f)
 				slideIntoGap(allowed);
 			return false;
 		}
@@ -324,7 +348,71 @@ void Player::findMoveRotationSpeed()
 		_rotationSpeed = ROTATION_SPEED * _deltaTime;
 }
 
-// Player states updaters
+// Sweep the footprint down to the proposed landing so even a fast fall
+// catches a single hanging block. A grip replaces gravity for this frame.
+bool Player::updateClimbing(float ground, float fallingY)
+{
+	const Footprint bounds(_position);
+	const float feet = _position.y;
+	int bottom = int(std::floor(std::min(feet, std::max(ground, fallingY))));
+	// Keep a held grip at the very top until we step onto the ledge.
+	if (_climbing && feet > ground && feet == std::floor(feet)) bottom = std::min(bottom, int(feet) - 1);
+	const int head = int(std::ceil(double(feet) + height())) - 1;
+	constexpr glm::ivec3 outward[] = {{1,0,0}, {0,0,1}, {-1,0,0}, {0,0,-1}};
+	int top = 0;
+	glm::vec3 move(0.0f);
+	bool pushing = false;
+	_nearVineFaces = 0;
+	for (int y = head; y >= bottom; --y)
+	for (int x = bounds.x0; x <= bounds.x1; ++x)
+	for (int z = bounds.z0; z <= bounds.z1; ++z) {
+		const glm::ivec3 cell(x,y,z);
+		const auto block = _chunkMgr.getBlock({chunkOf(x),chunkOf(z)}, cell);
+		if (!isClimbable(block)) continue;
+		const int face = climbableFace(block);
+		const glm::ivec3 normal = outward[face];
+		const glm::ivec3 wall = cell - normal;
+		const float gap = glm::dot(_position - glm::vec3(cell) - 0.5f, glm::vec3(normal))
+			+ 0.5f - PLAYER_WIDTH * 0.5f;
+		if (isVine(block) && gap >= VINE_THICKNESS) {
+			if (!passable(_chunkMgr.getBlock({chunkOf(wall.x),chunkOf(wall.z)}, wall)))
+				_nearVineFaces |= 1u << face;
+			continue;
+		}
+		if (!top) {
+			top = y + 1;
+			// Ignore walls below the first contact on a long descent.
+			bottom = std::min(y, int(std::floor(feet)));
+			if (_sprinting) {
+				_sprinting = false;
+				_moveSpeed = MOVEMENT_SPEED * _deltaTime * swimmingMoveScale(true, _swimming, _swimmingInLava);
+			}
+			const movedir input = horizontalInput();
+			move = legacyToWorld(_cam.getForwardVector() * input.forward
+				+ _cam.getStrafeVector() * input.strafe);
+		}
+		if (pushing || keyStates[GLFW_KEY_SPACE]) continue;
+		if (passable(_chunkMgr.getBlock({chunkOf(wall.x),chunkOf(wall.z)}, wall))) continue;
+		const float toward = -glm::dot(move, glm::vec3(normal));
+		pushing = toward > 1e-6f && gap <= toward + 1e-5f;
+	}
+	if (!top) return false;
+
+	constexpr float climbSpeed = 2.35f, slideSpeed = 1.5f; // blocks per second
+	const bool rise = keyStates[GLFW_KEY_SPACE] || pushing;
+	const float speed = rise ? climbSpeed : keyStates[GLFW_KEY_LEFT_SHIFT] ? 0.0f : -slideSpeed;
+	const float start = std::min(feet, float(top));
+	// Only the fraction of the frame after catching the vine uses grip speed.
+	const float dt = feet > start ? _deltaTime * (start - fallingY) / (feet - fallingY) : _deltaTime;
+	glm::vec3 next = _position;
+	next.y = std::clamp(start + speed * dt, ground, float(top));
+	if (next.y > feet && !boxFits(next)) next = stopAtContact(next);
+	_fallSpeed = 0.0f;
+	_falling = next.y > ground;
+	setPosition(next);
+	return true;
+}
+
 void Player::updateFalling(int blockHeight)
 {
 	const float ground = blockHeight + 1.0f;
@@ -340,6 +428,8 @@ void Player::updateFalling(int blockHeight)
 		: (_fallSpeed < 0.0f ? 0.6f : 1.0f);
 	glm::vec3 next = _position;
 	next.y += _fallSpeed * _deltaTime * LEGACY_MOVE_SCALE * scale;
+	_climbing = _gravity && updateClimbing(ground, next.y);
+	if (_climbing) return;
 	if (next.y > _position.y && !boxFits(next)) {
 		_fallSpeed = 0.0f;
 		return;
@@ -370,31 +460,25 @@ void Player::updateSwimming(BlockType block)
 
 void Player::updateJumping()
 {
-	_jumping = _gravity && !_falling && keyStates[GLFW_KEY_SPACE] && _now > _jumpCooldown && !_swimming;
+	_jumping = _gravity && !_climbing && !_falling && keyStates[GLFW_KEY_SPACE] && _now > _jumpCooldown && !_swimming;
 }
 
 
+movedir Player::horizontalInput() const
+{
+	movedir input;
+	input.forward = float(keyStates[GLFW_KEY_W] - keyStates[GLFW_KEY_S]);
+	input.strafe = float(keyStates[GLFW_KEY_A] - keyStates[GLFW_KEY_D]);
+	float speed = _moveSpeed * (_sneaking ? 0.3f : 1.0f);
+	if (input.forward && input.strafe) speed *= float(M_SQRT1_2);
+	input.forward *= speed;
+	input.strafe *= speed;
+	return input;
+}
+
 void Player::updatePlayerDirection()
 {
-	_playerDir = {0};
-
-	// Build direction once
-	if (keyStates[GLFW_KEY_W])
-		_playerDir.forward += _moveSpeed;
-	if (keyStates[GLFW_KEY_A])
-		_playerDir.strafe += _moveSpeed;
-	if (keyStates[GLFW_KEY_S])
-		_playerDir.forward += -_moveSpeed;
-	if (keyStates[GLFW_KEY_D])
-		_playerDir.strafe += -_moveSpeed;
-	if (_playerDir.forward != 0.0f && _playerDir.strafe != 0.0f) { // diagonal: same speed as straight
-		_playerDir.forward *= float(M_SQRT1_2);
-		_playerDir.strafe *= float(M_SQRT1_2);
-	}
-	if (_sneaking) {
-		_playerDir.forward *= 0.3f;
-		_playerDir.strafe *= 0.3f;
-	}
+	_playerDir = horizontalInput();
 	if (!_gravity && keyStates[GLFW_KEY_SPACE])
 		_playerDir.up += -_moveSpeed;
 	if (!_gravity && keyStates[GLFW_KEY_LEFT_SHIFT])
@@ -416,7 +500,7 @@ void Player::updateMovement()
 
 	if (_gravity)
 	{
-		if (_swimming) {
+		if (_swimming && !_climbing) {
 			float worldX = -moveVec.x, worldZ = -moveVec.z;
 			resistSwimmingCurrent(worldX, worldZ, _waterCurrent.x, _waterCurrent.z);
 			moveVec.x = -worldX;
@@ -484,7 +568,7 @@ void Player::updateDeltaTime(float &newDelta)
 void Player::updateSwimSpeed()
 {
 	// Water tweaks; crawling holds its depth, the look direction steers it.
-	if (isCrawling())
+	if (_climbing || isCrawling())
 		_fallSpeed = 0.0f;
 	else if (_swimming)
 	{
@@ -520,7 +604,7 @@ bool Player::isPlacing() const { return _placing; }
 
 // Toggles
 void Player::toggleSprint() {
-	if (!_sneaking && !keyStates[GLFW_KEY_LEFT_SHIFT]) _sprinting = !_sprinting;
+	if (!_climbing && !_sneaking && !keyStates[GLFW_KEY_LEFT_SHIFT]) _sprinting = !_sprinting;
 }
 void Player::toggleGravity() {
 	_gravity = !_gravity;

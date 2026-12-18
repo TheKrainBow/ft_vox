@@ -11,12 +11,19 @@ static inline bool isSolidDeletable(BlockType b) {
 	return (b != AIR && (!isLiquid(b) || waterlogged(b)) && b != BEDROCK);
 }
 
-// Only the lowest eighth of a snow voxel can be targeted. Check the lowest
-// point reached before the DDA exits this cell or runs out of reach.
-static bool hitsSnowLayer(int y, float originY, float dirY, float entry, const vec3& next, float reach) {
+// The DDA already bounds the other two axes. Check the point closest to
+// the thin face between cell entry and the end of the reachable ray.
+static bool hitsShape(BlockType block, const ivec3& cell, const vec3& origin, const vec3& dir,
+	float entry, const vec3& next, float reach)
+{
+	if (block != SNOW_LAYER && !isVine(block)) return true;
+	const int axis = block == SNOW_LAYER ? 1 : ((block - VINE) % 2) * 2;
+	const bool high = isVine(block) && block >= VINE + 2;
 	const float exit = std::min({next.x, next.y, next.z, reach});
-	const float lowest = originY + dirY * (dirY < 0.f ? exit : entry);
-	return lowest <= float(y) + SNOW_LAYER_HEIGHT;
+	const float t = (high ? dir[axis] > 0 : dir[axis] < 0) ? exit : entry;
+	const float local = (origin[axis] - cell[axis]) + dir[axis] * t;
+	if (block == SNOW_LAYER) return local <= SNOW_LAYER_HEIGHT;
+	return (high ? 1.0f - local : local) <= VINE_THICKNESS;
 }
 
 // Any plant-like block that obeys the flowerPlaceCondition rules
@@ -93,7 +100,7 @@ bool Raycaster::raycastHit(const glm::vec3& originWorld,
 			(int)std::floor((float)voxel.z / (float)CHUNK_SIZE)
 		);
 		BlockType b = _chunkLoader.getBlock(chunkPos, voxel);
-		if (isSolidDeletable(b) && (b != SNOW_LAYER || hitsSnowLayer(voxel.y, ro.y, dir.y, t, tMaxV, maxDistance))) {
+		if (isSolidDeletable(b) && hitsShape(b, voxel, ro, dir, t, tMaxV, maxDistance)) {
 			outBlock = voxel;
 			return true;
 		}
@@ -165,7 +172,7 @@ BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
 		);
 		BlockType b = _chunkLoader.getBlock(chunkPos, voxel);
 		if ((isSolidDeletable(b) || (includeWaterSources && (b == WATER || isLava(b)))) &&
-			(b != SNOW_LAYER || hitsSnowLayer(voxel.y, ro.y, dir.y, t, tMaxV, maxDistance))) {
+			hitsShape(b, voxel, ro, dir, t, tMaxV, maxDistance)) {
 			outBlock = voxel;
 			return b;
 		}
@@ -342,7 +349,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 		BlockType b = _chunkLoader.getBlock(chunkPos, voxel);
 
 		if (b != BEDROCK && !isSolidDeletable(b)) continue;
-		if (b == SNOW_LAYER && !hitsSnowLayer(voxel.y, ro.y, dir.y, t, tMaxV, maxDistance)) continue;
+		if (!hitsShape(b, voxel, ro, dir, t, tMaxV, maxDistance)) continue;
 		const bool replaceFlower = isFlower(b) && block != AIR && !isFlower(block);
 		const ivec3 target = replaceFlower ? voxel : prev;
 		const ivec2 placeChunk(glm::floor(glm::dvec2(target.x, target.z) / double(CHUNK_SIZE)));

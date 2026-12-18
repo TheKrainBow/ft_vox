@@ -45,6 +45,19 @@ int main() {
     assert(raycaster.raycastHitFetch({1.5f, 1.1f, 2.02f}, {1, 0, 0}, 5.f, hit) == SNOW_LAYER);
     assert(!raycaster.raycastHit({2.5f, 1.9f, 2.5f}, {0, -1, 0}, .5f, hit));
     assert(raycaster.raycastHitFetch({2.5f, 1.9f, 2.5f}, {0, -1, 0}, 1.f, hit) == SNOW_LAYER);
+    // Look through the empty part of the vine cell, then along its thin strip.
+    for (int face = 0; face < 4; ++face) {
+        assert(loader.setBlock({0, 0}, {2, 1, 2}, VINE + face, false));
+        glm::vec3 origin(2.5f, 1.8f, 2.5f);
+        assert(!raycaster.raycastHit(origin, {0,-1,0}, .6f, hit));
+        const int axis = (face % 2) * 2;
+        glm::vec3 toward(0);
+        toward[axis] = face < 2 ? -1.f : 1.f;
+        assert(!raycaster.raycastHit(origin, toward, .4f, hit));
+        assert(raycaster.raycastHitFetch(origin, toward, .48f, hit) == VINE + face);
+        origin[axis] += toward[axis] * .48f;
+        assert(raycaster.raycastHit(origin, {0,-1,0}, .6f, hit));
+    }
     // Empty space above the generated terrain remains a miss too.
     assert(!raycaster.raycastHit({1.5f, 10000.5f, 2.5f}, {1, 0, 0}, 5.0f, hit));
     std::cout << "Below-bedrock block lookup and raycast checks passed\n";

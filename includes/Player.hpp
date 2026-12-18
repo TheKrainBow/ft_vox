@@ -29,6 +29,8 @@ private:
 	bool _falling;
 	bool _swimming;
 	bool _jumping;
+	bool _climbing = false;
+	unsigned _nearVineFaces = 0;
 	LiquidImmersion _eyeImmersion;
 	bool _swimmingInLava = false;
 	float _submerged = 0.0f; // liquid depth over the body, feet to eyes
@@ -117,12 +119,15 @@ private:
 	void updateStance();
 	bool hasSupport(const glm::vec3 &feet);
 	glm::vec3 clampToEdge(glm::vec3 move);
+	glm::vec3 stopAtContact(glm::vec3 blocked);
 	bool slideIntoGap(const glm::vec3 &worldMove);
 	bool boxFits(const glm::vec3 &feet) { return boxFits(feet, height()); }
 	bool boxFits(const glm::vec3 &feet, float boxHeight);
 	TopBlock groundUnder(const glm::vec3 &feet);
 
 	// Udate player states
+	movedir horizontalInput() const;
+	bool updateClimbing(float ground, float fallingY);
 	void updateFalling(int blockHeight);
 	void updateSwimming(BlockType block);
 	void updateJumping();

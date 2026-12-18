@@ -222,7 +222,7 @@ TopBlock Chunk::getFirstSolidBelow(int localX, int startLocalY, int localZ, int 
 			const uint8_t block = sub->getBlock({localX, y, localZ});
 			// Ignore decorative plants for collision/ground detection
 			if (block != AIR && !isLiquid(block) &&
-				!isFlower(block)) {
+				!isFlower(block) && !isClimbable(block)) {
 				return { subY * CHUNK_SIZE + y, static_cast<char>(block), {0.0, 0.0} };
 			}
 		}

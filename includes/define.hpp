@@ -113,7 +113,11 @@ constexpr bool isAcaciaLog(char b) { return b == SAVANNAH_LOG || b == SAVANNAH_L
 constexpr char JUNGLE_LOG = 'J', JUNGLE_LEAF = 'K', JUNGLE_PLANKS = 'U', FERN = 'F';
 // Outward direction from the support: +X, +Z, -X, -Z.
 constexpr char VINE = 90;
+constexpr float VINE_THICKNESS = 0.05f;
 constexpr bool isVine(char b) { return b >= VINE && b < VINE + 4; }
+// Climbable faces use the same outward directions as vines. -1 means no grip.
+constexpr int climbableFace(char b) { return isVine(b) ? b - VINE : -1; }
+constexpr bool isClimbable(char b) { return climbableFace(b) >= 0; }
 constexpr bool isTreeLog(char b) { return b == SPRUCE_LOG || b == OAK_LOG || isAcaciaLog(b) || b == JUNGLE_LOG; }
 constexpr bool isLeaf(char block) { return block == LEAF || block == SAVANNAH_LEAF || block == JUNGLE_LEAF; }
 # define CACTUS 'k'

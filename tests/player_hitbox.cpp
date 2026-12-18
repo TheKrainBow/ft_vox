@@ -144,6 +144,98 @@ struct PlayerHitboxTest {
 			if (i % 3 == 0) p.updateSwimSpeed(); // 20 Hz ticks
 		}
 	}
+	static void climbing(ChunkManager &world, Camera &camera) {
+		auto &loader = world._chunkLoader;
+		camera.rotate(-camera.getAngles().x, -camera.getAngles().y, 1.0);
+		auto block = [&](int x, int y, int z, char b) {
+			assert(loader.setBlock({-1,-1}, {x,y,z}, b, true));
+		};
+		room(loader);
+		for (int y = 31; y <= 33; ++y) block(-6,y,-5,VINE + 1);
+		for (int fps : {10, 30, 60, 144}) {
+			Player p(camera, world);
+			// Only the edge of the box overlaps the freely hanging strand.
+			p.setPosition({-4.8f,31,-4.68f});
+			p.toggleSprint();
+			p.keyStates[GLFW_KEY_SPACE] = true;
+			frames(p,fps,fps);
+			assert(p._climbing && !p.isSprinting() && !p._jumping);
+			assert(std::abs(p.position().y - 33.35f) < .001f);
+			frames(p,fps,fps);
+			assert(p.position().y == 34 && p.boxFits(p.position()));
+			p.keyStates[GLFW_KEY_SPACE] = false;
+			frames(p,fps,fps);
+			assert(std::abs(p.position().y - 32.5f) < .001f);
+			p.keyStates[GLFW_KEY_LEFT_SHIFT] = true;
+			float held = p.position().y;
+			frames(p,fps,fps);
+			assert(p.position().y == held && p._fallSpeed == 0 && p.isSneaking());
+			p.keyStates[GLFW_KEY_D] = true;
+			frames(p,fps/2,fps);
+			assert(!p._climbing && p.position().x > -4.1f && p.position().y < held);
+		}
+		// A hanging strand has no backing wall to push against.
+		Player hanging(camera,world);
+		hanging.setPosition({-5.5f,32,-4.68f});
+		hanging.keyStates[GLFW_KEY_W] = true;
+		frames(hanging,2,30);
+		assert(hanging.position().y < 32 && hanging.position().z < -4.68f);
+		block(-6,34,-5,STONE);
+		hanging.releaseKeys();
+		hanging.keyStates[GLFW_KEY_SPACE] = true;
+		frames(hanging,10,10);
+		float ceiling = hanging.position().y;
+		assert(std::abs(ceiling + PLAYER_HEIGHT - 34) < .001f);
+		frames(hanging,30,30);
+		assert(hanging.position().y == ceiling && hanging.boxFits(hanging.position()));
+
+		// At speed we can pass a whole vine in a single frame.
+		room(loader);
+		block(-6,31,-5,VINE);
+		Player fall(camera,world);
+		fall.setPosition({-5.68f,34,-4.5f});
+		fall._fallSpeed = -8;
+		fall.keyStates[GLFW_KEY_LEFT_SHIFT] = true;
+		frames(fall,2,10);
+		assert(fall.position().y == 32 && fall._fallSpeed == 0);
+		bool gravity = false;
+		fall.setGravity(gravity);
+		frames(fall,1,10);
+		assert(!fall._climbing && fall.position().y < 32);
+
+		// Approach each supporting face, crest it and walk onto the platform.
+		const glm::ivec3 normals[] = {{1,0,0},{0,0,1},{-1,0,0},{0,0,-1}};
+		const int keys[] = {GLFW_KEY_A, GLFW_KEY_W, GLFW_KEY_D, GLFW_KEY_S};
+		for (int face = 0; face < 4; ++face) {
+			room(loader);
+			const glm::ivec3 n = normals[face];
+			for (int y = 31; y <= 33; ++y) {
+				block(-6,y,-6,VINE + face);
+				for (int d = 1; d <= 4; ++d) block(-6-n.x*d,y,-6-n.z*d,STONE);
+			}
+			// A 0.6-wide body catches at 0.34 from the wall, but misses at 0.36.
+			for (float distance : {0.34f, 0.36f, 0.5f}) {
+				Player p(camera,world);
+				p.setPosition(glm::vec3(-5.5f,32,-5.5f) + glm::vec3(n) * (distance - 0.5f));
+				p.keyStates[GLFW_KEY_SPACE] = true;
+				p.toggleSprint();
+				frames(p,1);
+				assert(p._climbing == (distance < .35f));
+				assert(p.isSprinting() == !p._climbing);
+			}
+			for (int fps : {10, 30, 60, 144, 0}) {
+				Player p(camera,world);
+				p.setPosition(glm::vec3(-5.5f,31,-5.5f) + glm::vec3(n));
+				p.keyStates[keys[face]] = true;
+				for (int i = 0; i < (fps ? fps * 2 : 36); ++i) {
+					float before = p.position().y;
+					frames(p,1,fps ? fps : (i % 2 ? 144 : 10));
+					assert(p.position().y >= before && p.boxFits(p.position()));
+				}
+				assert(!p._climbing && p.position().y == 34 && !p._falling);
+			}
+		}
+	}
 	static void shore(ChunkManager &world, Camera &camera, Player &p) {
 		ChunkLoader &loader = world._chunkLoader;
 		// On the bank's edge, the body's middle over the water: standing, not swimming.
@@ -315,5 +407,6 @@ int main() {
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::walking(world, camera);
 	PlayerHitboxTest::sneaking(world, camera);
-	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore, diagonal, sneak, bridging" << std::endl;
+	PlayerHitboxTest::climbing(world, camera);
+	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore, diagonal, sneak, bridging, vines" << std::endl;
 }

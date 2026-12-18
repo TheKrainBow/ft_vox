@@ -4019,8 +4019,8 @@ void StoneEngine::renderAimHighlight()
 	else if (isVine(hitBlock))
 	{
 		const int axis = (hitBlock - VINE) % 2 == 0 ? 0 : 2;
-		bboxScale[axis] = 0.05f;
-		if (hitBlock >= VINE + 2) bboxOffset[axis] += 0.95f;
+		bboxScale[axis] = VINE_THICKNESS;
+		if (hitBlock >= VINE + 2) bboxOffset[axis] += 1.0f - VINE_THICKNESS;
 	}
 	// Decorative plants (flowers/short grass) render as X-cross quads of width ~0.70m.
 	// Adapt the aim highlight to their smaller footprint so the wireframe hugs the plant.
