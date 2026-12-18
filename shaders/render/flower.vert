@@ -81,7 +81,7 @@ void main() {
 			}
 		}
 	}
-	int face = iType >> 9;
+	int face = (iType >> 9) & 7;
 	if (face != 0) {
 		// Collapse the second quad. Adjacent segments share their exact edges.
 		vec2 n = face == 1 ? vec2(1,0) : face == 2 ? vec2(0,1)
@@ -91,6 +91,14 @@ void main() {
 		if (gl_VertexID < 6) {
 			worldP.xz += vec2(-n.y, n.x) * (aUV.x - 0.5);
 			worldP.y += aUV.y;
+			// Only hanging vine edges have sway bits. Sample the breeze at
+			// the joint so the two segments sharing it move together.
+			int swayBit = aUV.y < .5 ? 12 : 13;
+			if (foliageSway && (iType & (1 << swayBit)) != 0) {
+				float phase = time * 1.35 + dot(iPosRot.xz, vec2(.37, .23)) + worldP.y * .48;
+				worldP.xz += vec2(-n.y, n.x) * (.085 * sin(phase))
+					+ n * (.018 * cos(phase * 1.6));
+			}
 		}
 	}
 

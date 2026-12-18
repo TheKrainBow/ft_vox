@@ -3421,7 +3421,23 @@ int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 		return wallFan(block) ? layer | ((1 + wallDirection(block)) << 9) : layer;
 	}
 	// Bits 9..11 select one of four vine faces (zero for crossed plants).
-	if (isVine(block)) return _layerVine | ((1 + block - VINE) << 9);
+	if (isVine(block)) {
+		constexpr ivec3 outward[] = {{1,0,0}, {0,0,1}, {-1,0,0}, {0,0,-1}};
+		const ivec3 wall = cell - outward[block - VINE];
+		const ivec2 column = LeafDecay::column(wall);
+		auto attached = [&](int dy) {
+			const auto b = _world->chunkMgr.getBlock(column, wall + ivec3(0,dy,0));
+			return b != AIR && !isFlower(b) && !isLiquid(b);
+		};
+		// Pin both ends of a supported segment, including the shared edges
+		// of its neighbours. Bits 12 and 13 let the bottom and top sway.
+		int type = _layerVine | ((1 + block - VINE) << 9);
+		if (!attached(0)) {
+			if (!attached(-1)) type |= 1 << 12;
+			if (!attached(1)) type |= 1 << 13;
+		}
+		return type;
+	}
 	switch (block) {
 		case FERN: return _layerFern;
 		case FLOWER_POPPY: return _layerPoppy;

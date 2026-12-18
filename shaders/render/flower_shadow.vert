@@ -43,7 +43,7 @@ void main()
 			}
 		}
 	}
-	int face = iType >> 9;
+	int face = (iType >> 9) & 7;
 	if (face != 0) {
 		// Collapse the second quad. Adjacent segments share their exact edges.
 		vec2 n = face == 1 ? vec2(1,0) : face == 2 ? vec2(0,1)

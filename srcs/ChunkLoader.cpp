@@ -1448,6 +1448,23 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
 
 	// Only player actions count as modifications for eviction protection UI
 	if (byPlayer && !chunk->getModified()) { chunk->setAsModified(); ++_modifiedCount; }
+	// A wall edit can pin or release a hanging vine without changing the
+	// vine blocks. Refresh just the affected face and its two shared edges.
+	auto supportsVine = [](char b) { return b != AIR && !isFlower(b) && !isLiquid(b); };
+	if (!spill && supportsVine(previous) != supportsVine(value)) {
+		constexpr ivec3 outward[] = {{1,0,0}, {0,0,1}, {-1,0,0}, {0,0,-1}};
+		for (int face = 0; face < 4; ++face) {
+			const auto vine = worldPos + outward[face];
+			const auto column = LeafDecay::column(vine);
+			if (getBlock(column, vine) != VINE + face) continue;
+			for (int dy : {-1, 0, 1}) {
+				const auto cell = vine + ivec3(0,dy,0);
+				if (getBlock(column, cell) != VINE + face) continue;
+				std::lock_guard<std::mutex> lk(_flowersMutex);
+				_flowerEdits.push_back({cell, BlockType(VINE + face)});
+			}
+		}
+	}
 	if (isFlower(previous) || isFlower(value)) {
 		// Columns not displayed get their plants from the scan when they are.
 		// shortcut: a displayed layer not scanned yet can get its plant twice (edit, then
