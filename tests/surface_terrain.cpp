@@ -19,24 +19,35 @@ int main() {
 	std::queue<DisplayData*> solids, transparent;
 	ChunkLoader host(42, camera, pool, chrono, &running, draw, solids, transparent);
 
-	// The warm ocean baseline here crosses a raised bank. Check the actual
-	// beach blocks on both sides of the waterline, including their backing.
-	{
-		ivec2 pos(-285, -258);
+	// Raised banks in each ocean biome cross the waterline in these chunks.
+	// Check the generated blocks, including the sandstone under shallow sand.
+	const struct { Biome biome; ivec2 pos; } banks[] = {
+		{OCEAN, {102, -375}}, {WARM_OCEAN, {-285, -258}},
+		{LUKEWARM_OCEAN, {-183, -368}}, {COLD_OCEAN, {-327, -345}},
+		{FROZEN_OCEAN, {366, -320}}, {DEEP_LUKEWARM_OCEAN, {-235, -321}},
+		{DEEP_OCEAN, {-286, -330}}, {DEEP_COLD_OCEAN, {297, 191}},
+		{DEEP_FROZEN_OCEAN, {-365, 185}}
+	};
+	for (auto [biome, pos] : banks) {
 		auto* map = terrain.getPerlinMap(pos);
 		Chunk chunk(pos, map, caves, host, pool, 1);
 		auto layer = chunk.generateLayer(OCEAN_HEIGHT / CHUNK_SIZE);
 		int dry = 0, wet = 0, backed = 0;
 		for (int i = 0; i < CHUNK_SIZE * CHUNK_SIZE; ++i) {
 			const int top = int(map->heightMap[i]);
-			if (map->biomeMap[i] != WARM_OCEAN || top <= OCEAN_HEIGHT - 5 ||
+			if (map->biomeMap[i] != biome || top <= OCEAN_HEIGHT - 5 ||
 				top / CHUNK_SIZE != OCEAN_HEIGHT / CHUNK_SIZE) continue;
 			auto block = [&](int y) {
 				return layer->getBlock({i % CHUNK_SIZE, y % CHUNK_SIZE, i / CHUNK_SIZE});
 			};
-			assert(block(top) == SAND);
-			if (top >= OCEAN_HEIGHT) ++dry;
+			const bool above = top >= OCEAN_HEIGHT;
+			if (above) ++dry;
 			else ++wet;
+			if (above && ocean::profile(biome).frozen) {
+				assert(block(top) == SNOW);
+				continue;
+			}
+			assert(block(top) == SAND);
 			const int base = top - map->seaAt(i).layers;
 			if (base / CHUNK_SIZE == top / CHUNK_SIZE && map->gapsAt(i).empty()) {
 				if (isOre(block(base))) continue;

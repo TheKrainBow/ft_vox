@@ -1,7 +1,7 @@
 [next]
 
 World
-• Warm ocean beaches now continue across the waterline, with sandstone showing through on steep banks.
+• Sandy beaches now continue across the waterline in all non-frozen oceans, with sandstone showing through on steep banks.
 
 Display
 • Reduced shadow flicker when flying, especially around trees.

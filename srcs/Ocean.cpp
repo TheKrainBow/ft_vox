@@ -222,11 +222,10 @@ void NoiseGenerator::buildOcean(PerlinMap *map) {
 				col.layers = 2 + int(3 * std::clamp(.5 + singleNoise(p.x * .045, p.y * .045), 0., 1.));
 				continue;
 			}
-			if (depth <= 0 && b != WARM_OCEAN) continue;
 			auto field = [&](double scale, double offset) {
 				return singleNoise(p.x * scale + offset, p.y * scale - offset);
 			};
-			// Relief can raise warm ocean banks above sea level. Thin the sand
+			// Relief can raise ocean banks above sea level. Thin the sand
 			// uphill so steep faces expose the sandstone underneath.
 			const int layers = profile.layers + int(4 * field(.076, 5.1));
 			col.layers = std::max(1, layers + std::min(depth, 0) / 2);
@@ -240,10 +239,9 @@ void NoiseGenerator::buildOcean(PerlinMap *map) {
 						   : patch < -.5 ? DIRT
 						   : patch > .31 ? (profile.sediment == SAND ? SAND : GRAVEL)
 										 : profile.sediment;
+			// Keep the shallow sand continuous even over a steep shelf.
 			if (depth < 5) col.sediment = SAND;
-			const bool sandyBank = b == WARM_OCEAN && depth < 5;
-			if ((!sandyBank && !map->gapsAt(i).empty()) ||
-				(step == 1 && depth >= 5 && std::abs(field(.031, 17.2)) > .31)) {
+			else if (!map->gapsAt(i).empty() || (step == 1 && std::abs(field(.031, 17.2)) > .31)) {
 				for (auto d : sides) {
 					int j = local(p + d);
 					double neighbor = j < 0 ? getSurfaceColumn(p + d).top : map->heightMap[j];
