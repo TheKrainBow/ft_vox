@@ -222,19 +222,28 @@ void NoiseGenerator::buildOcean(PerlinMap *map) {
 				col.layers = 2 + int(3 * std::clamp(.5 + singleNoise(p.x * .045, p.y * .045), 0., 1.));
 				continue;
 			}
-			if (depth <= 0) continue;
-			warm |= profile.reef;
+			if (depth <= 0 && b != WARM_OCEAN) continue;
 			auto field = [&](double scale, double offset) {
 				return singleNoise(p.x * scale + offset, p.y * scale - offset);
 			};
+			// Relief can raise warm ocean banks above sea level. Thin the sand
+			// uphill so steep faces expose the sandstone underneath.
+			const int layers = profile.layers + int(4 * field(.076, 5.1));
+			col.layers = std::max(1, layers + std::min(depth, 0) / 2);
+			if (depth <= 0) {
+				col.sediment = SAND;
+				continue;
+			}
+			warm |= profile.reef;
 			const double patch = field(.044, 31.7) + .33 * field(.113, 8.2);
 			col.sediment = patch > .49	 ? CLAY
 						   : patch < -.5 ? DIRT
 						   : patch > .31 ? (profile.sediment == SAND ? SAND : GRAVEL)
 										 : profile.sediment;
-			col.layers = std::max(1, profile.layers + int(4 * field(.076, 5.1)));
 			if (depth < 5) col.sediment = SAND;
-			if (!map->gapsAt(i).empty() || (step == 1 && depth > 4 && std::abs(field(.031, 17.2)) > .31)) {
+			const bool sandyBank = b == WARM_OCEAN && depth < 5;
+			if ((!sandyBank && !map->gapsAt(i).empty()) ||
+				(step == 1 && depth >= 5 && std::abs(field(.031, 17.2)) > .31)) {
 				for (auto d : sides) {
 					int j = local(p + d);
 					double neighbor = j < 0 ? getSurfaceColumn(p + d).top : map->heightMap[j];

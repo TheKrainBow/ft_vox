@@ -1,5 +1,8 @@
 [next]
 
+World
+• Warm ocean beaches now continue across the waterline, with sandstone showing through on steep banks.
+
 Display
 • Fixed visible rings around the player in ground fog.
 • Smoothed the bands in sunlight streaming through trees.

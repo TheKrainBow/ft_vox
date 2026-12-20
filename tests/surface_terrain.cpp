@@ -19,6 +19,34 @@ int main() {
 	std::queue<DisplayData*> solids, transparent;
 	ChunkLoader host(42, camera, pool, chrono, &running, draw, solids, transparent);
 
+	// The warm ocean baseline here crosses a raised bank. Check the actual
+	// beach blocks on both sides of the waterline, including their backing.
+	{
+		ivec2 pos(-285, -258);
+		auto* map = terrain.getPerlinMap(pos);
+		Chunk chunk(pos, map, caves, host, pool, 1);
+		auto layer = chunk.generateLayer(OCEAN_HEIGHT / CHUNK_SIZE);
+		int dry = 0, wet = 0, backed = 0;
+		for (int i = 0; i < CHUNK_SIZE * CHUNK_SIZE; ++i) {
+			const int top = int(map->heightMap[i]);
+			if (map->biomeMap[i] != WARM_OCEAN || top <= OCEAN_HEIGHT - 5 ||
+				top / CHUNK_SIZE != OCEAN_HEIGHT / CHUNK_SIZE) continue;
+			auto block = [&](int y) {
+				return layer->getBlock({i % CHUNK_SIZE, y % CHUNK_SIZE, i / CHUNK_SIZE});
+			};
+			assert(block(top) == SAND);
+			if (top >= OCEAN_HEIGHT) ++dry;
+			else ++wet;
+			const int base = top - map->seaAt(i).layers;
+			if (base / CHUNK_SIZE == top / CHUNK_SIZE && map->gapsAt(i).empty()) {
+				if (isOre(block(base))) continue;
+				assert(block(base) == SANDSTONE);
+				++backed;
+			}
+		}
+		assert(dry && wet && backed);
+	}
+
 	// One seed-42 density overhang in every biome, including submerged shelves.
 	const ivec2 sites[NB_BIOMES] = {{-2424,-5328}, {2563,-6115}, {-1896,-5856}, {-1848,-5904},
 		{-2376,-3576}, {-240,-11952}, {233,-5862}, {2543,-5976}, {3074,-5014},
