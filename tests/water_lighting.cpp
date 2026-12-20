@@ -453,7 +453,61 @@ void main() {
 	require(first - previous > .05f,"God rays must retain their brightness gradient");
 	require(largestStep < .0025f,"God rays show horizontal bands above a straight edge");
 	glDeleteProgram(active);
-	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, god rays, sprite and block edges and water GPU regressions passed\n";
+
+	// Uniform ground fog with a surface just either side of a march boundary.
+	// At unit density the optical depth must follow distance, even for short rays.
+	active = programFor("shaders/postProcess/clouds.frag");
+	glUseProgram(active);
+	glViewport(0,0,1,1);
+	glUniform1i(loc("quality"),2);
+	glUniform1i(loc("steps"),48);
+	glUniform1i(loc("fogEnabled"),1);
+	glUniform1f(loc("fogDensity"),1);
+	glUniform1f(loc("absorption"),.08f);
+	glUniform1f(loc("maxDistance"),128);
+	glUniform1f(loc("layerMax"),100);
+	glUniform1f(loc("shapeScale"),128);
+	glUniform1f(loc("regionSize"),256);
+	glUniform1f(loc("mapSize"),1);
+	glUniform2f(loc("weatherOrigin"),-128,-128);
+	glUniform2f(loc("terrainCorner"),128,128);
+	glUniform1f(loc("terrainExtent"),1);
+	glUniform3f(loc("cameraPos"),0,2,0);
+	glUniformMatrix3fv(loc("invViewRot"),1,GL_FALSE,identityRot);
+	glUniform1i(loc("depthTexture"),1);
+	glUniform1i(loc("liquidDepth"),1);
+	glActiveTexture(GL_TEXTURE1);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,1,1,0,GL_DEPTH_COMPONENT,GL_FLOAT,edge);
+	// Fog amount 1, depth 100, ground 0. The same texel bounds fog from 0 to 100.
+	const float fogRegion[] = {1,100,0,100};
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D,textures[2]);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,1,1,0,GL_RGBA,GL_FLOAT,fogRegion);
+	glUniform1i(loc("weatherC"),2);
+	glUniform1i(loc("weatherD"),2);
+	GLuint noise;
+	glGenTextures(1,&noise);
+	glActiveTexture(GL_TEXTURE3);
+	glBindTexture(GL_TEXTURE_3D,noise);
+	glTexImage3D(GL_TEXTURE_3D,0,GL_RGBA32F,1,1,1,0,GL_RGBA,GL_FLOAT,normal);
+	glUniform1i(loc("shapeNoise"),3);
+	glUniform1i(loc("detailNoise"),3);
+	for (float step : {2.f,3.f,4.f}) {
+		glUniform1f(loc("minStep"),step);
+		for (float distance : {.5f,step-.01f,step+.01f,2*step+.01f}) {
+			const float inverseProjection[] = {1,0,0,0,0,1,0,0,0,0,1,0,0,0,-distance,1};
+			glUniformMatrix4fv(loc("inverseProjection"),1,GL_FALSE,inverseProjection);
+			glUniform1ui(loc("frame"),unsigned(distance * 100));
+			glDrawArrays(GL_TRIANGLES,0,3);
+			float pixel[4]{};
+			glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,pixel);
+			require(std::abs(pixel[3] - (1 - std::exp(-.08f * distance))) < .0001f,
+				"Ground fog must stop at the surface without concentric steps");
+		}
+	}
+	glDeleteTextures(1,&noise);
+	glDeleteProgram(active);
+	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, god rays, ground fog, sprite and block edges and water GPU regressions passed\n";
 	glDeleteVertexArrays(1,&vao);
 	glDeleteFramebuffers(1,&fbo);
 	glDeleteTextures(8,textures);

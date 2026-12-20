@@ -142,7 +142,10 @@ void main()
 		// inside a layer in coarse steps (3x, cheap density) until one meets a cloud: then
 		// back one coarse step and on in fine steps, until a few fine ones find nothing.
 		float j = jitter();
-		float t = t0 + j * clamp(t0 * stepGrow, minStep, 64.0);
+		// In ground fog a surface can be closer than the first jittered sample.
+		// Start at the eye and jitter inside each interval, never past the surface.
+		bool nearFog = fogEnabled && t0 == 0.0;
+		float t = nearFog ? t0 : t0 + j * clamp(t0 * stepGrow, minStep, 64.0);
 		int samples = 0, misses = 0;
 		bool coarse = true;
 		for (int i = 0; i < 3 * steps && samples < steps && t < t1 && transmittance > 0.01; ++i) {
@@ -158,8 +161,11 @@ void main()
 				continue;
 			}
 			++samples;
-			float ts = t;
-			t += dt;
+			// A full final step would add a ring of opacity every minStep blocks.
+			float segment = nearFog ? min(dt, t1 - t) : dt;
+			float ts = nearFog ? t + j * segment : t;
+			if (nearFog) p = cameraPos + dir * ts;
+			t += segment;
 			detailFade = 1.0 - smoothstep(0.5, 0.8, ts / maxDistance);
 			sampleStep = dt;
 			float d = density(p, false);
@@ -169,7 +175,7 @@ void main()
 			}
 			misses = 0;
 			float extinction = d * absorption;
-			float stepT = exp(-extinction * dt);
+			float stepT = exp(-extinction * segment);
 			// Far samples barely show their self-shadowing: fewer light samples there.
 			float lightT = lightTransmittance(p, ts > 0.5 * maxDistance ? min(lightSteps, 3) : lightSteps);
 			float powder = 1.0 - exp(-40.0 * extinction);

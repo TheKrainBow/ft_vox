@@ -23,5 +23,12 @@ void main()
 		if (depth < 0.99999 && height * sign(layerOffset) < abs(layerOffset))
 			cloud = vec4(0.0);
 	}
-	FragColor = vec4(scene * (1.0 - cloud.a) + cloud.rgb, 1.0);
+	vec3 color = scene * (1.0 - cloud.a) + cloud.rgb;
+	// Inside the layer, shallow opacity gradients can round to visible contours
+	// on the 8-bit scene target. Dither by at most half a colour level.
+	if (layerOffset == 0.0 && cloud.a > 0.0 && cloud.a < 1.0) {
+		float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+		color += (noise - 0.5) / 255.0;
+	}
+	FragColor = vec4(color, 1.0);
 }
