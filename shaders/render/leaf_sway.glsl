@@ -2,6 +2,7 @@
 // is either zero or the full extent, even on a merged rectangle.
 uniform float time;
 uniform bool foliageSway;
+uniform float leafPhase;
 
 vec3 leafOffset(vec3 corner, vec3 worldCorner, float res, int direction, inout vec2 uv)
 {
@@ -9,7 +10,7 @@ vec3 leafOffset(vec3 corner, vec3 worldCorner, float res, int direction, inout v
 	if (!foliageSway) return inset * res;
 
 	// Sample before insetting so adjoining faces share a breeze across chunk seams.
-	float phase = dot(worldCorner, vec3(.23, .41, .17));
+	float phase = leafPhase + dot(worldCorner, vec3(.23, .41, .17));
 	vec2 wind = sin(vec2(1.2, .93) * time + vec2(phase, phase + 1.7));
 	// Project horizontal motion onto the face's UV axes, including mirrored sides.
 	vec2 flow = direction < 2 ? vec2(direction == 1 ? -wind.x : wind.x, 0)

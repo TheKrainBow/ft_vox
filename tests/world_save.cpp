@@ -83,9 +83,9 @@ int main() {
 	auto columns = save::readRegions(dir);
 	assert(columns.size() == 1 && columns[0].x == -3 && columns[0].version == 7 && columns[0].cells.size() == 2
 		&& columns[0].cells[1].y == -5);
-	assert(save::writePlayer(dir, "alice", {{1.5f, 70.25f, -3.0f}, 90.0f, -10.0f}));
+	assert(save::writePlayer(dir, "alice", {{4999999.912345, 70.25, -4999999.989876}, 90.0f, -10.0f}));
 	auto player = save::readPlayer(dir, "alice");
-	assert(player && player->position == glm::vec3(1.5f, 70.25f, -3.0f) && player->yaw == 90.0f && player->pitch == -10.0f);
+	assert(player && player->position == glm::dvec3(4999999.912345, 70.25, -4999999.989876) && player->yaw == 90.0f && player->pitch == -10.0f);
 	assert(!save::readPlayer(dir, "bob"));
 	assert(save::listWorlds() == std::vector<std::string>{"Test"});
 	// Same-version flows resume. Older and unversioned regions rebuild flow
@@ -136,7 +136,7 @@ int main() {
 	save::WorldInfo saved;
 	assert(save::readWorld(world, saved) && saved.seed == 42);
 	auto alice = save::readPlayer(world, "alice");
-	assert(alice && alice->position == glm::vec3(100.5f, 91.0f, -39.5f) && alice->yaw == 45.0f);
+	assert(alice && alice->position == glm::dvec3(100.5f, 91.0f, -39.5f) && alice->yaw == 45.0f);
 	// Reopening a version 6 world with the new terrain keeps its edits.
 	saved.generator = 6;
 	assert(save::supportsGenerator(1) && save::supportsGenerator(saved.generator));

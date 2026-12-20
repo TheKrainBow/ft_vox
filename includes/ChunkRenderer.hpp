@@ -82,6 +82,8 @@ private:
 	// Eye of the current perspective view: solid draws of directions facing away
 	// from it are skipped. Off for orthographic views (shadow pass).
 	bool                                       _cullFaces = false;
+	glm::vec3 _renderOrigin{0.0f};
+	GLint _locRenderOrigin = -1;
 	glm::vec3                                  _faceEye{0.0f};
 
 	// Two-phase occlusion (frustum_cull.glsl). Phase 2 draws from its own
@@ -178,7 +180,7 @@ public:
 	void shutdownGL();
 
 	// Shared data setters
-	void setViewProj(glm::vec4 planes[6]);
+	void setViewProj(glm::vec4 planes[6], glm::vec3 origin);
 
 	// Swap current rendering data with new one sent from ChunkLoader
 	void updateDrawData();

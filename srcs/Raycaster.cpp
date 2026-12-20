@@ -13,7 +13,7 @@ static inline bool isSolidDeletable(BlockType b) {
 
 // The DDA already bounds the other two axes. Check the point closest to
 // the thin face between cell entry and the end of the reachable ray.
-static bool hitsShape(BlockType block, const ivec3& cell, const vec3& origin, const vec3& dir,
+static bool hitsShape(BlockType block, const ivec3& cell, const dvec3& origin, const vec3& dir,
 	float entry, const vec3& next, float reach)
 {
 	if (block != SNOW_LAYER && !isVine(block)) return true;
@@ -47,7 +47,7 @@ static inline bool flowerPlaceCondition(BlockType support, BlockType placing)
 	);
 }
 
-bool Raycaster::raycastHit(const glm::vec3& originWorld,
+bool Raycaster::raycastHit(const glm::dvec3& originWorld,
 						const glm::vec3& dirWorld,
 						float maxDistance,
 						glm::ivec3& outBlock)
@@ -59,7 +59,7 @@ bool Raycaster::raycastHit(const glm::vec3& originWorld,
 	if (dlen < 1e-8f) return false;
 	dir /= dlen;
 
-	glm::vec3 ro = originWorld + dir * 0.001f; // nudge
+	glm::dvec3 ro = originWorld + glm::dvec3(dir) * 0.001; // nudge
 	glm::ivec3 voxel(
 		(int)std::floor(ro.x),
 		(int)std::floor(ro.y),
@@ -79,7 +79,7 @@ bool Raycaster::raycastHit(const glm::vec3& originWorld,
 		(step.z != 0) ? 1.0f / std::abs(dir.z) : INF
 	);
 
-	auto firstBoundaryT = [&](float r, int v, int s, float d) -> float {
+	auto firstBoundaryT = [&](double r, int v, int s, float d) -> float {
 		if (s > 0) return ((float(v) + 1.0f) - r) / d;
 		if (s < 0) return (r - float(v)) / -d;
 		return INF;
@@ -117,7 +117,7 @@ bool Raycaster::raycastHit(const glm::vec3& originWorld,
 	return false;
 }
 
-BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
+BlockType Raycaster::raycastHitFetch(const glm::dvec3& originWorld,
 						const glm::vec3& dirWorld,
 						float maxDistance,
 						glm::ivec3& outBlock,
@@ -130,7 +130,7 @@ BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
 	if (dlen < 1e-8f) return AIR;
 	dir /= dlen;
 
-	glm::vec3 ro = originWorld + dir * 0.001f; // nudge
+	glm::dvec3 ro = originWorld + glm::dvec3(dir) * 0.001; // nudge
 	glm::ivec3 voxel(
 		(int)std::floor(ro.x),
 		(int)std::floor(ro.y),
@@ -150,7 +150,7 @@ BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
 		(step.z != 0) ? 1.0f / std::abs(dir.z) : INF
 	);
 
-	auto firstBoundaryT = [&](float r, int v, int s, float d) -> float {
+	auto firstBoundaryT = [&](double r, int v, int s, float d) -> float {
 		if (s > 0) return ((float(v) + 1.0f) - r) / d;
 		if (s < 0) return (r - float(v)) / -d;
 		return INF;
@@ -189,7 +189,7 @@ BlockType Raycaster::raycastHitFetch(const glm::vec3& originWorld,
 	return AIR;
 }
 
-bool Raycaster::raycastDeleteOne(const glm::vec3& originWorld,
+bool Raycaster::raycastDeleteOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance)
 {
@@ -272,7 +272,7 @@ bool Raycaster::raycastDeleteOne(const glm::vec3& originWorld,
 	return true;
 }
 
-bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
+bool Raycaster::raycastPlaceOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance,
 				BlockType block,
@@ -291,7 +291,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 	dir /= dlen;
 
 	// Nudge origin slightly to avoid self-intersection at boundaries
-	glm::vec3 ro = originWorld + dir * 0.001f;
+	glm::dvec3 ro = originWorld + glm::dvec3(dir) * 0.001;
 
 		// Current voxel and the previous voxel before stepping
 	glm::ivec3 voxel(
@@ -315,7 +315,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 		(step.z != 0) ? 1.0f / std::abs(dir.z) : INF
 	);
 
-	auto firstBoundaryT = [&](float r, int v, int s, float d) -> float {
+	auto firstBoundaryT = [&](double r, int v, int s, float d) -> float {
 		if (s > 0) return ((float(v) + 1.0f) - r) / d;
 		if (s < 0) return (r - float(v)) / -d;
 		return INF;
@@ -354,7 +354,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 		const ivec3 target = replaceFlower ? voxel : prev;
 		const ivec2 placeChunk(glm::floor(glm::dvec2(target.x, target.z) / double(CHUNK_SIZE)));
 		if (placementOccupied ? placementOccupied(target) :
-			placement::playerOccupies(target, _camera.getWorldPosition() - vec3(0, EYE_HEIGHT, 0))) return false;
+			placement::playerOccupies(target, _camera.getWorldPosition() - dvec3(0, EYE_HEIGHT, 0))) return false;
 
 		if (!replaceFlower) {
 			const BlockType current = _chunkLoader.getBlock(placeChunk, target);
@@ -399,7 +399,7 @@ bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
 	return false;
 }
 
-bool Raycaster::raycastPlaceOne(const glm::vec3& originWorld,
+bool Raycaster::raycastPlaceOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance,
 				BlockType block)

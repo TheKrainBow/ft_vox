@@ -200,16 +200,16 @@ int main() {
 
 	// Chat coordinates without a target move the sender. A named target still works.
 	alice.send(Chat{0, "", "/tp -12.5 89 7"});
-	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position == glm::vec3(-12.5f, 89, 7); }));
+	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position == glm::dvec3(-12.5f, 89, 7); }));
 	alice.send(Chat{0, "", "/tp dave 15 90 2"});
-	assert(dave.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == daveId && e.position == glm::vec3(15, 90, 2); }));
+	assert(dave.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == daveId && e.position == glm::dvec3(15, 90, 2); }));
 	alice.send(Chat{0, "", "/tp bad 90 2"});
 	assert(alice.waitFor<Chat>(c, [](const Chat &m) { return m.text.find("Usage: tp") == 0; }));
 
 	// The console's `tp`: to a position, then dave to alice; each gets its own id.
 	alice.got.clear();
 	server.teleport("alice", "", {40.5f, 90.0f, -3.0f});
-	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position == glm::vec3(40.5f, 90.0f, -3.0f); }));
+	assert(alice.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == aliceId && e.position == glm::dvec3(40.5f, 90.0f, -3.0f); }));
 	server.teleport("dave", "alice", {});
 	assert(dave.waitFor<EntityState>(s, [&](const EntityState &e) { return e.id == daveId && e.position.x == 40.5f; }));
 	// From there, a step is a normal move (no snap back).
@@ -260,15 +260,17 @@ int main() {
 		TestClient host = connect(spawnServer, true, named("traveler"));
 		assert(host.waitFor(w));
 		for (int trip = 0; trip < 2; ++trip) {
-			host.send(Chat{0, "", "/tp 1000 100 1000"});
-			assert(host.waitFor<EntityState>(s, [](const EntityState &e) { return e.position.x == 1000; }));
+			host.send(Chat{0, "", trip ? "/tp 5000001 100 -5000001" : "/tp 4999999.987 100 5000000"});
+			assert(host.waitFor<EntityState>(s, [&](const EntityState &e) {
+				return e.position == (trip ? glm::dvec3(5000000, 100, -5000000) : glm::dvec3(4999999.987, 100, 5000000));
+			}));
 			for (int i = 0; i < 300 && world.surfaceY({0, 0}); ++i)
 				std::this_thread::sleep_for(std::chrono::milliseconds(10));
 			assert(!world.surfaceY({0, 0}));
 			host.got.clear();
 			host.send(Chat{0, "", "/spawn"});
 			assert(host.waitFor<EntityState>(s, [&](const EntityState &e) {
-				return e.id == w.playerId && e.position == glm::vec3(0, 323, 0) && e.velocity == glm::vec3(0);
+				return e.id == w.playerId && e.position == glm::dvec3(0, 323, 0) && e.velocity == glm::vec3(0);
 			}));
 		}
 	}

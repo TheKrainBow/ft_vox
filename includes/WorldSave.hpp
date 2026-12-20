@@ -35,7 +35,7 @@ struct WorldInfo {
 };
 
 struct PlayerSave {
-	glm::vec3 position{0.0f}; // feet, world
+	glm::dvec3 position{0.0}; // feet, world
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
 	uint8_t gamemode = uint8_t(net::GameMode::CREATIVE); // saves older than the inventory: all creative
 	net::Inventory inventory{}; // slots and selected only; as read: sanitize it (Inventory.hpp) before use

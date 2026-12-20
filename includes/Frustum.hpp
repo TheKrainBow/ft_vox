@@ -21,6 +21,7 @@
 
 struct FrustumPlane { glm::vec3 n; float d; };
 struct Frustum {
+	glm::vec3 origin{0.0f};
 	FrustumPlane p[6]; // L,R,B,T,N,F
 	Frustum() {
 		for (auto &pl : p) { pl.n = glm::vec3(0.0f); pl.d = 0.0f; }
@@ -44,7 +45,7 @@ struct Frustum {
 		return f;
 	}
 	bool aabbVisible(const glm::vec3& mn, const glm::vec3& mx) const {
-		glm::vec3 c = (mn + mx) * 0.5f;
+		glm::vec3 c = (mn + mx) * 0.5f - origin;
 		glm::vec3 e = (mx - mn) * 0.5f;
 		for (int i=0;i<6;++i) {
 			const auto& pl = p[i];

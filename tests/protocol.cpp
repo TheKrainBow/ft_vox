@@ -70,7 +70,7 @@ int main() {
 	assert(encode(DebugLog{std::vector<std::string>(DebugLog::MAX_LINES, std::string(MAX_STRING, 'x'))}).size() <= MAX_MESSAGE);
 	assert(w2.seed == w.seed && w2.playerId == 7);
 
-	EntityState e; e.id = 3; e.position = {1.5f, -64.25f, 1e6f}; e.velocity = {0, -9.8f, 0};
+	EntityState e; e.id = 3; e.position = {4999999.915, -64.25, -4999999.995}; e.velocity = {0, -9.8f, 0};
 	e.bodyYaw = 90; e.headYaw = -45; e.headPitch = 12.5f; e.flags = EntityState::FLAG_FLYING | EntityState::FLAG_CRAWLING; e.swing = 0.3f;
 	EntityState e2 = roundTrip(e);
 	assert(e2.id == 3 && e2.position == e.position && e2.velocity == e.velocity && e2.bodyYaw == 90
@@ -82,7 +82,7 @@ int main() {
 	assert(r2.pauseTime && !r2.gravity && r2.generation && r2.tickRate == 100);
 	PlayerList l; l.players = {{1, "a", 12, {1, 2, 3}}, {2, "bob", 0, {-4, 5, 6}}};
 	PlayerList l2 = roundTrip(l);
-	assert(l2.players.size() == 2 && l2.players[1].name == "bob" && l2.players[1].position == glm::vec3(-4, 5, 6) && l2.players[0].pingMs == 12);
+	assert(l2.players.size() == 2 && l2.players[1].name == "bob" && l2.players[1].position == glm::dvec3(-4, 5, 6) && l2.players[0].pingMs == 12);
 	Refuse rf; rf.reason = "name taken"; assert(roundTrip(rf).reason == "name taken");
 	Edits ed; ed.x = -3; ed.z = 7; ed.version = 9; ed.cells = {{31, 0, -2, 'W'}, {0, 31, 300, 0}};
 	Edits ed2 = roundTrip(ed);
@@ -110,8 +110,8 @@ int main() {
 		std::vector<uint8_t> longer = p; longer.push_back(0);
 		assert(!decode(longer, out));                                          // trailing byte
 		std::vector<uint8_t> nan = p;
-		const float q = std::numeric_limits<float>::quiet_NaN();
-		std::memcpy(&nan[5], &q, 4);                                           // position.x
+		const double q = std::numeric_limits<double>::quiet_NaN();
+		std::memcpy(&nan[5], &q, sizeof(q));                                           // position.x
 		assert(!decode(nan, out));
 		std::vector<uint8_t> rules = payloadOf(encode(r)); rules[0] = 2;      // bool must be 0 or 1
 		assert(!decode(rules, dummy));

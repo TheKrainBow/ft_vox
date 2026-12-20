@@ -75,7 +75,7 @@ struct Welcome {
 	int64_t seed = 0;
 	uint32_t playerId = 0;
 	bool saved = false; // the player was here before: start at its position and look
-	glm::vec3 position{0.0f}; // feet, world
+	glm::dvec3 position{0.0}; // feet, world
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
 	uint8_t gamemode = uint8_t(GameMode::SURVIVAL);
 	Inventory inventory; // saved, or a new player's
@@ -92,7 +92,8 @@ struct EntityState {
 	enum Flag : uint8_t { FLAG_FLYING = 1, FLAG_SWIMMING = 2, FLAG_CRAWLING = 4, FLAG_SNEAKING = 8 };
 	uint32_t id = 0;
 	uint8_t type = 0; // 0 player
-	glm::vec3 position{0.0f}, velocity{0.0f}; // feet, world; blocks per second
+	glm::dvec3 position{0.0}; // feet, world
+	glm::vec3 velocity{0.0f}; // blocks per second
 	float bodyYaw = 0.0f, headYaw = 0.0f, headPitch = 0.0f;
 	uint8_t flags = 0;
 	float swing = -1.0f;
@@ -126,7 +127,7 @@ struct PlayerList {
 		uint32_t id = 0;
 		std::string name;
 		uint16_t pingMs = 0;
-		glm::vec3 position{0.0f};
+		glm::dvec3 position{0.0};
 	};
 	std::vector<Entry> players;
 };
@@ -356,6 +357,8 @@ struct Writer {
 	void operator()(int64_t v) { raw(uint64_t(v), 8); }
 	void operator()(uint64_t v) { raw(v, 8); }
 	void operator()(float v) { uint32_t u; std::memcpy(&u, &v, 4); raw(u, 4); }
+	void operator()(double v) { uint64_t u; std::memcpy(&u, &v, 8); raw(u, 8); }
+	void operator()(const glm::dvec3 &v) { (*this)(v.x); (*this)(v.y); (*this)(v.z); }
 	void operator()(const glm::vec3 &v) { (*this)(v.x); (*this)(v.y); (*this)(v.z); }
 	void operator()(const std::string &s) {
 		const size_t n = std::min(s.size(), MAX_STRING);
@@ -387,6 +390,12 @@ struct Reader {
 		std::memcpy(&v, &u, 4);
 		if (!std::isfinite(v)) { ok = false; v = 0.0f; }
 	}
+	void operator()(double &v) {
+		uint64_t u = raw(8);
+		std::memcpy(&v, &u, 8);
+		if (!std::isfinite(v)) { ok = false; v = 0.0; }
+	}
+	void operator()(glm::dvec3 &v) { (*this)(v.x); (*this)(v.y); (*this)(v.z); }
 	void operator()(glm::vec3 &v) { (*this)(v.x); (*this)(v.y); (*this)(v.z); }
 	void operator()(std::string &s) {
 		const size_t n = size_t(raw(2));

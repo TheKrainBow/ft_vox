@@ -1,6 +1,7 @@
 [next]
 
 World
+• You can now walk and fly smoothly up to 5,000,000 blocks from spawn in either direction on each axis. A translucent blue wall appears as you approach the border.
 • Sandy beaches now continue across the waterline in all non-frozen oceans, with sandstone showing through on steep banks.
 
 Display

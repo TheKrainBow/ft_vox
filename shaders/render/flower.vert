@@ -9,6 +9,7 @@ layout(location = 3) in vec2 iScaleHeights; // x = scale jitter (0.9..1.1), y = 
 layout(location = 4) in int  iType;        // flower type (texture layer)
 layout(location = 5) in uint iReveal;      // column rise start on revealClockMs(), 0 = none
 
+uniform vec3 renderOrigin;
 uniform mat4 model;
 uniform mat4 view;        // rotation-only view (camera-relative)
 uniform mat4 projection;
@@ -58,11 +59,12 @@ void main() {
 	float sway = 0.03 * sin(wPhase);
 	vec3 swayOffset = foliageSway ? vec3(sway, 0.0, 0.0) * clamp(p.y, 0.0, 1.0) : vec3(0.0);
 
-	vec3 worldP = iPosRot.xyz + rotY * (p + swayOffset);
+	vec3 base = iPosRot.xyz - renderOrigin;
+	vec3 worldP = base + rotY * (p + swayOffset);
 	int layer=iType & 255;
 	if (layer>=10) {
 		// Connected segments share their edges, no per-instance wind/jitter.
-		worldP=iPosRot.xyz+aPos;
+		worldP=base+aPos;
 		if (foliageSway && layer <= 14) {
 			// Tall seagrass and kelp share the same current and joint displacement.
 			float phase = time * 1.15 + dot(iPosRot.xz, vec2(.37, .23)) - worldP.y * .55;
@@ -72,9 +74,9 @@ void main() {
 			if (layer == 12 || layer == 14) amplitude += .07 * aPos.y; // tips
 			worldP.xz += amplitude * vec2(sin(phase), .5 * cos(phase));
 		}
-		if (layer>=15 && layer<19) worldP=iPosRot.xyz+rotY*p;
+		if (layer>=15 && layer<19) worldP=base+rotY*p;
 		if (layer>=29 && layer<39) {
-			worldP=iPosRot.xyz;
+			worldP=base;
 			if (gl_VertexID<6) {
 				worldP.xz+=aUV-.5;
 				worldP.y+=.045+.15*aUV.y;
@@ -86,7 +88,7 @@ void main() {
 		// Collapse the second quad. Adjacent segments share their exact edges.
 		vec2 n = face == 1 ? vec2(1,0) : face == 2 ? vec2(0,1)
 			: face == 3 ? vec2(-1,0) : vec2(0,-1);
-		worldP = iPosRot.xyz;
+		worldP = base;
 		worldP.xz -= n * 0.475;
 		if (gl_VertexID < 6) {
 			worldP.xz += vec2(-n.y, n.x) * (aUV.x - 0.5);

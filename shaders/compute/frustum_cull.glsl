@@ -20,6 +20,7 @@ layout(std140, binding=3) uniform Frustum { vec4 planes[6]; };
 // only (shadow, reflection, wireframe), the visibility record is untouched.
 uniform int   phase;
 uniform sampler2D hiz;     // farthest depth per texel, level 0 at half the screen size
+uniform vec3 renderOrigin;
 uniform mat4  viewProj;    // the view the pyramid was built from
 uniform vec2  screenSize;  // pixels
 uniform int   hizLevels;
@@ -27,7 +28,7 @@ uniform float chunkSize;
 uniform uint  numDraws;
 uniform uint  leafStart; // numDraws for solids and the combined shadow pass
 uniform bool  cullFaces; // solid pass with a perspective eye
-uniform vec3  faceEye;   // world-space eye of the view being drawn
+uniform vec3  faceEye;   // eye relative to renderOrigin
 
 // One bit per draw, set when drawn in the last frame's main view. Keyed by the
 // draw's first instance: its slot keeps it across incremental mesh uploads,
@@ -108,7 +109,8 @@ void main() {
 	DrawCmd t = templ[i];
 	if (t.count == 0u) return; // nothing to draw
 
-	vec3 mn = posRes[i].xyz;
+	// Rebase once per draw. Keep the streamed buffer in absolute coordinates.
+	vec3 mn = posRes[i].xyz - renderOrigin;
 	vec3 mx = mn + vec3(chunkSize);
 
 	// Leaf commands are sorted by distance. Keep their slots after the compact
@@ -118,7 +120,7 @@ void main() {
 		if (aabbOutsideFrustum(mn, mx)) t.count = 0u;
 		t.baseInstance = i;
 		outCmds[i] = t;
-		outPosRes[i] = posRes[i];
+		outPosRes[i] = vec4(mn, posRes[i].w);
 		metaOut[i] = metaIn[i];
 		return;
 	}

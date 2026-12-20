@@ -1,4 +1,5 @@
 #include "StoneEngine.hpp"
+#include "WorldPosition.hpp"
 #include "Lava.hpp"
 #include "WorldSave.hpp"
 #include "Version.hpp"
@@ -297,7 +298,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		applyWelcome(_joinWelcome);
 		if (_joinWelcome.saved)
 		{
-			_world->camera.setPos(-(_joinWelcome.position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f)));
+			_world->camera.setPos(-(_joinWelcome.position + glm::dvec3(0.0f, EYE_HEIGHT, 0.0f)));
 			*_world->camera.getAnglesPtr() = {_joinWelcome.yaw, _joinWelcome.pitch};
 			placeOnGround = false;
 		}
@@ -337,7 +338,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 			}
 			if (auto player = save::readPlayer(config.saveDir, _settings.username))
 			{
-				const glm::vec3 eye = player->position + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+				const glm::dvec3 eye = worldPosition::bounded(player->position) + glm::dvec3(0.0f, EYE_HEIGHT, 0.0f);
 				_world->camera.setPos(-eye);
 				*_world->camera.getAnglesPtr() = {player->yaw, player->pitch};
 				placeOnGround = false;
@@ -713,8 +714,12 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::EntityState && net::decode(payload, state))
 		{
-			if (state.id == _world->playerId)
-				_world->player.setPosition(state.position); // refused move: back to the last accepted spot
+			if (state.id == _world->playerId) {
+				// A teleport or correction is not a frame of movement.
+				_world->player.setPosition(state.position);
+				_world->entities[0].position = _world->player.position();
+				_world->entities[0].velocity = glm::vec3(0);
+			}
 			else
 				_world->remotes.receive(state, glfwGetTime());
 		}
@@ -880,6 +885,8 @@ StoneEngine::~StoneEngine()
 	if (shadowShaderProgram) glDeleteProgram(shadowShaderProgram);
 	glDeleteProgram(flowerProgram);
 	glDeleteProgram(_oreProgram);
+	glDeleteProgram(_borderProgram);
+	glDeleteVertexArrays(1, &_emptyVao);
 	glDeleteVertexArrays(1, &_oreVAO);
 	glDeleteBuffers(1, &_oreVBO);
 
@@ -1512,8 +1519,8 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	glm::mat4 view(1.0f);
 	view = glm::rotate(view,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
 	view = glm::rotate(view,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
-	view = glm::translate(view,-_viewPos);
-	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth);
+	view = glm::translate(view,-_renderEye);
+	drawCelestialBodies(_renderEye,view,projectionMatrix,readFBO.depth);
 }
 
 void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
@@ -1671,6 +1678,7 @@ void StoneEngine::initFboShaders()
 	createPostProcessShader(postProcessShaders[CLOUD_LIGHT], "shaders/postProcess/postProcess.vert", "shaders/postProcess/cloudLight.frag");
 	initCloudNoise();
 	initCloudTarget();
+	_borderProgram = createShaderProgram("shaders/render/border.vert", "shaders/render/border.frag");
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
 	_moonProgram = createShaderProgram("shaders/render/sun.vert", "shaders/render/moon.frag");
 	_boltProgram = createShaderProgram("shaders/render/lightning.vert", "shaders/render/lightning.frag");
@@ -1686,7 +1694,7 @@ void StoneEngine::initFboShaders()
 	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 9 * sizeof(float), reinterpret_cast<void *>(7 * sizeof(float)));
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	glGenVertexArrays(1, &_precipVao); // empty: the vertex shader makes everything
+	glGenVertexArrays(1, &_emptyVao); // empty: the vertex shader makes everything
 	glGenTextures(1, &_roofTex);
 	glBindTexture(GL_TEXTURE_2D, _roofTex);
 	_roofHeights.assign(size_t(ROOF_SIZE * ROOF_SIZE), 1e9f); // unknown: no drops until scanned
@@ -1786,7 +1794,7 @@ std::vector<std::string> StoneEngine::debugLines()
 {
 	ChunkManager &chunks = _world->chunkMgr;
 	Camera &cam = _world->camera;
-	const vec3 feet = _world->player.position();
+	const dvec3 feet = _world->player.position();
 	const fvec2 &camAngle = *cam.getAnglesPtr();
 	return {
 		"FPS: " + fixed1(fps),
@@ -2574,10 +2582,18 @@ void StoneEngine::updateLavaLighting()
 	_world->uploadedLavaGrid=std::move(nextGrid);
 }
 
+// Keep the breeze continuous when the view or a cached shadow switches origins.
+static float leafPhase(glm::vec3 origin)
+{
+	return float(std::remainder(origin.x * 0.23 + origin.z * 0.17, 2.0 * M_PI));
+}
+
 void StoneEngine::setLightingUniforms(GLuint program)
 {
 	// Use the actual player position even when the render camera is mirrored.
-	const glm::vec3 position = _world->camera.getWorldPosition();
+	const glm::vec3 position = _world->camera.getWorldPosition() - glm::dvec3(_renderOrigin);
+	if (program == alphaShaderProgram) glUniform1f(glGetUniformLocation(program, "leafPhase"), leafPhase(_renderOrigin));
+	glUniform3fv(glGetUniformLocation(program, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glUniform3fv(glGetUniformLocation(program, "playerLightPos"), 1, glm::value_ptr(position));
 	glUniform1f(glGetUniformLocation(program, "playerLightRadius"), 10.0f);
 	glUniform1i(glGetUniformLocation(program, "playerLightEnabled"), playerLightEnabled ? 1 : 0);
@@ -2586,7 +2602,7 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lavaLightMask);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,13,_lavaLightCellsBuffer);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,14,_lavaEmittersBuffer);
-	glUniformMatrix4fv(glGetUniformLocation(program, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpaceMatrix));
+	glUniformMatrix4fv(glGetUniformLocation(program, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(glm::translate(lightSpaceMatrix, _renderOrigin - _shadowCenter)));
 	glUniform1f(glGetUniformLocation(program, "shadowTexelWorld"), _shadowTexelWorld);
 	glUniform1f(glGetUniformLocation(program, "shadowNear"), _shadowNear);
 	glUniform1f(glGetUniformLocation(program, "shadowFar"), _shadowFar);
@@ -2609,7 +2625,7 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glBindTexture(GL_TEXTURE_2D, _cloudShadowTex);
 	glUniform1i(glGetUniformLocation(program, "cloudShadowMap"), CLOUD_SHADOW_UNIT);
 	glUniform1i(glGetUniformLocation(program, "cloudShadowsEnabled"), _cloudShadowValid);
-	glUniform2fv(glGetUniformLocation(program, "cloudShadowCorner"), 1, glm::value_ptr(_cloudShadowCorner));
+	glUniform2fv(glGetUniformLocation(program, "cloudShadowCorner"), 1, glm::value_ptr(_cloudShadowCorner - glm::vec2(_renderOrigin.x, _renderOrigin.z)));
 	glUniform1f(glGetUniformLocation(program, "cloudShadowExtent"), CLOUD_SHADOW_EXTENT);
 	glUniform1f(glGetUniformLocation(program, "cloudShadowPlane"), _cloudShadowPlane);
 	glUniform3fv(glGetUniformLocation(program, "cloudShadowDir"), 1, glm::value_ptr(_cloudShadowDir));
@@ -2617,10 +2633,10 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform1f(glGetUniformLocation(program, "lightningFlash"), _lightningFlash);
 	glBindTextureUnit(LIGHTNING_GROUND_UNIT, _terrainTex);
 	glUniform1i(glGetUniformLocation(program, "lightningGround"), LIGHTNING_GROUND_UNIT);
-	glUniform2f(glGetUniformLocation(program, "lightningGroundCorner"), float(_terrainCorner.x), float(_terrainCorner.y));
+	glUniform2f(glGetUniformLocation(program, "lightningGroundCorner"), float(_terrainCorner.x) - _renderOrigin.x, float(_terrainCorner.y) - _renderOrigin.z);
 	// No map yet: an empty extent puts every point outside it (open sky).
 	glUniform1f(glGetUniformLocation(program, "lightningGroundExtent"), _terrainTex ? float(TERRAIN_MAP * TERRAIN_STEP) : 0.0f);
-	glUniform4fv(glGetUniformLocation(program, "lightningStrike"), 1, glm::value_ptr(_strikeLight));
+	glUniform4fv(glGetUniformLocation(program, "lightningStrike"), 1, glm::value_ptr(_strikeLight - glm::vec4(_renderOrigin, 0.0f)));
 	glUniform1f(glGetUniformLocation(program, "lightningTop"), _strikeTop);
 	_entityRenderer.setShadowUniforms(program);
 }
@@ -2644,6 +2660,7 @@ size_t StoneEngine::renderOres()
 		_oreCount = GLsizei(instances.size());
 	}
 	glUseProgram(_oreProgram);
+	glUniform3fv(glGetUniformLocation(_oreProgram, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glUniformMatrix4fv(glGetUniformLocation(_oreProgram, "viewProj"), 1, GL_FALSE, value_ptr(projectionMatrix * viewMatrix));
 	glUniform1i(glGetUniformLocation(_oreProgram, "textureArray"), 0);
 	glActiveTexture(GL_TEXTURE0);
@@ -2669,10 +2686,10 @@ void StoneEngine::activateRenderShader()
 
 	// Build full view (with translation)
 	mat4 viewFull = viewRot;
-	viewFull = translate(viewFull, -_viewPos);
+	viewFull = translate(viewFull, -_renderEye);
 
 	this->viewMatrix = viewFull;
-	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix);
+	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix, _renderOrigin);
 
 	glUseProgram(shaderProgram);
 	setLightingUniforms(shaderProgram);
@@ -2682,9 +2699,7 @@ void StoneEngine::activateRenderShader()
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, value_ptr(viewRot));
 	glUniform3fv(glGetUniformLocation(shaderProgram, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 
-	// Pass camera world position explicitly for camera-relative rendering
-	vec3 camWorld = _viewPos;
-	glUniform3fv(glGetUniformLocation(shaderProgram, "cameraPos"), 1, value_ptr(camWorld));
+	glUniform3fv(glGetUniformLocation(shaderProgram, "cameraPos"), 1, value_ptr(_renderEye));
 
 
 	glActiveTexture(GL_TEXTURE0);
@@ -2735,13 +2750,7 @@ void StoneEngine::renderShadowMap()
 	if (sunDir.y < 0.0f) sunDir = -sunDir;
 
 	// ---------- Grid-locked center near player (X/Z only) ----------
-	const float GRID = float(CHUNK_SIZE) * 4.0f;  // snap every 4 chunks (tweak 2..8)
-	glm::vec3 cam   = _world->camera.getWorldPosition();
-	glm::vec3 center(
-		std::round(cam.x / GRID) * GRID,
-		float(OCEAN_HEIGHT) + 32.0f,               // fixed Y anchor to avoid vertical jitter
-		std::round(cam.z / GRID) * GRID
-	);
+	const glm::vec3 center = _renderOrigin;
 
 	// ---------- Resolve world extent and quantize to texel steps ----------
 	// Shadows stop at SHADOW_DISTANCE_CHUNKS (the shaders fade to lit past it):
@@ -2760,7 +2769,7 @@ void StoneEngine::renderShadowMap()
 	// Build the rotation independently of the camera position. Snap the world
 	// origin in light space: the moving center always projects to (0, 0).
 	const float newTexelWorld = (2.0f * halfWorld) / float(shadowMapSize);
-	glm::mat4 lightView = glm::translate(glm::lookAt(sunDir * shadowDist, glm::vec3(0.0f), up), -center);
+	glm::mat4 lightView = glm::translate(glm::lookAt(sunDir * shadowDist, glm::vec3(0.0f), up), glm::vec3(0, -float(OCEAN_HEIGHT) - 32.0f, 0));
 	for (int axis = 0; axis < 2; ++axis)
 		lightView[3][axis] = std::round(lightView[3][axis] / newTexelWorld) * newTexelWorld;
 
@@ -2802,9 +2811,11 @@ void StoneEngine::renderShadowMap()
 	}
 	_world->chunkMgr.takeShadowDirty(dirtyColumns, dirtyAll);
 
-	// Draws everything the given light-space frustum holds into the bound map.
+	// The displayed map and the one being built can straddle a render origin change.
+	// Keep each relative to its own center, even during partial redraws.
+	glm::vec3 mapOrigin = center;
 	auto drawCasters = [&](const glm::mat4 &cullView, const glm::mat4 &cullProj) {
-		_world->chunkMgr.setViewProj(cullView, cullProj, false);
+		_world->chunkMgr.setViewProj(cullView, cullProj, mapOrigin, false);
 		// Solid geometry: cull FRONT faces in shadow pass as well
 		glEnable(GL_CULL_FACE);
 		glCullFace(GL_FRONT);
@@ -2820,6 +2831,7 @@ void StoneEngine::renderShadowMap()
 	};
 	auto beginPass = [&](GLuint fbo, const glm::mat4 &lightSpace) {
 		glUseProgram(shadowShaderProgram);
+		glUniform1f(glGetUniformLocation(shadowShaderProgram, "leafPhase"), leafPhase(mapOrigin));
 		glUniformMatrix4fv(glGetUniformLocation(shadowShaderProgram, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(lightSpace));
 		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 		glEnable(GL_DEPTH_TEST);
@@ -2870,8 +2882,8 @@ void StoneEngine::renderShadowMap()
 			// is defined); a build above that would keep its old shadow.
 			glm::vec2 low(1e9f), high(-1e9f);
 			for (int corner = 0; corner < 8; ++corner) {
-				glm::vec4 p = lightSpace * glm::vec4(float(column.x + (corner & 1)) * CHUNK_SIZE,
-					(corner & 2) ? 1024.0f : 0.0f, float(column.y + ((corner >> 2) & 1)) * CHUNK_SIZE, 1.0f);
+				glm::vec4 p = lightSpace * glm::vec4(float(column.x + (corner & 1)) * CHUNK_SIZE - mapOrigin.x,
+					(corner & 2) ? 1024.0f : 0.0f, float(column.y + ((corner >> 2) & 1)) * CHUNK_SIZE - mapOrigin.z, 1.0f);
 				glm::vec2 texel = (glm::vec2(p) * 0.5f + 0.5f) * float(shadowMapSize);
 				low = glm::min(low, texel);
 				high = glm::max(high, texel);
@@ -2907,6 +2919,7 @@ void StoneEngine::renderShadowMap()
 	};
 	// The whole shown map at once: first frame, or more changed than rectangles cover.
 	auto drawWhole = [&]() {
+		mapOrigin = center;
 		commit(center, sunDir, newLightSpace, newTexelWorld);
 		buildStep = -1;
 		beginPass(shadowFBO, lightSpaceMatrix);
@@ -2919,9 +2932,11 @@ void StoneEngine::renderShadowMap()
 	if (!inited || dirtyAll) { drawWhole(); return; }
 	if (!dirtyColumns.empty()) {
 		// Changed meshes go into the shown map now, and into the one being built.
+		mapOrigin = cachedCenter;
 		if (!dirtyRects(lightSpaceMatrix, rects)) { drawWhole(); return; }
 		if (!rects.empty()) drawRects(shadowFBO, lightSpaceMatrix, rects);
 		if (buildStep >= 0) {
+			mapOrigin = cache.pendingCenter;
 			if (!dirtyRects(cache.pendingLightSpace, rects)) buildStep = 0; // start the build over
 			else if (!rects.empty()) drawRects(shadowBuildFBO, cache.pendingLightSpace, rects);
 		}
@@ -2937,6 +2952,7 @@ void StoneEngine::renderShadowMap()
 		cache.pendingTexelWorld = newTexelWorld;
 	}
 	if (buildStep >= 0) {
+		mapOrigin = cache.pendingCenter;
 		const int y0 = shadowMapSize * buildStep / BUILD_STRIPS, y1 = shadowMapSize * (buildStep + 1) / BUILD_STRIPS;
 		drawRects(shadowBuildFBO, cache.pendingLightSpace, {Rect{0, y0, shadowMapSize, y1}});
 		if (++buildStep == BUILD_STRIPS) {
@@ -2961,6 +2977,7 @@ void StoneEngine::renderChunkGrid()
 
 	// Common state and matrices
 	glUseProgram(_wireProgram);
+	glUniform3fv(glGetUniformLocation(_wireProgram, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glBindVertexArray(_wireVAO);
 	glEnable(GL_DEPTH_TEST);
 	glDisable(GL_CULL_FACE);
@@ -2974,7 +2991,7 @@ void StoneEngine::renderChunkGrid()
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1, 0, 0));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0, -1, 0));
 
-	glm::vec3 camW = _viewPos;
+	glm::vec3 camW = _renderEye;
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
@@ -3043,12 +3060,12 @@ void StoneEngine::activateTransparentShader()
 
 	// Full view for culling
 	mat4 viewFull = viewRot;
-	viewFull = translate(viewFull, -_viewPos);
+	viewFull = translate(viewFull, -_renderEye);
 
 	this->viewMatrix = viewFull;
-	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix);
+	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix, _renderOrigin);
 
-	vec3 viewPos = _viewPos;
+	vec3 viewPos = _renderEye;
 
 	glUseProgram(waterShaderProgram);
 	setLightingUniforms(waterShaderProgram);
@@ -3056,7 +3073,7 @@ void StoneEngine::activateTransparentShader()
 	// rivers retain the original tint. Reuse it until the camera crosses a tile.
 	constexpr int width = 129, stride = 16;
 	const ivec2 origin =
-		ivec2(glm::floor(glm::vec2(viewPos.x, viewPos.z) / 128.f)) * 128 - ivec2(width / 2 * stride);
+		ivec2(glm::floor(glm::vec2(_viewPos.x, _viewPos.z) / 128.f)) * 128 - ivec2(width / 2 * stride);
 	if (!_oceanTint || origin != _tintOrigin || _tintSeed != _world->noise.getSeed()) {
 		_tintOrigin = origin;
 		_tintSeed = _world->noise.getSeed();
@@ -3080,7 +3097,8 @@ void StoneEngine::activateTransparentShader()
 		glTextureSubImage2D(_oceanTint, 0, 0, 0, width, width, GL_RGBA, GL_UNSIGNED_BYTE, _tintPixels.data());
 	}
 	// Use the very same bilinear sample for the submerged camera and fog.
-	const vec2 grid = (vec2(viewPos.x, viewPos.z) - vec2(origin)) / float(stride);
+	const vec2 localTint = vec2(origin) - vec2(_renderOrigin.x, _renderOrigin.z);
+	const vec2 grid = (vec2(viewPos.x, viewPos.z) - localTint) / float(stride);
 	const ivec2 cell = ivec2(glm::floor(grid));
 	const vec2 t = glm::fract(grid);
 	auto sample = [&](int x, int z) { return vec4(_tintPixels[(cell.y + z) * width + cell.x + x]) / 255.f; };
@@ -3088,7 +3106,7 @@ void StoneEngine::activateTransparentShader()
 		glm::mix(glm::mix(sample(0, 0), sample(1, 0), t.x), glm::mix(sample(0, 1), sample(1, 1), t.x), t.y);
 	glBindTextureUnit(12, _oceanTint);
 	glUniform1i(glGetUniformLocation(waterShaderProgram, "hasOceanTint"), 1);
-	glUniform2f(glGetUniformLocation(waterShaderProgram, "tintOrigin"), origin.x, origin.y);
+	glUniform2f(glGetUniformLocation(waterShaderProgram, "tintOrigin"), localTint.x, localTint.y);
 
 	// Matrices & camera
 	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
@@ -3119,7 +3137,7 @@ void StoneEngine::activateTransparentShader()
 		viewRotMirror = glm::rotate(viewRotMirror, -radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 		viewRotMirror = glm::rotate(viewRotMirror, radX, glm::vec3(0.0f, -1.0f, 0.0f));
 
-		glm::vec3 camW = _viewPos;
+		glm::vec3 camW = _renderEye;
 		glm::vec3 camMir = glm::vec3(camW.x, 2.0f * waterY - camW.y, camW.z);
 
 		glm::mat4 viewFullMirror = viewRotMirror;
@@ -3592,7 +3610,7 @@ void StoneEngine::renderFlowers()
 	glUniformMatrix4fv(glGetUniformLocation(flowerProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(flowerProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniformMatrix4fv(glGetUniformLocation(flowerProgram, "model"), 1, GL_FALSE, glm::value_ptr(glm::mat4(1.0f)));
-	glUniform3fv(glGetUniformLocation(flowerProgram, "cameraPos"), 1, glm::value_ptr(_viewPos));
+	glUniform3fv(glGetUniformLocation(flowerProgram, "cameraPos"), 1, glm::value_ptr(_renderEye));
 	glUniform1f(glGetUniformLocation(flowerProgram, "time"), (float)glfwGetTime());
 
 	glActiveTexture(GL_TEXTURE3);
@@ -3726,7 +3744,7 @@ void StoneEngine::display()
 	{
 		static const std::vector<Entity> none;
 		_entityRenderer.renderShadows(_menuWorld ? none : _world->entities,
-			_viewPos, computeSunDirection(_world->timeValue));
+			_renderEye, _renderOrigin, computeSunDirection(_world->timeValue));
 		glViewport(0, 0, windowWidth, windowHeight);
 	}
 	perf::mark("shadow");
@@ -3743,7 +3761,7 @@ void StoneEngine::display()
 
 	// F5 can put the camera and the player's eyes on opposite sides of the surface.
 	const auto eyes = _world->player.updateWaterImmersion();
-	_viewImmersion = _viewDistance > 0.0f ? _world->player.immersionAt(_viewPos) : eyes;
+	_viewImmersion = _viewDistance > 0.0f ? _world->player.immersionAt(glm::dvec3(_renderOrigin) + glm::dvec3(_renderEye)) : eyes;
 	renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
@@ -3815,6 +3833,7 @@ void StoneEngine::display()
 	if (_cloudsDrawn)
 		std::swap(readFBO, writeFBO);
 	perf::mark("cloud-render");
+	if (!showTriangleMesh && !_menuWorld) renderWorldBorder();
 	if (_settings.precipitation && !showTriangleMesh && !_menuWorld)
 		renderPrecipitation();
 	if ((!_world->bolts.empty() || !_world->strikeParticles.empty() || !_world->scorchMarks.empty()) && !showTriangleMesh)
@@ -3936,7 +3955,7 @@ void StoneEngine::renderPlayerPreview()
 	glUniform1i(glGetUniformLocation(program, "fullBright"), 1);
 	glUniform3f(glGetUniformLocation(program, "lightColor"), 1.0f, 1.0f, 1.0f);
 	glFrontFace(GL_CW); // the flip turns the winding over
-	_entityRenderer.render({e}, glm::mat4(1.0f), projection, glm::vec3(0.0f, 0.95f, 4.6f), glfwGetTime());
+	_entityRenderer.render({e}, glm::mat4(1.0f), projection, glm::vec3(0.0f, 0.95f, 4.6f), {}, glfwGetTime());
 	glFrontFace(GL_CCW);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
@@ -4044,6 +4063,7 @@ void StoneEngine::renderAimHighlight()
 
 	// Setup state
 	glUseProgram(_wireProgram);
+	glUniform3fv(glGetUniformLocation(_wireProgram, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glBindVertexArray(_wireVAO);
 	glEnable(GL_DEPTH_TEST);
 	glDisable(GL_CULL_FACE);
@@ -4058,7 +4078,7 @@ void StoneEngine::renderAimHighlight()
 
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
-	glm::vec3 camW = _viewPos;
+	glm::vec3 camW = _renderEye;
 	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(camW));
 	glUniform3fv(glGetUniformLocation(_wireProgram, "worldOffset"), 1, glm::value_ptr(bboxOffset));
 	glUniform3f(glGetUniformLocation(_wireProgram, "color"), 0.06f, 0.06f, 0.06f);
@@ -4100,9 +4120,10 @@ void StoneEngine::drawBreakOverlay()
 	viewRot = glm::rotate(viewRot, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewRot = glm::rotate(viewRot, radX, glm::vec3(0.0f, -1.0f, 0.0f));
 	glUseProgram(_wireProgram);
+	glUniform3fv(glGetUniformLocation(_wireProgram, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_wireProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
-	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(_viewPos));
+	glUniform3fv(glGetUniformLocation(_wireProgram, "cameraPos"), 1, glm::value_ptr(_renderEye));
 	glUniform3f(glGetUniformLocation(_wireProgram, "color"), 0.0f, 0.0f, 0.0f);
 	glUniform4f(glGetUniformLocation(_wireProgram, "topHeights"), 1.0f, 1.0f, 1.0f, 1.0f);
 	glUniform3f(glGetUniformLocation(_wireProgram, "scale"), 1.0f, 1.0f, 1.0f);
@@ -4214,7 +4235,7 @@ void StoneEngine::postProcessFog()
 	glUniform1i(glGetUniformLocation(shader.program,"isInLava"),_viewImmersion.inLava);
 	glUniform4fv(glGetUniformLocation(shader.program,"waterClimate"),1,value_ptr(_waterClimate));
 	glUniform1f(glGetUniformLocation(shader.program, "waterHeight"), _viewImmersion.surfaceHeight);
-	glUniform3fv(glGetUniformLocation(shader.program, "viewPos"), 1, glm::value_ptr(_viewPos));
+	glUniform3fv(glGetUniformLocation(shader.program, "viewPos"), 1, glm::value_ptr(_renderEye));
 	setLightingUniforms(shader.program);
 
 
@@ -4290,9 +4311,9 @@ void StoneEngine::postProcessGodRays()
 	float radY = viewAngles().y * (M_PI / 180.0f);
 	viewMatrix = glm::rotate(viewMatrix, radY, glm::vec3(-1.0f, 0.0f, 0.0f));
 	viewMatrix = glm::rotate(viewMatrix, radX, glm::vec3(0.0f, -1.0f, 0.0f));
-	viewMatrix = glm::translate(viewMatrix, -_viewPos);
+	viewMatrix = glm::translate(viewMatrix, -_renderEye);
 
-	vec3 camPos = _viewPos;
+	vec3 camPos = _renderEye;
 	// Match the same far distance used by the sun sprite so positions coincide
 	glm::vec3 sunPos = camPos + computeSunDirection(_world->timeValue) * 6000.0f;
 
@@ -4340,7 +4361,7 @@ void StoneEngine::renderPlanarReflection()
 		return;
 
 	const float waterY = OCEAN_HEIGHT + 2.0f;
-	glm::vec3 camPos = _viewPos;
+	glm::vec3 camPos = _renderEye;
 	const float verticalDistance = glm::abs(camPos.y - waterY);
 	const float planarUpdateMaxDistance = 256.0f;
 
@@ -4393,7 +4414,7 @@ void StoneEngine::renderPlanarReflection()
 
 	glm::mat4 prevView = this->viewMatrix;
 	// Far terrain in a reflection is fog and sky colour: draw it only out to REFLECTION_DISTANCE.
-	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, false, REFLECTION_DISTANCE);
+	_world->chunkMgr.setViewProj(viewFullMirror, projOblique, _renderOrigin, false, REFLECTION_DISTANCE);
 	_world->chunkMgr.renderSolidBlocks();
 
 	// Also render masked alpha (leaves) into planar reflection
@@ -4415,7 +4436,7 @@ void StoneEngine::renderPlanarReflection()
 	glDepthMask(GL_TRUE);
 	glDisable(GL_CULL_FACE);
 	_world->chunkMgr.renderTransparentBlocks(true);
-	_world->chunkMgr.setViewProj(prevView, projectionMatrix);
+	_world->chunkMgr.setViewProj(prevView, projectionMatrix, _renderOrigin);
 
 	// Reflect the sun and the dimmer, opposite moon with the same orbit.
 	drawCelestialBodies(camMir,viewFullMirror,projOblique);
@@ -4474,7 +4495,7 @@ void StoneEngine::setAtmosphereUniforms(GLuint program)
 	glUniform1f(glGetUniformLocation(program, "mieG"), a.mieG);
 	glUniform3fv(glGetUniformLocation(program, "ozoneAbsorption"), 1, glm::value_ptr(ozone));
 	glUniform1f(glGetUniformLocation(program, "multiScatter"), a.multiScatter);
-	const float aboveSea = std::max(0.0f, _world->camera.getWorldPosition().y - float(OCEAN_HEIGHT));
+	const float aboveSea = std::max(0.0f, float(_world->camera.getWorldPosition().y) - float(OCEAN_HEIGHT));
 	glUniform1f(glGetUniformLocation(program, "viewerAltitude"), a.altitude + aboveSea * a.altitudeScale / 1000.0f);
 }
 
@@ -5095,6 +5116,46 @@ void StoneEngine::updateRoofMap()
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+void StoneEngine::renderWorldBorder()
+{
+	// The limit applies to the feet center. Draw at the outside of the hitbox
+	// so the near plane does not clip the wall when standing against it.
+	constexpr float radius = 48.0f;
+	constexpr double edge = worldPosition::LIMIT + PLAYER_WIDTH * 0.5;
+	const glm::vec2 wall(std::copysign(edge, _renderOrigin.x) - _renderOrigin.x,
+		std::copysign(edge, _renderOrigin.z) - _renderOrigin.z);
+	const glm::vec2 eye(_renderEye.x, _renderEye.z);
+	const glm::vec2 distance = glm::abs(wall - eye);
+	if (distance.x >= radius && distance.y >= radius) return;
+
+	glBindFramebuffer(GL_FRAMEBUFFER, readFBO.fbo);
+	glViewport(0, 0, windowWidth, windowHeight);
+	glUseProgram(_borderProgram);
+	const glm::mat4 vp = projectionMatrix * viewRotation();
+	glUniformMatrix4fv(glGetUniformLocation(_borderProgram, "viewProj"), 1, GL_FALSE, glm::value_ptr(vp));
+	glUniform3fv(glGetUniformLocation(_borderProgram, "eye"), 1, glm::value_ptr(_renderEye));
+	glUniform1f(glGetUniformLocation(_borderProgram, "radius"), radius);
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_LESS);
+	glDepthMask(GL_FALSE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glDisable(GL_CULL_FACE);
+	glBindVertexArray(_emptyVao);
+	for (int axis = 0; axis < 2; ++axis) {
+		if (distance[axis] >= radius) continue;
+		// Trim each face at the adjacent wall so corners do not overlap.
+		const int along = 1 - axis;
+		const float lo = std::max(eye[along] - radius, float(-edge - _renderOrigin[along * 2]));
+		const float hi = std::min(eye[along] + radius, float(edge - _renderOrigin[along * 2]));
+		glUniform4f(glGetUniformLocation(_borderProgram, "face"), wall[axis], lo, hi, float(axis));
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	}
+	glBindVertexArray(0);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_TRUE);
+}
+
 // Rain and snow over the frame (readFBO, depth-tested against the scene).
 void StoneEngine::renderPrecipitation()
 {
@@ -5118,12 +5179,13 @@ void StoneEngine::renderPrecipitation()
 	glUseProgram(_precipProgram);
 	glUniformMatrix4fv(glGetUniformLocation(_precipProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(_precipProgram, "viewRot"), 1, GL_FALSE, glm::value_ptr(viewRot));
-	glUniform3fv(glGetUniformLocation(_precipProgram, "cameraPos"), 1, glm::value_ptr(_viewPos));
+	glUniform3fv(glGetUniformLocation(_precipProgram, "cameraPos"), 1, glm::value_ptr(_renderEye));
+	glUniform2f(glGetUniformLocation(_precipProgram, "boxOffset"), std::fmod(_renderOrigin.x, 48.f), std::fmod(_renderOrigin.z, 48.f));
 	glUniform1f(glGetUniformLocation(_precipProgram, "time"), float(std::fmod(glfwGetTime(), 3600.0)));
 	glUniform3f(glGetUniformLocation(_precipProgram, "boxSize"), 48.0f, 40.0f, 48.0f);
 	glUniform2f(glGetUniformLocation(_precipProgram, "wind"), here->windX, here->windZ);
-	glUniform2f(glGetUniformLocation(_precipProgram, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE),
-		float(_world->weatherOriginZ * weather::REGION_SIZE));
+	glUniform2f(glGetUniformLocation(_precipProgram, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE) - _renderOrigin.x,
+		float(_world->weatherOriginZ * weather::REGION_SIZE) - _renderOrigin.z);
 	glUniform1f(glGetUniformLocation(_precipProgram, "weatherExtent"), float(weather::REGION_SIZE * weather::MAP_SIZE));
 	glUniform1i(glGetUniformLocation(_precipProgram, "roofSize"), ROOF_SIZE);
 	glUniform1f(glGetUniformLocation(_precipProgram, "lightLevel"), light);
@@ -5142,7 +5204,7 @@ void StoneEngine::renderPrecipitation()
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	glDisable(GL_CULL_FACE);
-	glBindVertexArray(_precipVao);
+	glBindVertexArray(_emptyVao);
 	glDrawArraysInstanced(GL_TRIANGLES, 0, 6, drops);
 	glBindVertexArray(0);
 	glDisable(GL_BLEND);
@@ -5482,7 +5544,7 @@ void StoneEngine::prepareRenderPipeline()
 void StoneEngine::renderSolidObjects()
 {
 	activateRenderShader();
-	_world->chunkMgr.setViewProj(viewMatrix, projectionMatrix);
+	_world->chunkMgr.setViewProj(viewMatrix, projectionMatrix, _renderOrigin);
 	// In wireframe mode: first fill depth, then overlay wireframe using same culling
 	if (showTriangleMesh)
 	{
@@ -5548,11 +5610,11 @@ void StoneEngine::renderEntities()
 	const GLint worldPass = glGetUniformLocation(program, "worldPass");
 	glUniform1i(worldPass, GL_TRUE);
 	glDisable(GL_MULTISAMPLE);
-	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _viewPos, glfwGetTime());
+	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _renderEye, _renderOrigin, glfwGetTime());
 	const float fraction = _world->fallingFraction(glfwGetTime());
-	_entityRenderer.renderFallingBlocks(_world->fallingBlocks, fraction, _viewPos);
+	_entityRenderer.renderFallingBlocks(_world->fallingBlocks, fraction, _renderEye, _renderOrigin);
 	if (!_thirdPerson)
-		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _viewPos);
+		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _renderEye);
 	glEnable(GL_MULTISAMPLE);
 	glUniform1i(worldPass, GL_FALSE);
 }
@@ -5589,10 +5651,10 @@ void StoneEngine::renderTransparentObjects()
 		viewRot = rotate(viewRot, radY, vec3(-1.0f, 0.0f, 0.0f));
 		viewRot = rotate(viewRot, radX, vec3(0.0f, -1.0f, 0.0f));
 		mat4 viewFull = viewRot;
-		viewFull = translate(viewFull, -_viewPos);
+		viewFull = translate(viewFull, -_renderEye);
 		this->viewMatrix = viewFull;
-		_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix);
-		vec3 viewPos = _viewPos;
+		_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix, _renderOrigin);
+		vec3 viewPos = _renderEye;
 		glUseProgram(alphaShaderProgram);
 		setLightingUniforms(alphaShaderProgram);
 		glUniformMatrix4fv(glGetUniformLocation(alphaShaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
@@ -5820,7 +5882,7 @@ void StoneEngine::drawNameTags()
 		const bool talking = bubble != _world->bubbles.end() && now - bubble->second.time < BUBBLE_S;
 		if (name.empty() && !talking)
 			continue;
-		const glm::vec4 clip = viewProj * glm::vec4(e.position + glm::vec3(0.0f, 2.35f, 0.0f) - _viewPos, 1.0f);
+		const glm::vec4 clip = viewProj * glm::vec4(glm::vec3(e.position - glm::dvec3(_renderOrigin)) + glm::vec3(0.0f, 2.35f, 0.0f) - _renderEye, 1.0f);
 		if (clip.w <= 0.05f)
 			continue; // behind the camera
 		const glm::vec2 ndc = glm::vec2(clip) / clip.w;
@@ -6043,25 +6105,6 @@ ivec2 StoneEngine::getChunkPos(vec2 camPosXZ)
 		static_cast<int>(std::floor(wz / cs))};
 }
 
-void StoneEngine::updateMovement()
-{
-	vec3 oldPos = _world->camera.getWorldPosition();
-	// Ground not loaded under the player yet (teleported, or a fast flight): wait
-	// there, or gravity takes them down through terrain that is not there.
-	const ivec2 column = _world->camera.getChunkPosition(CHUNK_SIZE);
-	if (_world->player.hasGravity() && !_world->chunkMgr.loader().fullyLoaded(column))
-		return;
-	_world->player.updateMovement();
-	vec3 newPos = _world->camera.getWorldPosition();
-	if (newPos != oldPos)
-	{
-		glUseProgram(shaderProgram);
-		// legacy: viewPos may not be used; keep harmless
-		glUniform3fv(glGetUniformLocation(shaderProgram, "viewPos"), 1, value_ptr(newPos));
-		glUniform3fv(glGetUniformLocation(shaderProgram, "cameraPos"), 1, value_ptr(newPos));
-	}
-}
-
 // First person: the body is drawn this far behind the eye, so looking down shows
 // the legs and feet in front instead of the top of the shoulders (tunable).
 static constexpr float FIRST_PERSON_BODY_BACK = 0.3f;
@@ -6072,8 +6115,8 @@ static constexpr float THIRD_PERSON_HIDE_DISTANCE = 1.0f;
 void StoneEngine::updatePlayerEntity(float dt)
 {
 	Entity &e = _world->entities[0];
-	const glm::vec3 feet = _world->player.position();
-	if (dt > 0.0f) e.velocity = (feet - e.position) / dt;
+	const glm::dvec3 feet = _world->player.position();
+	if (dt > 0.0f) e.velocity = glm::vec3(feet - e.position) / dt;
 	e.position = feet;
 	const fvec2 angles = _world->camera.getAngles();
 	std::optional<float> thirdPersonTarget;
@@ -6107,11 +6150,16 @@ void StoneEngine::updatePlayerEntity(float dt)
 
 void StoneEngine::updateViewPosition(float dt)
 {
-	const glm::vec3 eye = _world->camera.getWorldPosition();
+	const glm::dvec3 eye = _world->camera.getWorldPosition();
+	_renderOrigin = worldPosition::renderOrigin(eye);
+	auto setView = [&](glm::dvec3 at) {
+		_viewPos = at;
+		_renderEye = at - glm::dvec3(_renderOrigin);
+	};
 	if (!_thirdPerson || _menuWorld)
 	{
 		_viewDistance = 0.0f;
-		_viewPos = eye;
+		setView(eye);
 		return;
 	}
 	// Pulled in at once when terrain gets between the eye and the camera, eased back out.
@@ -6122,7 +6170,7 @@ void StoneEngine::updateViewPosition(float dt)
 	float target = THIRD_PERSON_DISTANCE;
 	for (float d = 0.0f; d < THIRD_PERSON_DISTANCE + THIRD_PERSON_WALL_GAP; d += 0.05f)
 	{
-		const glm::ivec3 p(glm::floor(eye + back * d));
+		const glm::ivec3 p(glm::floor(eye + glm::dvec3(back * d)));
 		const BlockType b = _world->chunkMgr.getBlock(glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / float(CHUNK_SIZE))), p);
 		if (b != AIR && !isFlower(b) && !isLiquid(b))
 		{
@@ -6131,7 +6179,7 @@ void StoneEngine::updateViewPosition(float dt)
 		}
 	}
 	_viewDistance = followDistance(_viewDistance, target, dt);
-	_viewPos = eye + back * _viewDistance;
+	setView(eye + glm::dvec3(back * _viewDistance));
 }
 
 void StoneEngine::updateGameTick()
@@ -6199,7 +6247,7 @@ void StoneEngine::updateAudio()
 
 void StoneEngine::updateBiomeData()
 {
-	vec3 viewPos = _world->camera.getWorldPosition();
+	dvec3 viewPos = _world->camera.getWorldPosition();
 	ivec2 blockPos = {int(viewPos.x), int(viewPos.z)};
 	double height = _world->noise.getHeight(blockPos);
 	_biome = int(_world->noise.getBiome(blockPos, height));
@@ -6289,8 +6337,11 @@ void StoneEngine::update()
 	perf::ticks(ticksStart);
 	perf::mark("ticks");
 
-	// Update player states
-	_world->player.updatePlayerStates();
+	// Gravity runs in updatePlayerStates. After a teleport, wait for the ground
+	// at the destination before applying either gravity or walking collisions.
+	const bool canMove = !_world->player.hasGravity()
+		|| _world->chunkMgr.loader().fullyLoaded(_world->camera.getChunkPosition(CHUNK_SIZE));
+	if (canMove) _world->player.updatePlayerStates();
 	perf::mark("player-states");
 
 	// Update player data
@@ -6302,12 +6353,12 @@ void StoneEngine::update()
 	}
 	if (_world->player.isPlacing())
 		startSwing(_world->entities[0], false); // keeps swinging while held
-	_world->player.updatePlayerDirection();
+	if (canMove) _world->player.updatePlayerDirection();
 	// Sprint flight: Ctrl held while flying goes where you look, fast.
 	_world->player.setFlyForward(!_world->player.hasGravity() && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
 		&& glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS);
 	perf::mark("placing");
-	_world->player.updateMovement();
+	if (canMove) _world->player.updateMovement();
 	updateZoom();
 	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
@@ -6420,7 +6471,7 @@ void StoneEngine::updateBlockBreaking()
 void StoneEngine::breakTargetedBlock()
 {
 	// Ray origin and direction in WORLD space
-	glm::vec3 origin = _world->camera.getWorldPosition();
+	glm::dvec3 origin = _world->camera.getWorldPosition();
 	glm::vec3 dir = _world->camera.getDirection();
 
 	// Pre-fetch the block about to be deleted
@@ -6476,7 +6527,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		_nextBlockBreakTime = glfwGetTime() + BLOCK_BREAK_INTERVAL;
 		glm::ivec3 target;
 		if (_world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, target) == AIR)
-			_audio.swing(_world->camera.getWorldPosition() + _world->camera.getDirection() * 0.6f); // a punch into the air
+			_audio.swing(glm::vec3(_world->camera.getWorldPosition()) + _world->camera.getDirection() * 0.6f); // a punch into the air
 		if (!survival) // survival hits until the server breaks it (updateBlockBreaking)
 			breakTargetedBlock();
 		startSwing(_world->entities[0]);
@@ -6490,7 +6541,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
 	{
 		// Ray origin and direction in WORLD space
-		glm::vec3 origin = _world->camera.getWorldPosition();
+		glm::dvec3 origin = _world->camera.getWorldPosition();
 		glm::vec3 dir = _world->camera.getDirection();
 
 		// Place block 5 block range
@@ -6528,7 +6579,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && !survival)
 	{
 		// Ray origin and direction in WORLD space
-		glm::vec3 origin = _world->camera.getWorldPosition();
+		glm::dvec3 origin = _world->camera.getWorldPosition();
 		glm::vec3 dir = _world->camera.getDirection();
 		glm::ivec3 hit;
 		BlockType blockFound;

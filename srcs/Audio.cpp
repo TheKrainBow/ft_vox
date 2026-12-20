@@ -441,7 +441,7 @@ void Audio::updateEntities(const std::vector<Entity> &entities, const std::funct
 			t.swimming = e.swimming;
 			t.swing = e.swing;
 		}
-		const glm::vec3 feet = e.position, body = e.position + glm::vec3(0.0f, 0.9f, 0.0f);
+		const glm::vec3 feet = e.position, body = feet + glm::vec3(0.0f, 0.9f, 0.0f);
 		const float speed = glm::length(e.velocity);
 
 		// Steps: on the ground (a block under the feet), walking.
@@ -664,7 +664,7 @@ void Audio::setVoicePositions(const std::vector<Entity> &entities)
 	for (auto &[id, v] : _impl->voices)
 		for (const Entity &e : entities)
 			if (e.id == id && id != 0) {
-				const glm::vec3 mouth = e.position + glm::vec3(0.0f, 1.6f, 0.0f);
+				const glm::vec3 mouth = glm::vec3(e.position) + glm::vec3(0.0f, 1.6f, 0.0f);
 				ma_sound_set_position(&v->sound, mouth.x, mouth.y, mouth.z);
 			}
 }

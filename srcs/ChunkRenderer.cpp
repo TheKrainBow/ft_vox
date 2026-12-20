@@ -73,7 +73,8 @@ void ChunkRenderer::shutdownGL()
 }
 
 // Shared data setters
-void ChunkRenderer::setViewProj(glm::vec4 planes[6]) {
+void ChunkRenderer::setViewProj(glm::vec4 planes[6], glm::vec3 origin) {
+	_renderOrigin = origin;
 	// Orphan UBO storage to avoid writing into memory potentially in use
 	glNamedBufferData(_frustumUBO, 6 * sizeof(glm::vec4), planes, GL_DYNAMIC_DRAW);
 	++_frustumRevision;
@@ -386,6 +387,7 @@ void ChunkRenderer::initGpuCulling() {
 	_locScreenSize = glGetUniformLocation(_cullProgram, "screenSize");
 	_locHizLevels  = glGetUniformLocation(_cullProgram, "hizLevels");
 	_locCullFaces = glGetUniformLocation(_cullProgram, "cullFaces");
+	_locRenderOrigin = glGetUniformLocation(_cullProgram, "renderOrigin");
 	_locFaceEye   = glGetUniformLocation(_cullProgram, "faceEye");
 
 	// Frustum UBO (6 vec4)
@@ -450,6 +452,7 @@ void ChunkRenderer::runGpuCulling(bool transparent, int phase, GLuint leafDraws)
 	glUniform1i(_locPhase, transparent ? 0 : phase);
 	// Leaves and water draw both sides: only solid faces can be culled by direction.
 	if (_locCullFaces >= 0) glUniform1i(_locCullFaces, !transparent && _cullFaces ? 1 : 0);
+	glUniform3fv(_locRenderOrigin, 1, glm::value_ptr(_renderOrigin));
 	if (_locFaceEye >= 0)   glUniform3fv(_locFaceEye, 1, glm::value_ptr(_faceEye));
 	if (occ) {
 		glBindTextureUnit(7, _hizTex);

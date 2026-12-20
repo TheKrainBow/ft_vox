@@ -120,14 +120,15 @@ int lavaEmitterAt(ivec3 p) {
 	}
 	return -1;
 }
+uniform vec3 renderOrigin;
 vec3 lavaRadiance(vec3 worldPos) {
 	if (lavaLightMask<=0) return vec3(0.0);
-	ivec3 base=ivec3(floor(worldPos-vec3(0.5)));
+	ivec3 base=ivec3(floor(worldPos-vec3(0.5))) + ivec3(renderOrigin);
 	vec3 light=vec3(0.0);
 	for (int z=0;z<2;++z) for (int y=0;y<2;++y) for (int x=0;x<2;++x) {
 		int emitter=lavaEmitterAt(base+ivec3(x,y,z));
 		if (emitter<0) continue;
-		float d=distance(worldPos,lavaFaces[emitter].xyz);
+		float d=distance(worldPos,lavaFaces[emitter].xyz - renderOrigin);
 		float level=lavaFaces[emitter].w;
 		vec3 color=level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
 		light=max(light,color*0.85*(1.0-smoothstep(0.0,4.0,d)));

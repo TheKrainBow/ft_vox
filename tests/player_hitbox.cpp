@@ -64,7 +64,7 @@ struct PlayerHitboxTest {
 		p.updatePlayerDirection();
 		p.updateMovement();
 		p.setFlyForward(false);
-		const glm::vec3 moved = p.position() - glm::vec3(-5.5f, 31.0f, -3.5f);
+		const glm::vec3 moved = p.position() - glm::dvec3(-5.5f, 31.0f, -3.5f);
 		assert(std::abs(glm::length(moved) - MOVEMENT_SPEED * 10.0f * 0.1f) < 1e-3f); // walking speed
 		assert(moved.y > 0.3f && std::abs(moved.y + moved.z) < 1e-3f && std::abs(moved.x) < 1e-3f);
 		// Through the real speed: sprint speed, and holding W or a strafe key adds nothing.
@@ -78,14 +78,14 @@ struct PlayerHitboxTest {
 		p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_A] = false;
 		p.setFlyForward(false);
 		const float fast = MOVEMENT_SPEED * 20.0f * 10.0f * p._deltaTime; // Ctrl fast fly, legacy units x10
-		assert(p._deltaTime >= 0.05f && std::abs(glm::length(p.position() - glm::vec3(-5.5f, 31.0f, -3.5f)) - fast) < 1e-3f * fast);
+		assert(p._deltaTime >= 0.05f && std::abs(glm::length(p.position() - glm::dvec3(-5.5f, 31.0f, -3.5f)) - fast) < 1e-3f * fast);
 		// S reverses the full look vector, including pitch. Releasing it resumes forward flight.
 		p.setFlyForward(true);
-		const glm::vec3 start = p.position();
+		const glm::dvec3 start = p.position();
 		p.keyStates[GLFW_KEY_S] = true;
 		p.updatePlayerDirection();
 		p.updateMovement();
-		assert(glm::length(p.position() - start + camera.getDirection() * fast) < 1e-3f);
+		assert(glm::length(p.position() - start + glm::dvec3(camera.getDirection() * fast)) < 1e-3f);
 		p.keyStates[GLFW_KEY_S] = false;
 		p.updatePlayerDirection();
 		p.updateMovement();
@@ -113,7 +113,7 @@ struct PlayerHitboxTest {
 				p.updateMovement();
 			}
 			p.keyStates[GLFW_KEY_W] = false;
-			return p.position() - glm::vec3(-5.5f, 32.5f, -3.5f);
+			return p.position() - glm::dvec3(-5.5f, 32.5f, -3.5f);
 		};
 		// Front crawl (sprinting): follows the look direction down, no sinking pulses.
 		const glm::vec3 crawl = swim(true);
@@ -167,7 +167,7 @@ struct PlayerHitboxTest {
 			frames(p,fps,fps);
 			assert(std::abs(p.position().y - 32.5f) < .001f);
 			p.keyStates[GLFW_KEY_LEFT_SHIFT] = true;
-			float held = p.position().y;
+			double held = p.position().y;
 			frames(p,fps,fps);
 			assert(p.position().y == held && p._fallSpeed == 0 && p.isSneaking());
 			p.keyStates[GLFW_KEY_D] = true;
@@ -184,7 +184,7 @@ struct PlayerHitboxTest {
 		hanging.releaseKeys();
 		hanging.keyStates[GLFW_KEY_SPACE] = true;
 		frames(hanging,10,10);
-		float ceiling = hanging.position().y;
+		double ceiling = hanging.position().y;
 		assert(std::abs(ceiling + PLAYER_HEIGHT - 34) < .001f);
 		frames(hanging,30,30);
 		assert(hanging.position().y == ceiling && hanging.boxFits(hanging.position()));
@@ -254,7 +254,7 @@ struct PlayerHitboxTest {
 		p._sprinting = true;
 		p.keyStates[GLFW_KEY_W] = true;
 		float highest = 0.0f;
-		for (int i = 0; i < 180; ++i) { frames(p, 1); highest = std::max(highest, p.position().y); }
+		for (int i = 0; i < 180; ++i) { frames(p, 1); highest = std::max(highest, float(p.position().y)); }
 		assert(highest < 30.0f);
 		p.keyStates[GLFW_KEY_W] = false;
 		p._sprinting = false;
@@ -350,6 +350,46 @@ struct PlayerHitboxTest {
 		frames(p, 30);
 		assert(p.position().y == 31 && std::abs(p.eyePosition().y - 32.27f) < 1e-4f);
 	}
+	static void distant(ChunkManager &world, Camera &camera) {
+		Player p(camera, world);
+		for (int sign : {-1, 1}) {
+			const int edge = sign * 5000000;
+			const int base = edge - (sign > 0 ? CHUNK_SIZE : 0);
+			const ivec2 column(base / CHUNK_SIZE);
+			auto &loader = world._chunkLoader;
+			camera.setPos(glm::dvec3(-base - 8, -31, -base - 8));
+			assert(loader.loadChunk(0, 0, 0, column, 1));
+			for (int z = 2; z <= 15; ++z)
+				for (int y = 30; y <= 34; ++y)
+					assert(loader.setBlock(column, {base + 8, y, base + z}, y == 30 || z == 3 ? STONE : AIR, true));
+			bool gravity = true;
+			p.setGravity(gravity);
+			walk(p, camera, {base + 8.5f, 31, base + 13.5f});
+			// The last full 60 Hz walking step before the wall at z = 4.
+			const double stop = 13.5 - 110 * (5.0 / 60);
+			assert(std::abs(p.position().z - base - stop) < 1e-5 && p.position().y == 31);
+			ivec3 hit;
+			assert(world.raycastHit(p.eyePosition(), {0,0,-1}, 5, hit));
+			assert(hit == ivec3(base + 8, 32, base + 3));
+
+			gravity = false;
+			p.setGravity(gravity);
+			p.setPosition({edge * 1.1, 100, edge * 1.1});
+			assert(p.position() == glm::dvec3(edge, 100, edge));
+			camera.rotate(45 - camera.getAngles().x, -camera.getAngles().y, 1);
+			p.keyStates[sign > 0 ? GLFW_KEY_W : GLFW_KEY_S] = true;
+			p._moveSpeed = MOVEMENT_SPEED / 144;
+			p.updatePlayerDirection();
+			for (int i = 0; i < 144; ++i) p.updateMovement();
+			const double expected = edge - sign * 5.0 / std::sqrt(2.0);
+			assert(std::abs(p.position().x - expected) < 1e-5 && std::abs(p.position().z - expected) < 1e-5);
+			assert(camera.getWorldPosition() == p.eyePosition());
+			p.releaseKeys();
+			const int seam = edge - sign * CHUNK_SIZE;
+			p.setPosition({seam - 0.01, 100, seam - 0.01});
+			assert(camera.getChunkPosition(CHUNK_SIZE) == ivec2(seam / CHUNK_SIZE - 1));
+		}
+	}
 	static void run(ChunkManager &world, Camera &camera) {
 		ChunkLoader &loader = world._chunkLoader;
 		loader.loadChunk(0, 0, 0, {-1, -1}, 1);
@@ -408,5 +448,6 @@ int main() {
 	PlayerHitboxTest::walking(world, camera);
 	PlayerHitboxTest::sneaking(world, camera);
 	PlayerHitboxTest::climbing(world, camera);
+	PlayerHitboxTest::distant(world, camera);
 	std::cout << "player hitbox: walls, floor, ceiling, ledges, camera follows, doors, nooks, holes, fly forward, crawl, shore, diagonal, sneak, bridging, vines" << std::endl;
 }

@@ -49,7 +49,7 @@ public:
 			const double t1 = r.states.size() > 1 ? r.states[1].first : t0;
 			const float k = t1 > t0 ? float(std::clamp((at - t0) / (t1 - t0), 0.0, 1.0)) : 1.0f;
 			Entity &e = r.entity;
-			e.position = glm::mix(a.position, b.position, k);
+			e.position = glm::mix(a.position, b.position, double(k));
 			e.velocity = glm::mix(a.velocity, b.velocity, k);
 			e.headYaw = wrapDegrees(a.headYaw + wrapDegrees(b.headYaw - a.headYaw) * k);
 			e.headPitch = a.headPitch + (b.headPitch - a.headPitch) * k;

@@ -47,16 +47,18 @@ int main()
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 	Entity local, remote;
-	local.position = {2.5f, 0, -2};
-	remote.position = {1.5f, 0, -2};
+	const glm::vec3 origin(4999936, 0, -4999936);
+	local.position = glm::dvec3(origin) + glm::dvec3(2.5, 0, -2);
+	remote.position = glm::dvec3(origin) + glm::dvec3(1.5, 0, -2);
 	remote.id = 1;
 	const auto projection = glm::ortho(0.f, 4.f, -.03f, 3.97f, 0.f, 8.f);
 	const GLint worldPass = glGetUniformLocation(program, "worldPass");
 	glUniform1i(worldPass, GL_TRUE);
 	glDisable(GL_MULTISAMPLE);
-	renderer.render({local, remote}, glm::mat4(1), projection, {}, 0);
+	renderer.render({local, remote}, glm::mat4(1), projection, {}, origin, 0);
 	// Put the falling blocks' top edges inside a pixel, between MSAA samples.
-	renderer.renderFallingBlocks({{0,-2,3,1,SAND}, {2,-2,3,1,GRAVEL}, {3,-2,1,1,SAND}}, 0.5f, {});
+	const int x0 = int(origin.x), z0 = int(origin.z) - 2;
+	renderer.renderFallingBlocks({{x0,z0,3,1,SAND}, {x0+2,z0,3,1,GRAVEL}, {x0+3,z0,1,1,SAND}}, 0.5f, {}, origin);
 	glEnable(GL_MULTISAMPLE);
 	glUniform1i(worldPass, GL_FALSE);
 	auto pixel = [](int x, int y) {
@@ -78,7 +80,7 @@ int main()
 		assert(pixel(x, 60)[3] == 0);
 		assert(pixel(x, 61)[3] == 255);
 	}
-	renderer.render({local}, glm::mat4(1), projection, {}, 0);
+	renderer.render({local}, glm::mat4(1), projection, {}, origin, 0);
 	assert(pixel(50, 20)[3] == 255); // Inventory preview stays opaque.
 	assert(glGetError() == GL_NO_ERROR);
 	renderer.destroy();

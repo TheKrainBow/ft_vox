@@ -102,8 +102,9 @@ float fresnelSchlick(float cosTheta, float F0) {
 
 float calcWave(vec3 pos) {
 	if (!waterEffects) return 0.0;
-	float px = pos.x * WAVE_FREQ + time * WAVE_SPEED;
-	float pz = pos.z * WAVE_FREQ + time * WAVE_SPEED * 0.8;
+	vec2 phase = renderOrigin.xz * WAVE_FREQ;
+	float px = phase.x + pos.x * WAVE_FREQ + time * WAVE_SPEED;
+	float pz = phase.y + pos.z * WAVE_FREQ + time * WAVE_SPEED * 0.8;
 	float w  = sin(px) + cos(pz);
 	return 0.5 * WAVE_AMP * w;
 }
@@ -118,9 +119,11 @@ struct NormalInfo { vec3 normal; float offset; };
 
 NormalInfo computeWaterNormal(vec3 fragPos) {
 	if (!waterEffects) return NormalInfo(vec3(0.0, 1.0, 0.0), 0.0);
-	vec2 uv1 = fragPos.xz * RIPPLE_UV_SCALE
+	// Both ripple textures repeat every 100 blocks. Keep UVs small across origin changes.
+	vec2 ripple = fragPos.xz + mod(renderOrigin.xz, 100.0);
+	vec2 uv1 = ripple * RIPPLE_UV_SCALE
 				+ vec2(time * RIPPLE_SCROLL_X, time * RIPPLE_SCROLL_Y);
-	vec2 uv2 = fragPos.xz * RIPPLE2_UV_SCALE
+	vec2 uv2 = ripple * RIPPLE2_UV_SCALE
 				+ vec2(time * RIPPLE2_SCROLL_X, time * RIPPLE2_SCROLL_Y);
 
 	vec3 s1 = texture(normalMap, uv1).rgb;

@@ -140,7 +140,7 @@ void ChunkLoader::initSpawn()
 	loadColumnUnderCamera();
 	// Spawn on the water surface rather than the sea floor.
 	TopBlock topBlock = findTopBlockY(chunkPos, {worldPos.x, worldPos.z}, true);
-	const vec3 &camPos = _camera.getPosition();
+	const dvec3 camPos = _camera.getPosition();
 
 	// Place camera: feet on ground
 	_camera.setPos({camPos.x - 0.5, -(topBlock.height + 1 + EYE_HEIGHT), camPos.z - 0.5});

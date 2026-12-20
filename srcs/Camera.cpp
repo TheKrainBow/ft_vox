@@ -12,7 +12,7 @@ Camera::~Camera() {};
 void Camera::reset()
 {
 	_positionMutex.lock();
-	position = vec3(0.0, 0.0, 0.0);
+	position = dvec3(0.0);
 	y_pos = 0;
 	_positionMutex.unlock();
 	angle.x = 0.0;
@@ -21,24 +21,24 @@ void Camera::reset()
 	movementspeed = 50.0f;
 }
 
-vec3 Camera::getWorldPosition(void)
+dvec3 Camera::getWorldPosition(void)
 {
 	std::lock_guard<std::mutex> lock(_positionMutex);
-	return (vec3(-position.x, -position.y, -position.z));
+	return -position;
 }
 
 ivec2 Camera::getChunkPosition(int chunkSize) {
 	// Floor division on world coords to handle negatives correctly
 	std::lock_guard<std::mutex> lock(_positionMutex);
-	const float wx = -position.x;
-	const float wz = -position.z;
+	const double wx = -position.x;
+	const double wz = -position.z;
 	const float cs = static_cast<float>(chunkSize);
 	const int cx = static_cast<int>(std::floor(wx / cs));
 	const int cz = static_cast<int>(std::floor(wz / cs));
 	return {cx, cz};
 }
 
-vec3 Camera::getPosition()
+dvec3 Camera::getPosition()
 {
 	std::lock_guard<std::mutex> lock(_positionMutex);
 	return position;
@@ -50,7 +50,7 @@ fvec2 Camera::getAngles()
 	return angle;
 }
 
-vec3 *Camera::getPositionPtr()
+dvec3 *Camera::getPositionPtr()
 {
 	std::lock_guard<std::mutex> lock(_positionMutex);
 	return &position;
@@ -103,14 +103,14 @@ void Camera::updateMousePos(int x, int y)
 	mousePos.y = static_cast<float>(y);
 }
 
-void Camera::setPos(const float &x, const float &y, const float &z)
+void Camera::setPos(double x, double y, double z)
 {
 	std::lock_guard<std::mutex> lock(_positionMutex);
 	position = {x, y, z};
 	y_pos = -y;
 }
 
-void Camera::setPos(const vec3 &newPos)
+void Camera::setPos(const dvec3 &newPos)
 {
 	std::lock_guard<std::mutex> lock(_positionMutex);
 	position = newPos;
@@ -154,11 +154,11 @@ void Camera::move(const vec3 offset)
 /*
 	Send the potential position if we move
 */
-vec3 Camera::moveCheck(const vec3 offset)
+dvec3 Camera::moveCheck(const vec3 offset)
 {
 	// Copy current position
 	_positionMutex.lock();
-	vec3 nextPos = position;
+	dvec3 nextPos = position;
 	_positionMutex.unlock();
 
 	// Apply world-space offset

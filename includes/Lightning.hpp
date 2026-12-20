@@ -62,7 +62,7 @@ int strikeHeight(GetBlock getBlock, int x, int z, int from, int fallback)
 // The first block that is not air along the ray from `eye` (dir: unit vector), within
 // `range` blocks, by voxel traversal (Amanatides-Woo): false when there is none.
 template <class GetBlock>
-bool aimedBlock(GetBlock getBlock, glm::vec3 eye, glm::vec3 dir, float range, glm::ivec3 &out)
+bool aimedBlock(GetBlock getBlock, glm::dvec3 eye, glm::vec3 dir, float range, glm::ivec3 &out)
 {
 	glm::ivec3 cell(glm::floor(eye));
 	const glm::ivec3 step(dir.x > 0 ? 1 : -1, dir.y > 0 ? 1 : -1, dir.z > 0 ? 1 : -1);

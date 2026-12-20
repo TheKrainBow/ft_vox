@@ -97,7 +97,7 @@ bool ChunkManager::hasRenderableChunks()
 }
 
 // Shared data setters
-void ChunkManager::setViewProj(const glm::mat4& view, const glm::mat4& proj, bool generationView, float maxDistance)
+void ChunkManager::setViewProj(const glm::mat4& view, const glm::mat4& proj, glm::vec3 origin, bool generationView, float maxDistance)
 {
 	Frustum f = Frustum::fromVP(proj * view);
 	if (maxDistance > 0.0f) {
@@ -109,7 +109,8 @@ void ChunkManager::setViewProj(const glm::mat4& view, const glm::mat4& proj, boo
 	glm::vec4 planes[6];
 	for (int i = 0; i < 6; ++i)
 		planes[i] = glm::vec4(f.p[i].n, f.p[i].d);
-	_chunkRenderer.setViewProj(planes);
+	f.origin = origin;
+	_chunkRenderer.setViewProj(planes, origin);
 	// proj[3][3] is 0 for a perspective projection, 1 for an orthographic one.
 	_chunkRenderer.setFaceCulling(proj[3][3] == 0.0f, glm::vec3(glm::inverse(view)[3]));
 	if (generationView) _chunkLoader.setViewProj(f);
@@ -177,7 +178,7 @@ void ChunkManager::printSizes() const
 }
 
 // Raycasting (selecting, placing and deleting blocks)
-bool ChunkManager::raycastHit(const glm::vec3& originWorld,
+bool ChunkManager::raycastHit(const glm::dvec3& originWorld,
 						const glm::vec3& dirWorld,
 						float maxDistance,
 						glm::ivec3& outBlock)
@@ -185,7 +186,7 @@ bool ChunkManager::raycastHit(const glm::vec3& originWorld,
 	return _raycaster.raycastHit(originWorld, dirWorld, maxDistance, outBlock);
 }
 
-BlockType ChunkManager::raycastHitFetch(const glm::vec3& originWorld,
+BlockType ChunkManager::raycastHitFetch(const glm::dvec3& originWorld,
 						const glm::vec3& dirWorld,
 						float maxDistance,
 						glm::ivec3& outBlock,
@@ -194,14 +195,14 @@ BlockType ChunkManager::raycastHitFetch(const glm::vec3& originWorld,
 	return _raycaster.raycastHitFetch(originWorld, dirWorld, maxDistance, outBlock, includeWaterSources);
 }
 
-bool ChunkManager::raycastDeleteOne(const glm::vec3& originWorld,
+bool ChunkManager::raycastDeleteOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance)
 {
 	return _raycaster.raycastDeleteOne(originWorld, dirWorld, maxDistance);
 }
 
-bool ChunkManager::raycastPlaceOne(const glm::vec3& originWorld,
+bool ChunkManager::raycastPlaceOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance,
 				BlockType block)
@@ -209,7 +210,7 @@ bool ChunkManager::raycastPlaceOne(const glm::vec3& originWorld,
 	return _raycaster.raycastPlaceOne(originWorld, dirWorld, maxDistance, block);
 }
 
-bool ChunkManager::raycastPlaceOne(const glm::vec3& originWorld,
+bool ChunkManager::raycastPlaceOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance,
 				BlockType block,

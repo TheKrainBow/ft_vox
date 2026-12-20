@@ -13,7 +13,7 @@
 // and mobs later. Holds only what drawing and animating need, so a network update
 // is this state. Yaw and pitch follow Camera's angles (degrees; pitch > 0 looks up).
 struct Entity {
-	glm::vec3 position{0.0f}; // feet, world
+	glm::dvec3 position{0.0}; // feet, world
 	glm::vec3 velocity{0.0f}; // blocks per second
 	float bodyYaw = 0.0f;
 	float headYaw = 0.0f;
@@ -172,10 +172,10 @@ inline void animateEntity(Entity &e, float dt, std::optional<float> thirdPersonT
 
 // Entity placement: model space (front +Z) to world, relative to `origin`
 // (camera-relative drawing keeps float precision far from 0).
-inline glm::mat4 entityMatrix(const Entity &e, const glm::vec3 &origin, bool withDrawBack)
+inline glm::mat4 entityMatrix(const Entity &e, const glm::dvec3 &origin, bool withDrawBack)
 {
 	// Camera yaw a looks along (-sin a, 0, -cos a): model +Z turned by a + 180.
-	glm::mat4 m = glm::translate(glm::mat4(1.0f), e.position - origin);
+	glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(e.position - origin));
 	m = glm::rotate(m, glm::radians(e.bodyYaw + 180.0f), glm::vec3(0, 1, 0));
 	if (withDrawBack && e.drawBack != 0.0f) m = glm::translate(m, glm::vec3(0, 0, -e.drawBack));
 	if (e.tilt > 0.01f) {

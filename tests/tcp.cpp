@@ -70,7 +70,7 @@ int main() {
 	alice.conn->send(encode(hello));
 	Welcome welcome;
 	assert(alice.waitFor(welcome));
-	assert(welcome.seed == 42 && welcome.saved && welcome.position == glm::vec3(10.0f, 80.0f, -5.0f) && welcome.yaw == 30.0f);
+	assert(welcome.seed == 42 && welcome.saved && welcome.position == glm::dvec3(10.0f, 80.0f, -5.0f) && welcome.yaw == 30.0f);
 
 	// "localhost" may resolve to ::1 first; the IPv4-only listener is found anyway.
 	Peer bob{tcpConnect("localhost:" + std::to_string(port), DEFAULT_PORT, error), {}, {}};

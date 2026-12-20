@@ -5,9 +5,9 @@
 
 namespace placement {
 // Positive-volume overlap. A voxel face touching feet, head or a side is free.
-inline bool playerOccupies(glm::ivec3 cell, glm::vec3 feet, float height = PLAYER_HEIGHT)
+inline bool playerOccupies(glm::ivec3 cell, glm::dvec3 feet, float height = PLAYER_HEIGHT)
 {
-	const glm::vec3 offset = feet - glm::vec3(cell);
+	const glm::vec3 offset = feet - glm::dvec3(cell);
 	constexpr float half = PLAYER_WIDTH * 0.5f;
 	return offset.x > -half && offset.x < 1.0f + half
 		&& offset.z > -half && offset.z < 1.0f + half

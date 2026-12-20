@@ -244,7 +244,7 @@ const EntityRenderer::GpuModel *EntityRenderer::model(int id) const
 	return &_models[size_t(id)];
 }
 
-void EntityRenderer::renderShadows(const std::vector<Entity> &entities, const glm::vec3 &center, const glm::vec3 &sunDir)
+void EntityRenderer::renderShadows(const std::vector<Entity> &entities, const glm::vec3 &center, const glm::vec3 &origin, const glm::vec3 &sunDir)
 {
 	_shadowsDrawn = false;
 	if (!_shadowProgram || !_shadowFbo) return;
@@ -264,9 +264,9 @@ void EntityRenderer::renderShadows(const std::vector<Entity> &entities, const gl
 	const GLint locModel = glGetUniformLocation(_shadowProgram, "model");
 	for (const Entity &e : entities) {
 		const GpuModel *m = model(e.model);
-		if (!m || glm::length(e.position - center) > SHADOW_HALF_EXTENT * 1.5f) continue;
+		if (!m || glm::length(glm::vec3(e.position - glm::dvec3(origin)) - center) > SHADOW_HALF_EXTENT * 1.5f) continue;
 		poseEntity(m->data, e, _pose);
-		const glm::mat4 placement = entityMatrix(e, glm::vec3(0.0f), false); // full body, no first-person shift
+		const glm::mat4 placement = entityMatrix(e, origin, false); // full body, no first-person shift
 		glBindVertexArray(m->vao);
 		for (size_t i = 0; i < m->data.parts.size(); ++i) {
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[i]));
@@ -287,7 +287,7 @@ void EntityRenderer::setShadowUniforms(GLuint program) const
 	glUniformMatrix4fv(glGetUniformLocation(program, "entityLightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(_lightSpace));
 }
 
-void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos, double now)
+void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos, const glm::vec3 &origin, double now)
 {
 	if (!_program) return;
 	glUniformMatrix4fv(glGetUniformLocation(_program, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
@@ -300,11 +300,12 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 	glEnable(GL_CULL_FACE);
 	glCullFace(GL_BACK);
 	glActiveTexture(GL_TEXTURE1);
+	const glm::dvec3 eye = glm::dvec3(origin) + glm::dvec3(cameraPos);
 	for (const Entity &e : entities) {
 		const GpuModel *m = model(e.model);
 		if (!m || !e.visible) continue;
 		poseEntity(m->data, e, _pose);
-		const glm::mat4 placement = entityMatrix(e, cameraPos, true);
+		const glm::mat4 placement = entityMatrix(e, eye, true);
 		glBindTexture(GL_TEXTURE_2D, m->texture);
 		glBindVertexArray(m->vao);
 		for (size_t i = 0; i < m->data.parts.size(); ++i) {
@@ -465,13 +466,13 @@ void EntityRenderer::drawHeld(uint8_t id, const glm::mat4 &model)
 // The held-block mesh is already a textured, centred unit cube. Stream the
 // interpolated translations once per material into the same entity shader.
 void EntityRenderer::renderFallingBlocks(const std::vector<net::FallingBlocks::Instance> &blocks,
-	float fraction, const glm::vec3 &camera)
+	float fraction, const glm::vec3 &camera, const glm::vec3 &origin)
 {
 	if (blocks.empty() || !_program) return;
 	std::unordered_map<uint8_t, std::vector<glm::vec3>> batches;
 	for (const auto &b : blocks) {
 		const float y = glm::mix(b.previousY, b.y, fraction);
-		batches[b.block].push_back(glm::vec3(b.x, y, b.z) - camera + glm::vec3(0.5f));
+		batches[b.block].push_back(glm::vec3(b.x, y, b.z) - origin - camera + glm::vec3(0.5f));
 	}
 	if (!_fallingInstances) glGenBuffers(1, &_fallingInstances);
 	const glm::mat4 identity(1.0f);

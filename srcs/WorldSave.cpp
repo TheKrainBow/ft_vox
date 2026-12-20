@@ -239,7 +239,7 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 bool writePlayer(const std::string &dir, const std::string &username, const PlayerSave &p)
 {
 	std::ostringstream out;
-	out.precision(9);
+	out.precision(17);
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
 		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\n";
 	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)

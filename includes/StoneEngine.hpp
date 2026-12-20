@@ -294,7 +294,8 @@ class StoneEngine {
 		// the roof map: the top solid or liquid block + 1 of each column, wrapped every
 		// ROOF_SIZE blocks, rescanned ROOF_ROWS_PER_FRAME rows a frame.
 		static constexpr int ROOF_SIZE = 64, ROOF_ROWS_PER_FRAME = 4;
-		GLuint _precipProgram = 0, _precipVao = 0, _roofTex = 0;
+		GLuint _precipProgram = 0, _emptyVao = 0, _roofTex = 0;
+		GLuint _borderProgram = 0;
 		GLuint _moonProgram = 0; // moon.frag on sun.vert's billboard: phases, maria
 		// Thunderstorms (Lightning.hpp): the glows in the clouds (clouds.frag), the light a
 		// strike throws on the land and the sky, and the bolts' quads (render/lightning.*).
@@ -334,7 +335,9 @@ class StoneEngine {
 		bool _thirdPerson = false;
 		bool _frontView = false; // third person from the front
 		float _viewDistance = 0.0f; // from the eye
-		glm::vec3 _viewPos{0.0f};   // world
+		glm::vec3 _viewPos{0.0f};   // absolute, for weather and audio
+		glm::vec3 _renderOrigin{0.0f};
+		glm::vec3 _renderEye{0.0f}; // relative to _renderOrigin
 		LiquidImmersion _viewImmersion;
 		HiZ _hiz; // occlusion depth pyramid of the main view (renderSolidObjects)
 
@@ -531,6 +534,7 @@ class StoneEngine {
 		float cloudDistanceBlocks() const;
 		void updateRoofMap();
 		void renderPrecipitation();
+		void renderWorldBorder();
 		void updateLightning();
 		void renderLightning();
 		void postProcessGlare();
@@ -576,7 +580,6 @@ class StoneEngine {
 		// Game state update methods
 		void update();
 		void updateGameTick();
-		void updateMovement();
 		void updatePlayerEntity(float dt);
 		// The world's rules: asked of its server, applied when the server sends them.
 		net::Rules rules() const;

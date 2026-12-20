@@ -12,6 +12,7 @@ uniform mat4 viewRot;      // rotation only: positions are relative to the camer
 uniform vec3 cameraPos;
 uniform float time;        // seconds
 uniform vec3 boxSize;
+uniform vec2 boxOffset;
 uniform vec2 wind;         // blocks per second at the camera
 uniform sampler2D weatherB; // type, precipitation (< 0 snow), base y, inverse thickness
 uniform sampler2D weatherA; // cover, density, cloud base, cloud top
@@ -38,7 +39,7 @@ void main()
 
 	// Where it falls: the drop's column, wrapped into the box around the camera.
 	vec2 drift = wind * time;
-	vec2 xz = cameraPos.xz + (fract((h.xz * boxSize.xz + drift - cameraPos.xz) / boxSize.xz + 0.5) - 0.5) * boxSize.xz;
+	vec2 xz = cameraPos.xz + (fract((h.xz * boxSize.xz + drift - boxOffset - cameraPos.xz) / boxSize.xz + 0.5) - 0.5) * boxSize.xz;
 	vec2 uv = (xz - weatherOrigin) / weatherExtent;
 	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return;
 	float precipitation = texture(weatherB, uv).y;

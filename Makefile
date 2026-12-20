@@ -519,6 +519,7 @@ test: test-cloud-bounds
 
 .PHONY: test-sky-shaders
 test-sky-shaders:
+	glslangValidator -l shaders/render/border.vert shaders/render/border.frag
 	$(call expand_glsl,shaders/postProcess/clouds.frag,/tmp/ft_vox-clouds.frag)
 	$(call expand_glsl,shaders/postProcess/cloudShadow.frag,/tmp/ft_vox-cloud-shadow.frag)
 	glslangValidator -l shaders/postProcess/postProcess.vert /tmp/ft_vox-clouds.frag

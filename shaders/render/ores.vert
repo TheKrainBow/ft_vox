@@ -3,6 +3,7 @@
 // F8 ore view: one cube per ore, drawn instanced (36 vertices, no vertex buffer).
 layout(location = 0) in ivec4 ore; // x, y, z (world); w: texture layer | cube size << 8
 
+uniform vec3 renderOrigin;
 uniform mat4 viewProj;
 
 out vec2 uv;
@@ -25,7 +26,7 @@ void main()
 {
 	const int face = gl_VertexID / 6, corner = QUAD[gl_VertexID % 6];
 	const float size = float(ore.w >> 8);
-	gl_Position = viewProj * vec4(vec3(ore.xyz) + CORNERS[face * 4 + corner] * size, 1.0);
+	gl_Position = viewProj * vec4((vec3(ore.xyz) - renderOrigin) + CORNERS[face * 4 + corner] * size, 1.0);
 	uv = UVS[corner];
 	layer = ore.w & 255;
 	shade = SHADES[face];

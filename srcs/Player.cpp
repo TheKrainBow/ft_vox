@@ -1,5 +1,6 @@
 #include <cstring>
 #include "Player.hpp"
+#include "WorldPosition.hpp"
 
 Player::Player(Camera &cam, ChunkManager &chunkMgr) : _cam(cam), _chunkMgr(chunkMgr)
 {
@@ -22,14 +23,14 @@ static glm::vec3 legacyToWorld(const glm::vec3 &offset) { return -offset * LEGAC
 struct Footprint {
 	static constexpr double half = PLAYER_WIDTH * 0.5;
 	int x0, x1, z0, z1;
-	explicit Footprint(const glm::vec3 &feet)
+	explicit Footprint(const glm::dvec3 &feet)
 		: x0(int(std::floor(feet.x - half))), x1(int(std::ceil(feet.x + half)) - 1),
 		  z0(int(std::floor(feet.z - half))), z1(int(std::ceil(feet.z + half)) - 1) {}
 };
 
-void Player::setPosition(const glm::vec3 &feet)
+void Player::setPosition(const glm::dvec3 &feet)
 {
-	_position = feet;
+	_position = worldPosition::bounded(feet);
 	// A jump can reach a low ceiling before the eye finishes lowering.
 	// Keep the usual head clearance and continue easing from that height.
 	constexpr float clearance = PLAYER_HEIGHT - EYE_HEIGHT;
@@ -50,7 +51,7 @@ static bool passable(BlockType b)
 }
 
 // True if no solid block overlaps the hitbox standing at feet.
-bool Player::boxFits(const glm::vec3 &feet, float boxHeight)
+bool Player::boxFits(const glm::dvec3 &feet, float boxHeight)
 {
 	const Footprint bounds(feet);
 	const int y0 = int(std::floor(feet.y + EPS)), y1 = int(std::floor(feet.y + boxHeight - 1e-4f));
@@ -66,7 +67,7 @@ bool Player::boxFits(const glm::vec3 &feet, float boxHeight)
 }
 
 // Highest ground under the hitbox's footprint (up to 4 columns), searched down from the feet.
-TopBlock Player::groundUnder(const glm::vec3 &feet)
+TopBlock Player::groundUnder(const glm::dvec3 &feet)
 {
 	TopBlock best;
 	bool found = false;
@@ -86,7 +87,7 @@ void Player::updateNow(std::chrono::steady_clock::time_point &now)
 	_now = now;
 }
 
-bool Player::liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec3* current, bool columnSurface, char* fluid)
+bool Player::liquidSurfaceAt(const glm::dvec3& worldPos, float& surface, glm::vec3* current, bool columnSurface, char* fluid)
 {
 	ivec3 cell = ivec3(glm::floor(worldPos));
 	auto read = [&](int x, int y, int z) {
@@ -109,7 +110,7 @@ bool Player::liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec
 	return true;
 }
 
-LiquidImmersion Player::immersionAt(const glm::vec3& worldPos)
+LiquidImmersion Player::immersionAt(const glm::dvec3& worldPos)
 {
 	// Follow the visible surface, including shallow slopes.
 	float surface = worldPos.y;
@@ -137,7 +138,7 @@ void Player::updateStance()
 void Player::updatePlayerStates()
 {
 	updateStance();
-	vec3 worldPos = eyePosition();
+	dvec3 worldPos = eyePosition();
 	updateWaterImmersion();
 	_waterCurrent = glm::vec3(0.0f);
 	if (!_gravity) {
@@ -167,7 +168,7 @@ void Player::updatePlayerStates()
 				inWater=true;
 				_swimmingInLava=_swimmingInLava || isLava(fluid);
 			}
-			float depth = std::max(0.0f, std::min(worldPos.y, surface) - std::max(feetY, float(y)));
+			float depth = std::max(0.0f, std::min(float(worldPos.y), surface) - std::max(feetY, float(y)));
 			_waterCurrent += current * depth;
 			submerged += depth;
 		}
@@ -188,7 +189,7 @@ void Player::updatePlayerStates()
 
 // Probe only the slab below the footprint. A wall alongside the body cannot
 // support it, and liquids and decorative plants use the same rules as collision.
-bool Player::hasSupport(const glm::vec3 &feet)
+bool Player::hasSupport(const glm::dvec3 &feet)
 {
 	constexpr float drop = 0.6f;
 	const int y = int(std::floor(feet.y)) - 1;
@@ -206,12 +207,12 @@ bool Player::hasSupport(const glm::vec3 &feet)
 glm::vec3 Player::clampToEdge(glm::vec3 move)
 {
 	if (!_sneaking || _falling || _swimming || _fallSpeed > 0.0f
-		|| hasSupport(_position + move) || !hasSupport(_position))
+		|| hasSupport(_position + glm::dvec3(move)) || !hasSupport(_position))
 		return move;
 	float lo = 0.0f, hi = 1.0f;
 	for (int i = 0; i < 12; ++i) {
 		const float mid = (lo + hi) * 0.5f;
-		if (hasSupport(_position + move * mid)) lo = mid;
+		if (hasSupport(_position + glm::dvec3(move) * double(mid))) lo = mid;
 		else hi = mid;
 	}
 	return move * lo;
@@ -229,10 +230,10 @@ bool Player::slideIntoGap(const glm::vec3 &worldMove)
 		{
 			glm::vec3 shift(0.0f);
 			shift[side] = sign * d;
-			if (!boxFits(_position + shift) || !boxFits(_position + shift + worldMove))
+			if (!boxFits(_position + glm::dvec3(shift)) || !boxFits(_position + glm::dvec3(shift) + glm::dvec3(worldMove)))
 				continue;
 			shift[side] = sign * std::min(d, speed);
-			setPosition(_position + clampToEdge(shift));
+			setPosition(_position + glm::dvec3(clampToEdge(shift)));
 			return true;
 		}
 	return false;
@@ -240,16 +241,16 @@ bool Player::slideIntoGap(const glm::vec3 &worldMove)
 
 // Clamp a blocked single-axis step to the last representable free position.
 // A gap left by a long frame could otherwise break contact on the next short one.
-glm::vec3 Player::stopAtContact(glm::vec3 blocked)
+glm::dvec3 Player::stopAtContact(glm::dvec3 blocked)
 {
-	glm::vec3 free = _position;
+	glm::dvec3 free = _position;
 	// Usually we're already flush against the same wall as last frame.
-	glm::vec3 probe = free;
+	glm::dvec3 probe = free;
 	for (int axis = 0; axis < 3; ++axis)
 		probe[axis] = std::nextafter(free[axis], blocked[axis]);
 	if (!boxFits(probe)) return free;
 	for (;;) {
-		const glm::vec3 mid = (free + blocked) * 0.5f;
+		const glm::dvec3 mid = (free + blocked) * 0.5;
 		if (mid == free || mid == blocked) return free;
 		if (boxFits(mid)) free = mid;
 		else blocked = mid;
@@ -276,19 +277,19 @@ bool Player::tryMoveStepwise(const glm::vec3 &moveVec, float stepSize)
 
 		const glm::vec3 move = legacyToWorld(offset);
 		const glm::vec3 allowed = offset.y == 0.0f ? clampToEdge(move) : move;
-		if (!boxFits(_position + allowed))
+		if (!boxFits(_position + glm::dvec3(allowed)))
 		{
 			// A step can be wider than a vine. Finish the approach flush
 			// against its support so the next frame can register contact.
 			const int face = move.x != 0 ? (move.x < 0 ? 0 : 2) : (move.z < 0 ? 1 : 3);
 			if (_climbing || (offset.y == 0 && (_nearVineFaces & (1u << face))))
-				setPosition(stopAtContact(_position + allowed));
+				setPosition(stopAtContact(_position + glm::dvec3(allowed)));
 			else if (offset.y == 0.0f)
 				slideIntoGap(allowed);
 			return false;
 		}
 
-		setPosition(_position + allowed);
+		setPosition(_position + glm::dvec3(allowed));
 		if (allowed != move) return false;
 		moved += step;
 	}
@@ -372,7 +373,7 @@ bool Player::updateClimbing(float ground, float fallingY)
 		const int face = climbableFace(block);
 		const glm::ivec3 normal = outward[face];
 		const glm::ivec3 wall = cell - normal;
-		const float gap = glm::dot(_position - glm::vec3(cell) - 0.5f, glm::vec3(normal))
+		const float gap = glm::dot(glm::vec3(_position - glm::dvec3(cell)) - 0.5f, glm::vec3(normal))
 			+ 0.5f - PLAYER_WIDTH * 0.5f;
 		if (isVine(block) && gap >= VINE_THICKNESS) {
 			if (!passable(_chunkMgr.getBlock({chunkOf(wall.x),chunkOf(wall.z)}, wall)))
@@ -404,7 +405,7 @@ bool Player::updateClimbing(float ground, float fallingY)
 	const float start = std::min(feet, float(top));
 	// Only the fraction of the frame after catching the vine uses grip speed.
 	const float dt = feet > start ? _deltaTime * (start - fallingY) / (feet - fallingY) : _deltaTime;
-	glm::vec3 next = _position;
+	glm::dvec3 next = _position;
 	next.y = std::clamp(start + speed * dt, ground, float(top));
 	if (next.y > feet && !boxFits(next)) next = stopAtContact(next);
 	_fallSpeed = 0.0f;
@@ -426,7 +427,7 @@ void Player::updateFalling(int blockHeight)
 	}
 	const float scale = _swimming ? (_swimmingInLava ? LAVA_SWIM_SPEED_FACTOR : 1.0f)
 		: (_fallSpeed < 0.0f ? 0.6f : 1.0f);
-	glm::vec3 next = _position;
+	glm::dvec3 next = _position;
 	next.y += _fallSpeed * _deltaTime * LEGACY_MOVE_SCALE * scale;
 	_climbing = _gravity && updateClimbing(ground, next.y);
 	if (_climbing) return;
@@ -537,7 +538,7 @@ void Player::updateMovement()
 			moveVec = glm::normalize(_cam.getDirection() * alongLook + _cam.getStrafeVector() * _playerDir.strafe
 				+ glm::vec3(0, 1, 0) * _playerDir.up) * _moveSpeed;
 		}
-		setPosition(_position + legacyToWorld(moveVec));
+		setPosition(_position + glm::dvec3(legacyToWorld(moveVec)));
 	}
 }
 
@@ -546,7 +547,7 @@ bool Player::updatePlacing(glm::ivec3 &placedAt)
 	if (_placing && _now > _placeCooldown)
 	{
 		// Ray origin and direction in WORLD space
-		glm::vec3 origin = eyePosition();
+		glm::dvec3 origin = eyePosition();
 		glm::vec3 dir = _cam.getDirection();
 
 		// Place block 5 block range

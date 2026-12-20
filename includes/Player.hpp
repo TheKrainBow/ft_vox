@@ -67,13 +67,13 @@ private:
 
 	// Feet, world. The camera follows it, so chunk
 	// streaming and rendering keep reading the camera.
-	glm::vec3 _position{0.0f};
+	glm::dvec3 _position{0.0f};
 public:
-	glm::vec3 position() const { return _position; }
-	glm::vec3 eyePosition() const { return _position + glm::vec3(0.0f, _eyeHeight.value(), 0.0f); }
+	glm::dvec3 position() const { return _position; }
+	glm::dvec3 eyePosition() const { return _position + glm::dvec3(0.0f, _eyeHeight.value(), 0.0f); }
 	bool isSneaking() const { return _sneaking; }
 	float height() const { return _sneaking ? SNEAK_HEIGHT : PLAYER_HEIGHT; }
-	void setPosition(const glm::vec3 &feet);
+	void setPosition(const glm::dvec3 &feet);
 		// Forget held keys, so a key released while a menu was open does not stick.
 		void releaseKeys() { std::fill(std::begin(keyStates), std::end(keyStates), false); _placing = false; }
 	Player(Camera &cam, ChunkManager &chunkMgr);
@@ -81,7 +81,7 @@ public:
 	
 	// Player states update
 	void updatePlayerStates();
-	LiquidImmersion immersionAt(const glm::vec3& worldPos);
+	LiquidImmersion immersionAt(const glm::dvec3& worldPos);
 	LiquidImmersion updateWaterImmersion();
 	void updateNow(std::chrono::steady_clock::time_point &now);
 	void setGravity(bool &gravity);
@@ -115,15 +115,15 @@ public:
 	void toggleGravity();
 private:
 	// Movement check
-	bool liquidSurfaceAt(const glm::vec3& worldPos, float& surface, glm::vec3* current = nullptr, bool columnSurface = false, char* fluid = nullptr);
+	bool liquidSurfaceAt(const glm::dvec3& worldPos, float& surface, glm::vec3* current = nullptr, bool columnSurface = false, char* fluid = nullptr);
 	void updateStance();
-	bool hasSupport(const glm::vec3 &feet);
+	bool hasSupport(const glm::dvec3 &feet);
 	glm::vec3 clampToEdge(glm::vec3 move);
-	glm::vec3 stopAtContact(glm::vec3 blocked);
+	glm::dvec3 stopAtContact(glm::dvec3 blocked);
 	bool slideIntoGap(const glm::vec3 &worldMove);
-	bool boxFits(const glm::vec3 &feet) { return boxFits(feet, height()); }
-	bool boxFits(const glm::vec3 &feet, float boxHeight);
-	TopBlock groundUnder(const glm::vec3 &feet);
+	bool boxFits(const glm::dvec3 &feet) { return boxFits(feet, height()); }
+	bool boxFits(const glm::dvec3 &feet, float boxHeight);
+	TopBlock groundUnder(const glm::dvec3 &feet);
 
 	// Udate player states
 	movedir horizontalInput() const;

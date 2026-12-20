@@ -1,5 +1,6 @@
 #include "ChunkLoader.hpp"
 #include "GenerationPriority.hpp"
+#include "WorldPosition.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -11,6 +12,22 @@ static Frustum viewAt(glm::vec3 eye, glm::vec3 direction) {
                            glm::lookAt(eye,eye+direction,up));
 }
 static void priorities() {
+    // At every yaw the same boxes must survive culling after a large translation.
+    for (double x : {-5000000., 5000000.}) for (double z : {-5000000., 5000000.}) {
+        const glm::dvec3 eye(x, 80., z);
+        const glm::vec3 origin = worldPosition::renderOrigin(eye);
+        for (int yaw = 0; yaw < 360; ++yaw) {
+            glm::vec3 dir(std::sin(glm::radians(float(yaw))), 0, std::cos(glm::radians(float(yaw))));
+            const glm::vec3 local = eye - glm::dvec3(origin);
+            auto view = Frustum::fromVP(glm::perspective(glm::radians(75.f), 1.25f, NEAR_PLANE, FAR_PLANE)
+                * glm::lookAt(local, local + dir, glm::vec3(0,1,0)));
+            view.origin = origin;
+            const glm::vec3 ahead = glm::vec3(eye) + dir * 512.f;
+            const glm::vec3 behind = glm::vec3(eye) - dir * 512.f;
+            assert(view.aabbVisible(ahead - 16.f, ahead + 16.f));
+            assert(!view.aabbVisible(behind - 16.f, behind + 16.f));
+        }
+    }
     const glm::vec3 forward(0,0,1);
     for (int layer : {2,7}) { // Cave and surface elevations.
         glm::vec3 eye(16,layer*32+16,16);

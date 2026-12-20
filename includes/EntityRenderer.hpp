@@ -17,17 +17,17 @@ public:
 	void destroy();
 
 	// Redraws the entity shadow map: sun from sunDir (above the horizon), centered on center.
-	void renderShadows(const std::vector<Entity> &entities, const glm::vec3 &center, const glm::vec3 &sunDir);
+	void renderShadows(const std::vector<Entity> &entities, const glm::vec3 &center, const glm::vec3 &origin, const glm::vec3 &sunDir);
 	// Shadow map uniforms of lighting.glsl, for any program that includes it.
 	void setShadowUniforms(GLuint program) const;
 	// Draws into the bound framebuffer. The program must be in use with its
 	// lighting uniforms set (StoneEngine::setLightingUniforms).
 	// `now` (seconds) times the blinks.
-	void render(const std::vector<Entity> &entities, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos, double now);
+	void render(const std::vector<Entity> &entities, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos, const glm::vec3 &origin, double now);
 	// The held item seen from the eye (first person), over everything: the bottom right
 	// of the view, swinging with e.swing and bobbing with the walk. Same program state as render.
 	void renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos);
-	void renderFallingBlocks(const std::vector<net::FallingBlocks::Instance> &blocks, float fraction, const glm::vec3 &camera);
+	void renderFallingBlocks(const std::vector<net::FallingBlocks::Instance> &blocks, float fraction, const glm::vec3 &camera, const glm::vec3 &origin);
 	GLuint program() const { return _program; }
 
 	// 16x16 RGBA of an item (face 0) or of a block's top, side and bottom (faces 0, 1, 2);

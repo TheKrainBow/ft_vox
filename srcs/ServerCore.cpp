@@ -1,4 +1,5 @@
 #include "ServerCore.hpp"
+#include "WorldPosition.hpp"
 #include "OceanUpdates.hpp"
 #include "Inventory.hpp"
 #include "Placement.hpp"
@@ -157,7 +158,7 @@ void ServerCore::setTime(int32_t time)
 	_setTime = time;
 }
 
-void ServerCore::teleport(const std::string &name, const std::string &toName, glm::vec3 to)
+void ServerCore::teleport(const std::string &name, const std::string &toName, glm::dvec3 to)
 {
 	std::lock_guard<std::mutex> lock(_pendingMutex);
 	_teleports.push_back({name, toName, to});
@@ -494,7 +495,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	if (!_config.saveDir.empty())
 		if (auto saved = save::readPlayer(_config.saveDir, client.name)) {
 			welcome.saved = true;
-			welcome.position = saved->position;
+			welcome.position = worldPosition::bounded(saved->position);
 			welcome.yaw = saved->yaw;
 			welcome.pitch = saved->pitch;
 			if (saved->hasInventory) client.inventory = inventory::sanitize(saved->inventory);
@@ -518,22 +519,23 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	return true;
 }
 
-static glm::vec3 playerEye(const EntityState &state)
+static glm::dvec3 playerEye(const EntityState &state)
 {
 	const float drop = (state.flags & EntityState::FLAG_SNEAKING) ? SNEAK_EYE_DROP : 0.0f;
-	return state.position + glm::vec3(0.0f, EYE_HEIGHT - drop, 0.0f);
+	return state.position + glm::dvec3(0.0f, EYE_HEIGHT - drop, 0.0f);
 }
 
 // The crafting table it opened is still there and in reach.
 bool ServerCore::atTable(const Client &client) const
 {
 	if (!client.table || !client.hasState || !_world->isReady(columnOf(*client.table))) return false;
-	const glm::vec3 eye = playerEye(client.state);
-	return _world->getBlock(*client.table) == CRAFTING_TABLE && glm::length(glm::vec3(*client.table) + 0.5f - eye) <= REACH;
+	const glm::dvec3 eye = playerEye(client.state);
+	return _world->getBlock(*client.table) == CRAFTING_TABLE && glm::length(glm::dvec3(*client.table) + 0.5 - eye) <= REACH;
 }
 
 void ServerCore::onState(Client &client, EntityState state)
 {
+	state.position = worldPosition::bounded(state.position);
 	state.id = client.id;
 	state.type = 0;
 	const Inventory &inv = client.inventory;
@@ -626,8 +628,8 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		return;
 	}
 	const BlockType current = _world->getBlock(p);
-	const glm::vec3 eye = playerEye(client.state);
-	bool ok = owned && client.hasState && p.y > 0 && glm::length(glm::vec3(p) + 0.5f - eye) <= REACH;
+	const glm::dvec3 eye = playerEye(client.state);
+	bool ok = owned && client.hasState && p.y > 0 && glm::length(glm::dvec3(p) + 0.5 - eye) <= REACH;
 	if (block == AIR)
 		ok = ok && current != AIR && (!isLiquid(current) || waterlogged(current));
 	else {
@@ -656,9 +658,9 @@ void ServerCore::stepBreaks()
 	for (auto &client : _clients) {
 		if (!client->breaking) continue;
 		const ivec3 p = *client->breaking;
-		const glm::vec3 eye = playerEye(client->state);
+		const glm::dvec3 eye = playerEye(client->state);
 		if (!client->joined || client->gamemode != GameMode::SURVIVAL || !client->hasState
-			|| !_world->isReady(columnOf(p)) || glm::length(glm::vec3(p) + 0.5f - eye) > REACH
+			|| !_world->isReady(columnOf(p)) || glm::length(glm::dvec3(p) + 0.5 - eye) > REACH
 			|| inventory::breakSeconds(_world->getBlock(p)) < 0.0f)
 			continue; // kept: it may come in reach or load
 		hitters[p].push_back(client.get());
@@ -947,10 +949,10 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 	if (words.empty()) return;
 	const std::string &cmd = words[0];
 	const std::string by = from ? from->name : "the server";
-	auto number = [](const std::string &text, float &out) {
+	auto number = [](const std::string &text, auto &out) {
 		try {
 			size_t used = 0;
-			out = std::stof(text, &used);
+			out = std::stod(text, &used);
 			return used == text.size() && std::isfinite(out) && std::abs(out) < 1e7f;
 		} catch (const std::exception &) { return false; }
 	};
@@ -1039,7 +1041,7 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 	} else if (cmd == "tp") {
 		const bool self = words.size() == 4 && from;
 		const size_t i = self ? 1 : 2;
-		glm::vec3 to;
+		glm::dvec3 to;
 		if (words.size() != i + 3 || !number(words[i], to.x) || !number(words[i + 1], to.y) || !number(words[i + 2], to.z))
 			return reply(from, from ? "Usage: tp <player> <player>  or  tp [player] <x> <y> <z>"
 			                        : "Usage: tp <player> <player>  or  tp <player> <x> <y> <z>");
@@ -1110,7 +1112,7 @@ void ServerCore::doTeleport(const Teleport &t, Client *from)
 	const Client *target = t.toName.empty() ? nullptr : findPlayer(t.toName);
 	if (!who) return reply(from, "tp: no player named " + t.name);
 	if (!t.toName.empty() && (!target || !target->hasState)) return reply(from, "tp: no player named " + t.toName + " in game");
-	const glm::vec3 to = target ? target->state.position : t.to;
+	const glm::dvec3 to = worldPosition::bounded(target ? target->state.position : t.to);
 	who->awaitingSpawn = false;
 	who->state.id = who->id;
 	who->state.position = to;
@@ -1207,7 +1209,7 @@ void ServerCore::stepLightning()
 	std::vector<glm::vec2> players;
 	for (const auto &c : _clients)
 		if (c->joined && !c->conn->closed())
-			players.push_back({c->state.position.x, c->state.position.z});
+			players.push_back({float(c->state.position.x), float(c->state.position.z)});
 	if (_storms.empty() || players.empty())
 		return;
 	const float regionSize = float(weather::REGION_SIZE);

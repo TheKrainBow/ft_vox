@@ -33,7 +33,8 @@ void World::start(bool placeOnGround)
 	else
 		chunkMgr.loadColumnUnderCamera(); // a saved position: its ground, before gravity runs
 	// The spawn is placed through the camera; from here the player owns the position.
-	player.setPosition(camera.getWorldPosition() - glm::vec3(0.0f, EYE_HEIGHT, 0.0f));
+	player.setPosition(camera.getWorldPosition() - glm::dvec3(0.0f, EYE_HEIGHT, 0.0f));
+	entities[0].position = player.position();
 	splashDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(LOADING_SPLASH_MS);
 	// The orchestrator runs on its own thread so it doesn't consume a pool worker.
 	_chunkThread = std::thread(&World::chunkWorker, this);
@@ -77,11 +78,11 @@ void World::chunkWorker()
 	bool firstIteration = true;
 	auto lastPass = std::chrono::steady_clock::now();
 	ivec2 oldCamChunk = camera.getChunkPosition(CHUNK_SIZE);
-	vec3 oldCamPos = camera.getPosition();
+	dvec3 oldCamPos = camera.getPosition();
 
 	while (isRunning())
 	{
-		vec3 newCamPos = camera.getPosition();
+		dvec3 newCamPos = camera.getPosition();
 		if (oldCamPos != newCamPos || firstIteration)
 		{
 			// Check new chunk position for necessary updates to chunks

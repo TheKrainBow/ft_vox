@@ -6,7 +6,7 @@
 #include <cmath>
 
 // Distance along origin + t*dir at which the ray enters the unit cube of block cell.
-inline float rayEntryDistance(const glm::vec3 &origin, const glm::vec3 &dir, const glm::ivec3 &cell)
+inline float rayEntryDistance(const glm::dvec3 &origin, const glm::vec3 &dir, const glm::ivec3 &cell)
 {
 	float t = 0.0f;
 	for (int a = 0; a < 3; ++a)

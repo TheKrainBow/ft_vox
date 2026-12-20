@@ -105,7 +105,7 @@ public:
 
 	// View projection setter for renderer
 	// maxDistance > 0: nothing farther than that along the view direction is drawn.
-	void	setViewProj(const glm::mat4& view, const glm::mat4& proj, bool generationView = true, float maxDistance = 0.0f);
+	void	setViewProj(const glm::mat4& view, const glm::mat4& proj, glm::vec3 origin, bool generationView = true, float maxDistance = 0.0f);
 
 	// Renderer sync control (used around shadow cascades)
 	void    setRendererSyncMode(bool enabled);
@@ -144,24 +144,24 @@ public:
 	void printSizes() const;
 
 	// Raycasting
-	bool raycastHit(const glm::vec3& originWorld,
+	bool raycastHit(const glm::dvec3& originWorld,
 		const glm::vec3& dirWorld,
 		float maxDistance,
 		glm::ivec3& outBlock);
-	BlockType raycastHitFetch(const glm::vec3& originWorld,
+	BlockType raycastHitFetch(const glm::dvec3& originWorld,
 		const glm::vec3& dirWorld,
 		float maxDistance,
 		glm::ivec3& outBlock,
 		bool includeWaterSources = false);
-	bool raycastDeleteOne(const glm::vec3& originWorld,
+	bool raycastDeleteOne(const glm::dvec3& originWorld,
 		const glm::vec3& dirWorld,
 		float maxDistance = 5.0f);
 	void setPlacementOccupancyTest(std::function<bool(ivec3)> test) { _raycaster.placementOccupied = std::move(test); }
-	bool raycastPlaceOne(const glm::vec3& originWorld,
+	bool raycastPlaceOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance,
 				BlockType block);
-	bool raycastPlaceOne(const glm::vec3& originWorld,
+	bool raycastPlaceOne(const glm::dvec3& originWorld,
 				const glm::vec3& dirWorld,
 				float maxDistance,
 				BlockType block,
