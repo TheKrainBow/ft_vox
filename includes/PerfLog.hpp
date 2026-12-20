@@ -30,7 +30,7 @@ struct Counters {
 };
 // Render thread: named phases of the current frame, filled by mark().
 struct Phases {
-	static constexpr int MAX = 32;
+	static constexpr int MAX = 40;
 	const char* names[MAX]; long long us[MAX]; int count = 0;
 	Clock::time_point last = Clock::now();
 };

@@ -3,6 +3,7 @@
 #include <GL/glcorearb.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include "ShaderSource.hpp"
@@ -62,6 +63,7 @@ out vec2 TexCoord;
 out vec2 texCoords;
 out vec2 UV;
 uniform vec2 celestialUV;
+uniform bool screenUV;
 uniform int testTextureID;
 uniform vec3 testNormal;
 flat out int TextureID;
@@ -70,7 +72,7 @@ out vec3 FragPos;
 void main() {
     vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-    TexCoord = texCoords = vec2(0.5);
+    TexCoord = texCoords = screenUV ? p : vec2(0.5);
     UV = celestialUV;
     TextureID = testTextureID;
     Normal = testNormal;
@@ -415,7 +417,43 @@ void main() {
 	glTexSubImage2D(GL_TEXTURE_2D,0,1,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
 	require(std::abs(render(composite,false,false,false)-.2f)<.001f,"Cloud must not brighten foreground edges");
 	glDeleteProgram(composite);
-	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, sprite and block edges and water GPU regressions passed\n";
+	// A straight canopy edge with the sun behind it. Synchronized ray steps
+	// produce horizontal bands across the sky above the canopy.
+	active = programFor("shaders/postProcess/lightshafts.frag");
+	glUseProgram(active);
+	glUniform1i(loc("screenUV"),1);
+	glUniform1i(loc("depthTexture"),1);
+	glUniformMatrix4fv(loc("view"),1,GL_FALSE,identity);
+	glUniformMatrix4fv(loc("projection"),1,GL_FALSE,identity);
+	glUniform3f(loc("sunPos"),0,-.5f,-1);
+	glUniform3f(loc("rayTint"),1,1,1);
+	glUniform1f(loc("rayIntensity"),.4f);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D,textures[0]);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,1,1,0,GL_RGBA,GL_FLOAT,black);
+	const float edge[] = {.5f,1.f};
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D,textures[1]);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,1,2,0,GL_DEPTH_COMPONENT,GL_FLOAT,edge);
+	glActiveTexture(GL_TEXTURE7);
+	glBindTexture(GL_TEXTURE_2D,textures[7]);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,512,512,0,GL_RGBA,GL_FLOAT,nullptr);
+	glViewport(0,0,512,512);
+	glDrawArrays(GL_TRIANGLES,0,3);
+	float sky[128][64]{};
+	glReadPixels(224,384,64,128,GL_RED,GL_FLOAT,sky);
+	float first = 0, previous = 0, largestStep = 0;
+	for (int y = 0; y < 128; ++y) {
+		float mean = 0;
+		for (float value : sky[y]) mean += value / 64;
+		if (y == 0) first = mean;
+		else largestStep = std::max(largestStep,std::abs(mean - previous));
+		previous = mean;
+	}
+	require(first - previous > .05f,"God rays must retain their brightness gradient");
+	require(largestStep < .0025f,"God rays show horizontal bands above a straight edge");
+	glDeleteProgram(active);
+	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, god rays, sprite and block edges and water GPU regressions passed\n";
 	glDeleteVertexArrays(1,&vao);
 	glDeleteFramebuffers(1,&fbo);
 	glDeleteTextures(8,textures);

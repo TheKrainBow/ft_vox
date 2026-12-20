@@ -172,19 +172,20 @@ void main()
 			float stepT = exp(-extinction * dt);
 			// Far samples barely show their self-shadowing: fewer light samples there.
 			float lightT = lightTransmittance(p, ts > 0.5 * maxDistance ? min(lightSteps, 3) : lightSteps);
-			float powder = 1.0 - exp(-2.0 * d * absorption * 20.0);
+			float powder = 1.0 - exp(-40.0 * extinction);
 			// Less sky light reaches low in the layer: darker bases, bright tops.
 			float height = clamp((p.y - layerMin) / max(layerMax - layerMin, 1.0), 0.0, 1.0);
 			light = mix(lightLow, lightHigh, height);
 			// Storm clouds are thick with water and rain: little light gets through, dark grey.
 			float storm = stormShade;
-			vec3 scattered = (light * lightT * phase * mix(1.0, powder, 0.5) * (1.0 - 0.5 * storm)
-				+ ambient * mix(0.4, 1.0, height) * (1.0 - 0.65 * storm)) * extinction;
+			vec3 scattered = light * lightT * phase * mix(1.0, powder, 0.5) * (1.0 - 0.5 * storm)
+				+ ambient * mix(0.4, 1.0, height) * (1.0 - 0.65 * storm);
 			if (flashCount > 0)
-				scattered += flashLight(p) * extinction;
-			radiance += transmittance * (scattered - scattered * stepT) / max(extinction, 1e-6);
-			weightedT += ts * transmittance * (1.0 - stepT);
-			weightSum += transmittance * (1.0 - stepT);
+				scattered += flashLight(p);
+			float contribution = transmittance * (1.0 - stepT);
+			radiance += contribution * scattered * min(extinction * 1e6, 1.0);
+			weightedT += ts * contribution;
+			weightSum += contribution;
 			transmittance *= stepT;
 		}
 	}

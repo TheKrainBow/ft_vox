@@ -1513,7 +1513,7 @@ void StoneEngine::displayCelestialBodies(FBODatas &targetFBO)
 	view = glm::rotate(view,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
 	view = glm::rotate(view,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
 	view = glm::translate(view,-_viewPos);
-	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth); // callers blit writeFBO's depth into readFBO first
+	drawCelestialBodies(_viewPos,view,projectionMatrix,readFBO.depth);
 }
 
 void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
@@ -3664,34 +3664,12 @@ void StoneEngine::removeFlowerAtCell(const glm::ivec3 &cell)
 			  vec.end());
 }
 
-void StoneEngine::blitColor(FBODatas &src, FBODatas &dst)
+void StoneEngine::resolveScene()
 {
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, src.fbo);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst.fbo);
-	glBlitFramebuffer(0, 0, windowWidth, windowHeight, 0, 0, windowWidth, windowHeight,
-					  GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBlitNamedFramebuffer(msaaFBO.fbo, readFBO.fbo, 0, 0, windowWidth, windowHeight,
+		0, 0, windowWidth, windowHeight, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 }
 
-void StoneEngine::blitColorDepth(FBODatas &src, FBODatas &dst)
-{
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, src.fbo);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst.fbo);
-	glBlitFramebuffer(0, 0, windowWidth, windowHeight, 0, 0, windowWidth, windowHeight,
-					  GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-}
-
-void StoneEngine::resolveMsaaToFbo(FBODatas &dst, bool copyDepth)
-{
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFBO.fbo);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst.fbo);
-
-	GLbitfield mask = GL_COLOR_BUFFER_BIT;
-	if (copyDepth)
-		mask |= GL_DEPTH_BUFFER_BIT;
-	glBlitFramebuffer(0, 0, windowWidth, windowHeight,
-					  0, 0, windowWidth, windowHeight,
-					  mask, GL_NEAREST);
-}
 void StoneEngine::display()
 {
 	// If no chunks are visible yet, show a simple loading screen
@@ -3792,13 +3770,8 @@ void StoneEngine::display()
 	renderFlowers();
 	perf::mark("flowers");
 
-	// Resolve OPAQUE
-	resolveMsaaToFbo(writeFBO, true);
-	blitColorDepth(writeFBO, readFBO);
-
-	displayCelestialBodies(writeFBO);
-	blitColor(writeFBO, readFBO);
-
+	// Water samples the planar reflection and MSAA depth directly. Resolve only
+	// after transparent geometry, when the post-processing passes need the scene.
 	renderPlanarReflection();
 	perf::mark("reflection");
 
@@ -3814,69 +3787,72 @@ void StoneEngine::display()
 		}
 		renderChunkGrid();
 
-		resolveMsaaToFbo(writeFBO, /*copyDepth=*/true);
-		blitColorDepth(writeFBO, readFBO);
+		resolveScene();
 	}
 	else
 	{
-		// In wireframe mode, previous blits changed GL_DRAW_FRAMEBUFFER.
-	// Render lines to the default framebuffer for visibility.
+		// Wireframe goes directly to the default framebuffer.
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		renderTransparentObjects(); // direct
 	}
 
 	perf::mark("resolve");
-	// Run god rays BEFORE greedy fix so depth still marks sky properly
-	postProcessGodRays();
-	blitColor(writeFBO, readFBO);
-
-	// Greedy fix (needs depth, may WRITE gl_FragDepth)
-	postProcessGreedyFix();
-	blitColorDepth(writeFBO, readFBO);
-
-	// Fog
-	postProcessFog();
-	blitColor(writeFBO, readFBO);
-
-	displayCelestialBodies(writeFBO);
-	blitColor(writeFBO, readFBO);
+	// readFBO holds the current image. Swap only after a pass produces a new one.
+	if (!showTriangleMesh)
+	{
+		if (_settings.godRays)
+		{
+			postProcessGodRays();
+			// Greedy fix needs the new colour but the original scene depth.
+			std::swap(readFBO.texture, writeFBO.texture);
+			glNamedFramebufferTexture(readFBO.fbo, GL_COLOR_ATTACHMENT0, readFBO.texture, 0);
+			glNamedFramebufferTexture(writeFBO.fbo, GL_COLOR_ATTACHMENT0, writeFBO.texture, 0);
+		}
+		perf::mark("rays");
+		postProcessGreedyFix();
+		std::swap(readFBO, writeFBO);
+		// Keep corrected depth on both targets. Rain uses hardware depth testing,
+		// while the moon and lightning sample the other target to avoid feedback.
+		glBlitNamedFramebuffer(readFBO.fbo, writeFBO.fbo, 0, 0, windowWidth, windowHeight,
+			0, 0, windowWidth, windowHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+		postProcessFog();
+		displayCelestialBodies(writeFBO);
+		std::swap(readFBO, writeFBO);
+	}
+	perf::mark("fog");
 
 	_cloudsDrawn = _settings.clouds && !showTriangleMesh && !_viewImmersion.immersed()
 		&& renderClouds();
 	if (_cloudsDrawn)
-		blitColor(writeFBO, readFBO);
+		std::swap(readFBO, writeFBO);
+	perf::mark("cloud-render");
 	if (_settings.precipitation && !showTriangleMesh && !_menuWorld)
-	{
 		renderPrecipitation();
-		blitColor(writeFBO, readFBO);
-	}
 	if ((!_world->bolts.empty() || !_world->strikeParticles.empty() || !_world->scorchMarks.empty()) && !showTriangleMesh)
 	{
 		renderLightning();
-		blitColor(writeFBO, readFBO);
 		if (glfwGetTime() < _impactUntil)
 		{
 			postProcessImpactFrame();
-			blitColor(writeFBO, readFBO);
+			std::swap(readFBO, writeFBO);
 		}
 	}
 	if (!showTriangleMesh && !_viewImmersion.immersed())
 		postProcessGlare();
-	perf::mark("clouds");
+	perf::mark("weather+glare");
 
-	// Apply the immersion filter after sun/moon compositing, before the UI.
 	if (_viewImmersion.immersed() && !showTriangleMesh) {
 		postProcessUnderwaterFilter();
-		blitColor(writeFBO, readFBO);
+		std::swap(readFBO, writeFBO);
 	}
 
-	if (showUI && _screen == SCREEN_GAME)
+	if (showUI && _screen == SCREEN_GAME && !showTriangleMesh)
 	{
 		postProcessCrosshair();
-		blitColor(writeFBO, readFBO);
+		std::swap(readFBO, writeFBO);
 	}
 
-	sendPostProcessFBOToDispay(writeFBO);
+	sendPostProcessFBOToDispay(readFBO);
 	renderOverlayAndUI();
 	perf::mark("post+ui");
 	finalizeFrame();
@@ -4164,9 +4140,6 @@ void StoneEngine::drawBreakOverlay()
 
 void StoneEngine::postProcessCrosshair()
 {
-	if (showTriangleMesh)
-		return;
-
 	PostProcessShader &shader = postProcessShaders[CROSSHAIR];
 
 	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
@@ -4224,9 +4197,6 @@ void StoneEngine::postProcessImpactFrame()
 
 void StoneEngine::postProcessFog()
 {
-	if (showTriangleMesh)
-		return;
-
 	PostProcessShader &shader = postProcessShaders[FOG];
 	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
 	glUseProgram(shader.program);
@@ -4281,9 +4251,6 @@ void StoneEngine::postProcessFog()
 
 void StoneEngine::postProcessGreedyFix()
 {
-	if (showTriangleMesh)
-		return;
-
 	PostProcessShader &shader = postProcessShaders[GREEDYFIX];
 
 	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
@@ -4311,9 +4278,6 @@ void StoneEngine::postProcessGreedyFix()
 
 void StoneEngine::postProcessGodRays()
 {
-	if (showTriangleMesh || !_settings.godRays)
-		return;
-
 	PostProcessShader &shader = postProcessShaders[GODRAYS];
 
 	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
@@ -4630,7 +4594,10 @@ void StoneEngine::updateWeather()
 	for (const weather::Region &r : w.weatherRegions)
 	{
 		a.push_back({r.cover, r.density, r.base, r.top});
-		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation, r.windX, r.windZ});
+		// Pack each region's vertical profile into one nearest lookup. Weather A
+		// still supplies interpolated heights for detail erosion.
+		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation,
+			r.base, 1.0f / std::max(r.top - r.base, 1.0f)});
 		c.push_back({r.fog, r.fogDepth, r.ground, 0.0f});
 	}
 	std::vector<glm::vec4> d, e;
@@ -5113,7 +5080,7 @@ void StoneEngine::postProcessGlare()
 	glDepthMask(GL_TRUE);
 	glEnable(GL_DEPTH_TEST);
 	glCleanupTextureState();
-	blitColor(writeFBO, readFBO);
+	std::swap(readFBO, writeFBO);
 }
 
 // A few rows of the roof map a frame: each texel is the world column around the
@@ -5139,7 +5106,7 @@ void StoneEngine::updateRoofMap()
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-// Rain and snow over the frame (writeFBO, depth-tested against the scene).
+// Rain and snow over the frame (readFBO, depth-tested against the scene).
 void StoneEngine::renderPrecipitation()
 {
 	updateRoofMap();
@@ -5157,7 +5124,7 @@ void StoneEngine::renderPrecipitation()
 	const auto cycle = dayNightCycle(_world->timeValue);
 	const float light = (0.15f + 0.85f * cycle.sunVisibility) * (1.0f - 0.5f * _weatherDimming);
 
-	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, readFBO.fbo);
 	glViewport(0, 0, windowWidth, windowHeight);
 	glUseProgram(_precipProgram);
 	glUniformMatrix4fv(glGetUniformLocation(_precipProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projectionMatrix));
@@ -5446,13 +5413,12 @@ void StoneEngine::renderLightning()
 	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().y), glm::vec3(-1, 0, 0));
 	viewRot = glm::rotate(viewRot, glm::radians(viewAngles().x), glm::vec3(0, -1, 0));
 	const glm::mat4 viewProj = projectionMatrix * viewRot;
-	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, readFBO.fbo);
 	glViewport(0, 0, windowWidth, windowHeight);
 	glUseProgram(_boltProgram);
 	glUniformMatrix4fv(glGetUniformLocation(_boltProgram, "viewProj"), 1, GL_FALSE, glm::value_ptr(viewProj));
-	// Hidden behind the scene as the clouds are: by its depth textures (the frame's own
-	// depth buffer here does not hold the sky's).
-	glBindTextureUnit(0, readFBO.depth);
+	// Sample the other target's copy of the scene depth.
+	glBindTextureUnit(0, writeFBO.depth);
 	glBindTextureUnit(1, liquidLayers[0].depth);
 	glUniform1i(glGetUniformLocation(_boltProgram, "depthTexture"), 0);
 	glUniform1i(glGetUniformLocation(_boltProgram, "liquidDepth"), 1);
@@ -5600,28 +5566,6 @@ void StoneEngine::renderEntities()
 		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _viewPos);
 	glEnable(GL_MULTISAMPLE);
 	glUniform1i(worldPass, GL_FALSE);
-}
-
-void StoneEngine::screenshotFBOBuffer(FBODatas &source, FBODatas &destination)
-{
-	if (showTriangleMesh)
-		return;
-	// Copy from current write to current read
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, source.fbo);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, destination.fbo);
-	glBlitFramebuffer(0, 0, windowWidth, windowHeight,
-					  0, 0, windowWidth, windowHeight,
-					  GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-}
-
-void StoneEngine::swapPingPongBuffers()
-{
-	if (showTriangleMesh)
-		return;
-
-	FBODatas tmp = writeFBO;
-	writeFBO = readFBO;
-	readFBO = tmp;
 }
 
 void StoneEngine::sendPostProcessFBOToDispay(const FBODatas &sourceFBO)
@@ -7015,6 +6959,21 @@ bool StoneEngine::initGLFW()
 		return false;
 	}
 
+	// GLFW sizes are logical units. Use the actual framebuffer for rendering,
+	// including on scaled displays where one unit covers multiple pixels.
+	int logicalW, logicalH, pixelW, pixelH;
+	glfwGetWindowSize(_window, &logicalW, &logicalH);
+	glfwGetFramebufferSize(_window, &pixelW, &pixelH);
+	if (pixelW > 0 && pixelH > 0 && logicalW > 0 && logicalH > 0)
+	{
+		windowWidth = pixelW;
+		windowHeight = pixelH;
+		const int minW = (W_WIDTH * logicalW + pixelW - 1) / pixelW;
+		const int minH = (W_HEIGHT * logicalH + pixelH - 1) / pixelH;
+		glfwSetWindowSizeLimits(_window, mode ? std::min(minW, mode->width) : minW,
+			mode ? std::min(minH, mode->height) : minH, GLFW_DONT_CARE, GLFW_DONT_CARE);
+	}
+
 	// Set window icon (fun): load PNG and pass to GLFW
 	// Works on Windows and X11; no-op on macOS/most Wayland compositors
 	{
@@ -7113,8 +7072,8 @@ void StoneEngine::setFullscreen(bool enable)
 	}
 	else
 	{
-		// Center the fixed-size window in the monitor's usable area.  Using the
-		// work area also keeps the title bar clear of desktop panels.
+		// Centre in the work area when possible. A desktop panel on a 1080p
+		// monitor should not shrink the framebuffer below 1080p.
 		int w = WINDOWED_FIXED_W;
 		int h = WINDOWED_FIXED_H;
 		int x = 0;
@@ -7133,10 +7092,10 @@ void StoneEngine::setFullscreen(bool enable)
 				workW = mode->width;
 				workH = mode->height;
 			}
-			w = std::min(w, workW);
-			h = std::min(h, workH);
-			x = workX + (workW - w) / 2;
-			y = workY + (workH - h) / 2;
+			w = std::min(w, mode->width);
+			h = std::min(h, mode->height);
+			x = workX + std::max(0, (workW - w) / 2);
+			y = workY + std::max(0, (workH - h) / 2);
 		}
 
 		glfwSetWindowMonitor(_window, nullptr, x, y, w, h, 0);

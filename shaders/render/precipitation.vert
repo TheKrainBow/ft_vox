@@ -13,7 +13,7 @@ uniform vec3 cameraPos;
 uniform float time;        // seconds
 uniform vec3 boxSize;
 uniform vec2 wind;         // blocks per second at the camera
-uniform sampler2D weatherB; // type, precipitation (< 0 snow), wind
+uniform sampler2D weatherB; // type, precipitation (< 0 snow), base y, inverse thickness
 uniform sampler2D weatherA; // cover, density, cloud base, cloud top
 uniform vec2 weatherOrigin;
 uniform float weatherExtent;

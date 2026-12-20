@@ -1,6 +1,11 @@
 [next]
 
+Display
+• Smoothed the bands in sunlight streaming through trees.
+• The game now opens at 1920×1080 in windowed mode and keeps that minimum on displays that support it.
+
 Performance
+• Improved frame rates at high resolutions by drawing clouds more efficiently, skipping invisible god rays and removing unnecessary image copies.
 • Reduced rendering work in dense forests and the amount of terrain rebuilt when moving past trees.
 
 [v1.12.0]

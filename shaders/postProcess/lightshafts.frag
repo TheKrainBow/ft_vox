@@ -66,7 +66,7 @@ void main()
 	float edgeFade = 1.0 - smoothstep(0.0, 0.25, outside); // full inside → 0 over 25% margin
 
 	// If overall intensity is zero, skip
-	if (rayIntensity <= 0.0001 || visible <= 0.0) {
+	if (rayIntensity <= 0.0001 || visible <= 0.0 || edgeFade <= 0.0) {
 		FragColor = scene;
 		return;
 	}
@@ -81,7 +81,10 @@ void main()
 	vec2 sunClamped = clamp(sunScreen, vec2(0.0), vec2(1.0));
 	int  samples    = (isUnderwater == 1) ? numSamplesWet : numSamplesDry;
 	vec2 delta = (texCoords - sunClamped) * (densityEff / float(samples));
-	vec2 coord = texCoords;
+	// Offset the whole ray by up to half a step. Interleaved gradient noise
+	// spreads canopy edges across neighbouring pixels without frame flicker.
+	float phase = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	vec2 coord = texCoords + (phase - 0.5) * delta;
 	vec2 size = vec2(textureSize(screenTexture, 0));
 	float aspect = size.x / size.y;
 	float illum = 1.0;

@@ -17,15 +17,15 @@
 # define IGNORE_MOUSE false
 # define KEY_INIT false
 
-# define W_WIDTH 1000
-# define W_HEIGHT 800
+# define W_WIDTH 1920
+# define W_HEIGHT 1080
 
 // Fixed window size when leaving fullscreen
 #ifndef WINDOWED_FIXED_W
-# define WINDOWED_FIXED_W 1280
+# define WINDOWED_FIXED_W W_WIDTH
 #endif
 #ifndef WINDOWED_FIXED_H
-# define WINDOWED_FIXED_H 800
+# define WINDOWED_FIXED_H W_HEIGHT
 #endif
 
 // Minimum time (ms) to keep the loading splash visible after startup

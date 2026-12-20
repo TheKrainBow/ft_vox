@@ -517,6 +517,16 @@ test-cloud-bounds:
 
 test: test-cloud-bounds
 
+.PHONY: test-sky-shaders
+test-sky-shaders:
+	$(call expand_glsl,shaders/postProcess/clouds.frag,/tmp/ft_vox-clouds.frag)
+	$(call expand_glsl,shaders/postProcess/cloudShadow.frag,/tmp/ft_vox-cloud-shadow.frag)
+	glslangValidator -l shaders/postProcess/postProcess.vert /tmp/ft_vox-clouds.frag
+	glslangValidator -l shaders/postProcess/postProcess.vert /tmp/ft_vox-cloud-shadow.frag
+	glslangValidator -l shaders/postProcess/postProcess.vert shaders/postProcess/lightshafts.frag
+
+test: test-sky-shaders
+
 .PHONY: test-water-lighting
 test-water-lighting:
 	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes tests/water_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-water-lighting-test

@@ -1,7 +1,7 @@
 // Cloud and ground-fog density from the weather map (Weather.hpp) and the cloud
 // noise; shared by clouds.frag and cloudShadow.frag.
 uniform sampler2D weatherA; // cover, density, base y, top y
-uniform sampler2D weatherB; // type, precipitation, wind x, wind z
+uniform sampler2D weatherB; // type, precipitation, base y, inverse thickness
 uniform vec2 weatherOrigin; // world xz of the map's corner
 uniform float regionSize;
 uniform float mapSize;      // regions across
@@ -85,13 +85,12 @@ float emptyRun(vec3 p, vec3 dir, bool fog)
 float groundFog(vec3 p, vec2 uv)
 {
 	vec4 c = texture(weatherC, uv);
-	if (c.x < 0.01) return 0.0;
+	float top = c.z + c.y;
+	if (c.x < 0.01 || p.y > top) return 0.0;
 	vec2 tuv = (p.xz - terrainCorner) / terrainExtent;
 	float ground = all(greaterThanEqual(tuv, vec2(0.0))) && all(lessThanEqual(tuv, vec2(1.0)))
 		? texture(terrainHeight, tuv).r : c.z;
 	if (p.y < ground - 4.0) return 0.0; // under the surface: caves stay clear
-	float top = c.z + c.y;
-	if (p.y > top) return 0.0;
 	vec3 q = p + shapeOffset * 0.5;
 	float n;
 	if (simTime <= 0.0) // Flowing fog off: still wisps, no slope to read
@@ -141,9 +140,9 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	for (int k = 0; k < 4; ++k) {
 		ivec2 c = clamp(i0 + ivec2(k & 1, k >> 1), ivec2(0), ivec2(int(mapSize) - 1));
 		float wk = ((k & 1) == 1 ? w.x : 1.0 - w.x) * ((k >> 1) == 1 ? w.y : 1.0 - w.y);
-		int type = int(texelFetch(weatherB, c, 0).x + 0.5);
-		vec4 ak = texelFetch(weatherA, c, 0);
-		float hk = (p.y - ak.z) / max(ak.w - ak.z, 1.0);
+		vec4 region = texelFetch(weatherB, c, 0);
+		int type = int(region.x + 0.5);
+		float hk = (p.y - region.z) * region.w;
 		shapeH += wk * profile(type, hk);
 		lumps += wk * lumpiness(type);
 		anvil += type == 4 ? wk * smoothstep(0.75, 0.95, hk) : 0.0;
@@ -151,10 +150,13 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 		storm += type == 4 ? wk : type == 3 ? 0.6 * wk : 0.0;
 	}
 	stormShade = storm;
-	if (shapeH <= 0.0) return 0.0;
-	vec3 q = p + shapeOffset;
 	// The cumulonimbus anvil spreads under its top.
 	cover = min(1.0, cover + 0.4 * anvil);
+	// Shape is clamped to [0,1]. Even its maximum cannot clear the density
+	// threshold here, so neither the 3D noise nor detail erosion can contribute.
+	float threshold = 1.0 - cover * 0.85;
+	if (shapeH <= threshold) return 0.0;
+	vec3 q = p + shapeOffset;
 	// Cirrus: streaks, from stretched noise (a second sample on its borders only).
 	float lod = noiseLod(shapeScale / 128.0);
 	vec4 n = cirrus < 1.0 ? textureLod(shapeNoise, q / shapeScale, lod) : vec4(0.0);
@@ -164,7 +166,7 @@ float cloudDensity(vec3 p, vec2 uv, bool cheap)
 	shape = clamp(remap(shape, 0.55, 0.95, 0.0, 1.0), 0.0, 1.0); // the noise's 2%..98%: spread it over 0..1
 	shape = mix(1.0, shape, lumps);
 	// Even a full cover keeps a threshold: its base stays lumpy instead of a flat plane.
-	float d = clamp(remap(shape * shapeH, 1.0 - cover * 0.85, 1.0, 0.0, 1.0), 0.0, 1.0);
+	float d = clamp(remap(shape * shapeH, threshold, 1.0, 0.0, 1.0), 0.0, 1.0);
 	if (d <= 0.0) return 0.0;
 	if (!cheap && detailFade > 0.0) {
 		vec3 e = textureLod(detailNoise, (p + detailOffset) / detailScale, noiseLod(detailScale / 32.0)).rgb;

@@ -518,7 +518,7 @@ class StoneEngine {
 		fvec2 viewAngles();
 		glm::mat4 viewRotation();
 		void renderFlowers();
-		void resolveMsaaToFbo(FBODatas &destinationFBO, bool resolveDepth);
+		void resolveScene();
 		void prepareRenderPipeline();
 		void drawSkyGradient(const glm::mat4& viewRotation);
 		void renderSkyView();
@@ -557,13 +557,9 @@ class StoneEngine {
 		void updateBiomeData();
 		void updateAudio();
 		void renderChunkGrid();
-		void swapPingPongBuffers();
-		void blitColor(FBODatas& src, FBODatas& dst);
-		void blitColorDepth(FBODatas& src, FBODatas& dst);
 		void setShadowResolution(int newSize);
 		void rebuildShadowResources(int effectiveRender);
 
-		void screenshotFBOBuffer(FBODatas &source, FBODatas &destination);
 		void postProcessGreedyFix();
 		void postProcessFog();
 		void postProcessUnderwaterFilter();
