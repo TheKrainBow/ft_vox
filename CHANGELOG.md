@@ -4,6 +4,7 @@ World
 • Warm ocean beaches now continue across the waterline, with sandstone showing through on steep banks.
 
 Display
+• Reduced shadow flicker when flying, especially around trees.
 • Fixed visible rings around the player in ground fog.
 • Smoothed the bands in sunlight streaming through trees.
 • The game now opens at 1920×1080 in windowed mode and keeps that minimum on displays that support it.

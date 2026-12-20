@@ -2757,29 +2757,18 @@ void StoneEngine::renderShadowMap()
 	// ---------- Place light & build stable matrices (single cascade) ----------
 	const float shadowDist = std::max(halfWorld * 1.25f, 300.0f);
 	glm::vec3  up(0.0f, 0.0f, 1.0f);                             // Z-up
-	glm::vec3  lightPos = center + sunDir * shadowDist;
-	glm::mat4  lightView = glm::lookAt(lightPos, center, up);
+	// Build the rotation independently of the camera position. Snap the world
+	// origin in light space: the moving center always projects to (0, 0).
+	const float newTexelWorld = (2.0f * halfWorld) / float(shadowMapSize);
+	glm::mat4 lightView = glm::translate(glm::lookAt(sunDir * shadowDist, glm::vec3(0.0f), up), -center);
+	for (int axis = 0; axis < 2; ++axis)
+		lightView[3][axis] = std::round(lightView[3][axis] / newTexelWorld) * newTexelWorld;
 
 	_shadowNear = 1.0f;
 	_shadowFar  = shadowDist + halfWorld;
-
-	glm::mat4 lightProj = glm::ortho(-halfWorld, halfWorld,
-									 -halfWorld, halfWorld,
-									 _shadowNear, _shadowFar);
-
-	// Texel snapping: snap the projected center to the shadow map pixel grid
-	{
-		glm::mat4 VP = lightProj * lightView;
-		glm::vec4 origin = VP * glm::vec4(center, 1.0f);
-		origin *= float(shadowMapSize) * 0.5f;                   // NDC->texel space
-		glm::vec2 rounded = glm::floor(glm::vec2(origin) + 0.5f);
-		glm::vec2 offset  = (rounded - glm::vec2(origin)) * (2.0f / float(shadowMapSize));
-		lightProj[3][0] += offset.x;
-		lightProj[3][1] += offset.y;
-	}
-
-	glm::mat4 newLightSpace = lightProj * lightView;
-	const float newTexelWorld = (2.0f * halfWorld) / float(shadowMapSize);
+	const glm::mat4 lightProj = glm::ortho(-halfWorld, halfWorld, -halfWorld, halfWorld,
+										  _shadowNear, _shadowFar);
+	const glm::mat4 newLightSpace = lightProj * lightView;
 
 	// ---------- Early-out: only update if center or sun changed enough ----------
 	bool centerMoved = !inited || center.x != cachedCenter.x || center.z != cachedCenter.z;

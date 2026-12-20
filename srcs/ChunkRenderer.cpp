@@ -282,11 +282,22 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 	return (int)tris;
 }
 
+// The first pass after a mesh swap can be a shadow rectangle. Upload before
+// checking the count, even when the previous batch had no leaves or liquids.
+bool ChunkRenderer::prepareTransparentDraws()
+{
+	if (!_transparentDrawData) return false;
+	if (_needTransparentUpdate) {
+		auto start = perf::Clock::now();
+		pushVerticesToOpenGL(true);
+		perf::upload(uploadBytes(_transparentDrawData), start);
+	}
+	return _transpDrawCount != 0;
+}
+
 int ChunkRenderer::renderTransparentBlocks(bool leaves)
 {
-	if (!_transparentDrawData) return 0;
-	if (_needTransparentUpdate) { auto start = perf::Clock::now(); pushVerticesToOpenGL(true); perf::upload(uploadBytes(_transparentDrawData), start); }
-	if (_transpDrawCount == 0) return 0;
+	if (!prepareTransparentDraws()) return 0;
 
 	// One dispatch for the main view. Reflection needs only the leaf range.
 	const GLsizei liquids = _transpDrawCount - _leafDrawCount;
@@ -336,10 +347,10 @@ int ChunkRenderer::renderTransparentBlocks(bool leaves)
 }
 
 // Leaves and water in the shadow map: culled to the light's frustum (the shadow
-// area, or the part being redrawn), like the solid pass. Uploads happen in the main pass.
+// area, or the part being redrawn), like the solid pass.
 int ChunkRenderer::renderTransparentBlocksForShadow()
 {
-	if (!_transparentDrawData || _transpDrawCount == 0) return 0;
+	if (!prepareTransparentDraws()) return 0;
 	// Shadows compact both materials together, unlike the two camera passes.
 	glMemoryBarrier(GL_ALL_BARRIER_BITS);
 	runGpuCulling(true, 0);

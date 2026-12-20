@@ -209,4 +209,5 @@ private:
 	// Helper to send vertices to GPU before rendering stage
 	// Both solid and transparent
 	void pushVerticesToOpenGL(bool isTransparent);
+	bool prepareTransparentDraws();
 };
