@@ -282,17 +282,18 @@ int ChunkRenderer::renderSolidBlocks(bool occlusionPhase1)
 	return (int)tris;
 }
 
-int ChunkRenderer::renderTransparentBlocks()
+int ChunkRenderer::renderTransparentBlocks(bool leaves)
 {
 	if (!_transparentDrawData) return 0;
 	if (_needTransparentUpdate) { auto start = perf::Clock::now(); pushVerticesToOpenGL(true); perf::upload(uploadBytes(_transparentDrawData), start); }
 	if (_transpDrawCount == 0) return 0;
 
-	// Frustum-culled once per view: the leaf, liquid and reflection passes share it.
-	// Draw order does not matter (liquids are depth-peeled, leaves not blended).
+	// One dispatch for the main view. Reflection needs only the leaf range.
+	const GLsizei liquids = _transpDrawCount - _leafDrawCount;
+	const GLsizei count = leaves ? _leafDrawCount : liquids;
 	if (_transpCulledRevision != _frustumRevision) {
 		glMemoryBarrier(GL_ALL_BARRIER_BITS); // the last draw read the buffers culling rewrites
-		runGpuCulling(true, 0);
+		runGpuCulling(true, 0, _leafDrawCount);
 		_transpCulledRevision = _frustumRevision;
 	}
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _transpPosSSBO);
@@ -301,10 +302,17 @@ int ChunkRenderer::renderTransparentBlocks()
 
 	glBindVertexArray(_transparentVao);
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _transparentIndirectBuffer);
-	glBindBuffer(GL_PARAMETER_BUFFER_ARB, _transpParamsBuf);
-	glMultiDrawElementsIndirectCount(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, 0, _transpDrawCount,
-		sizeof(DrawElementsIndirectCommand));
-	glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
+	if (leaves) {
+		// Fixed slots preserve front-to-back order. Culled leaves have count zero.
+		const uintptr_t offset = uintptr_t(liquids) * sizeof(DrawElementsIndirectCommand);
+		if (count) glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT,
+			reinterpret_cast<const void*>(offset), count, sizeof(DrawElementsIndirectCommand));
+	} else if (count) {
+		glBindBuffer(GL_PARAMETER_BUFFER_ARB, _transpParamsBuf);
+		glMultiDrawElementsIndirectCount(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, 0, count,
+			sizeof(DrawElementsIndirectCommand));
+		glBindBuffer(GL_PARAMETER_BUFFER_ARB, 0);
+	}
 	glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
 	glBindVertexArray(0);
 	// Set an upload guard after finishing transparent draw, too
@@ -321,7 +329,7 @@ int ChunkRenderer::renderTransparentBlocks()
 		std::vector<DrawArraysIndirectCommand>().swap(_transparentDrawData->indirectBufferData);
 		std::vector<uint32_t>().swap(_transparentDrawData->drawMeta);
 	}
-	return (int)_transpDrawCount;
+	return count;
 	// removed dumps for transparent
 	// Early-return above; code below is never executed in template path
 	// Keeping function structure minimal for now while stabilizing visuals.
@@ -332,11 +340,10 @@ int ChunkRenderer::renderTransparentBlocks()
 int ChunkRenderer::renderTransparentBlocksForShadow()
 {
 	if (!_transparentDrawData || _transpDrawCount == 0) return 0;
-	if (_transpCulledRevision != _frustumRevision) {
-		glMemoryBarrier(GL_ALL_BARRIER_BITS);
-		runGpuCulling(true, 0);
-		_transpCulledRevision = _frustumRevision;
-	}
+	// Shadows compact both materials together, unlike the two camera passes.
+	glMemoryBarrier(GL_ALL_BARRIER_BITS);
+	runGpuCulling(true, 0);
+	_transpCulledRevision = ~uint64_t(0);
 
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, _transpPosSSBO);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, _transpInstSSBO);
@@ -359,6 +366,7 @@ int ChunkRenderer::renderTransparentBlocksForShadow()
 // GPU side frustum culling helpers (init and run)
 void ChunkRenderer::initGpuCulling() {
 	_cullProgram  = compileComputeShader("shaders/compute/frustum_cull.glsl");
+	_locLeafStart = glGetUniformLocation(_cullProgram, "leafStart");
 	_locNumDraws  = glGetUniformLocation(_cullProgram, "numDraws");
 	_locChunkSize = glGetUniformLocation(_cullProgram, "chunkSize");
 	_locPhase      = glGetUniformLocation(_cullProgram, "phase");
@@ -374,7 +382,7 @@ void ChunkRenderer::initGpuCulling() {
 	glNamedBufferData(_frustumUBO, sizeof(glm::vec4) * 6, nullptr, GL_DYNAMIC_DRAW);
 }
 
-void ChunkRenderer::runGpuCulling(bool transparent, int phase) {
+void ChunkRenderer::runGpuCulling(bool transparent, int phase, GLuint leafDraws) {
 	GLuint templ = transparent ? _transpTemplIndirectBuffer : _templIndirectBuffer;
 	GLsizei count = transparent ? _transpDrawCount : _solidDrawCount;
 	if (count <= 0) return;
@@ -426,6 +434,7 @@ void ChunkRenderer::runGpuCulling(bool transparent, int phase) {
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 8, metaDst); // write compacted meta
 
 	glUniform1ui(_locNumDraws, (GLuint)count);
+	glUniform1ui(_locLeafStart, GLuint(count) - leafDraws);
 	glUniform1f (_locChunkSize, (float)CHUNK_SIZE);
 	glUniform1i(_locPhase, transparent ? 0 : phase);
 	// Leaves and water draw both sides: only solid faces can be culled by direction.
@@ -688,6 +697,7 @@ void ChunkRenderer::pushVerticesToOpenGL(bool transparent)
 		ensureCapacityOnly(_transpPosSSBO, _capTranspSSBO, bytesSSBO, GL_DYNAMIC_DRAW);
 
 		_transpDrawCount = (GLsizei)nCmd;
+		_leafDrawCount = GLsizei(_transparentDrawData->leafDraws);
 		_transpCulledRevision = ~uint64_t(0); // new commands: cull again
 		perf::counters().transparentDraws = nCmd;
 		_needTransparentUpdate = false;

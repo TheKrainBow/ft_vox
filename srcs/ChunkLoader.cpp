@@ -1097,6 +1097,9 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 	fillData->fullInstances = transparentFillData->fullInstances = full;
 	fillData->instanceCapacity = _solidArena.capacity;
 	transparentFillData->instanceCapacity = _transparentArena.capacity;
+	struct LeafDraw { float distance2; DrawArraysIndirectCommand cmd; vec4 origin; uint32_t meta; };
+	std::vector<LeafDraw> leaves;
+	const vec3 eye = _camera.getWorldPosition();
 	auto place = [full](DisplayData* out, const InstanceArena::Slot& slot, std::vector<int>& verts) {
 		if (full) std::copy(verts.begin(), verts.end(), out->vertexData.begin() + slot.offset);
 		else if (!verts.empty()) {
@@ -1111,14 +1114,21 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 			place(transparentFillData, mesh->transparent, mesh->transparentVerts);
 		}
 		const uint32_t reveal = nextRevealMs[chunk->getPosition()];
-		auto emit = [reveal](DisplayData* out, const InstanceArena::Slot& slot, const std::vector<DrawArraysIndirectCommand>& cmds,
+		auto emit = [reveal, &leaves, eye](DisplayData* out, const InstanceArena::Slot& slot, const std::vector<DrawArraysIndirectCommand>& cmds,
 			const std::vector<vec4>& origins, const std::vector<uint32_t>& meta) {
-			for (auto cmd : cmds) {
+			for (size_t i = 0; i < cmds.size(); ++i) {
+				auto cmd = cmds[i];
 				cmd.baseInstance += slot.offset;
+				const uint32_t bits = (meta[i] & 0xFu) | (reveal << 4);
+				if (meta[i] & LEAF_DRAW) {
+					const vec3 delta = vec3(origins[i]) + vec3(CHUNK_SIZE * 0.5f) - eye;
+					leaves.push_back({dot(delta, delta), cmd, origins[i], bits});
+					continue;
+				}
 				out->indirectBufferData.push_back(cmd);
+				out->ssboData.push_back(origins[i]);
+				out->drawMeta.push_back(bits);
 			}
-			out->ssboData.insert(out->ssboData.end(), origins.begin(), origins.end());
-			for (uint32_t m : meta) out->drawMeta.push_back((m & 0xFu) | (reveal << 4));
 		};
 		emit(fillData, mesh->solid, mesh->solidCmds, mesh->solidOrigins, mesh->solidMeta);
 		emit(transparentFillData, mesh->transparent, mesh->transparentCmds, mesh->transparentOrigins, mesh->transparentMeta);
@@ -1130,6 +1140,17 @@ ChunkLoader::BuildCoverage ChunkLoader::buildFacesToDisplay(DisplayData* fillDat
 			chunk->getSubIndices(subs);
 			nextDisplayedSubY[chunk->getPosition()].insert(subs.begin(), subs.end());
 		}
+	}
+
+	// Reorder commands only on display builds. The instance arena stays in place.
+	std::stable_sort(leaves.begin(), leaves.end(), [](const LeafDraw& a, const LeafDraw& b) {
+		return a.distance2 < b.distance2;
+	});
+	transparentFillData->leafDraws = leaves.size();
+	for (const auto& leaf : leaves) {
+		transparentFillData->indirectBufferData.push_back(leaf.cmd);
+		transparentFillData->ssboData.push_back(leaf.origin);
+		transparentFillData->drawMeta.push_back(leaf.meta);
 	}
 
 	if (revealedAny) ++_revealRevision;
@@ -1333,7 +1354,13 @@ void ChunkLoader::updateLeafColumns() {
 	auto set = [&](ivec2 pos, bool fancy) {
 		Chunk* chunk = getChunk(pos);
 		if (!chunk || chunk->fancyLeaves.exchange(fancy) == fancy) return;
-		if (chunk->hasBlockData()) markChunkDirty(pos); // otherwise its first mesh reads the flag
+		if (!chunk->hasBlockData()) return; // the first mesh reads the flag
+		auto layers = chunk->leafLayers();
+		if (layers.empty()) return;
+		std::lock_guard<std::mutex> lock(_dirtyMutex);
+		// Preserve a pending whole-column rebuild and any outstanding edits.
+		if (_dirtyChunks.insert(pos).second || _dirtyLayers.count(pos))
+			_dirtyLayers[pos].insert(layers.begin(), layers.end());
 	};
 	for (ivec2 pos : wanted) set(pos, true);
 	for (ivec2 pos : _fancyLeafColumns)

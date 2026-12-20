@@ -154,9 +154,9 @@ void ChunkManager::renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int w
 	_chunkRenderer.renderSolidBlocksOccluded(hizTex, hizLevels, width, height, viewProj);
 }
 
-int ChunkManager::renderTransparentBlocks()
+int ChunkManager::renderTransparentBlocks(bool leaves)
 {
-	return _chunkRenderer.renderTransparentBlocks();
+	return _chunkRenderer.renderTransparentBlocks(leaves);
 }
 
 int ChunkManager::renderTransparentBlocksForShadow()

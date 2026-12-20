@@ -37,7 +37,7 @@ out vec3 FragPos;
 
 void main()
 {
-	vec4 ssboValue = ssbo[gl_DrawID];
+	vec4 ssboValue = ssbo[gl_BaseInstance];
 	float res = ssboValue.w;
 
 	int instanceData = inst[gl_VertexID >> 2];
@@ -45,7 +45,7 @@ void main()
 	int x = (instanceData >>  0) & 0x1F;
 	int y = (instanceData >>  5) & 0x1F;
 	int z = (instanceData >> 10) & 0x1F;
-	int direction = int(drawMeta[gl_DrawID] & 0x7u);
+	int direction = int(drawMeta[gl_BaseInstance] & 0x7u);
 	int lengthX   = (instanceData >> 15) & 0x1F;
 	int lengthY   = (instanceData >> 20) & 0x1F;
 	int textureID = (instanceData >> 25) & 0x7F;
@@ -85,7 +85,7 @@ void main()
 	// Apply the small inset after subtracting the camera to retain precision.
 	vec3 relPos = (worldCorner - cameraPos) + offset;
 	// FragPos stays unanimated: lighting and shadows match the final place, no flash when the rise ends.
-	vec2 rise = revealRise(drawMeta[gl_DrawID]);
+	vec2 rise = revealRise(drawMeta[gl_BaseInstance]);
 	relPos.y -= rise.x;
 	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * (view * (model * vec4(relPos, 1.0)));
 	TexCoord = finalUV;

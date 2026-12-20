@@ -25,6 +25,7 @@ uniform vec2  screenSize;  // pixels
 uniform int   hizLevels;
 uniform float chunkSize;
 uniform uint  numDraws;
+uniform uint  leafStart; // numDraws for solids and the combined shadow pass
 uniform bool  cullFaces; // solid pass with a perspective eye
 uniform vec3  faceEye;   // world-space eye of the view being drawn
 
@@ -109,6 +110,18 @@ void main() {
 
 	vec3 mn = posRes[i].xyz;
 	vec3 mx = mn + vec3(chunkSize);
+
+	// Leaf commands are sorted by distance. Keep their slots after the compact
+	// liquid range, and pass the absolute metadata index to alpha.vert since
+	// gl_DrawID restarts at zero for the separate leaf draw.
+	if (i >= leafStart) {
+		if (aabbOutsideFrustum(mn, mx)) t.count = 0u;
+		t.baseInstance = i;
+		outCmds[i] = t;
+		outPosRes[i] = posRes[i];
+		metaOut[i] = metaIn[i];
+		return;
+	}
 
 	const bool rising = (metaIn[i] >> 4) != 0u;
 	const uint key = t.baseInstance;

@@ -67,6 +67,8 @@ private:
 
 	GLsizei									_solidDrawCount = 0;
 	GLsizei									_transpDrawCount = 0;
+	GLint _locLeafStart = -1;
+	GLsizei _leafDrawCount = 0;
 	GLint									_locNumDraws = -1;
 	GLint									_locChunkSize = -1;
 	// Occlusion uniforms
@@ -157,9 +159,8 @@ public:
 	// renderSolidBlocksOccluded then draws the rest that the depth pyramid shows.
 	int renderSolidBlocks(bool occlusionPhase1 = false);
 	void renderSolidBlocksOccluded(GLuint hizTex, int hizLevels, int width, int height, const glm::mat4& viewProj);
-	int renderTransparentBlocks();
-	// Shadow pass helper: draw transparent terrain (leaves) without GPU culling
-	// Uses template indirect commands and source SSBO (no compute compaction)
+	int renderTransparentBlocks(bool leaves);
+	// Shadow pass draws both materials with the light's frustum.
 	int renderTransparentBlocksForShadow();
 	// The changed columns since the last call; all: redraw everything.
 	void takeShadowDirty(std::vector<glm::ivec2> &columns, bool &all) {
@@ -197,7 +198,7 @@ public:
 private:
 	// GPU side frustum culling helpers
 	void initGpuCulling();
-	void runGpuCulling(bool transparent, int phase = 0);
+	void runGpuCulling(bool transparent, int phase = 0, GLuint leafDraws = 0);
 
     // Warmup frames after data upload that draw using the
 	// template indirect buffer + SOURCE positions to avoid any

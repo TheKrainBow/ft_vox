@@ -64,6 +64,8 @@ class SubChunk
 
 		// Per-direction face counts for last processFaces()
 		int _dirCounts[6] = {0,0,0,0,0,0};
+		bool _meshHasLeaves = false;
+		int _leafCounts[6]{};
 		int _transpDirCounts[6] = {0,0,0,0,0,0};
 		int _lavaShapedCounts[6] = {0,0,0,0,0,0};
 		int _meshResolution = 1; // resolution of the current mesh
@@ -130,6 +132,8 @@ class SubChunk
 		std::vector<int> &getVertices();
 		std::vector<int> &getTransparentVertices();
 		const int* getDirCounts() const { return _dirCounts; }
+		bool meshHasLeaves() const { return _meshHasLeaves; }
+		const int* getLeafCounts() const { return _leafCounts; }
 		const int* getTranspDirCounts() const { return _transpDirCounts; }
 		const int* getLavaShapedCounts() const { return _lavaShapedCounts; }
 		int meshResolution() const { return _meshResolution; }

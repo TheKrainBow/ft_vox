@@ -85,6 +85,7 @@ class Chunk
 		Chunk *getWestChunk ();
 	
 		std::vector<SubChunk*> subChunkList();
+		std::set<int> leafLayers();
 		void appendOres(std::vector<SubChunk::Ore> &out); // of the current meshes (F8 view)
 		void loadBlocks();
 		const CaveGenerator::Column& caveColumn(int x, int z);

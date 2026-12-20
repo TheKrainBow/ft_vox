@@ -562,6 +562,7 @@ void SubChunk::sendFacesToDisplay()
 	setMeshSnapshot(true);
 	struct EndMeshing { SubChunk *sc; ~EndMeshing() { sc->setMeshSnapshot(false); } } endMeshing{this};
 	clearFaces();
+	_meshHasLeaves = false;
 	_ores.clear();
 
 	// Full detail: one bit per block of each (x, z) column, over y. A block that is
@@ -714,6 +715,7 @@ void SubChunk::sendFacesToDisplay()
 					case LEAF:
 					case JUNGLE_LEAF:
 					case SAVANNAH_LEAF: {
+						_meshHasLeaves = true;
 						// Solid leaves (SubChunk.hpp) go to the solid pass: drawn once, merged
 						// into big quads, and they hide what is behind them.
 						const TextureType leaf = block == JUNGLE_LEAF ? T_JUNGLE_LEAF : block == LEAF ? T_LEAF : T_SAVANNAH_LEAF;
@@ -880,38 +882,29 @@ void SubChunk::processFaces(bool isTransparent)
 			faces.erase(std::remove_if(faces.begin(), faces.end(),
 				[](const Face& f) { return f.waterCorners != 0; }), faces.end());
 		}
-		// Reset counts
-		for (int i=0;i<6;++i) _transpDirCounts[i]=0;
-		size_t before = _transparentVertexData.size();
-		processUpVertex(_transparentFaces, &_transparentVertexData);
-		for (const auto& face : waterFaces[UP]) addTextureVertex(face, &_transparentVertexData);
-		for (const auto& face : lavaFaces[UP]) addTextureVertex(face, &_transparentVertexData);
-		_transpDirCounts[UP] = (int)(_transparentVertexData.size() - before);
-		before = _transparentVertexData.size();
-		processDownVertex(_transparentFaces, &_transparentVertexData);
-		for (const auto& face : waterFaces[DOWN]) addTextureVertex(face, &_transparentVertexData);
-		for (const auto& face : lavaFaces[DOWN]) addTextureVertex(face, &_transparentVertexData);
-		_transpDirCounts[DOWN] = (int)(_transparentVertexData.size() - before);
-		before = _transparentVertexData.size();
-		processNorthVertex(_transparentFaces, &_transparentVertexData);
-		for (const auto& face : waterFaces[NORTH]) addTextureVertex(face, &_transparentVertexData);
-		for (const auto& face : lavaFaces[NORTH]) addTextureVertex(face, &_transparentVertexData);
-		_transpDirCounts[NORTH] = (int)(_transparentVertexData.size() - before);
-		before = _transparentVertexData.size();
-		processSouthVertex(_transparentFaces, &_transparentVertexData);
-		for (const auto& face : waterFaces[SOUTH]) addTextureVertex(face, &_transparentVertexData);
-		for (const auto& face : lavaFaces[SOUTH]) addTextureVertex(face, &_transparentVertexData);
-		_transpDirCounts[SOUTH] = (int)(_transparentVertexData.size() - before);
-		before = _transparentVertexData.size();
-		processEastVertex(_transparentFaces, &_transparentVertexData);
-		for (const auto& face : waterFaces[EAST]) addTextureVertex(face, &_transparentVertexData);
-		for (const auto& face : lavaFaces[EAST]) addTextureVertex(face, &_transparentVertexData);
-		_transpDirCounts[EAST] = (int)(_transparentVertexData.size() - before);
-		before = _transparentVertexData.size();
-		processWestVertex(_transparentFaces, &_transparentVertexData);
-		for (const auto& face : waterFaces[WEST]) addTextureVertex(face, &_transparentVertexData);
-		for (const auto& face : lavaFaces[WEST]) addTextureVertex(face, &_transparentVertexData);
-		_transpDirCounts[WEST] = (int)(_transparentVertexData.size() - before);
+		// Partition after merging so the rectangles and their UVs stay identical.
+		// Shaped liquid heights can look like texture IDs, so append those last.
+		auto pack = [&](Direction dir, auto process) {
+			auto& out = _transparentVertexData;
+			const size_t start = out.size();
+			(this->*process)(_transparentFaces, &out);
+			auto first = out.begin() + start;
+			auto endLeaves = std::partition(first, out.end(), [](uint32_t face) {
+				const int layer = face >> 25;
+				return layer == T_LEAF || layer == blockTextureLayer(T_JUNGLE_LEAF)
+					|| layer == blockTextureLayer(T_SAVANNAH_LEAF);
+			});
+			_leafCounts[dir] = int(endLeaves - first);
+			for (const auto& face : waterFaces[dir]) addTextureVertex(face, &out);
+			for (const auto& face : lavaFaces[dir]) addTextureVertex(face, &out);
+			_transpDirCounts[dir] = int(out.size() - start);
+		};
+		pack(UP, &SubChunk::processUpVertex);
+		pack(DOWN, &SubChunk::processDownVertex);
+		pack(NORTH, &SubChunk::processNorthVertex);
+		pack(SOUTH, &SubChunk::processSouthVertex);
+		pack(EAST, &SubChunk::processEastVertex);
+		pack(WEST, &SubChunk::processWestVertex);
 	}
 	else
 	{

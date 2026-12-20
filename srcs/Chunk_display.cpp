@@ -65,6 +65,17 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 	_facesSent = true;
 }
 
+std::set<int> Chunk::leafLayers()
+{
+	auto subs = subChunkList();
+	std::lock_guard<std::mutex> lock(_sendFacesMutex);
+	std::set<int> layers;
+	for (SubChunk* sc : subs)
+		if (sc->meshResolution() == 1 && sc->meshHasLeaves())
+			layers.insert(sc->getPosition().y);
+	return layers;
+}
+
 void Chunk::appendOres(std::vector<SubChunk::Ore> &out)
 {
 	auto subs = subChunkList();
@@ -74,7 +85,7 @@ void Chunk::appendOres(std::vector<SubChunk::Ore> &out)
 }
 
 // Draw commands per layer: one per solid direction with faces, and per transparent
-// direction one for plain faces and one for shaped lava (see snapshotDisplayData).
+// direction separate leaves, ordinary liquids/ice and shaped lava (see snapshotDisplayData).
 std::array<size_t,6> Chunk::displaySizes() {
 	auto subs = subChunkList();
 	std::lock_guard<std::mutex> lock(_sendFacesMutex);
@@ -90,7 +101,8 @@ std::array<size_t,6> Chunk::displaySizes(const std::vector<SubChunk*>& subs) {
 		for (int d = 0; d < 6; ++d) {
 			int lava = sc->getLavaShapedCounts()[d];
 			sizes[2] += sc->getDirCounts()[d] > 0;
-			sizes[3] += (sc->getTranspDirCounts()[d] - lava > 0) + (lava > 0);
+			int leaves = sc->getLeafCounts()[d];
+			sizes[3] += (leaves > 0) + (sc->getTranspDirCounts()[d] - lava - leaves > 0) + (lava > 0);
 		}
 	}
 	sizes[4] = sizes[2];
@@ -182,14 +194,17 @@ void Chunk::snapshotDisplayData(
 			// Shaped instances use all 32 bits for position and corner heights.
 			// Keep their material in draw metadata (bit 3) without growing instances.
 			int lavaCount = sc->getLavaShapedCounts()[d];
-			for (int group = 0; group < 2; ++group) {
-				int groupCount = group ? lavaCount : count - lavaCount;
-				if (!groupCount) continue;
+			int leaves = sc->getLeafCounts()[d];
+			auto emit = [&](int groupCount, uint32_t flags) {
+				if (!groupCount) return;
 				outTranspCmds.push_back(DrawArraysIndirectCommand{ 4, (uint32_t)groupCount, 0, running });
 				outSSBOTransp.push_back(origin);
-				outMetaTransp.push_back((uint32_t)d | (group ? 8u : 0u));
+				outMetaTransp.push_back((uint32_t)d | flags);
 				running += (uint32_t)groupCount;
-			}
+			};
+			emit(leaves, LEAF_DRAW);
+			emit(count - lavaCount - leaves, 0);
+			emit(lavaCount, 8u);
 		}
 	}
 }

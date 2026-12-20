@@ -3825,7 +3825,7 @@ void StoneEngine::display()
 		renderTransparentObjects(); // direct
 	}
 
-	perf::mark("transparent");
+	perf::mark("resolve");
 	// Run god rays BEFORE greedy fix so depth still marks sky properly
 	postProcessGodRays();
 	blitColor(writeFBO, readFBO);
@@ -4461,7 +4461,7 @@ void StoneEngine::renderPlanarReflection()
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
 	glDisable(GL_CULL_FACE);
-	_world->chunkMgr.renderTransparentBlocks();
+	_world->chunkMgr.renderTransparentBlocks(true);
 	_world->chunkMgr.setViewProj(prevView, projectionMatrix);
 
 	// Reflect the sun and the dimmer, opposite moon with the same orbit.
@@ -5678,18 +5678,20 @@ void StoneEngine::renderTransparentObjects()
 			// Draw leaf faces as wireframe lines
 			glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 		}
-		_world->chunkMgr.renderTransparentBlocks();
+		_world->chunkMgr.renderTransparentBlocks(true);
 	}
 
+	perf::mark("leaves");
 	activateTransparentShader();
 	if (showTriangleMesh)
 	{
 		glUniform1i(glGetUniformLocation(waterShaderProgram, "peelLiquidLayer"), GL_FALSE);
-		drawnTriangles += _world->chunkMgr.renderTransparentBlocks();
+		drawnTriangles += _world->chunkMgr.renderTransparentBlocks(false);
 		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 	}
 	else
 		renderLiquidLayers();
+	perf::mark("liquids");
 
 	glCleanupTextureState();
 }
@@ -5741,7 +5743,7 @@ void StoneEngine::renderLiquidLayers()
 			glEnable(GL_CULL_FACE);
 			glBindTextureUnit(10, liquidLayers[0].depth); // 6 holds the entity shadow map
 		}
-		const int draws = _world->chunkMgr.renderTransparentBlocks();
+		const int draws = _world->chunkMgr.renderTransparentBlocks(false);
 		if (i == 0)
 			drawnTriangles += draws;
 	}

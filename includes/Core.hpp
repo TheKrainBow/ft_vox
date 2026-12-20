@@ -84,7 +84,11 @@ inline void quitStep(const char *step)
 struct InstancePatch { uint32_t offset, count, data; }; // data: index into DisplayData::patchData
 struct InstanceMove { uint32_t from, to, count; }; // a GPU copy from the old instance buffer
 
+// Snapshot only. Replaced by the reveal timestamp when building DisplayData.
+constexpr uint32_t LEAF_DRAW = 1u << 4;
+
 struct DisplayData {
+	uint32_t leafDraws = 0; // final commands, nearest layers first
 	std::vector<vec4>                       ssboData;
 	// fullInstances: vertexData is the whole instance buffer. Otherwise the
 	// buffer keeps its content and only `patches` are copied into it.

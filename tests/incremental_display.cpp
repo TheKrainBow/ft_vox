@@ -157,6 +157,49 @@ struct IncrementalDisplayTest {
 			assert(s2.fullInstances);
 			apply(s2, t2);
 		}
+		{ // A leaf distance change only dirties layers whose mesh contains leaves.
+			camera.reset();
+			const int y = top(8, 8) + 4;
+			for (auto [x, block] : std::vector<std::pair<int, char>>{
+					{8, JUNGLE_LEAF}, {9, LEAF}, {10, SAVANNAH_LEAF}, {11, ICE}, {12, WATER}})
+				assert(loader.setBlock({0, 0}, {x, y, 8}, block, true));
+			assert(loader.setBlock({1, 0}, {40, top(40, 8) + 4, 8}, JUNGLE_LEAF, true));
+			loader.setLeafDistance(0);
+			loader.updateLeafColumns();
+			DisplayData s0, t0; build(s0, t0);
+			apply(s0, t0);
+			assert(!t0.leafDraws);
+			const ivec2 center(0, 0);
+			auto layers = loader.getChunk(center)->leafLayers();
+			assert(layers.count(y / CHUNK_SIZE));
+			loader.markChunkDirty({1, 0});
+			loader.setLeafDistance(1);
+			loader.updateLeafColumns();
+			assert(loader._dirtyLayers.at(center) == layers);
+			assert(!loader._dirtyLayers.count({1, 0})); // whole column stays dirty
+			DisplayData s, t; build(s, t);
+			apply(s, t);
+			assert(t.leafDraws && t.leafDraws < t.drawMeta.size());
+			float last = -1;
+			for (size_t i = 0; i < t.drawMeta.size(); ++i) {
+				const bool leaf = i >= t.drawMeta.size() - t.leafDraws;
+				if (leaf) {
+					const vec3 delta = vec3(t.ssboData[i]) + vec3(CHUNK_SIZE * 0.5f);
+					assert(dot(delta, delta) >= last);
+					last = dot(delta, delta);
+				}
+				const auto& cmd = t.indirectBufferData[i];
+				for (uint32_t j = 0; j < cmd.instanceCount; ++j) {
+					const int id = uint32_t(gpu.transparent[cmd.baseInstance + j]) >> 25;
+					assert(leaf == (id == 11 || id == 26 || id == 31));
+				}
+			}
+			loader.setLeafDistance(0);
+			loader.updateLeafColumns();
+			DisplayData s1, t1; build(s1, t1);
+			apply(s1, t1);
+			assert(!t1.leafDraws);
+		}
 		std::cout << "incremental display: slot copies, moves, merges and full rebuilds draw the current meshes" << std::endl;
 	}
 };

@@ -1,5 +1,8 @@
 [next]
 
+Performance
+• Reduced rendering work in dense forests and the amount of terrain rebuilt when moving past trees.
+
 [v1.12.0]
 
 Controls
