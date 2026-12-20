@@ -1,5 +1,7 @@
 [next]
 
+[v1.12.0]
+
 Controls
 • Hold Space to climb hanging vines or walk into a vine-covered wall to climb it. Release to slide slowly, or hold Left Shift to hang in place. Only the thin vine face catches you or your crosshair.
 • Hold Left Shift to sneak, stay on ledges and build bridges. Sneaking cancels sprinting.
