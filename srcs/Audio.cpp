@@ -294,7 +294,7 @@ bool Audio::init(bool nullDevice)
 	for (const char *kind : {"step", "break", "place", "hit"})
 		for (const char *family : FAMILY_NAMES)
 			a.loadFolder(std::string(kind) + "/" + family);
-	for (const char *folder : {"swing", "splash", "stroke", "wind", "click", "toolbreak", "thunder/buzz", "thunder/crack", "thunder/near", "thunder/far", "thunder/blast", "rain"})
+	for (const char *folder : {"extinguish", "swing", "splash", "stroke", "wind", "click", "toolbreak", "thunder/buzz", "thunder/crack", "thunder/near", "thunder/far", "thunder/blast", "rain"})
 		a.loadFolder(folder);
 	std::error_code error;
 	for (const auto &entry : std::filesystem::directory_iterator("sounds/music", error))
@@ -381,6 +381,11 @@ void Audio::swing(const glm::vec3 &at)
 void Audio::toolBroken()
 {
 	_impl->play({"toolbreak"}, nullptr, 0.8f, 0.1f);
+}
+
+void Audio::extinguish(const glm::vec3 &at)
+{
+	_impl->play({"extinguish"}, &at, 0.75f, 0.12f);
 }
 
 void Audio::lightningBuzz(const glm::vec3 &at)

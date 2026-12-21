@@ -347,6 +347,7 @@ inline BlockRule ruleOf(BlockType block)
 	case CRAFTING_TABLE: return {2.5f, AXE, -1};
 	case SANDSTONE: return {0.8f, PICKAXE, 0};
 	case STONE: return {1.5f, PICKAXE, 0};
+	case OBSIDIAN: return {50.0f, PICKAXE, 3};
 	case COBBLE: return {2.0f, PICKAXE, 0};
 	default: return {-1.0f, NO_TOOL, -1}; // bedrock, liquids, air
 	}

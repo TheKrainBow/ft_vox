@@ -50,6 +50,8 @@ int main() {
 	assert(encode(BreakStop{}).size() == 5);
 	BreakProgress bp = roundTrip(BreakProgress{1, -2, 3, 9});
 	assert(bp.x == 1 && bp.y == -2 && bp.z == 3 && bp.stage == 9 && BreakProgress{}.stage == BreakProgress::NONE);
+	Extinguish hiss = roundTrip(Extinguish{-32, 63, 17});
+	assert(hiss.x == -32 && hiss.y == 63 && hiss.z == 17);
 	Lightning flash = roundTrip(Lightning{Lightning::GROUND, -7, 70, 1 << 20, 312.5f, 900, 0xDEADBEEFu});
 	assert(flash.kind == Lightning::GROUND && flash.x == -7 && flash.y == 70 && flash.z == 1 << 20 && flash.cloudBase == 312.5f
 		&& flash.leadMs == 900 && flash.seed == 0xDEADBEEFu);

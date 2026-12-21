@@ -92,6 +92,7 @@ constexpr int LAVA_LIGHT_CHUNKS = 4;
 # define AIR 0
 # define STONE 'S'
 # define COBBLE 'C'
+constexpr char OBSIDIAN = 'R';
 # define BEDROCK 'B'
 # define DIRT 'D'
 # define GRASS 'G'
@@ -141,7 +142,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 39
+#define NB_BLOCKS 40
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -174,7 +175,7 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		oak_log,
 		spruce_planks,
 		savannah_log,
-		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern, acacia_planks
+		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern, acacia_planks, obsidian
 };
 struct block_correspondance
 {
@@ -217,6 +218,6 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{gravel, GRAVEL},
 	{sandstone, SANDSTONE},
 	{jungle_log, JUNGLE_LOG}, {jungle_leaf, JUNGLE_LEAF},
-	{jungle_planks, JUNGLE_PLANKS}, {vine, VINE}, {fern, FERN}, {acacia_planks, ACACIA_PLANKS}
+	{jungle_planks, JUNGLE_PLANKS}, {vine, VINE}, {fern, FERN}, {acacia_planks, ACACIA_PLANKS}, {obsidian, OBSIDIAN}
 };
 // AND blockNames in srcs/StoneEngine.cpp

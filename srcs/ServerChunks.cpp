@@ -181,7 +181,7 @@ void ServerChunks::scanLiquids(ivec2 c, Chunk &chunk)
 			for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 0, 1), ivec3(0, 0, -1), ivec3(0, -1, 0)}) {
 				if (active) break;
 				const char n = blockAt(p + d);
-				active = waterReplaceable(n) && !isWater(n);
+				active = liquidNeedsTick(b, n);
 			}
 			if (active) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer(p));
 		}

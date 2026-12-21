@@ -76,15 +76,43 @@ int main() {
     schedule(spring);
     settle();
     assert(read({-1,10,0})==LAVA_FLOW_1 && read({-1,11,0})==AIR);
-    // Each liquid blocks the other and lava never creates two-source infinities.
-    cells.clear(); cells[source]=LAVA; cells[{0,11,-1}]=WATER;
-    processLavaTick(read,write,source);
-    assert(read({0,11,-1})==WATER);
-    cells.clear(); cells[source]=WATER; cells[{0,11,-1}]=LAVA;
-    processWaterTick(read,write,source);
-    assert(read({0,11,-1})==LAVA);
+    // Either fluid can get the first tick. Side/top cooling wins over a
+    // potential downward pour, even when the lava flow would otherwise decay.
+    WaterPos p{0,12,0}, below{0,11,0}, above{0,13,0};
+    for (char lava : {char(LAVA), LAVA_FLOW_1, LAVA_FLOW_7, LAVA_FALLING})
+    for (char water : {char(WATER), WATER_FLOW_3, WATER_FALLING})
+    for (int d=0; d<=4; ++d)
+    for (bool waterFirst : {true,false}) {
+        auto q = d==4 ? above : waterSide(p,d);
+        cells.clear();
+        cells[p]=lava; cells[q]=water; cells[below]=WATER;
+        if (waterFirst) processWaterTick(read,write,q);
+        else processLavaTick(read,write,p);
+        assert(read(p)==(lava==LAVA ? OBSIDIAN : COBBLE));
+        assert(read(below)==WATER);
+        if (water==WATER) assert(read(q)==WATER);
+    }
+    for (char water : {char(WATER), WATER_FLOW_1, WATER_FALLING}) {
+        cells.clear();
+        cells.emplace(p,LAVA_FALLING); cells.emplace(above,LAVA); cells.emplace(below,water);
+        cells[{1,11,0}]=WATER;
+        processLavaTick(read,write,p);
+        assert(read(below)==STONE && read(p)==LAVA_FALLING);
+        assert(read(above)==LAVA && read({1,11,0})==WATER);
+    }
+    // A spread into the gap reacts in that same tick. Only the lava in contact cools.
+    for (bool waterFirst : {true,false}) {
+        cells.clear();
+        cells[{-1,11,0}]=LAVA; cells[{1,11,0}]=WATER;
+        if (waterFirst) processWaterTick(read,write,{1,11,0});
+        else processLavaTick(read,write,{-1,11,0});
+        assert(read({1,11,0})==WATER);
+        assert(read({-1,11,0})==(waterFirst ? OBSIDIAN : LAVA));
+        assert(read(below)==(waterFirst ? WATER_FLOW_1 : COBBLE));
+    }
+    // Lava never creates two-source infinities.
     cells.clear(); cells[{-1,11,0}]=LAVA; cells[{1,11,0}]=LAVA; cells[{0,11,0}]=LAVA_FLOW_1;
     processLavaTick(read,write,{0,11,0});
     assert(read({0,11,0})==LAVA_FLOW_1);
-    std::cout << "Lava delay, spread, falls, decay, water separation and no source conversion passed\n";
+    std::cout << "Lava delay, spread, falls, decay, water interactions and no source conversion passed\n";
 }

@@ -32,14 +32,14 @@ enum TextureType {
 	T_JUNGLE_GRASS_SIDE, T_JUNGLE_GRASS_TOP,
 	T_ACACIA_HORIZONTAL, T_ACACIA_PLANKS,
 	T_ICE, T_SNOW_LAYER, T_PACKED_ICE, T_BLUE_ICE, T_CLAY, T_CORAL,
-	T_CORAL_LAST=T_CORAL+9,
+	T_CORAL_LAST=T_CORAL+9, T_OBSIDIAN,
 };
 
 // The liquid-only mesh IDs do not occupy layers in the block texture array.
 constexpr int blockTextureLayer(TextureType texture) {
 	return texture >= T_COAL_ORE ? T_CACTUS_TOP + 1 + (texture - T_COAL_ORE) : int(texture);
 }
-constexpr int N_TEXTURES = blockTextureLayer(T_CORAL_LAST) + 1;
+constexpr int N_TEXTURES = blockTextureLayer(T_OBSIDIAN) + 1;
 static_assert(blockTextureLayer(T_ICE)==39 && blockTextureLayer(T_SNOW_LAYER)==40, "water, terrain and shadow vertex shaders");
 static_assert(blockTextureLayer(T_SNOW)==7 && blockTextureLayer(T_PACKED_ICE)==41 && blockTextureLayer(T_BLUE_ICE)==42,
 	"frozen material layers in lighting.glsl");

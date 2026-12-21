@@ -15,6 +15,11 @@ constexpr char waterAsLava(char b) {
 }
 constexpr int lavaHeight(char b) { return isLava(b) ? waterHeight(lavaAsWater(b)) : 0; }
 constexpr bool isLiquid(char block) { return isWater(block) || isLava(block); }
+// The one-time generation scans also wake enclosed sources at a fluid boundary.
+constexpr bool liquidNeedsTick(char b, char neighbor) {
+    return (waterReplaceable(neighbor) && !isWater(neighbor)) ||
+        (isLava(b) ? isWater(neighbor) : isLava(neighbor));
+}
 constexpr float LAVA_SWIM_SPEED_FACTOR = 0.5f;
 constexpr float lavaOpacity(float waterAlpha) { return 1.0f-(1.0f-waterAlpha)*0.1f; }
 

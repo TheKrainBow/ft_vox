@@ -45,6 +45,7 @@ public:
 	void toolBroken(); // the held tool wore out
 	// Thunderstorms (Lightning.hpp): the charge buzzing where a bolt is about to strike
 	// (heard close only), its crack, and its thunder, heard kilometres away.
+	void extinguish(const glm::vec3 &at);
 	void lightningBuzz(const glm::vec3 &at);
 	void lightningCrack(const glm::vec3 &at, float distance);
 	void thunder(const glm::vec3 &at, float distance);

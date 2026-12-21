@@ -1992,7 +1992,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
                 bool active = cell.active;
                 if (!active) {
                     char below = getBlock(cp, p - glm::ivec3(0,1,0));
-                    active = waterReplaceable(below) && !isWater(below);
+                    active = liquidNeedsTick(b, below);
                 }
                 if (active && _server.mode != ServerLink::REMOTE) { // else the server flows liquids
                     std::lock_guard<std::mutex> lock(_waterMutex);
@@ -2019,7 +2019,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
                 if (floor_div(q.x, CHUNK_SIZE) != cp.x ||
                     floor_div(q.z, CHUNK_SIZE) != cp.y) continue;
                 char neighbor = getBlock(cp, q);
-                active = active || (waterReplaceable(neighbor) && !isWater(neighbor));
+                active = active || liquidNeedsTick(b, neighbor);
             }
             if (active && _server.mode != ServerLink::REMOTE) { // else the server flows liquids
                 std::lock_guard<std::mutex> lock(_waterMutex);
@@ -2105,7 +2105,7 @@ void ChunkLoader::stepWater(bool deferWhenBusy, std::vector<std::pair<ivec3, Blo
             for (auto cp : missing) _waterWaiting[cp].insert(p);
         } else {
             for (auto [q,b] : changes) {
-                setBlock(chunkAt(q), {q[0],q[1],q[2]}, b, true);
+                if (!setBlock(chunkAt(q), {q[0],q[1],q[2]}, b, true)) continue;
                 if (changed) changed->push_back({{q[0],q[1],q[2]}, b});
             }
         }

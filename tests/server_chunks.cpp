@@ -75,5 +75,23 @@ int main() {
 	world.setCenters({center});
 	waitReady(world, center);
 	assert(world.getBlock(spot) == STONE);
+	// Sealed contacts restored before generation need an initial event even
+	// with no exposed sides. The liquid edits must reach the server outbox.
+	const ivec3 hot = spot + ivec3(5, 0, 0);
+	const ivec3 wet = hot + ivec3(0, 1, 0);
+	std::vector<std::pair<ivec3, BlockType>> saved;
+	for (int x=-1; x<=1; ++x) for (int z=-1; z<=1; ++z) for (int y=-1; y<=2; ++y) {
+		const ivec3 q = hot + ivec3(x,y,z);
+		saved.emplace_back(q, q == hot ? LAVA : q == wet ? WATER : STONE);
+	}
+	ServerChunks restored(42, pool, 1);
+	restored.restore(center, 1, saved);
+	restored.setCenters({center});
+	waitFor([&] { return restored.isReady(center); }, "sealed contact");
+	bool emitted = false;
+	for (int i=0; i<200 && !emitted; ++i)
+		for (auto [q,b] : restored.stepLiquids())
+			if (q == hot && b == OBSIDIAN) emitted = true;
+	assert(emitted && restored.getBlock(hot)==OBSIDIAN && restored.getBlock(wet)==WATER);
 	std::cout << "Server chunks: client golden hash, regeneration with kept neighbour, eviction and edits passed" << std::endl;
 }

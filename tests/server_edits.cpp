@@ -210,6 +210,14 @@ int main() {
 		carol.send(Unsubscribe{column.x + 5, column.y});
 		carol.send(Subscribe{column.x, column.y});
 		assert(carol.gets(sand, AIR) && carol.gets(placed, COBBLE));
+
+		// A live reaction reaches the nearby host even without a subscription.
+		alice.send(request(bedrock, LAVA));
+		alice.send(request(sand, WATER));
+		assert(bob.gets(bedrock, OBSIDIAN));
+		assert(host.last<Extinguish>([&](const Extinguish &e) {
+			return ivec3(e.x, e.y, e.z) == bedrock;
+		}));
 	}
 
 	// --- ServerCore: survival ---

@@ -19,6 +19,7 @@ The others are placeholders until our own sounds replace them: drop files into a
 | `wind` | `wind_woosh_loop.ogg` | [wind whoosh loop](https://opengameart.org/content/wind-whoosh-loop) (SketchMan3) |
 | `toolbreak` | `toolbreak1.wav` | Generated for ft_vox (noise and two decaying tones), no third-party source |
 | `rain` | `amb_rain_loop_1.ogg` | [AMB Rain Loop 1](https://opengameart.org/content/amb-rain-loop-1) (kresiek-the-furry) |
+| `extinguish` | `hiss.wav` | Original filtered noise burst synthesized for ft_vox |
 | `thunder/buzz`, `thunder/crack`, `thunder/near`, `thunder/far`, `thunder/blast` | `*.wav` | Generated for ft_vox from noise by `tools/make_thunder_sounds.py`, no third-party source |
 | `music/plains.ogg` | Lost in the meadows | [OpenGameArt](https://opengameart.org/content/lost-in-the-meadows) (HaelDB, CC0 option of a dual licence) |
 | `music/desert.ogg` | Desert theme (caravan) | [OpenGameArt](https://opengameart.org/content/desert-theme) (yd) |

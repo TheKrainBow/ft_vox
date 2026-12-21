@@ -26,7 +26,7 @@ constexpr size_t MAX_STRING = 1024;
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
 	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
-	OpenTable, Lightning, FallingBlocks,
+	OpenTable, Lightning, FallingBlocks, Extinguish,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -160,6 +160,12 @@ struct Edits {
 	int32_t x = 0, z = 0;
 	uint32_t version = 0;
 	std::vector<Cell> cells;
+};
+
+// Live reactions only. Saved edits do not replay the effect on subscribe.
+struct Extinguish {
+	static constexpr Msg TYPE = Msg::Extinguish;
+	int32_t x, y, z;
 };
 
 // Server -> client each game tick while falling blocks are visible, then an empty snapshot.
@@ -322,6 +328,7 @@ template <class IO> void io(IO &x, PlayerList &m) { x(m.players); }
 template <class IO> void io(IO &x, Subscribe &m) { x(m.x); x(m.z); }
 template <class IO> void io(IO &x, Unsubscribe &m) { x(m.x); x(m.z); }
 template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m.block); }
+template <class IO> void io(IO &x, Extinguish &m) { x(m.x); x(m.y); x(m.z); }
 template <class IO> void io(IO &x, FallingBlocks::Instance &m) { x(m.x); x(m.z); x(m.previousY); x(m.y); x(m.block); }
 template <class IO> void io(IO &x, FallingBlocks &m) { x(m.first); x(m.instances); }
 template <class IO> void io(IO &x, Edits::Cell &m) { x(m.x); x(m.z); x(m.y); x(m.block); }

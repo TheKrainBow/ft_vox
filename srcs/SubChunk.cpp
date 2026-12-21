@@ -105,7 +105,7 @@ void SubChunk::scanLiquids()
 		if (!isLiquid(b)) continue;
 		bool active = (!waterlogged(b) && b != (isLava(b) ? LAVA : WATER)) || x == 0 || z == 0 ||
 			x == CHUNK_SIZE-1 || z == CHUNK_SIZE-1;
-		auto open = [&](char n) { return waterReplaceable(n) && !isWater(n); };
+		auto open = [&](char n) { return liquidNeedsTick(b, n); };
 		// Neighbors outside the column are skipped, as in the install-time scan.
 		if (x+1 < CHUNK_SIZE) active = active || open(at(x+1, y, z));
 		if (x > 0) active = active || open(at(x-1, y, z));

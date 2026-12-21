@@ -40,7 +40,7 @@ std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, Blo
 bool placeable(BlockType b)
 {
 	switch (b) {
-	case STONE: case SANDSTONE: case COBBLE: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
+	case STONE: case SANDSTONE: case COBBLE: case OBSIDIAN: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
 	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
 	case JUNGLE_LOG: case JUNGLE_PLANKS: case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
 	default: return isFlower(b) || isOre(b) || oceanSolid(b);
@@ -191,6 +191,12 @@ std::vector<PlayerList::Entry> ServerCore::players() const
 	return _snapshot.players;
 }
 
+static glm::dvec3 playerEye(const EntityState &state)
+{
+	const float drop = (state.flags & EntityState::FLAG_SNEAKING) ? SNEAK_EYE_DROP : 0.0f;
+	return state.position + glm::dvec3(0.0f, EYE_HEIGHT - drop, 0.0f);
+}
+
 void ServerCore::run()
 {
 	auto next = Clock::now();
@@ -273,6 +279,17 @@ void ServerCore::run()
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
 		updateCenters();
 		auto changed = _world->stepLiquids();
+		// The host already sees the final block, and a new flow can cool before
+		// clients ever see lava. Send the effect from the committed tick.
+		for (auto &[p, block] : changed) {
+			if (block != STONE && block != COBBLE && block != OBSIDIAN) continue;
+			for (auto &client : _clients) {
+				if (!client->joined || !client->hasState) continue;
+				const glm::dvec3 d = playerEye(client->state) - (glm::dvec3(p) + 0.5);
+				if (glm::dot(d, d) < 32 * 32)
+					client->conn->send(encode(Extinguish{p.x, p.y, p.z}));
+			}
+		}
 		_world->stepLeaves(changed);
 		for (auto &[p, block] : changed) recordChange(p, block);
 		stepBreaks();
@@ -517,12 +534,6 @@ bool ServerCore::join(Client &client, const Hello &hello)
 		+ " from " + client.conn->describe() + " (" + std::to_string(_playerCount) + "/"
 		+ std::to_string(_config.maxPlayers) + ")");
 	return true;
-}
-
-static glm::dvec3 playerEye(const EntityState &state)
-{
-	const float drop = (state.flags & EntityState::FLAG_SNEAKING) ? SNEAK_EYE_DROP : 0.0f;
-	return state.position + glm::dvec3(0.0f, EYE_HEIGHT - drop, 0.0f);
 }
 
 // The crafting table it opened is still there and in reach.

@@ -117,7 +117,7 @@ bool filledLavaPit(Read& read, WaterPos below) {
 // Only existing water ticks. Empty cells are created by selected spread routes,
 // never by indiscriminately recomputing every empty neighbor of a source.
 template<class Read, class Write>
-void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion = true, bool lava = false) {
+void routeLiquid(Read& read, Write write, WaterPos p, bool sourceConversion, bool lava) {
     char current = read(p);
     if (!isWater(current)) return;
     if (!sourceWater(current)) {
@@ -153,14 +153,68 @@ void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion
     }
 }
 
+// Contact precedes decay and spreading. Writes update the tick's read cache,
+// so later routes see a solid immediately, even before the batch is committed.
+template<class Read, class Write>
+void coolAroundWater(Read& read, Write& write, WaterPos p) {
+    auto cool = [&](WaterPos q) {
+        char b = read(q);
+        if (isLava(b)) write(q, b == LAVA ? OBSIDIAN : COBBLE);
+    };
+    cool(waterOffset(p, 0,-1,0));
+    for (int d = 0; d < 4; ++d) cool(waterSide(p, d));
+}
+
+template<class Read, class Write>
+void processWaterTick(Read& read, Write write, WaterPos p, bool sourceConversion = true) {
+    if (!isWater(read(p))) return;
+    coolAroundWater(read, write, p);
+    auto spread = [&](WaterPos q, char b) {
+        write(q, b);
+        if (q != p && isWater(b)) coolAroundWater(read, write, q);
+    };
+    routeLiquid(read, spread, p, sourceConversion, false);
+}
+
+template<class Read>
+bool waterCoolsLava(Read& read, WaterPos p) {
+    if (isWater(read(waterOffset(p, 0,1,0)))) return true;
+    for (int d = 0; d < 4; ++d)
+        if (isWater(read(waterSide(p, d)))) return true;
+    return false;
+}
+
 // Reuse the routing/decay rules while keeping the two fluids impermeable.
 // Lava never creates extra source blocks from neighboring sources.
 template<class Read, class Write>
 void processLavaTick(Read& read, Write write, WaterPos p) {
+    char current = read(p);
+    if (!isLava(current)) return;
+    // Cooling wins over pouring into water below. Never consume both cells.
+    if (waterCoolsLava(read, p)) {
+        write(p, current == LAVA ? OBSIDIAN : COBBLE);
+        return;
+    }
     auto lavaRead = [&](WaterPos q) {
         char b = read(q);
         return isWater(b) ? char(STONE) : lavaAsWater(b);
     };
-    auto lavaWrite = [&](WaterPos q, char b) { write(q, waterAsLava(b)); };
-    processWaterTick(lavaRead, lavaWrite, p, /*sourceConversion=*/false, /*lava=*/true);
+    auto below = waterOffset(p, 0,-1,0);
+    if (isWater(read(below)) && !waterlogged(read(below))) {
+        // An unfed flow can dry up before it gets a chance to pour.
+        char next = computeWaterStateAt(lavaRead, p, false);
+        if (next != lavaAsWater(current)) write(p, waterAsLava(next));
+        if (isWater(next)) {
+            // Give the receiving water its side/top contacts first, regardless
+            // of which fluid was scheduled first.
+            coolAroundWater(read, write, below);
+            write(below, STONE);
+        }
+        return;
+    }
+    auto lavaWrite = [&](WaterPos q, char b) {
+        if (q != p && isWater(b) && waterCoolsLava(read, q)) write(q, COBBLE);
+        else write(q, waterAsLava(b));
+    };
+    routeLiquid(lavaRead, lavaWrite, p, /*sourceConversion=*/false, /*lava=*/true);
 }

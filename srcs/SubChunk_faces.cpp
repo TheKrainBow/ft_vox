@@ -622,6 +622,9 @@ void SubChunk::sendFacesToDisplay()
 					case DIRT:
 						addBlock(DIRT, ivec3(x, y, z), T_DIRT, T_DIRT, T_DIRT, T_DIRT, T_DIRT, T_DIRT);
 						break;
+					case OBSIDIAN:
+						addBlock(OBSIDIAN, ivec3(x, y, z), T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN);
+						break;
 					case COBBLE:
 						addBlock(COBBLE, ivec3(x, y, z), T_COBBLE, T_COBBLE, T_COBBLE, T_COBBLE, T_COBBLE, T_COBBLE);
 						break;

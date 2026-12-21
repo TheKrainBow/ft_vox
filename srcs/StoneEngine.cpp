@@ -591,6 +591,7 @@ void StoneEngine::pollServer()
 		net::Refuse refuse;
 		net::Edits edits;
 		net::FallingBlocks falling;
+		net::Extinguish hiss;
 		net::Ping ping;
 		net::PlayerList list;
 		net::Op op;
@@ -627,6 +628,8 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::Ping && net::decode(payload, ping))
 			_world->link->send(net::encode(ping)); // the server measures the round trip
+		else if (type == net::Msg::Extinguish && net::decode(payload, hiss))
+			_audio.extinguish(vec3(hiss.x, hiss.y, hiss.z) + 0.5f);
 		else if (type == net::Msg::FallingBlocks && net::decode(payload, falling))
 		{
 			if (falling.first) {
@@ -647,6 +650,8 @@ void StoneEngine::pollServer()
 					// Others' breaks and places (ours already changed the block); liquids flowing make no sound.
 					if (before != block && !isLiquid(block) && !(block == AIR && isLiquid(before)))
 					{
+						if ((isLava(before) && (block == OBSIDIAN || block == COBBLE)) || (isWater(before) && block == STONE))
+							continue; // live reactions have their own sound
 						if (block == AIR) _audio.blockBroken(p, before);
 						else _audio.blockPlaced(p, block);
 					}
@@ -1130,6 +1135,7 @@ void StoneEngine::initTextures()
 		{TextureType(T_CORAL + 8), "textures/ocean/block8.png"},
 		{TextureType(T_CORAL + 9), "textures/ocean/block9.png"},
 		{T_DIRT, "textures/dirt.ppm"},
+		{T_OBSIDIAN, "textures/obsidian.ppm"},
 		{T_COBBLE, "textures/cobble.ppm"},
 		{T_STONE, "textures/stone.ppm"},
 		{T_GRASS_SIDE, "textures/grass_block_side.ppm"},
@@ -1714,7 +1720,7 @@ static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
 	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Acacia log", "Acacia leaves", "Gravel", "Sandstone",
-	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks"};
+	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks", "Obsidian"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -7204,6 +7210,7 @@ static std::string iconPath(uint8_t id)
 	}
 	if (isVine(id)) return "textures/flowers/vine.png";
 	static const std::pair<BlockType, const char *> files[] = {
+		{OBSIDIAN, "textures/obsidian.ppm"},
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"}, {GRAVEL, "textures/gravel.ppm"},
 		{SANDSTONE, "textures/sandstone.ppm"},

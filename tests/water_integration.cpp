@@ -149,6 +149,34 @@ struct WaterIntegrationTest {
         set(0,1152,16,AIR);
         settle(loader);
         for (int x=-8;x<=8;++x) for (int z=8;z<=24;++z) assert(!isLava(read(x,1152,z)));
+        // A newly installed column can contain a sealed contact with no
+        // exposed faces. Rebuild the initial queue from the chunk data alone.
+        for (int x=-2;x<=1;++x) for (int z=15;z<=17;++z)
+            for (int y=1151;y<=1153;++y) set(x,y,z,STONE);
+        set(-1,1152,16,LAVA);
+        set(0,1152,16,WATER);
+        loader._waterQueue = WaterUpdateQueue{};
+        loader.waterChunkLoaded(*loader.getChunk({0,0}));
+        loader.waterChunkLoaded(*loader.getChunk({-1,0}));
+        auto beforeCooling=loader.lavaLightRevision();
+        settle(loader);
+        assert(read(-1,1152,16)==OBSIDIAN && read(0,1152,16)==WATER);
+        assert(loader.lavaLightRevision()>beforeCooling);
+        assert(!loader._lavaBlocks.count({-1,1152,16}));
+        // A worker-scanned layer checks the block below it at installation.
+        // The enclosed source has no other reason to tick.
+        for (int x=4;x<=6;++x) for (int z=15;z<=17;++z)
+            for (int y=1150;y<=1153;++y) set(x,y,z,STONE);
+        set(5,1151,16,WATER);
+        set(5,1152,16,LAVA);
+        loader._waterQueue = WaterUpdateQueue{};
+        auto *column=loader.getChunk({0,0});
+        column->getSubChunk(1152/CHUNK_SIZE)->scanLiquids();
+        loader.waterChunkLoaded(*column,1152/CHUNK_SIZE);
+        settle(loader);
+        assert(read(5,1151,16)==STONE && read(5,1152,16)==LAVA);
+        set(5,1152,16,AIR);
+        settle(loader);
         // Lava lighting tracks faces and responds to source/neighbor edits.
         size_t baseEmitters=loader.lavaEmitters().size();
         for (int z=14;z<=18;++z) for (int x=6;x<=10;++x) set(x,1087,z,STONE);
