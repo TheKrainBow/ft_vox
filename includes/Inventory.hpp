@@ -284,10 +284,12 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 			a = {};
 			return true;
 		}
-		if (action != LEFT && action != RIGHT) return false;
-		if (!empty(cursor) && items::armorPiece(cursor.block) != piece) return false;
-		if (empty(cursor) && empty(a)) return false;
-		std::swap(cursor, a);
+		// Right-click in the world uses the same swap as a toolbar key over this slot.
+		const bool key = action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS;
+		if (!key && action != LEFT && action != RIGHT) return false;
+		net::Slot &other = key ? inv.slots[action - KEY_1] : cursor;
+		if (empty(other) ? empty(a) : items::armorPiece(other.block) != piece) return false;
+		std::swap(other, a);
 		return true;
 	}
 	if (slot >= net::INVENTORY_SLOTS && (slot < CRAFT_SLOT || slot - CRAFT_SLOT >= net::CRAFT_SLOTS)) return false;

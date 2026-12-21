@@ -6540,7 +6540,9 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	// Only when mouse is captured (so clicks aren't for UI)
 	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
 		return;
-	BlockType selectedBlock = _world->player.getSelectedBlock();
+	const BlockType selectedBlock = _world->player.getSelectedBlock();
+	const net::Inventory &inv = _world->inventory;
+	const items::Piece piece = items::armorPiece(inv.slots[inv.selected].block);
 
 	const bool survival = _world->gamemode == net::GameMode::SURVIVAL;
 	glm::ivec3 tableHit;
@@ -6563,7 +6565,12 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		startSwing(_world->entities[0]);
 		openTable(tableHit, isFurnace(station)); // shift + right click places against it instead
 	}
-	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
+	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && piece != items::NO_PIECE)
+	{
+		inventoryAction(inventory::ARMOR_SLOT + piece, inventory::KEY_1 + inv.selected);
+		startSwing(_world->entities[0]);
+	}
+	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && selectedBlock != AIR)
 	{
 		// Ray origin and direction in WORLD space
 		glm::dvec3 origin = _world->camera.getWorldPosition();

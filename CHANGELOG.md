@@ -1,5 +1,9 @@
 [next]
 
+Armour
+• Right-click with armour in hand to put it on. If you’re already wearing that piece, it goes back into your hand.
+• Iron, gold and diamond armour each have their own shapes, textures and matching inventory icons.
+
 Sound
 • Walking on grass now makes a soft footfall with a light, clear brushing sound. Sneaking is quieter, and footsteps match the surface underfoot more closely.
 • Landings sound heavier after longer falls and play even when you hold Space while sprinting.

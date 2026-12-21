@@ -156,6 +156,22 @@ int main()
 	assert(click(inv, 5, SHIFT, false) && inv.armor[3] == Slot({armor(2, BOOTS), 1, 3}) && inv.slots[5] == Slot{});
 	assert(click(inv, ARMOR_SLOT + 3, SHIFT, false) && inv.armor[3] == Slot{} && inv.slots[0].damage == 3);
 
+	// Quick equip swaps whole slots, including wear, even with no free storage.
+	for (Slot &s : inv.slots) s = item(STONE, 64);
+	inv.selected = 8;
+	for (Piece piece : {HELMET, CHESTPLATE, LEGGINGS, BOOTS}) {
+		inv.armor[piece] = {};
+		const Slot first{armor(1, piece), 1, 7}, second{armor(2, piece), 1, 13};
+		inv.slots[8] = first;
+		assert(click(inv, ARMOR_SLOT + piece, KEY_1 + inv.selected, false));
+		assert(inv.armor[piece] == first && empty(inv.slots[8]));
+		inv.slots[8] = second;
+		assert(click(inv, ARMOR_SLOT + piece, KEY_1 + inv.selected, true));
+		assert(inv.armor[piece] == second && inv.slots[8] == first);
+		assert(!click(inv, ARMOR_SLOT + piece, KEY_1, false));
+	}
+	assert(!click(inv, ARMOR_SLOT + HELMET, KEY_1 + 8, false));
+
 	// Belt: one tool of its kind per slot; shift puts it on; breaking uses it when the
 	// hand has no tool of that kind; worn out it stays, unused.
 	inv = {};

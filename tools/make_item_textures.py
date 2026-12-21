@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Draws the placeholder item icons (textures/items/*.png) and the crafting table
-(textures/crafting_table_top.png, _side.png): 16x16 pixel art, no dependencies.
-Shapes are masks shaded automatically (lit top-left, dark bottom-right, outlined).
+"""Draw item icons, crafting table and furnace textures, and worn armour models.
+The 16x16 icons and the model textures share the armour palettes in make_armor.py.
 Run from the repo root: python3 tools/make_item_textures.py"""
+import make_armor
 import struct
 import zlib
 
 N = 16
 
 
-def png(path, pixels):  # pixels: N rows of N (r, g, b, a)
+def png(path, pixels):  # pixels: rows of (r, g, b, a)
     raw = b"".join(b"\0" + bytes(c for p in row for c in p) for row in pixels)
     chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", N, N, 8, 6, 0, 0, 0))
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(pixels[0]), len(pixels), 8, 6, 0, 0, 0))
     data += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
     open(path, "wb").write(data)
 
@@ -97,14 +97,6 @@ def tool(kind, colors):
     return outline(layer(stick, shade(head, colors)), colors[3])
 
 
-ARMOR = {
-    "helmet": ["", "", ".....######", "....########", "...##########", "...##########", "...##########", "...###....###", "...##......##", "...##......##"],
-    "chestplate": ["", "..###......###", "..####....####", "..############", "..############", "..############",
-                   "...##########", "....########", "....########", "....########", "....########", "....########"],
-    "leggings": ["", "", "...##########", "...##########", "...####..####", "...###....###", "...###....###",
-                 "...###....###", "...###....###", "...###....###", "...###....###", "...###....###"],
-    "boots": ["", "", "", "", "", "...###....###", "...###....###", "...###....###", "..####...####", ".#####..#####", ".#####..#####"],
-}
 INGOT = ["", "", "", "", "", "", ".....######", "....########", "...##########", "..############", ".##############"]
 DIAMOND = ["", "", "", "", ".....######", "....########", "...##########", "....########", ".....######",
            "......####", ".......##"]
@@ -262,9 +254,7 @@ def main():
     for name, pal in tiers:
         for kind in ("pickaxe", "axe", "shovel", "sword"):
             png(f"textures/items/{name}_{kind}.png", tool(kind, PALETTE[pal]))
-    for name, pal in (("iron", "iron"), ("golden", "gold"), ("diamond", "diamond")):
-        for piece, rows in ARMOR.items():
-            png(f"textures/items/{name}_{piece}.png", flat(rows, PALETTE[pal]))
+    make_armor.generate(png)
     png("textures/items/iron_ingot.png", flat(INGOT, PALETTE["iron"]))
     png("textures/items/gold_ingot.png", flat(INGOT, PALETTE["gold"]))
     png("textures/items/diamond.png", flat(DIAMOND, PALETTE["diamond"]))

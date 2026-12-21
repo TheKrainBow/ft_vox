@@ -31,59 +31,25 @@ void EntityRenderer::init()
 		_hand = glm::vec3((lo.x + hi.x) * 0.5f, lo.y + 0.06f, (lo.z + hi.z) * 0.5f);
 		_armJoint = arm.joint;
 	}
-	// Armour: boxes a little bigger than the parts they cover (each piece its own margin,
-	// so overlapping ones never fight for depth).
-	if (const GpuModel *m = model(MODEL_PLAYER)) {
-		// xz: the part's width (x0, x1) and depth (z0, z1) covered, 0..1, front at z 1.
-		auto box = [&](const char *name, float from, float to, float grow, int piece, glm::vec4 xz = {0, 1, 0, 1}) {
-			const int i = m->data.partIndex(name);
-			if (i < 0) return;
-			const EntityModel::Part &p = m->data.parts[size_t(i)];
-			glm::vec3 lo(1e9f), hi(-1e9f);
-			for (int v = p.first; v < p.first + p.count; ++v) {
-				lo = glm::min(lo, m->data.vertices[size_t(v)].pos);
-				hi = glm::max(hi, m->data.vertices[size_t(v)].pos);
+	// Each armour part is named <piece>_<player bone>. Bind once, then reuse
+	// the player's pose for every layer, even when wearing a mix of materials.
+	if (const GpuModel *player = model(MODEL_PLAYER)) {
+		const char *materials[] = {"iron", "golden", "diamond"};
+		static_assert(std::size(materials) == items::ARMOR_MATERIALS);
+		const char *pieces[] = {"helmet", "chestplate", "leggings", "boots"};
+		for (const char *name : materials) {
+			ArmorSet &set = _armor.emplace_back();
+			if (!loadModel(std::string("models/") + name + "_armor.ftm", set.mesh)) continue;
+			for (const auto &part : set.mesh.data.parts) {
+				const size_t split = part.name.find('_');
+				if (split == std::string::npos) continue;
+				const int bone = player->data.partIndex(part.name.substr(split + 1));
+				if (bone < 0) continue;
+				for (int i = 0; i < net::ARMOR_SLOTS; ++i)
+					if (part.name.substr(0, split) == pieces[i])
+						set.pieces[i].push_back({bone, part.first, part.count});
 			}
-			const float h = hi.y - lo.y; // from/to: the part's height covered, 0 bottom .. 1 top
-			const glm::vec3 size = hi - lo;
-			_armorBoxes[piece].push_back({i, glm::vec3(lo.x + size.x * xz.x - grow, lo.y + h * from - grow, lo.z + size.z * xz.z - grow),
-				glm::vec3(lo.x + size.x * xz.y + grow, lo.y + h * to + grow, lo.z + size.z * xz.w + grow)});
-		};
-		// The helmet: a cap, sides and back, open at the front so the face shows. Each a
-		// little thinner than the one before, so where they overlap no faces share a plane.
-		box("head", 0.75f, 1.0f, 0.035f, 0);
-		box("head", 0.45f, 0.75f, 0.032f, 0, {0.0f, 0.12f, 0.0f, 1.0f});
-		box("head", 0.45f, 0.75f, 0.032f, 0, {0.88f, 1.0f, 0.0f, 1.0f});
-		box("head", 0.45f, 0.75f, 0.029f, 0, {0.0f, 1.0f, 0.0f, 0.15f});
-		box("body", 0.25f, 1.0f, 0.03f, 1); box("arm_l", 0.55f, 1.0f, 0.03f, 1); box("arm_r", 0.55f, 1.0f, 0.03f, 1);
-		box("body", 0.0f, 0.3f, 0.022f, 2); box("leg_l", 0.35f, 1.0f, 0.022f, 2); box("leg_r", 0.35f, 1.0f, 0.022f, 2);
-		box("leg_l", 0.0f, 0.38f, 0.04f, 3); box("leg_r", 0.0f, 0.38f, 0.04f, 3);
-	}
-	{
-		std::vector<EntityModel::Vertex> v;
-		auto quad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 n) {
-			v.push_back({a, n, {0, 1}}); v.push_back({b, n, {1, 1}}); v.push_back({c, n, {1, 0}});
-			v.push_back({a, n, {0, 1}}); v.push_back({c, n, {1, 0}}); v.push_back({d, n, {0, 0}});
-		};
-		quad({0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}, {0, 0, 1});
-		quad({1, 0, 0}, {0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0, 0, -1});
-		quad({1, 0, 1}, {1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 0});
-		quad({0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}, {-1, 0, 0});
-		quad({0, 1, 1}, {1, 1, 1}, {1, 1, 0}, {0, 1, 0}, {0, 1, 0});
-		quad({0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}, {0, -1, 0});
-		glGenVertexArrays(1, &_cubeVao);
-		glGenBuffers(1, &_cubeVbo);
-		glBindVertexArray(_cubeVao);
-		glBindBuffer(GL_ARRAY_BUFFER, _cubeVbo);
-		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(EntityModel::Vertex)), v.data(), GL_STATIC_DRAW);
-		const GLsizei stride = sizeof(EntityModel::Vertex);
-		glEnableVertexAttribArray(0);
-		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, pos));
-		glEnableVertexAttribArray(1);
-		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, normal));
-		glEnableVertexAttribArray(2);
-		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(EntityModel::Vertex, uv));
-		glBindVertexArray(0);
+		}
 	}
 	_eyes = loadFaceSheet("textures/face/eyes.png");
 	_mouths = loadFaceSheet("textures/face/mouths.png");
@@ -109,13 +75,16 @@ void EntityRenderer::init()
 
 void EntityRenderer::destroy()
 {
-	for (GpuModel &m : _models) {
+	auto release = [](GpuModel &m) {
 		if (m.vao) glDeleteVertexArrays(1, &m.vao);
 		if (m.vbo) glDeleteBuffers(1, &m.vbo);
 		if (m.texture) glDeleteTextures(1, &m.texture);
 		if (m.faceVao) glDeleteVertexArrays(1, &m.faceVao);
 		if (m.faceVbo) glDeleteBuffers(1, &m.faceVbo);
-	}
+	};
+	for (GpuModel &m : _models) release(m);
+	for (ArmorSet &set : _armor) release(set.mesh);
+	_armor.clear();
 	for (FaceSheet *sheet : {&_eyes, &_mouths}) {
 		if (sheet->texture) glDeleteTextures(1, &sheet->texture);
 		*sheet = FaceSheet{};
@@ -127,15 +96,8 @@ void EntityRenderer::destroy()
 		if (h.texture) glDeleteTextures(1, &h.texture);
 	}
 	_held.clear();
-	for (auto &[id, t] : _armorTex)
-		if (t) glDeleteTextures(1, &t);
-	_armorTex.clear();
-	for (auto &boxes : _armorBoxes) boxes.clear();
-	if (_cubeVao) glDeleteVertexArrays(1, &_cubeVao);
 	if (_fallingInstances) glDeleteBuffers(1, &_fallingInstances);
 	_fallingInstances = 0;
-	if (_cubeVbo) glDeleteBuffers(1, &_cubeVbo);
-	_cubeVao = _cubeVbo = 0;
 	if (_program) glDeleteProgram(_program);
 	if (_shadowProgram) glDeleteProgram(_shadowProgram);
 	if (_shadowFbo) glDeleteFramebuffers(1, &_shadowFbo);
@@ -272,6 +234,8 @@ void EntityRenderer::renderShadows(const std::vector<Entity> &entities, const gl
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[i]));
 			glDrawArrays(GL_TRIANGLES, m->data.parts[i].first, m->data.parts[i].count);
 		}
+		if (e.model == MODEL_PLAYER)
+			drawArmor(e, placement, locModel, -1, true);
 		_shadowsDrawn = true;
 	}
 	glBindVertexArray(0);
@@ -316,7 +280,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 		}
 		// In the right hand; in first person renderFirstPerson draws it instead.
 		if (e.model == MODEL_PLAYER)
-			drawArmor(e, placement);
+			drawArmor(e, placement, locModel);
 		const uint8_t holding = handItem(e);
 		if (holding && !e.hideHead && _armR >= 0 && e.model == MODEL_PLAYER) {
 			drawHeld(holding, placement * _pose[size_t(_armR)] * glm::translate(glm::mat4(1.0f), _hand) * inHand(holding));
@@ -515,52 +479,23 @@ glm::mat4 EntityRenderer::inHand(uint8_t id)
 	return glm::translate(glm::rotate(m, glm::radians(-25.0f), glm::vec3(0, 0, 1)), glm::vec3(0.3f, 0.3f, 0.0f));
 }
 
-// Worn armour: a shell around the parts each piece covers, coloured from its icon.
-// Texture unit 1 active, the entity program in use. In first person the helmet is not drawn.
-// With onlyPart, just that part's boxes, placement then mapping the part's model-space positions.
-void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement, int onlyPart)
+// Shadows include the full player. In first person the held arm is drawn separately.
+void EntityRenderer::drawArmor(const Entity &e, const glm::mat4 &placement, GLint locModel, int onlyPart, bool shadow)
 {
-	const GLint locModel = glGetUniformLocation(_program, "model");
-	bool any = false;
-	for (int piece = 0; piece < 4; ++piece) {
+	for (int piece = 0; piece < net::ARMOR_SLOTS; ++piece) {
 		const uint8_t id = e.armor[piece];
-		if (!id || !_cubeVao || (piece == 0 && e.hideHead)) continue;
-		GLuint &tex = _armorTex[id];
-		if (!tex && itemImage) {
-			// The icon's darkest, middle and lightest opaque colours: a dark rim around plates.
-			std::vector<uint8_t> icon = itemImage(id, 0);
-			std::vector<glm::u8vec3> colours;
-			for (size_t p = 0; p + 3 < icon.size(); p += 4)
-				if (icon[p + 3] >= 128) colours.push_back({icon[p], icon[p + 1], icon[p + 2]});
-			if (colours.empty()) continue;
-			std::sort(colours.begin(), colours.end(), [](auto a, auto b) { return a.r + a.g + a.b < b.r + b.g + b.b; });
-			const glm::u8vec3 dark = colours[colours.size() / 5], mid = colours[colours.size() / 2], light = colours[colours.size() * 9 / 10];
-			uint8_t px[16 * 16 * 4];
-			for (int y = 0; y < 16; ++y)
-				for (int x = 0; x < 16; ++x) {
-					const bool rim = x == 0 || y == 0 || x == 15 || y == 15;
-					const glm::u8vec3 c = rim ? dark : (x + 2 * y) % 9 == 0 || y == 1 ? light : mid;
-					uint8_t *o = px + (y * 16 + x) * 4;
-					o[0] = c.r; o[1] = c.g; o[2] = c.b; o[3] = 255;
-				}
-			glGenTextures(1, &tex);
-			glBindTexture(GL_TEXTURE_2D, tex);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		}
-		if (!tex) continue;
-		glBindTexture(GL_TEXTURE_2D, tex);
-		glBindVertexArray(_cubeVao);
-		for (const ArmorBox &b : _armorBoxes[piece]) {
-			if (onlyPart >= 0 ? b.part != onlyPart : fpArm(e, b.part, _armR)) continue;
-			const glm::mat4 m = glm::scale(glm::translate(onlyPart >= 0 ? placement : placement * _pose[size_t(b.part)], b.lo), b.hi - b.lo);
+		if (items::armorPiece(id) != piece || (!shadow && e.hideHead && piece == items::HELMET)) continue;
+		const ArmorSet &set = _armor[(id - items::ARMOR) / net::ARMOR_SLOTS];
+		if (!set.mesh.vao) continue;
+		if (!shadow) glBindTexture(GL_TEXTURE_2D, set.mesh.texture);
+		glBindVertexArray(set.mesh.vao);
+		for (const ArmorPart &part : set.pieces[piece]) {
+			if (onlyPart >= 0 ? part.bone != onlyPart : !shadow && fpArm(e, part.bone, _armR)) continue;
+			const glm::mat4 m = onlyPart >= 0 ? placement : placement * _pose[size_t(part.bone)];
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(m));
-			glDrawArrays(GL_TRIANGLES, 0, 36);
+			glDrawArrays(GL_TRIANGLES, part.first, part.count);
 		}
-		any = true;
 	}
-	if (any) glBindTexture(GL_TEXTURE_2D, model(MODEL_PLAYER)->texture);
 }
 
 void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos)
@@ -597,10 +532,11 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	glActiveTexture(GL_TEXTURE1);
 	glBindTexture(GL_TEXTURE_2D, player->texture);
 	glBindVertexArray(player->vao);
-	glUniformMatrix4fv(glGetUniformLocation(_program, "model"), 1, GL_FALSE, glm::value_ptr(arm));
+	const GLint locModel = glGetUniformLocation(_program, "model");
+	glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(arm));
 	glDisable(GL_CULL_FACE);
 	glDrawArrays(GL_TRIANGLES, player->data.parts[size_t(_armR)].first, player->data.parts[size_t(_armR)].count);
-	drawArmor(e, arm, _armR); // the chestplate's sleeve
+	drawArmor(e, arm, locModel, _armR); // the chestplate's sleeve
 	if (item)
 	{
 		if (isCube(item))

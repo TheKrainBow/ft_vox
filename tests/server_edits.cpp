@@ -318,6 +318,8 @@ int main() {
 		click(cell(uint8_t(CRAFTING_TABLE)), inventory::KEY_1 + 0);
 		click(cell(uint8_t(IRON_ORE)), inventory::KEY_1 + 1);
 		click(cell(pick), inventory::KEY_1 + 2);
+		const uint8_t helm = items::armor(1, items::HELMET);
+		click(cell(helm), inventory::KEY_1 + 8);
 		click(cell(uint8_t(PLANKS)), inventory::KEY_1 + 3);
 		assert(fay.holds(3, inventory::item(uint8_t(PLANKS), 64)));
 		const ivec3 table = ground + ivec3(0, 1, 0), ore = table + ivec3(0, 1, 0);
@@ -331,6 +333,12 @@ int main() {
 		assert(fay.gets(ore, IRON_ORE));
 		server.command("gamemode survival fay");
 		assert(fay.last<GameModeSet>([](const GameModeSet &m) { return m.mode == uint8_t(GameMode::SURVIVAL); }));
+
+		fay.send(SelectSlot{8});
+		click(inventory::ARMOR_SLOT + items::HELMET, inventory::KEY_1 + 8);
+		assert(fay.last<InventorySync>([&](const InventorySync &m) {
+			return m.sequence == seq && m.inventory.slots[8] == Slot{}
+				&& m.inventory.armor[items::HELMET] == inventory::item(helm); }));
 
 		click(3, inventory::LEFT);                     // the planks on the mouse
 		click(inventory::CRAFT_SLOT + 2, inventory::LEFT); // a 3x3 cell: refused without a table
