@@ -142,12 +142,22 @@ struct HostWorldTest {
 		// A placed leaf keeps its persistence after eviction and edit replay.
 		const ivec3 placed{4,400,12};
 		host.setBlock(placed, LEAF);
+		const ivec3 stove{8,400,12};
+		auto emits = [&] {
+			auto lights = loader.lavaEmitters({0,0}, 0);
+			return std::find(lights.begin(), lights.end(), LavaEmitter{8.5f,400.5f,12.5f,0}) != lights.end();
+		};
+		host.setBlock(stove, LIT_FURNACE);
+		assert(emits());
 		// Edited columns may be evicted: the recorded edits come back on load.
 		loader._displayedChunks.erase({0, 0});
 		assert(loader.evictChunkAt({0, 0}));
 		load(loader, {0, 0});
 		assert(loader.getBlock({0, 0}, {0, 29, 0}) == STONE);
 		assert(loader.getBlock({0, 0}, source) == WATER);
+		assert(host.getBlock(stove) == LIT_FURNACE && emits());
+		host.setBlock(stove, FURNACE);
+		assert(!emits());
 		host.setBlock(placed + up, OAK_LOG);
 		host.setBlock(placed + up, AIR);
 		tickLeaves();

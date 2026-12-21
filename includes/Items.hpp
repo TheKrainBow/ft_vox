@@ -10,7 +10,7 @@
 namespace items {
 
 constexpr uint8_t FIRST = 128;
-constexpr uint8_t STICK = 128, COAL = 129, IRON_INGOT = 130, GOLD_INGOT = 131, DIAMOND = 132;
+constexpr uint8_t STICK = 128, COAL = 129, IRON_INGOT = 130, GOLD_INGOT = 131, DIAMOND = 132, CHARCOAL = 133;
 
 // Tools: TOOLS + tier * 4 + kind. Armour: ARMOR + material * 4 + piece.
 enum Tier : uint8_t { WOOD, STONE_TIER, IRON, GOLD, DIAMOND_TIER, TIERS };
@@ -38,7 +38,7 @@ struct Info {
 // Every item, in creative grid order.
 inline constexpr Info TABLE[] = {
 	{STICK, "Stick", "stick"}, {COAL, "Coal", "coal"}, {IRON_INGOT, "Iron Ingot", "iron_ingot"},
-	{GOLD_INGOT, "Gold Ingot", "gold_ingot"}, {DIAMOND, "Diamond", "diamond"},
+	{GOLD_INGOT, "Gold Ingot", "gold_ingot"}, {DIAMOND, "Diamond", "diamond"}, {CHARCOAL, "Charcoal", "charcoal"},
 	{tool(WOOD, PICKAXE), "Wooden Pickaxe", "wooden_pickaxe"}, {tool(WOOD, AXE), "Wooden Axe", "wooden_axe"},
 	{tool(WOOD, SHOVEL), "Wooden Shovel", "wooden_shovel"}, {tool(WOOD, SWORD), "Wooden Sword", "wooden_sword"},
 	{tool(STONE_TIER, PICKAXE), "Stone Pickaxe", "stone_pickaxe"}, {tool(STONE_TIER, AXE), "Stone Axe", "stone_axe"},

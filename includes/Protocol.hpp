@@ -26,7 +26,7 @@ constexpr size_t MAX_STRING = 1024;
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
 	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
-	OpenTable, Lightning, FallingBlocks, Extinguish,
+	OpenTable, Lightning, FallingBlocks, Extinguish, FurnaceSync,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -256,6 +256,16 @@ struct OpenTable {
 	static constexpr Msg TYPE = Msg::OpenTable;
 	int32_t x = 0, y = 0, z = 0;
 };
+struct FurnaceState {
+	Slot slots[3]{}; // input, fuel, output
+	uint32_t remainingMs = 0, durationMs = 0, progressMs = 0;
+};
+struct FurnaceSync {
+	static constexpr Msg TYPE = Msg::FurnaceSync;
+	int32_t x = 0, y = 0, z = 0;
+	FurnaceState state;
+	uint32_t sequence = 0;
+};
 struct BreakStop {
 	static constexpr Msg TYPE = Msg::BreakStop;
 };
@@ -346,6 +356,11 @@ template <class IO> void io(IO &x, InventorySync &m) { io(x, m.inventory); x(m.s
 template <class IO> void io(IO &x, GameModeSet &m) { x(m.mode); }
 template <class IO> void io(IO &x, BreakStart &m) { x(m.x); x(m.y); x(m.z); }
 template <class IO> void io(IO &x, OpenTable &m) { x(m.x); x(m.y); x(m.z); }
+template <class IO> void io(IO &x, FurnaceSync &m) {
+	x(m.x); x(m.y); x(m.z);
+	for (Slot &s : m.state.slots) io(x, s);
+	x(m.state.remainingMs); x(m.state.durationMs); x(m.state.progressMs); x(m.sequence);
+}
 template <class IO> void io(IO &, BreakStop &) {}
 template <class IO> void io(IO &x, BreakProgress &m) { x(m.x); x(m.y); x(m.z); x(m.stage); }
 template <class IO> void io(IO &x, VoiceSetup &m) { x(m.port); x(m.token); x(m.distance); }

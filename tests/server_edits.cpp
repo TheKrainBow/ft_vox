@@ -5,7 +5,8 @@
 // is hitting the block until the server breaks it (faster with two players), the drop
 // going to the first. ServerChunks: liquids flow on stepLiquids.
 #include "ServerCore.hpp"
-#include "Inventory.hpp"
+#include "Furnace.hpp"
+#include <filesystem>
 #include <cassert>
 #include <chrono>
 #include <functional>
@@ -294,7 +295,7 @@ int main() {
 
 	// --- ServerCore: crafting table and tools ---
 	// The 3x3 cells only with a crafting table opened in reach; an ore broken with a
-	// good enough pickaxe gives its ingot and wears the pickaxe.
+	// good enough pickaxe gives its ore block and wears the pickaxe.
 	{
 		ServerConfig config;
 		config.seed = 42;
@@ -345,7 +346,73 @@ int main() {
 		fay.send(SelectSlot{2});
 		fay.send(BreakStart{ore.x, ore.y, ore.z});
 		assert(fay.gets(ore, AIR, int(inventory::breakSeconds(IRON_ORE, pick) * 3000)));
-		assert(fay.holds(4, inventory::item(items::IRON_INGOT)) && fay.holds(2, Slot{pick, 1, 1}));
+		assert(fay.holds(4, inventory::item(IRON_ORE)) && fay.holds(2, Slot{pick, 1, 1}));
+	}
+
+	// Two viewers share a furnace. Close both screens, restart the server,
+	// and check that ignition, partial progress and the inventories survived.
+	{
+		ServerConfig config;
+		config.seed = 42;
+		config.simulationDistance = 1;
+		config.saveDir = (std::filesystem::temp_directory_path() /
+			("ft_vox-furnace-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string();
+		const ivec3 p = ground + ivec3(0, 1, 0);
+		EntityState s;
+		s.position = glm::dvec3(p) + glm::dvec3(0.5, 0, -0.5);
+		const OpenTable open{p.x, p.y, p.z};
+		uint32_t progress = 0;
+		{
+			ServerCore server(config);
+			auto a = connect(server, "smith");
+			a.send(s);
+			a.send(Subscribe{column.x, column.y});
+			assert(a.last<Welcome>([](const Welcome &) { return true; }));
+			server.command("gamemode creative smith");
+			assert(a.last<GameModeSet>([](const GameModeSet &) { return true; }));
+			const auto &grid = inventory::gridItems();
+			uint32_t seq = 0;
+			for (uint8_t id : {uint8_t(FURNACE), uint8_t(IRON_ORE), items::COAL}) {
+				const auto cell = std::find(grid.begin(), grid.end(), id) - grid.begin();
+				a.send(InventoryClick{uint8_t(inventory::GRID_SLOT + cell), uint8_t(inventory::KEY_1 + seq), ++seq});
+			}
+			a.send(request(p, FURNACE));
+			assert(a.gets(p, furnaceBlock(FurnaceFace::North)));
+			a.send(open);
+			a.send(InventoryClick{1, inventory::SHIFT, ++seq});
+			a.send(InventoryClick{2, inventory::SHIFT, ++seq});
+			assert(a.gets(p, furnaceBlock(FurnaceFace::North, true)));
+			a.send(InventoryClick{0, inventory::CLOSE, ++seq});
+			auto b = connect(server, "viewer");
+			b.send(s);
+			b.send(open);
+			assert(b.last<FurnaceSync>([&](const FurnaceSync &m) {
+				progress = m.state.progressMs;
+				return progress && m.state.slots[1] == inventory::item(items::COAL, 63);
+			}));
+			b.send(InventoryClick{0, inventory::CLOSE, 1});
+			assert(b.last<InventorySync>([](const InventorySync &m) { return m.sequence == 1; }));
+		}
+		{
+			ServerCore server(config);
+			auto a = connect(server, "smith");
+			a.send(s);
+			a.send(Subscribe{column.x, column.y});
+			assert(a.gets(p, furnaceBlock(FurnaceFace::North, true)));
+			a.send(open);
+			assert(a.last<FurnaceSync>([&](const FurnaceSync &m) {
+				const auto &f = m.state;
+				return f.progressMs >= progress && f.remainingMs + f.progressMs == 80000
+					&& f.durationMs == 80000 && f.slots[0] == inventory::item(IRON_ORE, 64)
+					&& f.slots[1] == inventory::item(items::COAL, 63);
+			}));
+			assert(a.last<FurnaceSync>([](const FurnaceSync &m) {
+				return m.state.slots[2] == inventory::item(items::IRON_INGOT);
+			}, 12000));
+			a.send(InventoryClick{furnace::OUTPUT, inventory::SHIFT, 1});
+			assert(a.holds(1, inventory::item(items::IRON_INGOT)));
+		}
+		std::filesystem::remove_all(config.saveDir);
 	}
 
 	// --- ServerChunks: a placed water source flows ---

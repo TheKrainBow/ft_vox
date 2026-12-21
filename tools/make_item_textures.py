@@ -155,6 +155,106 @@ def table_textures():
     png("textures/crafting_table_side.png", side)
 
 
+def furnace_textures():
+    charcoal = [""] * 3 + [".......####", "......######", "....#########", "...#########",
+                           "..##########", "..#########", "...#######", "..######", "...####"]
+    png("textures/items/charcoal.png", flat(charcoal, [(110, 97, 90), (64, 54, 53), (34, 26, 24), (15, 11, 12)]))
+    glass = [[(0, 0, 0, 0)] * N for _ in range(N)]
+    for y in range(N):
+        for x in range(N):
+            if x in (0, 15) or y in (0, 15):
+                glass[y][x] = (194, 232, 241, 255) if x == 0 or y == 0 else (120, 169, 192, 255)
+            elif (x + y in (7, 23) and 2 <= x <= 13 and 2 <= y <= 13) or (x, y) in ((6, 4), (5, 5), (10, 10)):
+                glass[y][x] = (224, 249, 255, 255)
+    png("textures/glass.png", glass)
+
+    # Hand-pixelled courses of basalt, iron bands, and a firebrick arch.
+    palette = dict(zip("0123456789abcdef", [
+        "100f12", "19191d", "24252a", "323338", "41434a", "50535a", "62646a", "77797e",
+        "918f8a", "302626", "443532", "59443c", "71584b", "8a705e", "a38b73", "c4ae91",
+    ]))
+    palette.update(zip("rstuvw", ["61211b", "982d15", "ce4216", "f5781d", "ffb837", "ffe681"]))
+
+    def tile(name, rows):
+        assert len(rows) == N and all(len(row) == N for row in rows), name
+        png("textures/furnace" + name + ".png",
+            [[tuple(bytes.fromhex(palette[c])) + (255,) for c in row] for row in rows])
+
+    # The same cap and foot wrap around the front and sides.
+    cap = ["6675655665576555", "4834443344433483", "2312221222122132"]
+    foot = ["5765664555656654", "3823433334333282", "2211122112211121"]
+    tile("_side", cap + [
+        "4655463256554643",
+        "3544542143445432",
+        "2333321123322321",
+        "6542566555246554",
+        "4431544454134543",
+        "3321333432123322",
+        "2122211212221121",
+        "5655456526556544",
+        "3445444314544543",
+        "2333323213233321",
+    ] + foot)
+    tile("_top", [
+        "5667655667566654",
+        "6843543443454383",
+        "6422221121222243",
+        "5327655565655232",
+        "6425422222236243",
+        "5424235545325243",
+        "4324244434425232",
+        "5425244343424243",
+        "6424243444325243",
+        "5325243334324232",
+        "6425233433224243",
+        "5425332222235243",
+        "4324544345443232",
+        "6422221222122243",
+        "5834434334433482",
+        "3332323332333322",
+    ])
+    tile("_bottom", [
+        "3233433332334332",
+        "2412222122212141",
+        "3114544343444112",
+        "3233433233343232",
+        "3242322123223242",
+        "3231112211111232",
+        "2144431434431431",
+        "3233321323331322",
+        "3232321233221322",
+        "2132111112111231",
+        "3244342424444242",
+        "3233432223332232",
+        "3232222322232232",
+        "2113443433433111",
+        "2412221222122141",
+        "2122221122122221",
+    ])
+    arch = cap + [
+        "46543dc8ed3c5543",
+        "343ecbaedabce332",
+        "23dcba9999abcd32",
+    ]
+    sill = [
+        "23ba98766789ab22",
+        "4532111111112353",
+        "3421030303031242",
+    ] + foot
+    tile("", arch + [
+        "46cb91000019ac43",
+        "34ba100000019b32",
+        "23a9101121019a21",
+        "45cb124313219b43",
+    ] + sill)
+    tile("_lit", arch + [
+        "46cb9r0rtr0rac43",
+        "34bartrsusrt9b32",
+        "23a9tusuuvst9a21",
+        "45cbuvtvwwvu9b43",
+    ] + sill)
+
+
 def main():
     import os
     os.makedirs("textures/items", exist_ok=True)
@@ -171,6 +271,7 @@ def main():
     png("textures/items/coal.png", flat(COAL, PALETTE["coal"]))
     png("textures/items/stick.png", handle(-11, 11))
     table_textures()
+    furnace_textures()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 #include "ChunkLoader.hpp"
 #include "SubChunk.hpp"
+#include "Placement.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -34,6 +35,25 @@ int main() {
     auto* water = center.getSubChunk(1);
     auto* adjacent = neighbor.getSubChunk(1);
     assert(water && adjacent);
+    // Each placed furnace has exactly one opening, including while lit.
+    fill(*water, AIR);
+    const glm::ivec3 cell(8);
+    const glm::ivec3 offset[] = {{0,0,-2}, {0,0,2}, {-2,0,0}, {2,0,0}};
+    for (auto dir : {NORTH, SOUTH, WEST, EAST}) {
+        const auto front = placement::furnaceFacing(cell, glm::dvec3(cell + offset[dir]) + 0.5);
+        for (bool lit : {false, true}) {
+            water->setBlockLocal(8, 8, 8, furnaceBlock(front, lit));
+            water->sendFacesToDisplay();
+            const auto &faces = water->getVertices();
+            assert(faces.size() == 6);
+            for (int i = 0; i < 6; ++i) {
+                const auto texture = i == dir ? (lit ? T_LIT_FURNACE : T_FURNACE)
+                    : i == UP ? T_FURNACE_TOP : i == DOWN ? T_FURNACE_BOTTOM : T_FURNACE_SIDE;
+                assert(int(uint32_t(faces[i]) >> 25) == blockTextureLayer(texture));
+            }
+        }
+    }
+
     // Carpets cast and receive terrain shadows, including when placed over clear ice.
     fill(*water, AIR);
     water->setBlockLocal(8, 8, 8, ICE);

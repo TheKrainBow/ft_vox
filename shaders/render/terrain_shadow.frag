@@ -19,6 +19,7 @@ float bayer4x4(int x, int y)
 
 void main()
 {
+	if (TextureID == 55) discard; // glass transmits sunlight
 	// // Alpha-tested shadow for leaves only (T_LEAF == 11)
 	// if (TextureID == 11) {
 	//     float a = texture(textureArray, vec3(TexCoord, float(TextureID))).a;

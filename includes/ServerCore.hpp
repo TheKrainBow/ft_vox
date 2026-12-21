@@ -114,7 +114,7 @@ private:
 		uint32_t clickSequence = 0; // the last InventoryClick applied
 		std::optional<ivec3> breaking; // survival: the block it hits (BreakStart), until BreakStop
 		uint64_t breakingSince = 0;    // tick of that BreakStart: the first hitter gets the drop
-		std::optional<ivec3> table;    // the crafting table it opened (OpenTable), until the CLOSE click
+		std::optional<ivec3> table;    // the crafting table or furnace it opened (OpenTable), until the CLOSE click
 		std::unordered_set<ivec2, ivec2_hash> subscribed;
 		Clock::time_point connected = Clock::now();
 		std::string leaveReason; // logged when the connection goes; empty: it was lost
@@ -174,7 +174,14 @@ private:
 	bool handle(Client &client, net::Msg type, const std::vector<uint8_t> &payload);
 	bool join(Client &client, const net::Hello &hello);
 	void onState(Client &client, net::EntityState state);
-	bool atTable(const Client &client) const;
+	BlockType openStation(const Client &client) const;
+	struct Furnace : net::FurnaceState {
+		FurnaceFace facing = FurnaceFace::West; // also needed when the column is unloaded
+	};
+	std::unordered_map<ivec3, Furnace, ivec3_hash> _furnaces;
+	std::unordered_set<ivec3, ivec3_hash> _activeFurnaces;
+	void stepFurnaces(uint64_t elapsedMs);
+	void publishBlock(ivec3 p, BlockType block);
 	void onChat(Client &client, std::string text);
 	void writeDebug(Client &client, const std::vector<std::string> &lines, bool info);
 	// from: the op who typed it in the chat; null: the console.

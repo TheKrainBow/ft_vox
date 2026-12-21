@@ -7,6 +7,9 @@ Sound
 • Underwater muffling and sound direction now follow the camera in third person.
 
 World
+• Craft a furnace with eight cobblestone around an empty center. Smelt sand into glass, logs into charcoal, and iron or gold ore into ingots.
+• Iron and gold now drop ore blocks. Coal and diamond ore still drop coal and diamonds.
+• Dark stone furnaces have an arched opening that faces you when placed. The bars show fuel and smelting progress. Each item takes ten seconds, even while you’re away.
 • Water cools lava sources into obsidian and flowing lava into cobblestone with a hiss. Lava pouring down into water makes stone.
 • You can now walk and fly smoothly up to 5,000,000 blocks from spawn in either direction on each axis. A translucent blue wall appears as you approach the border.
 • Sandy beaches now continue across the waterline in all non-frozen oceans, with sandstone showing through on steep banks.

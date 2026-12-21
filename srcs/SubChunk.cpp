@@ -101,7 +101,7 @@ void SubChunk::scanLiquids()
 	for (int x = 0; x < CHUNK_SIZE; ++x) {
 		char b = at(x, y, z);
 		uint16_t index = uint16_t(x + z*CHUNK_SIZE + y*CHUNK_SIZE*CHUNK_SIZE);
-		if (isLava(b) || pickleLight(b)) lavaCells.push_back(index);
+		if (isLava(b) || blockEmission(b)) lavaCells.push_back(index);
 		if (!isLiquid(b)) continue;
 		bool active = (!waterlogged(b) && b != (isLava(b) ? LAVA : WATER)) || x == 0 || z == 0 ||
 			x == CHUNK_SIZE-1 || z == CHUNK_SIZE-1;

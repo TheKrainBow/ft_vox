@@ -4,6 +4,15 @@
 #include <glm/glm.hpp>
 
 namespace placement {
+// The front is the horizontal face nearest the player at placement.
+inline FurnaceFace furnaceFacing(glm::ivec3 cell, glm::dvec3 player)
+{
+	const glm::dvec3 delta = player - (glm::dvec3(cell) + 0.5);
+	if (glm::abs(delta.x) >= glm::abs(delta.z))
+		return delta.x < 0 ? FurnaceFace::West : FurnaceFace::East;
+	return delta.z < 0 ? FurnaceFace::North : FurnaceFace::South;
+}
+
 // Positive-volume overlap. A voxel face touching feet, head or a side is free.
 inline bool playerOccupies(glm::ivec3 cell, glm::dvec3 feet, float height = PLAYER_HEIGHT)
 {

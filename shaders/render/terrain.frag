@@ -15,6 +15,7 @@ out vec4 FragColor;
 
 void main() {
 	vec4 texColor = texture(textureArray, vec3(TexCoord, TextureID));
+	if (TextureID == 55 && texColor.a < 0.5) discard; // glass
 	// Solid leaves (SubChunk_faces.cpp) keep their texture; its holes take the mean
 	// leaf green, darker like the canopy depth see-through leaves show there.
 	// Transparent texels are stored black, so rgb is already weighted by alpha.
@@ -24,4 +25,6 @@ void main() {
 		texColor = vec4(texColor.rgb + fill * (1.0 - texColor.a), 1.0);
 	}
 	FragColor = vec4(blockLight(FragPos, normalize(Normal), TextureID) * texColor.rgb, texColor.a);
+	if (TextureID == 57 && texColor.r > texColor.b * 1.5)
+		FragColor.rgb = max(FragColor.rgb, texColor.rgb);
 }

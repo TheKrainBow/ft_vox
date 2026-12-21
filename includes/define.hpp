@@ -125,6 +125,22 @@ constexpr bool isLeaf(char block) { return block == LEAF || block == SAVANNAH_LE
 constexpr char OAK_PLANKS = 'P', SPRUCE_PLANKS = 'p';
 constexpr char PLANKS = OAK_PLANKS; // Original saved plank ID
 # define CRAFTING_TABLE 'T' // never generated: crafted from planks
+constexpr char FURNACE = 'b', LIT_FURNACE = 'c', GLASS = 'X';
+// Inventory and older saves use the west-facing pair. Other orientations
+// occupy world-only bytes after the dry sea pickles, in unlit/lit pairs.
+enum class FurnaceFace { West, East, North, South };
+constexpr char furnaceBlock(FurnaceFace face, bool lit = false) {
+	return face == FurnaceFace::West ? (lit ? LIT_FURNACE : FURNACE) : char(244 + 2 * (int(face) - 1) + lit);
+}
+constexpr bool isFurnace(char b) {
+	return b == FURNACE || b == LIT_FURNACE || (byteId(b) >= 244 && byteId(b) < 250);
+}
+constexpr FurnaceFace furnaceFace(char b) {
+	return byteId(b) < 244 ? FurnaceFace::West : FurnaceFace(1 + (byteId(b) - 244) / 2);
+}
+constexpr bool isLitFurnace(char b) { return isFurnace(b) && (byteId(b) & 1); }
+constexpr bool isPlank(char b) { return b == OAK_PLANKS || b == SPRUCE_PLANKS || b == ACACIA_PLANKS || b == JUNGLE_PLANKS; }
+constexpr int blockEmission(char b) { return isLitFurnace(b) ? 13 : pickleLight(b); }
 constexpr char COAL_ORE = 'o', IRON_ORE = 'I', GOLD_ORE = 'Y', DIAMOND_ORE = 'd';
 
 constexpr bool isOre(char block) {
@@ -142,7 +158,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 40
+#define NB_BLOCKS 42
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -175,7 +191,7 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		oak_log,
 		spruce_planks,
 		savannah_log,
-		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern, acacia_planks, obsidian
+		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern, acacia_planks, obsidian, furnace_block, glass_block
 };
 struct block_correspondance
 {
@@ -218,6 +234,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{gravel, GRAVEL},
 	{sandstone, SANDSTONE},
 	{jungle_log, JUNGLE_LOG}, {jungle_leaf, JUNGLE_LEAF},
-	{jungle_planks, JUNGLE_PLANKS}, {vine, VINE}, {fern, FERN}, {acacia_planks, ACACIA_PLANKS}, {obsidian, OBSIDIAN}
+	{jungle_planks, JUNGLE_PLANKS}, {vine, VINE}, {fern, FERN}, {acacia_planks, ACACIA_PLANKS}, {obsidian, OBSIDIAN},
+	{furnace_block, FURNACE}, {glass_block, GLASS}
 };
 // AND blockNames in srcs/StoneEngine.cpp

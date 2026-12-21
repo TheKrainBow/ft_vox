@@ -371,8 +371,8 @@ bool EntityRenderer::isCube(uint8_t id)
 	return id < items::FIRST && !isFlower(BlockType(id)) && !isLiquid(BlockType(id));
 }
 
-// Built from itemImage the first time: a cube with the block's faces (one 48x16
-// texture: top, side, bottom), or the icon as a 1/16 thick plate whose edges are each
+// Built from itemImage the first time: a cube with the block's faces (one atlas
+// with top, front, bottom and optionally a separate side), or the icon as a 1/16 thick plate whose edges are each
 // opaque pixel's colour. Units: a block (cube) or the icon's width (plate), centred.
 const EntityRenderer::HeldMesh *EntityRenderer::heldMesh(uint8_t id)
 {
@@ -390,24 +390,28 @@ const EntityRenderer::HeldMesh *EntityRenderer::heldMesh(uint8_t id)
 		v.push_back({a, n, ua}); v.push_back({c, n, uc}); v.push_back({d, n, {ua.x, uc.y}});
 	};
 	if (isCube(id)) {
-		std::vector<uint8_t> faces[3];
-		for (int f = 0; f < 3; ++f)
+		const int count = id == FURNACE ? 4 : 3;
+		std::vector<uint8_t> faces[4];
+		for (int f = 0; f < count; ++f)
 			if ((faces[f] = itemImage(id, f)).size() != size_t(N * N * 4)) return nullptr;
-		texW = 3 * N;
+		texW = count * N;
 		texture.resize(size_t(texW * N * 4));
-		for (int f = 0; f < 3; ++f)
+		for (int f = 0; f < count; ++f)
 			for (int y = 0; y < N; ++y)
 				std::copy_n(&faces[f][size_t(y * N * 4)], N * 4, &texture[size_t((y * texW + f * N) * 4)]);
 		const float o = 0.5f;
-		const glm::vec2 top0(0.0f, 0.0f), top1(1.0f / 3.0f, 1.0f), side0(1.0f / 3.0f, 0.0f), side1(2.0f / 3.0f, 1.0f);
-		const glm::vec2 bot0(2.0f / 3.0f, 0.0f), bot1(1.0f, 1.0f);
+		const float u = 1.0f / count;
+		const glm::vec2 top0(0, 0), top1(u, 1), side0(u, 0), side1(2*u, 1);
+		const glm::vec2 bot0(2*u, 0), bot1(3*u, 1);
 		quad({-o, o, o}, {o, o, o}, {o, o, -o}, {-o, o, -o}, {0, 1, 0}, glm::vec2(top0.x, top1.y), glm::vec2(top1.x, top0.y));
 		quad({-o, -o, -o}, {o, -o, -o}, {o, -o, o}, {-o, -o, o}, {0, -1, 0}, glm::vec2(bot0.x, bot1.y), glm::vec2(bot1.x, bot0.y));
 		// Sides: a at the bottom left seen from outside, v 1 at the bottom.
 		quad({-o, -o, o}, {o, -o, o}, {o, o, o}, {-o, o, o}, {0, 0, 1}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
-		quad({o, -o, -o}, {-o, -o, -o}, {-o, o, -o}, {o, o, -o}, {0, 0, -1}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
-		quad({o, -o, o}, {o, -o, -o}, {o, o, -o}, {o, o, o}, {1, 0, 0}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
-		quad({-o, -o, -o}, {-o, -o, o}, {-o, o, o}, {-o, o, -o}, {-1, 0, 0}, glm::vec2(side0.x, side1.y), glm::vec2(side1.x, side0.y));
+		const auto back0 = id == FURNACE ? glm::vec2(3*u, 0) : side0;
+		const auto back1 = id == FURNACE ? glm::vec2(1, 1) : side1;
+		quad({o, -o, -o}, {-o, -o, -o}, {-o, o, -o}, {o, o, -o}, {0, 0, -1}, glm::vec2(back0.x, back1.y), glm::vec2(back1.x, back0.y));
+		quad({o, -o, o}, {o, -o, -o}, {o, o, -o}, {o, o, o}, {1, 0, 0}, glm::vec2(back0.x, back1.y), glm::vec2(back1.x, back0.y));
+		quad({-o, -o, -o}, {-o, -o, o}, {-o, o, o}, {-o, o, -o}, {-1, 0, 0}, glm::vec2(back0.x, back1.y), glm::vec2(back1.x, back0.y));
 	} else {
 		texture = itemImage(id, 0);
 		if (texture.size() != size_t(N * N * 4)) return nullptr;

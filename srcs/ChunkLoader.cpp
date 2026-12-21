@@ -1463,8 +1463,8 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
 	if (byPlayer && _server.mode != ServerLink::REMOTE && (LeafDecay::treeBlock(previous) || LeafDecay::treeBlock(value)))
 		_leaves.changed(worldPos, [this](ivec3 q) { return leafBlock(q); });
 	WaterPos lavaPos{worldPos.x,worldPos.y,worldPos.z};
-	bool lightingChanged = isLava(previous) || isLava(value) || pickleLight(previous) || pickleLight(value);
-	if (isLava(value) || pickleLight(value))
+	bool lightingChanged = isLava(previous) || isLava(value) || blockEmission(previous) || blockEmission(value);
+	if (isLava(value) || blockEmission(value))
 		_lavaBlocks.insert(lavaPos);
 	else
 		_lavaBlocks.erase(lavaPos);
@@ -2008,7 +2008,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
         for (int z = 0; z < CHUNK_SIZE; ++z)
         for (int x = 0; x < CHUNK_SIZE; ++x) {
             char b = sc->getBlock({x,y,z});
-            if (isLava(b) || pickleLight(b)) _lavaBlocks.insert({cp.x*32+x,sy*32+y,cp.y*32+z});
+            if (isLava(b) || blockEmission(b)) _lavaBlocks.insert({cp.x*32+x,sy*32+y,cp.y*32+z});
             if (!isLiquid(b)) continue;
             glm::ivec3 p(cp.x*CHUNK_SIZE+x, sy*CHUNK_SIZE+y, cp.y*CHUNK_SIZE+z);
             bool active = (!waterlogged(b) && b != (isLava(b) ? LAVA : WATER)) || x == 0 || z == 0 ||
@@ -2170,6 +2170,10 @@ std::vector<LavaEmitter> ChunkLoader::lavaEmitters(glm::ivec2 center, int radius
         // Far lava is skipped before any block read: the scan holds the edit lock.
         if (std::max(std::abs(floor_div(p[0],CHUNK_SIZE)-center.x),std::abs(floor_div(p[2],CHUNK_SIZE)-center.y))>radius) continue;
         char block=read(p);
+		if (isLitFurnace(block)) {
+			emitters.push_back({p[0] + .5f, p[1] + .5f, p[2] + .5f, 0}); // warm fire light
+			continue;
+		}
 		if (int level = pickleLight(block)) {
 			emitters.push_back({p[0] + .5f, p[1] + .3f, p[2] + .5f, float(level)});
 			continue;

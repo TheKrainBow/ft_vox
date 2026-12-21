@@ -184,6 +184,38 @@ inline void close(net::Inventory &inv)
 	inv.cursor = {};
 }
 
+inline bool cursorClick(net::Slot &s, net::Slot &cursor, uint8_t action)
+{
+	switch (action) {
+	case LEFT:
+		if (!empty(cursor) && !empty(s) && same(cursor, s)) {
+			const int n = std::min<int>(cursor.count, stackOf(s.block) - s.count);
+			s.count = uint8_t(s.count + n);
+			cursor.count = uint8_t(cursor.count - n);
+			if (cursor.count == 0) cursor = {};
+		} else
+			std::swap(cursor, s);
+		return true;
+	case RIGHT:
+		if (empty(cursor)) {
+			if (empty(s)) return false;
+			const int half = (s.count + 1) / 2;
+			cursor = s;
+			cursor.count = uint8_t(half);
+			s.count = uint8_t(s.count - half);
+			if (s.count == 0) s = {};
+		} else if (empty(s) || (same(s, cursor) && s.count < stackOf(s.block))) {
+			const int had = empty(s) ? 0 : s.count;
+			s = cursor;
+			s.count = uint8_t(had + 1);
+			if (--cursor.count == 0) cursor = {};
+		} else
+			std::swap(cursor, s);
+		return true;
+	default: return false;
+	}
+}
+
 // One click of the inventory screen (slot and action above). False: not allowed
 // (nothing changed), for instance a creative-only action in survival. `table`: the
 // crafting table's 3x3 grid is open.
@@ -262,31 +294,7 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 	if (slot >= CRAFT_SLOT && !cellAllowed(slot - CRAFT_SLOT, table)) return false;
 	net::Slot &s = slot < net::INVENTORY_SLOTS ? inv.slots[slot] : inv.craft[slot - CRAFT_SLOT];
 	switch (action) {
-	case LEFT:
-		if (!empty(cursor) && !empty(s) && same(cursor, s)) {
-			const int n = std::min<int>(cursor.count, stackOf(s.block) - s.count);
-			s.count = uint8_t(s.count + n);
-			cursor.count = uint8_t(cursor.count - n);
-			if (cursor.count == 0) cursor = {};
-		} else
-			std::swap(cursor, s);
-		return true;
-	case RIGHT:
-		if (empty(cursor)) {
-			if (empty(s)) return false;
-			const int half = (s.count + 1) / 2;
-			cursor = s;
-			cursor.count = uint8_t(half);
-			s.count = uint8_t(s.count - half);
-			if (s.count == 0) s = {};
-		} else if (empty(s) || (same(s, cursor) && s.count < stackOf(s.block))) {
-			const int had = empty(s) ? 0 : s.count;
-			s = cursor;
-			s.count = uint8_t(had + 1);
-			if (--cursor.count == 0) cursor = {};
-		} else
-			std::swap(cursor, s);
-		return true;
+	case LEFT: case RIGHT: return cursorClick(s, cursor, action);
 	case SHIFT: {
 		if (empty(s)) return false;
 		const items::Piece piece = items::armorPiece(s.block);
@@ -332,6 +340,7 @@ struct BlockRule {
 inline BlockRule ruleOf(BlockType block)
 {
 	using namespace items;
+	if (isFurnace(block)) return {3.5f, PICKAXE, 0};
 	if (oceanSolid(block)) return {0.7f, block==CLAY ? SHOVEL : PICKAXE, -1};
 	if (isFlower(block)) return {0.0f, NO_TOOL, -1};
 	if (isOre(block)) return {3.0f, PICKAXE, block == COAL_ORE ? 0 : block == IRON_ORE ? 1 : 2};
@@ -344,6 +353,7 @@ inline BlockRule ruleOf(BlockType block)
 	case SNOW: return {0.2f, SHOVEL, 0};
 	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
 	case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: return {2.0f, AXE, -1};
+	case GLASS: return {0.3f, NO_TOOL, -1};
 	case CRAFTING_TABLE: return {2.5f, AXE, -1};
 	case SANDSTONE: return {0.8f, PICKAXE, 0};
 	case STONE: return {1.5f, PICKAXE, 0};
@@ -383,6 +393,7 @@ inline float breakSeconds(BlockType block, uint8_t held = 0)
 // What breaking `block` gives when it drops (AIR: nothing); canHarvest says if it does.
 inline uint8_t dropOf(BlockType block)
 {
+	if (isFurnace(block)) return FURNACE;
 	if (oceanDecoration(block)) return uint8_t(oceanItem(block));
 	switch (block) {
 	case STONE: return uint8_t(COBBLE);
@@ -391,8 +402,6 @@ inline uint8_t dropOf(BlockType block)
 	case GRASS: return uint8_t(DIRT);
 	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return uint8_t(AIR);
 	case COAL_ORE: return items::COAL;
-	case IRON_ORE: return items::IRON_INGOT;
-	case GOLD_ORE: return items::GOLD_INGOT;
 	case DIAMOND_ORE: return items::DIAMOND;
 	default: return uint8_t(block);
 	}

@@ -3,6 +3,7 @@
 // A saved world on disk (docs/adr/0001-multiplayer.md), GL-free:
 //   <dir>/world.cfg                 seed, generator version, rules, time, weather clock (key=value)
 //   <dir>/regions/r.<rx>.<rz>.bin   the edits of the columns of 32x32 columns
+//   <dir>/furnaces.txt              slots and burn/cook timers by block position
 //   <dir>/players/<username>.cfg    last position and look, gamemode, inventory (key=value)
 // Every file is written to a temporary name, then renamed over the old one.
 #include "Protocol.hpp"

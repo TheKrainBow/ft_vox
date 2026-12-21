@@ -32,6 +32,7 @@ inline const std::vector<Recipe> &all()
 			{{"L"}, {{'L', uint8_t(SAVANNAH_LOG)}}, uint8_t(ACACIA_PLANKS), 4, true},
 			{{"P", "P"}, {{'P', uint8_t(PLANKS)}}, STICK, 4},
 			{{"PP", "PP"}, {{'P', uint8_t(PLANKS)}}, uint8_t(CRAFTING_TABLE), 1},
+			{{"CCC", "C C", "CCC"}, {{'C', uint8_t(COBBLE)}}, uint8_t(FURNACE), 1},
 		};
 		// Tools: X the tier's material, S a stick.
 		const uint8_t toolMaterial[TIERS] = {uint8_t(PLANKS), uint8_t(COBBLE), IRON_INGOT, GOLD_INGOT, DIAMOND};
@@ -108,9 +109,7 @@ inline bool matches(const Recipe &r, const Grid &g)
 inline const Recipe *find(Grid g)
 {
 	// Normalize only the ingredient grid. Outputs and inventory stacks keep their species.
-	std::replace(g.begin(), g.end(), uint8_t(ACACIA_PLANKS), uint8_t(PLANKS));
-	std::replace(g.begin(), g.end(), uint8_t(JUNGLE_PLANKS), uint8_t(PLANKS));
-	std::replace(g.begin(), g.end(), uint8_t(SPRUCE_PLANKS), uint8_t(PLANKS));
+	for (auto &id : g) if (isPlank(char(id))) id = PLANKS;
 	for (const Recipe &r : all())
 		if (matches(r, g)) return &r;
 	return nullptr;

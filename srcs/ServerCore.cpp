@@ -1,7 +1,7 @@
 #include "ServerCore.hpp"
 #include "WorldPosition.hpp"
 #include "OceanUpdates.hpp"
-#include "Inventory.hpp"
+#include "Furnace.hpp"
 #include "Placement.hpp"
 #include "Lightning.hpp"
 #include "Utf8.hpp"
@@ -40,7 +40,7 @@ std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, Blo
 bool placeable(BlockType b)
 {
 	switch (b) {
-	case STONE: case SANDSTONE: case COBBLE: case OBSIDIAN: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
+	case GLASS: case FURNACE: case STONE: case SANDSTONE: case COBBLE: case OBSIDIAN: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
 	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
 	case JUNGLE_LOG: case JUNGLE_PLANKS: case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
 	default: return isFlower(b) || isOre(b) || oceanSolid(b);
@@ -74,11 +74,44 @@ void ServerCore::load()
 	if (_config.saveDir.empty()) return;
 	std::ifstream gravity(_config.saveDir + "/falling-blocks.txt");
 	_blockGravity.load(gravity);
+	// Only restore inventories at furnace positions present in the region edits.
+	std::ifstream saved(_config.saveDir + "/furnaces.txt");
+	std::unordered_map<ivec3, Furnace, ivec3_hash> states;
+	std::string line;
+	while (std::getline(saved, line)) {
+		std::istringstream row(line);
+		ivec3 p;
+		Furnace f;
+		if (!(row >> p.x >> p.y >> p.z >> f.remainingMs >> f.durationMs >> f.progressMs)
+			|| f.remainingMs > f.durationMs || f.durationMs > furnace::COAL_BLOCK || f.progressMs >= furnace::SMELT_MS) continue;
+		bool valid = true;
+		for (Slot &s : f.slots) {
+			unsigned id, count;
+			if (!(row >> id >> count) || id > 255 || count > unsigned(items::maxStack(id)) || (count && !inventory::isItem(id))) {
+				valid = false;
+				break;
+			}
+			if (count) s = inventory::item(id, count);
+		}
+		if (valid && (!f.slots[0].count || furnace::result(f.slots[0].block))
+			&& (!f.slots[1].count || furnace::fuelMs(f.slots[1].block))) states[p] = f;
+	}
 	for (const Edits &e : save::readRegions(_config.saveDir)) {
 		std::vector<std::pair<ivec3, BlockType>> edits;
 		for (const Edits::Cell &cell : e.cells)
 			if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
 				edits.push_back({{e.x * CHUNK_SIZE + cell.x, cell.y, e.z * CHUNK_SIZE + cell.z}, BlockType(cell.block)});
+		for (auto &[p, block] : edits) {
+			if (!isFurnace(block)) continue;
+			auto &f = _furnaces[p];
+			if (auto it = states.find(p); it != states.end()) f = it->second;
+			f.facing = furnaceFace(block);
+			const char value = furnaceBlock(f.facing, f.remainingMs > 0);
+			if (block != value) _unsaved.insert({e.x, e.z});
+			block = value;
+			if (f.remainingMs || (furnace::processableResult(f) && f.slots[1].count))
+				_activeFurnaces.insert(p);
+		}
 		_world->restore({e.x, e.z}, e.version, edits);
 	}
 }
@@ -101,6 +134,13 @@ void ServerCore::save()
 		}
 		for (ivec2 r : regions) save::writeRegion(_config.saveDir, r.x, r.y, byRegion[r]);
 	}
+	std::ostringstream furnaces;
+	for (const auto &[p, f] : _furnaces) {
+		furnaces << p.x << ' ' << p.y << ' ' << p.z << ' ' << f.remainingMs << ' ' << f.durationMs << ' ' << f.progressMs;
+		for (const Slot &s : f.slots) furnaces << ' ' << int(s.block) << ' ' << int(s.count);
+		furnaces << '\n';
+	}
+	save::writeFile(_config.saveDir + "/furnaces.txt", furnaces.str());
 	std::ostringstream gravity;
 	_blockGravity.save(gravity, _tick);
 	save::writeFile(_config.saveDir + "/falling-blocks.txt", gravity.str());
@@ -202,8 +242,12 @@ void ServerCore::run()
 	auto next = Clock::now();
 	auto nextSecond = next + std::chrono::seconds(1);
 	auto nextSave = next + SAVE_INTERVAL;
+	auto furnaceTime = next;
 	while (_running) {
 		++_tick;
+		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - furnaceTime);
+		furnaceTime += elapsed;
+		stepFurnaces(elapsed.count());
 		{
 			std::lock_guard<std::mutex> lock(_pendingMutex);
 			for (auto &client : _pending) _clients.push_back(std::move(client));
@@ -297,6 +341,11 @@ void ServerCore::run()
 		for (auto &[p, block] : _blockGravity.step(*_world, _tick, falling)) recordChange(p, block);
 		stepLightning();
 		flushEdits();
+		for (auto &client : _clients) {
+			if (!client->table || !isFurnace(openStation(*client))) continue;
+			const ivec3 p = *client->table;
+			client->conn->send(encode(FurnaceSync{p.x, p.y, p.z, _furnaces[p], client->clickSequence}));
+		}
 		sendFallingBlocks(falling);
 		updateVoice();
 		if (Clock::now() >= nextSave) {
@@ -435,7 +484,13 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::InventoryClick: {
 		InventoryClick m;
 		if (!decode(payload, m)) return false;
-		inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE, atTable(client));
+		const auto station = openStation(client);
+		if (isFurnace(station)) {
+			const auto p = *client.table;
+			if (furnace::click(client.inventory, _furnaces[p], m.slot, m.action))
+				_activeFurnaces.insert(p);
+		} else
+			inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE, station == CRAFTING_TABLE);
 		if (m.action == inventory::CLOSE) client.table.reset();
 		client.clickSequence = m.sequence;
 		syncInventory(client); // also when refused: the client's guess is replaced
@@ -454,7 +509,7 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::OpenTable: {
 		OpenTable m;
 		if (!decode(payload, m)) return false;
-		client.table = ivec3{m.x, m.y, m.z}; // checked at each click (atTable)
+		client.table = ivec3{m.x, m.y, m.z}; // checked at each click (openStation)
 		return true;
 	}
 	case Msg::BreakStop: {
@@ -536,12 +591,28 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	return true;
 }
 
-// The crafting table it opened is still there and in reach.
-bool ServerCore::atTable(const Client &client) const
+BlockType ServerCore::openStation(const Client &client) const
 {
-	if (!client.table || !client.hasState || !_world->isReady(columnOf(*client.table))) return false;
-	const glm::dvec3 eye = playerEye(client.state);
-	return _world->getBlock(*client.table) == CRAFTING_TABLE && glm::length(glm::dvec3(*client.table) + 0.5 - eye) <= REACH;
+	if (!client.table || !client.hasState || !_world->isReady(columnOf(*client.table))) return AIR;
+	if (glm::length(glm::dvec3(*client.table) + 0.5 - playerEye(client.state)) > REACH) return AIR;
+	return _world->getBlock(*client.table);
+}
+
+void ServerCore::stepFurnaces(uint64_t elapsedMs)
+{
+	for (auto it = _activeFurnaces.begin(); it != _activeFurnaces.end();) {
+		const ivec3 p = *it;
+		auto &f = _furnaces.at(p);
+		const bool lit = f.remainingMs > 0;
+		furnace::advance(f, elapsedMs);
+		if (lit != (f.remainingMs > 0)) {
+			const char block = furnaceBlock(f.facing, f.remainingMs > 0);
+			_world->setBlock(p, block);
+			publishBlock(p, block);
+		}
+		if (f.remainingMs || !elapsedMs) ++it;
+		else it = _activeFurnaces.erase(it);
+	}
 }
 
 void ServerCore::onState(Client &client, EntityState state)
@@ -600,7 +671,8 @@ void ServerCore::retryDeferred(Client &client)
 void ServerCore::onEdit(Client &client, const EditRequest &m)
 {
 	const ivec3 p{m.x, m.y, m.z};
-	const BlockType block = BlockType(m.block);
+	const BlockType block = isFurnace(BlockType(m.block)) ? FURNACE : BlockType(m.block);
+	const BlockType placed = block == FURNACE ? furnaceBlock(placement::furnaceFacing(p, client.state.position)) : block;
 	const ivec2 c = columnOf(p);
 	const bool creative = client.gamemode == GameMode::CREATIVE;
 	Slot &held = client.inventory.slots[client.inventory.selected];
@@ -628,7 +700,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 			if (!creative) syncInventory(client);
 			return;
 		}
-		edit(p, block);
+		edit(p, placed);
 		if (block == AIR) dropUnsupported(p);
 		if (owned) use();
 		return;
@@ -654,7 +726,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		if (!creative) syncInventory(client); // undoes the client's guess
 		return;
 	}
-	edit(p, block);
+	edit(p, placed);
 	if (block == AIR) dropUnsupported(p);
 	use();
 }
@@ -688,7 +760,7 @@ void ServerCore::stepBreaks()
 	for (auto &[p, who] : hitters) {
 		const BlockType block = _world->getBlock(p);
 		Break &b = _breaks[p];
-		if (b.block != block) b = {block, 0.0f, BreakProgress::NONE};
+		if (b.block != block && !(isFurnace(b.block) && isFurnace(block))) b = {block, 0.0f, BreakProgress::NONE};
 		// Each hitter adds what its own tool gives.
 		for (const Client *c : who) {
 			const float seconds = inventory::breakSeconds(block, inventory::toolIdFor(c->inventory, block));
@@ -699,6 +771,8 @@ void ServerCore::stepBreaks()
 			if (stage != b.stage) progress(p, b.stage = stage);
 			continue;
 		}
+		FurnaceState contents;
+		if (isFurnace(block)) contents = _furnaces[p];
 		edit(p, AIR);
 		dropUnsupported(p);
 		progress(p, BreakProgress::NONE);
@@ -715,7 +789,9 @@ void ServerCore::stepBreaks()
 		inventory::wear(tool, uses, belt >= 0);
 		if (drop != uint8_t(AIR))
 			inventory::add(first->inventory, drop, 1); // full: lost
-		if (drop != uint8_t(AIR) || uses) syncInventory(*first);
+		for (const Slot &s : contents.slots)
+			if (!inventory::empty(s)) inventory::add(first->inventory, s);
+		if (drop != uint8_t(AIR) || uses || isFurnace(block)) syncInventory(*first);
 	}
 }
 
@@ -766,19 +842,22 @@ void ServerCore::edit(ivec3 p, BlockType block)
 	recordChange(p, block);
 }
 
+void ServerCore::publishBlock(ivec3 p, BlockType block)
+{
+	const ivec2 col = columnOf(p);
+	_unsaved.insert(col);
+	_outbox[col].push_back({uint8_t(p.x - col.x * CHUNK_SIZE), uint8_t(p.z - col.y * CHUNK_SIZE), p.y, uint8_t(block)});
+}
+
 void ServerCore::recordChange(ivec3 p, BlockType block)
 {
+	if (isFurnace(block)) _furnaces[p].facing = furnaceFace(block);
+	else if (_furnaces.erase(p)) _activeFurnaces.erase(p);
 	if (_spawnFeetY && p.y >= *_spawnFeetY - 1 && p.x >= -1 && p.x <= 0 && p.z >= -1 && p.z <= 0)
 		_spawnFeetY.reset();
 	_blockGravity.notify(p, _tick);
 	const ivec2 c = columnOf(p);
-	auto publish = [&](ivec3 q, char value) {
-		const ivec2 col = columnOf(q);
-		_unsaved.insert(col);
-		_outbox[col].push_back(
-			{uint8_t(q.x - col.x * CHUNK_SIZE), uint8_t(q.z - col.y * CHUNK_SIZE), q.y, uint8_t(value)});
-	};
-	publish(p, block);
+	publishBlock(p, block);
 	ocean::update(
 		p,
 		[&](ivec3 q) -> char {
@@ -788,7 +867,7 @@ void ServerCore::recordChange(ivec3 p, BlockType block)
 		[&](ivec3 q, char value) {
 			_world->setBlock(q, value);
 			_blockGravity.notify(q, _tick);
-			publish(q, value);
+			publishBlock(q, value);
 		});
 }
 

@@ -9,7 +9,7 @@
 #include "Reveal.hpp"
 #include "Seed.hpp"
 #include "stb_image.h"
-#include "Inventory.hpp"
+#include "Furnace.hpp"
 
 #include <iomanip>
 
@@ -267,6 +267,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_breakingBlocks = false;
 	_inventoryOpen = false;
 	_tableOpen.reset();
+	_furnace.reset();
 	_breakTarget.reset();
 	_oreCount = 0; // the last world's
 	_thirdPerson = _frontView = false;
@@ -598,6 +599,7 @@ void StoneEngine::pollServer()
 		net::Chat chat;
 		net::Fly fly;
 		net::InventorySync sync;
+		net::FurnaceSync furnaceSync;
 		net::GameModeSet mode;
 		net::BreakProgress progress;
 		net::VoiceSetup voice;
@@ -648,7 +650,7 @@ void StoneEngine::pollServer()
 					const BlockType block = BlockType(cell.block), before = _world->chunkMgr.getBlock({edits.x, edits.z}, p);
 					_world->chunkMgr.applyServerEdit({edits.x, edits.z}, p, block);
 					// Others' breaks and places (ours already changed the block); liquids flowing make no sound.
-					if (before != block && !isLiquid(block) && !(block == AIR && isLiquid(before)))
+					if (before != block && !(isFurnace(before) && isFurnace(block)) && !isLiquid(block) && !(block == AIR && isLiquid(before)))
 					{
 						if ((isLava(before) && (block == OBSIDIAN || block == COBBLE)) || (isWater(before) && block == STONE))
 							continue; // live reactions have their own sound
@@ -659,6 +661,12 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::Welcome && net::decode(payload, welcome))
 			applyWelcome(welcome);
+		else if (type == net::Msg::FurnaceSync && net::decode(payload, furnaceSync))
+		{
+			if (_furnace && _tableOpen == ivec3(furnaceSync.x, furnaceSync.y, furnaceSync.z)
+				&& furnaceSync.sequence == _world->clickSequence)
+				_furnace = furnaceSync.state;
+		}
 		else if (type == net::Msg::InventorySync && net::decode(payload, sync))
 		{
 			// Older than our last click: a later sync carries this change too.
@@ -1135,6 +1143,12 @@ void StoneEngine::initTextures()
 		{TextureType(T_CORAL + 8), "textures/ocean/block8.png"},
 		{TextureType(T_CORAL + 9), "textures/ocean/block9.png"},
 		{T_DIRT, "textures/dirt.ppm"},
+		{T_GLASS, "textures/glass.png"},
+		{T_FURNACE, "textures/furnace.png"},
+		{T_LIT_FURNACE, "textures/furnace_lit.png"},
+		{T_FURNACE_SIDE, "textures/furnace_side.png"},
+		{T_FURNACE_TOP, "textures/furnace_top.png"},
+		{T_FURNACE_BOTTOM, "textures/furnace_bottom.png"},
 		{T_OBSIDIAN, "textures/obsidian.ppm"},
 		{T_COBBLE, "textures/cobble.ppm"},
 		{T_STONE, "textures/stone.ppm"},
@@ -1720,7 +1734,7 @@ static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
 	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Acacia log", "Acacia leaves", "Gravel", "Sandstone",
-	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks", "Obsidian"};
+	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks", "Obsidian", "Furnace", "Glass"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -1732,6 +1746,7 @@ static const char *itemName(uint8_t block)
 #undef OCEAN_BLOCK
 	}
 	if (isVine(block)) block = VINE;
+	if (isFurnace(block)) return isLitFurnace(block) ? "Burning Furnace" : "Furnace";
 	if (isAcaciaLog(block)) block = SAVANNAH_LOG;
 	if (const items::Info *info = items::info(block))
 		return info->name;
@@ -6529,6 +6544,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 
 	const bool survival = _world->gamemode == net::GameMode::SURVIVAL;
 	glm::ivec3 tableHit;
+	BlockType station = AIR;
 	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
 	{
 		_breakingBlocks = true;
@@ -6541,10 +6557,11 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		startSwing(_world->entities[0]);
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && !(mods & GLFW_MOD_SHIFT)
-		&& _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, tableHit) == CRAFTING_TABLE)
+		&& ((station = _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, tableHit)) == CRAFTING_TABLE
+			|| isFurnace(station)))
 	{
 		startSwing(_world->entities[0]);
-		openTable(tableHit); // shift + right click places against it instead
+		openTable(tableHit, isFurnace(station)); // shift + right click places against it instead
 	}
 	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && _world->player.getSelectedBlock() != AIR)
 	{
@@ -6595,6 +6612,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		blockFound = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, hit, true);
 
 		if (isVine(blockFound)) blockFound = VINE;
+		if (isFurnace(blockFound)) blockFound = FURNACE;
 		if (isAcaciaLog(blockFound)) blockFound = SAVANNAH_LOG;
 		blockFound=oceanItem(blockFound);
 		if (inventory::isItem(uint8_t(blockFound)))
@@ -7212,6 +7230,7 @@ static std::string iconPath(uint8_t id)
 	}
 	if (isVine(id)) return "textures/flowers/vine.png";
 	static const std::pair<BlockType, const char *> files[] = {
+		{GLASS, "textures/glass.png"}, {FURNACE, "textures/furnace.png"},
 		{OBSIDIAN, "textures/obsidian.ppm"},
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"}, {GRAVEL, "textures/gravel.ppm"},
@@ -7247,10 +7266,12 @@ static auto itemTint(uint8_t id, int face = 1) -> void (*)(unsigned char*, int, 
 }
 
 // A held item's picture, 16x16 RGBA (EntityRenderer::itemImage): face 0 the icon or a
-// block's top, 1 its side, 2 its bottom.
+// block's top, 1 its front, 2 its bottom, 3 a closed furnace side.
 static std::vector<uint8_t> itemImage(uint8_t id, int face)
 {
 	std::string path = iconPath(id);
+	if (id == FURNACE && face != 1)
+		path = face == 0 ? "textures/furnace_top.png" : face == 2 ? "textures/furnace_bottom.png" : "textures/furnace_side.png";
 	if (face == 0 && EntityRenderer::isCube(id))
 		path = id == uint8_t(GRASS) ? "textures/grass_block_top_colored.ppm" : (id == SPRUCE_LOG || id == SAVANNAH_LOG) ? "textures/log_top.ppm"
 			: id == JUNGLE_LOG ? "textures/jungle_rings.png"
@@ -7422,10 +7443,15 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 	auto box = [&](float col, float row, int id) { l.boxes.push_back({x0 + col * l.size, y0 + row * l.size, id}); };
 	if (_tableOpen)
 	{
-		// Crafting table: the 3x3 grid and its result.
-		for (int i = 0; i < net::CRAFT_SLOTS; ++i)
-			box(1.5f + float(i % 3), 0.5f + float(i / 3), inventory::CRAFT_SLOT + i);
-		box(6.5f, 1.5f, inventory::CRAFT_OUTPUT);
+		if (_furnace) {
+			box(2, 0.75f, furnace::INPUT);
+			box(2, 2.75f, furnace::FUEL);
+			box(6, 1.75f, furnace::OUTPUT);
+		} else {
+			for (int i = 0; i < net::CRAFT_SLOTS; ++i)
+				box(1.5f + float(i % 3), 0.5f + float(i / 3), inventory::CRAFT_SLOT + i);
+			box(6.5f, 1.5f, inventory::CRAFT_OUTPUT);
+		}
 		for (int i = net::TOOLBAR_SLOTS; i < net::INVENTORY_SLOTS; ++i)
 			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
 	}
@@ -7481,6 +7507,8 @@ net::Slot StoneEngine::inventorySlot(int id) const
 	const net::Inventory &inv = _world->inventory;
 	if (id >= inventory::GRID_SLOT)
 		return gridSlot(id - inventory::GRID_SLOT);
+	if (_furnace && id >= furnace::INPUT && id <= furnace::OUTPUT)
+		return _furnace->slots[id - furnace::INPUT];
 	if (id == inventory::CRAFT_OUTPUT)
 		return inventory::craftResult(inv, _tableOpen.has_value());
 	if (id >= inventory::CRAFT_SLOT && id < inventory::CRAFT_SLOT + net::CRAFT_SLOTS)
@@ -7516,7 +7544,25 @@ void StoneEngine::drawInventory()
 	}
 	_ui.rect(l.x, l.y, l.w, l.h, glm::vec4(0.16f, 0.16f, 0.18f, 0.95f));
 	_ui.frame(l.x, l.y, l.w, l.h, 3.0f * s, glm::vec4(0.45f, 0.45f, 0.5f, 1.0f));
-	if (_tableOpen)
+	if (_furnace)
+	{
+		const float x = l.x + pad, y = l.y + pad, u = l.size;
+		const auto &f = *_furnace;
+		_ui.text("Furnace", x, y + 0.25f*u, UI::BOLD, 24*s, glm::vec4(1));
+		auto label = [&](const char *name, float col, float row) {
+			_ui.text(name, x + col*u, y + row*u, UI::BOLD, 20*s, glm::vec4(0.9f), UI::CENTER);
+		};
+		label("Input", 1.25f, 1.25f);
+		label("Fuel", 1.25f, 3.25f);
+		label("Output", 7.85f, 2.25f);
+		auto meter = [&](float col, float width, float fraction, glm::vec4 color) {
+			_ui.rect(x + col*u, y + 2.15f*u, width*u, 0.2f*u, glm::vec4(0.06f,0.06f,0.07f,1));
+			_ui.rect(x + col*u, y + 2.15f*u, width*u*fraction, 0.2f*u, color);
+		};
+		meter(2, 1, f.durationMs ? float(f.remainingMs)/f.durationMs : 0, {1,0.48f,0.08f,1});
+		meter(3.5f, 2, float(f.progressMs)/furnace::SMELT_MS, {1,0.86f,0.48f,1});
+	}
+	else if (_tableOpen)
 	{
 		_ui.text("Crafting Table", l.x + pad, l.y + pad + 0.25f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
 		_ui.text("->", l.x + pad + 5.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
@@ -7580,7 +7626,10 @@ void StoneEngine::drawInventory()
 // the inventory it gets.
 void StoneEngine::inventoryAction(uint8_t slot, uint8_t action)
 {
-	if (!_world->link || !inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE, _tableOpen.has_value()))
+	if (!_world->link) return;
+	const bool applied = _furnace ? furnace::click(_world->inventory, *_furnace, slot, action)
+		: inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE, _tableOpen.has_value());
+	if (!applied)
 		return;
 	_world->link->send(net::encode(net::InventoryClick{slot, action, ++_world->clickSequence}));
 	toolbarChanged();
@@ -7601,7 +7650,7 @@ void StoneEngine::inventoryClick(int button, bool shift)
 		return;
 	uint8_t action = button == GLFW_MOUSE_BUTTON_RIGHT ? inventory::RIGHT : inventory::LEFT;
 	if (shift)
-		action = _world->gamemode == net::GameMode::CREATIVE && !_survivalTab && hit < net::TOOLBAR_SLOTS
+		action = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen && !_survivalTab && hit < net::TOOLBAR_SLOTS
 			&& inventory::empty(_world->inventory.cursor) ? inventory::DELETE : inventory::SHIFT;
 	inventoryAction(uint8_t(hit), action);
 }
@@ -7620,16 +7669,19 @@ void StoneEngine::closeInventory()
 	inventoryAction(0, inventory::CLOSE);
 	_inventoryOpen = false;
 	_tableOpen.reset();
+	_furnace.reset();
 	applyMouseCapture();
 }
 
 // Right click on a crafting table: its 3x3 screen (the server checks the table at each click).
-void StoneEngine::openTable(const glm::ivec3 &at)
+void StoneEngine::openTable(const glm::ivec3 &at, bool smelting)
 {
 	if (!_world->link)
 		return;
 	_world->link->send(net::encode(net::OpenTable{at.x, at.y, at.z}));
 	_tableOpen = at;
+	if (smelting) _furnace.emplace();
+	else _furnace.reset();
 	_inventoryOpen = true;
 	_world->player.releaseKeys();
 	_breakingBlocks = false;
@@ -7644,7 +7696,8 @@ void StoneEngine::checkTable()
 	const glm::ivec3 t = *_tableOpen;
 	const glm::ivec2 chunk = glm::floor(glm::dvec2(t.x, t.z) / double(CHUNK_SIZE));
 	const glm::vec3 eye = _world->camera.getWorldPosition();
-	if (_world->chunkMgr.getBlock(chunk, t) != CRAFTING_TABLE || glm::length(glm::vec3(t) + 0.5f - eye) > 6.0f)
+	const auto block = _world->chunkMgr.getBlock(chunk, t);
+	if ((_furnace ? !isFurnace(block) : block != CRAFTING_TABLE) || glm::length(glm::vec3(t) + 0.5f - eye) > 6.0f)
 		closeInventory();
 }
 

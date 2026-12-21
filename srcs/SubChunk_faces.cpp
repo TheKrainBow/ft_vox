@@ -615,12 +615,23 @@ void SubChunk::sendFacesToDisplay()
 					addBlock(block, {x, y, z}, t, t, t, t, t, t, block == ICE);
 					continue;
 				}
+				if (isFurnace(block)) {
+					const auto front = furnaceFace(block);
+					const auto opening = isLitFurnace(block) ? T_LIT_FURNACE : T_FURNACE;
+					auto side = [&](FurnaceFace face) { return front == face ? opening : T_FURNACE_SIDE; };
+					addBlock(block, {x, y, z}, T_FURNACE_BOTTOM, T_FURNACE_TOP, side(FurnaceFace::North), side(FurnaceFace::South),
+						side(FurnaceFace::East), side(FurnaceFace::West));
+					continue;
+				}
 				switch (waterlogged(block) ? WATER : block)
 				{
 					case 0:
 						break;
 					case DIRT:
 						addBlock(DIRT, ivec3(x, y, z), T_DIRT, T_DIRT, T_DIRT, T_DIRT, T_DIRT, T_DIRT);
+						break;
+					case GLASS:
+						addBlock(block, {x,y,z}, T_GLASS, T_GLASS, T_GLASS, T_GLASS, T_GLASS, T_GLASS);
 						break;
 					case OBSIDIAN:
 						addBlock(OBSIDIAN, ivec3(x, y, z), T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN);

@@ -387,6 +387,7 @@ bool Raycaster::raycastPlaceOne(const glm::dvec3& originWorld,
 			} else if (current != AIR && !isLiquid(current))
 				return false;
 		}
+		if (block == FURNACE) block = furnaceBlock(placement::furnaceFacing(target, originWorld));
 		if (block == SAVANNAH_LOG && !replaceFlower) {
 			const ivec3 d = target - voxel;
 			if (d.x) block = SAVANNAH_LOG_X;

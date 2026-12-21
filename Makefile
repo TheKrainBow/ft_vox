@@ -902,3 +902,9 @@ test-ocean: $(addprefix $(OBJ_PATH),Ocean.o NoiseGenerator.o SurfaceTerrain.o No
 	$(CC) $(CFLAGS) $(INCLUDES) tests/ocean.cpp $^ -o /tmp/ft_vox-ocean-test
 	timeout 30s /tmp/ft_vox-ocean-test
 test: test-ocean
+
+.PHONY: test-furnace
+test-furnace: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/furnace.cpp -o /tmp/ft_vox-furnace-test
+	/tmp/ft_vox-furnace-test
+test: test-furnace

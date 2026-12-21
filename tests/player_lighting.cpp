@@ -5,6 +5,7 @@
 #include <EGL/eglext.h>
 #include <cmath>
 #include "LavaLighting.hpp"
+#include "TextureType.hpp"
 #include "ShaderSource.hpp"
 #include <cstdlib>
 #include <fstream>
@@ -60,6 +61,7 @@ int main()
 
 	const char* vertex = R"GLSL(#version 430 core
 out vec2 TexCoord;
+uniform int layer;
 flat out int TextureID;
 out vec3 Normal;
 out vec3 FragPos;
@@ -67,7 +69,7 @@ void main() {
     vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
     TexCoord = vec2(0.5);
-    TextureID = 0;
+    TextureID = layer;
     Normal = vec3(0, 1, 0);
     FragPos = vec3(0);
 })GLSL";
@@ -100,7 +102,14 @@ void main() {
 	glGenTextures(1, &atlas);
 	glBindTexture(GL_TEXTURE_2D_ARRAY, atlas);
 	const float texel[] = {0.2f, 0.2f, 0.2f, 1};
-	glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA32F, 1, 1, 1, 0, GL_RGBA, GL_FLOAT, texel);
+	glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA32F, 1, 1, N_TEXTURES, 0, GL_RGBA, GL_FLOAT, nullptr);
+	auto setLayer = [&](int layer, const float *rgba) {
+		glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, 1, 1, 1, GL_RGBA, GL_FLOAT, rgba);
+	};
+	setLayer(0, texel);
+	const float clear[] = {0, 0, 0, 0}, flame[] = {1, 0.5f, 0.1f, 1};
+	setLayer(blockTextureLayer(T_GLASS), clear);
+	setLayer(blockTextureLayer(T_LIT_FURNACE), flame);
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glUniform1i(loc("textureArray"), 0);
@@ -214,6 +223,12 @@ void main() {
 	lavaLights({});
 	require(std::abs(render(12,false,true)-dark)<0.0001f,
 		"Removing the last lava face must remove its light");
+	glClearColor(0.75f, 0, 0, 1);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glUniform1i(loc("layer"), blockTextureLayer(T_GLASS));
+	require(render(12,false,true) == 0.75f, "Transparent glass pixels must leave the background visible");
+	glUniform1i(loc("layer"), blockTextureLayer(T_LIT_FURNACE));
+	require(render(12,false,true) >= 1.0f, "Furnace flames stay bright inside a dark cave");
 	glDeleteBuffers(2,lavaBuffers);
 	std::cout << "Player/sun/moon lighting and four-block lava emission GPU regressions passed\n";
 	glDeleteVertexArrays(1, &vao);

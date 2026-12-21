@@ -230,7 +230,8 @@ class StoneEngine {
 		// creative the creative grid with a tab to the survival one.
 		bool _inventoryOpen = false;
 		bool _survivalTab = false; // creative: the survival tab is shown
-		std::optional<glm::ivec3> _tableOpen; // the crafting table whose 3x3 screen is open
+		std::optional<glm::ivec3> _tableOpen; // open crafting table or furnace
+		std::optional<net::FurnaceState> _furnace;
 		int _beltSlot = -1;      // the belt tool last used to break, shown in the hand...
 		double _beltUntil = 0.0; // ...until then (put back a moment after the last hit)
 		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
@@ -611,7 +612,7 @@ class StoneEngine {
 		void drawBreakOverlay();
 		void renderPlayerPreview();
 		void closeInventory();
-		void openTable(const glm::ivec3 &at);
+		void openTable(const glm::ivec3 &at, bool smelting);
 		void checkTable();
 		void toolbarChanged();
 		void selectSlot(int index);

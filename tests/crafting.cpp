@@ -123,7 +123,7 @@ int main()
 	assert(canHarvest(IRON_ORE, tool(STONE_TIER, PICKAXE)) && !canHarvest(DIAMOND_ORE, tool(STONE_TIER, PICKAXE)));
 	assert(canHarvest(DIAMOND_ORE, tool(IRON, PICKAXE)) && canHarvest(GOLD_ORE, tool(DIAMOND_TIER, PICKAXE)));
 	assert(!canHarvest(SNOW, 0) && canHarvest(SNOW, tool(WOOD, SHOVEL)));
-	assert(dropOf(COAL_ORE) == COAL && dropOf(IRON_ORE) == IRON_INGOT && dropOf(GOLD_ORE) == GOLD_INGOT);
+	assert(dropOf(COAL_ORE) == COAL && dropOf(IRON_ORE) == IRON_ORE && dropOf(GOLD_ORE) == GOLD_ORE);
 	assert(dropOf(CRAFTING_TABLE) == uint8_t(CRAFTING_TABLE));
 
 	// Wear: 1 a block, 2 with a sword, none for instant blocks or non-tools; breaks at the end.
