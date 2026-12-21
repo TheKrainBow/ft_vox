@@ -4,9 +4,66 @@
 #include <cassert>
 #include <iostream>
 
+static void testFootsteps()
+{
+	Audio::Footsteps steps;
+	Entity e;
+	e.position = {0.5, 70, 0.5};
+	e.walkAmount = 1.0f;
+	BlockType cover = AIR;
+	auto blockAt = [&](glm::ivec3 p) -> BlockType {
+		if (p.y == 70) return cover;
+		if (p.y != 69) return AIR;
+		return p.x == 0 ? GRASS : p.x == 1 ? PLANKS : AIR;
+	};
+	auto frame = [&](double now, double y, float phase) {
+		e.position.y = y;
+		e.walkPhase = phase;
+		return steps.update(e, now, blockAt);
+	};
+	assert(frame(0, 70, 3).surface == AIR);
+	assert(frame(0.1, 70, 3.2f).surface == GRASS);
+	assert(frame(0.3, 71.2, 0.1f).surface == AIR); // stride in midair
+	e.position.x = 2.1; // only the edge of the hitbox rests on the plank
+	assert(frame(0.5, 70.1, 2.8f).surface == AIR);
+	auto landing = frame(0.52, 70, 3);
+	assert(landing.surface == PLANKS && landing.drop > 1.1f);
+	assert(frame(0.54, 70, 3.2f).surface == AIR); // no double tap
+	assert(frame(0.8, 70, 0).surface == PLANKS);
+
+	e.walkAmount = 0;
+	e.position.x = 0.5;
+	assert(frame(1, 71, 0).surface == AIR);
+	assert(frame(1.3, 70, 0).surface == GRASS); // standing jump
+	assert(frame(1.4, 70, 0).surface == AIR);
+	e.walkAmount = 1;
+	cover = SNOW_LAYER;
+	assert(frame(1.6, 70, 3.2f).surface == SNOW_LAYER);
+	cover = WATER_FLOW_1;
+	assert(frame(1.9, 70, 0).surface == WATER_FLOW_1);
+	e.swimming = true;
+	assert(frame(2, 70, 3.2f).surface == AIR);
+	e.swimming = false;
+	assert(frame(2.1, 70, 0).surface == AIR);
+	e.flying = true;
+	assert(frame(2.2, 71, 3.2f).surface == AIR);
+	e.flying = false;
+	assert(frame(2.3, 70, 0).surface == AIR);
+
+	// Rounding the position to float here would select the stone next door.
+	e.position.x = 4999999.99;
+	e.walkPhase = 3.2f;
+	assert(steps.update(e, 3, [](glm::ivec3 p) -> BlockType {
+		return p.y == 69 ? (p.x == 4999999 ? GRASS : STONE) : AIR;
+	}).surface == GRASS);
+}
+
 int main()
 {
+	testFootsteps();
 	// Material families.
+	assert(Audio::familyOf(CLAY) == Audio::GRASS_F);
+	assert(Audio::familyOf(SNOW_LAYER) == Audio::familyOf(SNOW));
 	assert(Audio::familyOf(STONE) == Audio::STONE_F && Audio::familyOf(DIAMOND_ORE) == Audio::STONE_F);
 	assert(Audio::familyOf(PLANKS) == Audio::WOOD_F && Audio::familyOf(LOG) == Audio::WOOD_F);
 	assert(Audio::familyOf(JUNGLE_PLANKS) == Audio::WOOD_F && Audio::familyOf(JUNGLE_LOG) == Audio::WOOD_F);

@@ -6,6 +6,7 @@
 #include "Swimming.hpp"
 #include "define.hpp"
 #include "ChunkManager.hpp"
+#include <optional>
 
 struct LiquidImmersion
 {
@@ -80,7 +81,8 @@ public:
 	~Player();
 	
 	// Player states update
-	void updatePlayerStates();
+	// Feet at impact, before horizontal movement or a held jump lifts them again.
+	std::optional<glm::dvec3> updatePlayerStates();
 	LiquidImmersion immersionAt(const glm::dvec3& worldPos);
 	LiquidImmersion updateWaterImmersion();
 	void updateNow(std::chrono::steady_clock::time_point &now);
@@ -128,7 +130,7 @@ private:
 	// Udate player states
 	movedir horizontalInput() const;
 	bool updateClimbing(float ground, float fallingY);
-	void updateFalling(int blockHeight);
+	bool updateFalling(int blockHeight);
 	void updateSwimming(BlockType block);
 	void updateJumping();
 

@@ -14,6 +14,7 @@
 // is this state. Yaw and pitch follow Camera's angles (degrees; pitch > 0 looks up).
 struct Entity {
 	glm::dvec3 position{0.0}; // feet, world
+	std::optional<glm::dvec3> landing; // local collision this frame, before the next jump
 	glm::vec3 velocity{0.0f}; // blocks per second
 	float bodyYaw = 0.0f;
 	float headYaw = 0.0f;

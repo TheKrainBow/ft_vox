@@ -4,12 +4,14 @@ Every file here is CC0 (public domain) from OpenGameArt.org, except our own (mar
 The others are placeholders until our own sounds replace them: drop files into a folder and the game picks one at random per play
 (`srcs/Audio.cpp`); a missing `break/`, `place/` or `hit/` family falls back to `step/`.
 
+Footsteps and short action sounds have been trimmed and levelled for playback. Music gains in `Audio.cpp` match the bundled recordings to the menu track.
+
 | Folder | Files | Source (author) |
 |---|---|---|
 | `step/stone` | `footstep00-04.ogg` | [50 RPG sound effects](https://opengameart.org/content/50-rpg-sound-effects) (Kenney) |
-| `step/stone`, `step/wood`, `step/grass`, `step/leaves` | `kdd_*.ogg` | [Different steps on wood, stone, leaves, gravel and mud](https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud) (TinyWorlds) |
-| `step/wood`, `step/grass`, `step/water` | `sfx100v2_footstep_*.ogg` | [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2) (rubberduck) |
-| `step/grass` | `footstep05,06,09.ogg` | [50 RPG sound effects](https://opengameart.org/content/50-rpg-sound-effects) (Kenney) |
+| `step/stone`, `step/wood`, `step/leaves` | `kdd_*.ogg` | [Different steps on wood, stone, leaves, gravel and mud](https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud) (TinyWorlds) |
+| `step/wood`, `step/water` | `sfx100v2_footstep_*.ogg` | [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2) (rubberduck) |
+| `step/grass` | `grass1-4.ogg` | Original synthesized footsteps for ft_vox, made from filtered noise with a soft heel impact and light brushing sound |
 | `step/sand` | `sand_1-4.wav` (cut from `sand_footsteps.mp3`) | [Water Splash and sand footsteps](https://opengameart.org/content/water-splash-and-sand-footsteps) (Peludo) |
 | `break/stone`, `break/wood`, `place/stone`, `place/wood` | `bfh1_*.ogg` | [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) (rubberduck) |
 | `break/grass`, `break/sand` | `shovel.ogg` | [Shovel Sound](https://opengameart.org/content/shovel-sound) |

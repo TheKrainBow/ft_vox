@@ -53,7 +53,7 @@ public:
 	// Rain around the player, 0 (none) to 1 (a downpour), each frame; eased, looped.
 	void setRain(float level);
 
-	// Steps, swim strokes, splashes, wind and remote punches from what the entities do
+	// Steps, landings, swim strokes, splashes, wind and remote punches from what the entities do
 	// this frame. entities[0] is the local player: its own wind is not placed in space.
 	// `blockAt` reads a loaded block (AIR when unknown).
 	void updateEntities(const std::vector<Entity> &entities, const std::function<BlockType(const glm::ivec3 &)> &blockAt);
@@ -80,6 +80,15 @@ public:
 	void clearVoices();
 
 	static Family familyOf(BlockType block);
+	// One contact at most per frame. AIR means silence, a positive drop means a landing.
+	struct Contact { BlockType surface = AIR; float drop = 0.0f; };
+	struct Footsteps {
+		Contact update(const Entity &e, double now, const std::function<BlockType(const glm::ivec3 &)> &blockAt);
+	private:
+		bool active = false;
+		double peak = 0.0, previousY = 0.0, nextStep = 0.0;
+		float phase = 0.0f;
+	};
 	// A step lands each time the walk phase passes 0 or pi.
 	static bool stepCrossed(float previousPhase, float phase);
 	// Wind loudness 0..1 for a speed in blocks per second (flying or falling).

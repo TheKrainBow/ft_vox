@@ -1,5 +1,6 @@
 #include <cstring>
 #include "Player.hpp"
+#include "PlayerFootprint.hpp"
 #include "WorldPosition.hpp"
 
 Player::Player(Camera &cam, ChunkManager &chunkMgr) : _cam(cam), _chunkMgr(chunkMgr)
@@ -16,17 +17,6 @@ Player::~Player()
 // constants to blocks per second when movement gets tuned.
 static constexpr float LEGACY_MOVE_SCALE = 10.0f;
 static glm::vec3 legacyToWorld(const glm::vec3 &offset) { return -offset * LEGACY_MOVE_SCALE; }
-
-// Hitbox: PLAYER_WIDTH wide, stance height, centered on the feet.
-// Use the same half-open footprint for walls, landings and ledges. Compute
-// bounds in double so a face exactly on a chunk seam excludes the next column.
-struct Footprint {
-	static constexpr double half = PLAYER_WIDTH * 0.5;
-	int x0, x1, z0, z1;
-	explicit Footprint(const glm::dvec3 &feet)
-		: x0(int(std::floor(feet.x - half))), x1(int(std::ceil(feet.x + half)) - 1),
-		  z0(int(std::floor(feet.z - half))), z1(int(std::ceil(feet.z + half)) - 1) {}
-};
 
 void Player::setPosition(const glm::dvec3 &feet)
 {
@@ -45,22 +35,17 @@ void Player::setPosition(const glm::dvec3 &feet)
 
 static int chunkOf(int block) { return int(std::floor(float(block) / float(CHUNK_SIZE))); }
 
-static bool passable(BlockType b)
-{
-	return b == AIR || isLiquid(b) || isFlower(b) || isClimbable(b);
-}
-
 // True if no solid block overlaps the hitbox standing at feet.
 bool Player::boxFits(const glm::dvec3 &feet, float boxHeight)
 {
-	const Footprint bounds(feet);
+	const PlayerFootprint bounds(feet);
 	const int y0 = int(std::floor(feet.y + EPS)), y1 = int(std::floor(feet.y + boxHeight - 1e-4f));
 	for (int x = bounds.x0; x <= bounds.x1; ++x)
 	for (int z = bounds.z0; z <= bounds.z1; ++z)
 	{
 		const ivec2 chunkPos(chunkOf(x), chunkOf(z));
 		for (int y = y0; y <= y1; ++y)
-			if (!passable(_chunkMgr.getBlock(chunkPos, {x, y, z})))
+			if (!playerPassable(_chunkMgr.getBlock(chunkPos, {x, y, z})))
 				return false;
 	}
 	return true;
@@ -71,7 +56,7 @@ TopBlock Player::groundUnder(const glm::dvec3 &feet)
 {
 	TopBlock best;
 	bool found = false;
-	const Footprint bounds(feet);
+	const PlayerFootprint bounds(feet);
 	const int y = int(std::floor(feet.y)) + 1; // findBlockUnderPlayer excludes its starting cell
 	for (int x = bounds.x0; x <= bounds.x1; ++x)
 	for (int z = bounds.z0; z <= bounds.z1; ++z)
@@ -135,7 +120,7 @@ void Player::updateStance()
 	if (before != _eyeHeight.value()) setPosition(_position);
 }
 
-void Player::updatePlayerStates()
+std::optional<glm::dvec3> Player::updatePlayerStates()
 {
 	updateStance();
 	dvec3 worldPos = eyePosition();
@@ -146,7 +131,7 @@ void Player::updatePlayerStates()
 		_swimming=false;
 		_swimmingInLava=false;
 		_currentVelocity = glm::vec3(0.0f);
-		return;
+		return std::nullopt;
 	}
 
 	int footCell = static_cast<int>(std::floor(_position.y + EPS));
@@ -182,9 +167,11 @@ void Player::updatePlayerStates()
 		inWater = false;
 	if (!inWater) { _currentVelocity = glm::vec3(0.0f); _swimmingInLava = false; }
 
-	updateFalling(groundBlock);
+	const bool landed = updateFalling(groundBlock);
 	updateSwimming(inWater ? (_swimmingInLava ? LAVA : WATER) : AIR);
 	updateJumping();
+	if (landed && !_swimming) return _position;
+	return std::nullopt;
 }
 
 // Probe only the slab below the footprint. A wall alongside the body cannot
@@ -194,10 +181,10 @@ bool Player::hasSupport(const glm::dvec3 &feet)
 	constexpr float drop = 0.6f;
 	const int y = int(std::floor(feet.y)) - 1;
 	if (feet.y > y + 1 + drop) return false;
-	const Footprint bounds(feet);
+	const PlayerFootprint bounds(feet);
 	for (int x = bounds.x0; x <= bounds.x1; ++x)
 	for (int z = bounds.z0; z <= bounds.z1; ++z)
-		if (!passable(_chunkMgr.getBlock({chunkOf(x), chunkOf(z)}, {x, y, z})))
+		if (!playerPassable(_chunkMgr.getBlock({chunkOf(x), chunkOf(z)}, {x, y, z})))
 			return true;
 	return false;
 }
@@ -353,7 +340,7 @@ void Player::findMoveRotationSpeed()
 // catches a single hanging block. A grip replaces gravity for this frame.
 bool Player::updateClimbing(float ground, float fallingY)
 {
-	const Footprint bounds(_position);
+	const PlayerFootprint bounds(_position);
 	const float feet = _position.y;
 	int bottom = int(std::floor(std::min(feet, std::max(ground, fallingY))));
 	// Keep a held grip at the very top until we step onto the ledge.
@@ -376,7 +363,7 @@ bool Player::updateClimbing(float ground, float fallingY)
 		const float gap = glm::dot(glm::vec3(_position - glm::dvec3(cell)) - 0.5f, glm::vec3(normal))
 			+ 0.5f - PLAYER_WIDTH * 0.5f;
 		if (isVine(block) && gap >= VINE_THICKNESS) {
-			if (!passable(_chunkMgr.getBlock({chunkOf(wall.x),chunkOf(wall.z)}, wall)))
+			if (!playerPassable(_chunkMgr.getBlock({chunkOf(wall.x),chunkOf(wall.z)}, wall)))
 				_nearVineFaces |= 1u << face;
 			continue;
 		}
@@ -393,7 +380,7 @@ bool Player::updateClimbing(float ground, float fallingY)
 				+ _cam.getStrafeVector() * input.strafe);
 		}
 		if (pushing || keyStates[GLFW_KEY_SPACE]) continue;
-		if (passable(_chunkMgr.getBlock({chunkOf(wall.x),chunkOf(wall.z)}, wall))) continue;
+		if (playerPassable(_chunkMgr.getBlock({chunkOf(wall.x),chunkOf(wall.z)}, wall))) continue;
 		const float toward = -glm::dot(move, glm::vec3(normal));
 		pushing = toward > 1e-6f && gap <= toward + 1e-5f;
 	}
@@ -414,7 +401,7 @@ bool Player::updateClimbing(float ground, float fallingY)
 	return true;
 }
 
-void Player::updateFalling(int blockHeight)
+bool Player::updateFalling(int blockHeight)
 {
 	const float ground = blockHeight + 1.0f;
 	if (_position.y > ground + EPS) _falling = true;
@@ -430,17 +417,19 @@ void Player::updateFalling(int blockHeight)
 	glm::dvec3 next = _position;
 	next.y += _fallSpeed * _deltaTime * LEGACY_MOVE_SCALE * scale;
 	_climbing = _gravity && updateClimbing(ground, next.y);
-	if (_climbing) return;
+	if (_climbing) return false;
 	if (next.y > _position.y && !boxFits(next)) {
 		_fallSpeed = 0.0f;
-		return;
+		return false;
 	}
-	if (_falling && next.y <= ground + EPS && _fallSpeed <= 0.0f) {
+	const bool landed = _falling && next.y <= ground + EPS && _fallSpeed <= 0.0f;
+	if (landed) {
 		next.y = ground;
 		_falling = false;
 		_fallSpeed = 0.0f;
 	}
 	setPosition(next);
+	return landed;
 }
 
 void Player::updateSwimming(BlockType block)

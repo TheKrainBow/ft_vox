@@ -4,6 +4,7 @@
 // and down 1x1 holes.
 #include "ChunkLoader.hpp"
 #include "Player.hpp"
+#include "Audio.hpp"
 #include "Placement.hpp"
 #include <cassert>
 #include <iostream>
@@ -15,6 +16,45 @@ struct PlayerHitboxTest {
 		for (int z = -12; z <= -1; ++z) for (int x = -12; x <= -1; ++x) {
 			for (int y = 27; y <= 36; ++y) assert(loader.setBlock({-1, -1}, {x, y, z}, STONE, true));
 			for (int y = 31; y <= 35; ++y) assert(loader.setBlock({-1, -1}, {x, y, z}, AIR, true));
+		}
+	}
+	// Holding Space at sprint speed starts the next jump in the landing frame.
+	static void sprintJumps(ChunkManager &world, Camera &camera) {
+		room(world._chunkLoader);
+		const glm::vec2 angles = camera.getAngles();
+		camera.rotate(-angles.x, -angles.y, 1.0);
+		for (int fps : {25, 60, 144}) {
+			Player p(camera, world);
+			bool gravity = true;
+			p.setGravity(gravity);
+			p.setPosition({-5.5, 31, -2.5});
+			p._sprinting = true;
+			p.keyStates[GLFW_KEY_W] = p.keyStates[GLFW_KEY_SPACE] = true;
+			p._deltaTime = 1.0f / fps;
+			p._moveSpeed = MOVEMENT_SPEED * 2 * p._deltaTime;
+			Audio::Footsteps steps;
+			Entity e;
+			e.position = p.position();
+			auto blockAt = [&](glm::ivec3 cell) { return world.getBlock({-1, -1}, cell); };
+			int landings = 0;
+			const auto start = std::chrono::steady_clock::now();
+			for (int i = 0; i < fps * 3 && landings < 4; ++i) {
+				p._now = start + std::chrono::microseconds(1000000 * i / fps);
+				e.landing = p.updatePlayerStates();
+				p.updatePlayerDirection();
+				p.updateMovement();
+				e.velocity = glm::vec3(p.position() - e.position) * float(fps);
+				e.position = p.position();
+				animateEntity(e, p._deltaTime);
+				const auto contact = steps.update(e, double(i) / fps, blockAt);
+				if (e.landing) {
+					assert(e.landing->y == 31 && e.position.y > 31 + EPS);
+					assert(contact.surface == STONE && contact.drop > 0.5f);
+					++landings;
+					camera.rotate(180, 0, 1.0); // keep sprinting inside the test room
+				} else assert(contact.surface == AIR);
+			}
+			assert(landings == 4);
 		}
 	}
 	// Walks toward -Z (camera yaw 0) for two seconds at 60 FPS.
@@ -445,6 +485,7 @@ int main() {
 	std::atomic_bool running(true);
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
+	PlayerHitboxTest::sprintJumps(world, camera);
 	PlayerHitboxTest::walking(world, camera);
 	PlayerHitboxTest::sneaking(world, camera);
 	PlayerHitboxTest::climbing(world, camera);

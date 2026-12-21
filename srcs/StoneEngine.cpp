@@ -3765,9 +3765,6 @@ void StoneEngine::display()
 	const GLuint fogProgram = postProcessShaders[FOG].program;
 	glProgramUniform1i(fogProgram, glGetUniformLocation(fogProgram, "distanceFog"), _settings.fog);
 
-	// F5 can put the camera and the player's eyes on opposite sides of the surface.
-	const auto eyes = _world->player.updateWaterImmersion();
-	_viewImmersion = _viewDistance > 0.0f ? _world->player.immersionAt(glm::dvec3(_renderOrigin) + glm::dvec3(_renderEye)) : eyes;
 	renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
@@ -6212,7 +6209,9 @@ void StoneEngine::updateAudio()
 {
 	const double now = glfwGetTime();
 	_audio.update(now);
-	_audio.setListener(_viewPos, _world->camera.getDirection(), _world->entities[0].velocity, _world->player.isUnderWater());
+	const glm::vec3 forward = _world->camera.getDirection();
+	_audio.setListener(_viewPos, _frontView && _thirdPerson && !_menuWorld ? -forward : forward,
+		_world->entities[0].velocity, _viewImmersion.underwater);
 	if (_menuWorld)
 	{
 		_audio.setMusic(Audio::MENU_TRACK, now);
@@ -6347,7 +6346,7 @@ void StoneEngine::update()
 	// at the destination before applying either gravity or walking collisions.
 	const bool canMove = !_world->player.hasGravity()
 		|| _world->chunkMgr.loader().fullyLoaded(_world->camera.getChunkPosition(CHUNK_SIZE));
-	if (canMove) _world->player.updatePlayerStates();
+	_world->entities[0].landing = canMove ? _world->player.updatePlayerStates() : std::nullopt;
 	perf::mark("player-states");
 
 	// Update player data
@@ -6368,6 +6367,9 @@ void StoneEngine::update()
 	updateZoom();
 	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
+	// F5 can put the camera and the player's eyes on opposite sides of the surface.
+	const auto eyes = _world->player.updateWaterImmersion();
+	_viewImmersion = _viewDistance > 0.0f ? _world->player.immersionAt(glm::dvec3(_renderOrigin) + glm::dvec3(_renderEye)) : eyes;
 	updateBreath(float(delta.count()) / 1000.0f);
 	_world->entities.resize(1);
 	_world->remotes.update(glfwGetTime(), float(delta.count()) / 1000.0f, _world->entities);

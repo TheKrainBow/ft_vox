@@ -1,4 +1,5 @@
 #include "Audio.hpp"
+#include "PlayerFootprint.hpp"
 
 #include "miniaudio.h"
 
@@ -16,6 +17,9 @@
 namespace {
 const char *const FAMILY_NAMES[Audio::FAMILY_COUNT] = {"stone", "wood", "grass", "sand", "leaves", "water"};
 const char *const TRACK_NAMES[Audio::MENU_TRACK + 1] = {"plains", "desert", "snowy", "mountains", "forest", "ocean", "beach", "jungle", "menu"};
+// Gains for the bundled tracks in TRACK_NAMES order, matched to the menu (~-24 LUFS).
+constexpr float TRACK_GAIN[] = {2.11f, 2.21f, 0.26f, 0.43f, 0.94f, 0.51f, 0.29f, 0.32f, 1.0f};
+static_assert(std::size(TRACK_GAIN) == std::size(TRACK_NAMES));
 constexpr float HEARING_DISTANCE = 32.0f;  // blocks: effects fade to silence here
 constexpr float FULL_VOLUME_DISTANCE = 2.0f;
 constexpr ma_uint64 MUSIC_FADE_MS = 5000;
@@ -108,6 +112,7 @@ struct Audio::Impl {
 	ma_sound_group effects{}, music{};
 	ma_lpf_node muffle{};
 	bool underwater = false;
+	glm::vec3 listener{0.0f};
 	// Decoded once and kept: plays are copies of these.
 	std::map<std::string, std::vector<std::unique_ptr<ma_sound>>> variants;
 	std::list<std::unique_ptr<ma_sound>> playing;
@@ -115,7 +120,8 @@ struct Audio::Impl {
 	int track = -1, wantedTrack = -1;
 	double wantedSince = 0.0;
 	struct Tracked {
-		float walkPhase = 0.0f, swimPhase = 0.0f, swing = -1.0f;
+		Footsteps footsteps;
+		float swimPhase = 0.0f, swing = -1.0f;
 		bool swimming = false, seen = false;
 		std::unique_ptr<ma_sound> wind;
 	};
@@ -174,9 +180,11 @@ struct Audio::Impl {
 
 	// A random file of the first folder that has one; spatial at `at` unless null. far:
 	// only its direction is placed (thunder from kilometres: the caller sets the volume).
-	void play(std::initializer_list<std::string> folders, const glm::vec3 *at, float volume, float pitchSpread = 0.1f, bool far = false)
+	void play(std::initializer_list<std::string> folders, const glm::vec3 *at, float volume, float pitchSpread = 0.1f, bool far = false, float pitch = 1.0f)
 	{
-		if (!ready || playing.size() >= MAX_ONE_SHOTS) return;
+		if (!ready || volume <= 0.0f || playing.size() >= MAX_ONE_SHOTS) return;
+		// Inaudible edits and distant players must not crowd out nearby contacts.
+		if (at && !far && glm::distance(*at, listener) >= HEARING_DISTANCE) return;
 		const std::vector<std::unique_ptr<ma_sound>> *list = nullptr;
 		for (const std::string &folder : folders)
 			if ((list = find(folder))) break;
@@ -185,7 +193,7 @@ struct Audio::Impl {
 		auto sound = std::make_unique<ma_sound>();
 		if (ma_sound_init_copy(&engine, source, 0, &effects, sound.get()) != MA_SUCCESS) return;
 		ma_sound_set_volume(sound.get(), volume);
-		ma_sound_set_pitch(sound.get(), uniform(1.0f - pitchSpread, 1.0f + pitchSpread));
+		ma_sound_set_pitch(sound.get(), uniform(pitch - pitchSpread, pitch + pitchSpread));
 		ma_sound_set_doppler_factor(sound.get(), 0.0f); // the listener's own speed must not bend it
 		place(sound.get(), at);
 		if (far && at)
@@ -305,6 +313,7 @@ bool Audio::init(bool nullDevice)
 						&a.music, nullptr, sound.get()) == MA_SUCCESS) {
 					ma_sound_set_spatialization_enabled(sound.get(), MA_FALSE);
 					ma_sound_set_looping(sound.get(), MA_TRUE);
+					ma_sound_set_volume(sound.get(), TRACK_GAIN[i]);
 					a.tracks[i] = std::move(sound);
 				}
 				else
@@ -329,6 +338,7 @@ void Audio::setListener(const glm::vec3 &eye, const glm::vec3 &forward, const gl
 	if (!a.ready) return;
 	// shortcut: absolute float positions (about 0.5 block of precision 5M blocks out,
 	// inaudible); rebase around the listener if far worlds ever sound off.
+	a.listener = eye;
 	ma_engine_listener_set_position(&a.engine, 0, eye.x, eye.y, eye.z);
 	ma_engine_listener_set_direction(&a.engine, 0, forward.x, forward.y, forward.z);
 	const glm::vec3 v = glm::length(velocity) < 200.0f ? velocity : glm::vec3(0.0f); // a teleport is no speed
@@ -343,6 +353,7 @@ void Audio::setListener(const glm::vec3 &eye, const glm::vec3 &forward, const gl
 
 void Audio::blockBroken(const glm::ivec3 &cell, BlockType block)
 {
+	if (block == AIR) return;
 	const std::string family = FAMILY_NAMES[familyOf(block)];
 	const glm::vec3 at = glm::vec3(cell) + 0.5f;
 	_impl->blockActions.push_back({at, _impl->now});
@@ -351,6 +362,7 @@ void Audio::blockBroken(const glm::ivec3 &cell, BlockType block)
 
 void Audio::blockPlaced(const glm::ivec3 &cell, BlockType block)
 {
+	if (block == AIR) return;
 	const std::string family = FAMILY_NAMES[familyOf(block)];
 	const glm::vec3 at = glm::vec3(cell) + 0.5f;
 	_impl->blockActions.push_back({at, _impl->now});
@@ -359,6 +371,7 @@ void Audio::blockPlaced(const glm::ivec3 &cell, BlockType block)
 
 void Audio::blockHit(const glm::ivec3 &cell, BlockType block)
 {
+	if (block == AIR) return;
 	Impl &a = *_impl;
 	const glm::vec3 at = glm::vec3(cell) + 0.5f;
 	for (const auto &[p, t] : a.blockActions)
@@ -370,7 +383,7 @@ void Audio::blockHit(const glm::ivec3 &cell, BlockType block)
 
 void Audio::click()
 {
-	_impl->play({"click"}, nullptr, 0.5f, 0.05f);
+	_impl->play({"click"}, nullptr, 1.5f, 0.05f);
 }
 
 void Audio::swing(const glm::vec3 &at)
@@ -380,12 +393,12 @@ void Audio::swing(const glm::vec3 &at)
 
 void Audio::toolBroken()
 {
-	_impl->play({"toolbreak"}, nullptr, 0.8f, 0.1f);
+	_impl->play({"toolbreak"}, nullptr, 0.45f, 0.1f);
 }
 
 void Audio::extinguish(const glm::vec3 &at)
 {
-	_impl->play({"extinguish"}, &at, 0.75f, 0.12f);
+	_impl->play({"extinguish"}, &at, 0.35f, 0.12f);
 }
 
 void Audio::lightningBuzz(const glm::vec3 &at)
@@ -429,6 +442,46 @@ void Audio::thunder(const glm::vec3 &at, float distance)
 		_impl->play({"thunder/far", "thunder/near"}, &at, volume, 0.1f, true);
 }
 
+Audio::Contact Audio::Footsteps::update(const Entity &e, double now,
+	const std::function<BlockType(const glm::ivec3 &)> &blockAt)
+{
+	// A held jump can land and take off in one frame. Remote players only
+	// supply their end-of-frame position, so keep inferring their contacts.
+	const glm::dvec3 &feet = e.landing ? *e.landing : e.position;
+	const bool wasActive = active;
+	active = !e.flying && !e.swimming;
+	const bool stride = e.walkAmount > 0.2f && stepCrossed(phase, e.walkPhase);
+	phase = e.walkPhase;
+	const double dy = feet.y - previousY;
+	previousY = feet.y;
+	if (!active || !wasActive || std::abs(dy) > 8.0) { // spawn, mode change or teleport
+		peak = feet.y;
+		nextStep = now;
+		return {};
+	}
+	peak = std::max(peak, feet.y);
+	const double drop = peak - feet.y;
+	const bool landing = drop >= 0.15 && dy < 0.0;
+	if (!landing && (!stride || now < nextStep)) return {};
+	// Collision snaps the feet to a block top. Keep double precision at distant seams.
+	if (std::abs(feet.y - std::round(feet.y)) > EPS || dy > 0.0) return {};
+	const glm::ivec3 cell(int(std::floor(feet.x)), int(std::round(feet.y)), int(std::floor(feet.z)));
+	BlockType surface = blockAt(cell - glm::ivec3(0, 1, 0));
+	if (playerPassable(surface)) {
+		// The centre may be over empty space while a corner still rests on a ledge.
+		const PlayerFootprint bounds(feet);
+		for (int x = bounds.x0; x <= bounds.x1 && playerPassable(surface); ++x)
+			for (int z = bounds.z0; z <= bounds.z1 && playerPassable(surface); ++z)
+				if (x != cell.x || z != cell.z) surface = blockAt({x, cell.y - 1, z});
+		if (playerPassable(surface)) return {};
+	}
+	peak = feet.y;
+	const BlockType cover = blockAt(cell);
+	if (isWater(cover) || cover == SNOW_LAYER) surface = cover;
+	if (landing) nextStep = now + 0.12; // suppress a stride just after impact
+	return {surface, landing ? float(drop) : 0.0f};
+}
+
 void Audio::updateEntities(const std::vector<Entity> &entities, const std::function<BlockType(const glm::ivec3 &)> &blockAt)
 {
 	Impl &a = *_impl;
@@ -441,22 +494,21 @@ void Audio::updateEntities(const std::vector<Entity> &entities, const std::funct
 		Impl::Tracked &t = it->second;
 		t.seen = true;
 		if (added) {
-			t.walkPhase = e.walkPhase;
 			t.swimPhase = e.swimPhase;
 			t.swimming = e.swimming;
 			t.swing = e.swing;
 		}
-		const glm::vec3 feet = e.position, body = feet + glm::vec3(0.0f, 0.9f, 0.0f);
+		const glm::vec3 body = glm::vec3(e.position) + glm::vec3(0.0f, 0.9f, 0.0f);
 		const float speed = glm::length(e.velocity);
 
-		// Steps: on the ground (a block under the feet), walking.
-		if (!e.flying && !e.swimming && e.walkAmount > 0.2f && stepCrossed(t.walkPhase, e.walkPhase)) {
-			const BlockType inFeet = blockAt(glm::ivec3(glm::floor(feet + glm::vec3(0.0f, 0.1f, 0.0f))));
-			const BlockType under = blockAt(glm::ivec3(glm::floor(feet - glm::vec3(0.0f, 0.2f, 0.0f))));
-			if (isWater(inFeet))
-				a.play({"step/water"}, &feet, local ? 0.4f : 0.6f);
-			else if (under != AIR && !isLiquid(under))
-				a.play({"step/" + std::string(FAMILY_NAMES[familyOf(under)])}, &feet, local ? 0.35f : 0.6f);
+		const Contact contact = t.footsteps.update(e, a.now, blockAt);
+		if (contact.surface != AIR) {
+			const glm::vec3 feet = e.landing ? *e.landing : e.position;
+			const bool landing = contact.drop > 0.0f;
+			const float gain = landing ? std::min(0.95f, 0.55f + 0.09f * contact.drop)
+				: e.sneaking ? 0.18f : local ? 0.35f : 0.6f;
+			a.play({"step/" + std::string(FAMILY_NAMES[familyOf(contact.surface)])}, &feet,
+				gain, 0.05f, false, landing ? 0.84f : 1.0f);
 		}
 		// Into or out of the water, and strokes while moving in it.
 		if (e.swimming != t.swimming)
@@ -484,7 +536,6 @@ void Audio::updateEntities(const std::vector<Entity> &entities, const std::funct
 				t.wind.reset();
 			}
 		}
-		t.walkPhase = e.walkPhase;
 		t.swimPhase = e.swimPhase;
 		t.swimming = e.swimming;
 		t.swing = e.swing;
@@ -545,12 +596,13 @@ void Audio::update(double now)
 
 Audio::Family Audio::familyOf(BlockType block)
 {
+	if (block == SNOW_LAYER) return SAND_F;
 	if (isWater(block)) return WATER_F;
 	if (isFlower(block)) return LEAVES_F;
 	switch (block) {
 	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
 	case JUNGLE_LOG: case JUNGLE_PLANKS: case OAK_PLANKS: case SPRUCE_PLANKS: case CACTUS: case CRAFTING_TABLE: return WOOD_F;
-	case GRASS: case DIRT: return GRASS_F;
+	case GRASS: case DIRT: case CLAY: return GRASS_F;
 	case GRAVEL: case SAND: case SNOW: return SAND_F;
 	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return LEAVES_F;
 	default: return STONE_F; // stone, cobble, ores, bedrock, lava

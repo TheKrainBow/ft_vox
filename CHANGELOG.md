@@ -1,5 +1,11 @@
 [next]
 
+Sound
+• Walking on grass now makes a soft footfall with a light, clear brushing sound. Sneaking is quieter, and footsteps match the surface underfoot more closely.
+• Landings sound heavier after longer falls and play even when you hold Space while sprinting.
+• Balanced footsteps, block sounds, swings, swimming and music so volume changes less between clips and biomes.
+• Underwater muffling and sound direction now follow the camera in third person.
+
 World
 • Water cools lava sources into obsidian and flowing lava into cobblestone with a hiss. Lava pouring down into water makes stone.
 • You can now walk and fly smoothly up to 5,000,000 blocks from spawn in either direction on each axis. A translucent blue wall appears as you approach the border.
