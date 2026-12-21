@@ -1,5 +1,9 @@
 [next]
 
+Controls
+• View and change gameplay keys and mouse buttons in Settings > Controls. Help shows your saved bindings.
+• Only operators and hosts see the shortcuts for world generation and time, marked “Operator only”.
+
 Armour
 • Right-click with armour in hand to put it on. If you’re already wearing that piece, it goes back into your hand.
 • Iron, gold and diamond armour each have their own shapes, textures and matching inventory icons.

@@ -607,7 +607,14 @@ void StoneEngine::pollServer()
 		if (type == net::Msg::VoiceSetup && net::decode(payload, voice))
 			_voiceChat.start(_audio, _world->link->peerAddress(), voice, _settings.microphone, _settings.micEnabled, glfwGetTime());
 		else if (type == net::Msg::Op && net::decode(payload, op))
+		{
 			_world->isOp = op.granted;
+			if (!operatorControls())
+			{
+				accelPlus = accelMinus = false;
+				if (!controls::allowed(_binding, false)) _binding = controls::Count;
+			}
+		}
 		else if (type == net::Msg::Chat && net::decode(payload, chat))
 		{
 			const World::ChatLine line{chat.name, chat.text, glfwGetTime(), chat.op};
@@ -823,6 +830,14 @@ void StoneEngine::applyMouseCapture()
 	_mouseCapture.apply(_window, glfwGetWindowAttrib(_window, GLFW_FOCUSED) && wantCapture());
 }
 
+void StoneEngine::releaseControls()
+{
+	if (_world) _world->player.releaseKeys();
+	accelPlus = accelMinus = _zoomHeld = _breakingBlocks = false;
+	_debugCombo = true;
+	_lastJumpPress = -1.0;
+}
+
 void StoneEngine::setScreen(Screen screen)
 {
 	_prevScreen = _screen;
@@ -832,10 +847,8 @@ void StoneEngine::setScreen(Screen screen)
 		_chatOpen = false;
 	if (screen != SCREEN_GAME && _inventoryOpen)
 		closeInventory();
-	if (_world)
-		_world->player.releaseKeys();
-	accelPlus = accelMinus = false;
-	_zoomHeld = false; // its release would arrive while menus take no game keys
+	_binding = controls::Count;
+	releaseControls();
 	applyMouseCapture();
 }
 
@@ -1809,7 +1822,7 @@ static std::string printMemory(size_t memory)
 	return std::to_string(memory) + "." + std::to_string(rest % 1000) + sizes[i];
 }
 
-static inline const char *onoff(bool v) { return v ? "(On)" : "(Off)"; }
+static inline const char *onoff(bool v) { return v ? " (On)" : " (Off)"; }
 
 std::vector<std::string> StoneEngine::debugLines()
 {
@@ -1844,43 +1857,167 @@ std::vector<std::string> StoneEngine::debugLines()
 	};
 }
 
+static std::string inputName(int key)
+{
+	if (controls::wheel(key)) return key == controls::WheelUp ? "Wheel up" : "Wheel down";
+	if (key <= GLFW_MOUSE_BUTTON_LAST)
+	{
+		if (key == GLFW_MOUSE_BUTTON_LEFT) return "Left mouse";
+		if (key == GLFW_MOUSE_BUTTON_RIGHT) return "Right mouse";
+		if (key == GLFW_MOUSE_BUTTON_MIDDLE) return "Middle mouse";
+		return "Mouse " + std::to_string(key + 1);
+	}
+	if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F25) return "F" + std::to_string(key - GLFW_KEY_F1 + 1);
+	if (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_EQUAL)
+	{
+		static const char *pad[] = {"0","1","2","3","4","5","6","7","8","9",".","/","*","-","+","Enter","="};
+		return std::string("Pad ") + pad[key - GLFW_KEY_KP_0];
+	}
+	switch (key)
+	{
+	case GLFW_KEY_SPACE: return "Space";
+	case GLFW_KEY_ESCAPE: return "Esc";
+	case GLFW_KEY_ENTER: return "Enter";
+	case GLFW_KEY_TAB: return "Tab";
+	case GLFW_KEY_BACKSPACE: return "Backspace";
+	case GLFW_KEY_INSERT: return "Insert";
+	case GLFW_KEY_DELETE: return "Delete";
+	case GLFW_KEY_RIGHT: return "Right";
+	case GLFW_KEY_LEFT: return "Left";
+	case GLFW_KEY_UP: return "Up";
+	case GLFW_KEY_DOWN: return "Down";
+	case GLFW_KEY_PAGE_UP: return "Page up";
+	case GLFW_KEY_PAGE_DOWN: return "Page down";
+	case GLFW_KEY_HOME: return "Home";
+	case GLFW_KEY_END: return "End";
+	case GLFW_KEY_CAPS_LOCK: return "Caps lock";
+	case GLFW_KEY_SCROLL_LOCK: return "Scroll lock";
+	case GLFW_KEY_NUM_LOCK: return "Num lock";
+	case GLFW_KEY_PRINT_SCREEN: return "Print screen";
+	case GLFW_KEY_PAUSE: return "Pause";
+	case GLFW_KEY_LEFT_SHIFT: return "Left Shift";
+	case GLFW_KEY_RIGHT_SHIFT: return "Right Shift";
+	case GLFW_KEY_LEFT_CONTROL: return "Left Ctrl";
+	case GLFW_KEY_RIGHT_CONTROL: return "Right Ctrl";
+	case GLFW_KEY_LEFT_ALT: return "Left Alt";
+	case GLFW_KEY_RIGHT_ALT: return "Right Alt";
+	case GLFW_KEY_LEFT_SUPER: return "Left Super";
+	case GLFW_KEY_RIGHT_SUPER: return "Right Super";
+	case GLFW_KEY_MENU: return "Menu";
+	}
+	const char *name = glfwGetKeyName(key, 0);
+	if (!name) return "Key " + std::to_string(key);
+	if (name[0] >= 'a' && name[0] <= 'z' && !name[1]) return std::string(1, char(name[0] - 'a' + 'A'));
+	return name;
+}
+
+static std::string bindingName(const controls::Bindings &bindings, int a)
+{
+	const std::string prefix = controls::chord(a) ? inputName(bindings.keys[controls::Debug]) + " + " : "";
+	return prefix + inputName(bindings.keys[a]);
+}
+
 std::vector<std::string> StoneEngine::helpLines()
 {
-	return {
-		"Help / Keybinds",
-		"",
-		"Esc: Pause menu",
-		"F7: Water state slice at feet",
-		"",
-		"W/A/S/D: Move",
-		"Space: Jump",
-		"Left Shift: Sneak / descend in flight",
-		std::string("Ctrl:  Sprinting ") + onoff(_world->player.isSprinting()),
-		"",
-		std::string("F3:     Debug Overlay ") + onoff(showDebugInfo),
-		"F3+S:   Reload shaders",
-		std::string("F3+T:   Sky tuning ") + onoff(_skyTuning),
-		std::string("H:      Help / Keybinds ") + onoff(showHelp),
-		std::string("F1:     UI ") + onoff(showUI),
-		std::string("F4:     Triangle Mesh ") + onoff(showTriangleMesh),
-		"F5:     Third person view (press again: from the front)",
-		std::string("F8:     Ores-only view ") + onoff(_world->chunkMgr.loader().oreView()),
-		std::string("F11:    Fullscreen ") + onoff(_isFullscreen),
-		std::string("Space x2: Fly (creative) ") + onoff(!_world->player.hasGravity()),
-		"Ctrl held while flying: fly where you look, fast",
-		"E:      Inventory",
-		"1-9 / Wheel: Toolbar slot",
-		"Enter:  Chat (/ for server commands, ops)",
-		std::string("F:      Player Light (10 blocks) ") + onoff(playerLightEnabled),
-		std::string("L:      Lighting ") + (fullBright ? "Full light" : "Natural sun/moon/shadows"),
-		std::string("M or ;: Mouse Capture ") + onoff(mouseCaptureToggle),
-		std::string("C:      Generation ") + onoff(_world->generationEnabled),
-		"",
-		"Mouse Left:  Hold to break blocks",
-		"Mouse Right: Place block",
-		"Mouse Middle: Pick block",
-		"Z (hold):    Zoom",
-	};
+	using namespace controls;
+	std::vector<std::string> lines{"Help / Keybinds"};
+	auto name = [&](int a) { return bindingName(_settings.bindings, a); };
+	for (int i = 0; i < Count; ++i)
+	{
+		if (!allowed(i, operatorControls())) continue;
+		if (i == Forward || i == Slot1)
+		{
+			const int last = i == Forward ? Right : Slot9;
+			std::string group = name(i);
+			while (i < last) group += " / " + name(++i);
+			lines.push_back(group + (last == Right ? ": Move" : ": Toolbar slots"));
+			continue;
+		}
+		std::string line = name(i) + ": " + list[i].label;
+		if (list[i].page == Operator) line += " (operator only)";
+		if (i == Jump) line += " (double tap to fly in creative)";
+		if (i == Sneak) line += " / quick move in inventory";
+		if (i == Sprint) line += onoff(_world->player.isSprinting());
+		if (i == Light) line += onoff(playerLightEnabled);
+		if (i == Lighting) line += onoff(fullBright);
+		if (i == Mesh) line += onoff(showTriangleMesh);
+		if (i == Ores) line += onoff(_world->chunkMgr.loader().oreView());
+		if (i == Sky) line += onoff(_skyTuning);
+		if (i == Hud) line += onoff(showUI);
+		if (i == Capture) line += onoff(mouseCaptureToggle);
+		if (i == Fullscreen) line += onoff(_isFullscreen);
+		if (i == Generation) line += onoff(_world->generationEnabled);
+		if (i == PauseTime) line += onoff(_world->pauseTime);
+		lines.push_back(line);
+	}
+	return lines;
+}
+
+void StoneEngine::drawControls()
+{
+	using namespace controls;
+	ClientSettings &p = _pendingSettings;
+	const float s = _ui.scale(), cx = _ui.width() * 0.5f;
+	auto y = [&](float pos) { return _ui.height() * 0.5f + (pos - 540.0f) * s; };
+	const float width = std::min(1340.0f * s, _ui.width() * 0.95f);
+	_ui.rect(cx - width/2, y(411), width, 399*s, glm::vec4(0, 0, 0, 0.35f));
+	const int count = serverTabVisible() ? Operator + 1 : Operator;
+	if (_controlPage >= count)
+	{
+		_controlPage = Movement;
+		_binding = Count;
+	}
+	const float tab = width / count;
+	for (int i = 0; i < count; ++i)
+	{
+		const float x = cx - width / 2 + (i + 0.5f) * tab;
+		if (_ui.button(std::string("controls.") + pages[i], pages[i], x, y(375), tab - 12*s, 48*s))
+			_controlPage = i;
+		if (_controlPage == i)
+			_ui.rect(x - tab/2 + 6*s, y(400), tab - 12*s, 3*s, glm::vec4(1));
+	}
+	if (_controlPage == Movement)
+	{
+		const float col = width / 3;
+		float percent = p.mouseSensitivity * 100.0f;
+		if (_ui.slider("settings.sensitivity", percent, ClientSettings::MIN_SENSITIVITY * 100.0f,
+			ClientSettings::MAX_SENSITIVITY * 100.0f, 5.0f,
+			[](float v) { return "Mouse sensitivity: " + std::to_string(int(std::lround(v))) + "%"; }, cx - col, y(443), col - 12*s, 48*s))
+			p.mouseSensitivity = percent / 100.0f;
+		_ui.slider("settings.fovEffects", p.fovEffects, 0.0f, 1.0f, 0.05f,
+			[](float v) { return "Movement FOV effects: " + std::to_string(int(std::lround(100 * v))) + "%"; },
+			cx, y(443), col - 12*s, 48*s);
+		_ui.slider("settings.sneakFov", p.sneakFov, 0.95f, 1.0f, 0.01f,
+			[](float v) { return "Sneaking FOV: " + std::to_string(int(std::lround(100 * v))) + "%"; },
+			cx + col, y(443), col - 12*s, 48*s);
+	}
+	else
+	{
+		const char *notes[] = {"", "Use a slot shortcut over an inventory item to swap it into the toolbar.",
+			"Esc always closes menus and chat.", "Hold the debug overlay key for shader reload and sky tuning.",
+			"Only operators and the game host can change these world settings."};
+		_ui.text(notes[_controlPage], cx, y(443), UI::REGULAR, 23*s, glm::vec4(1), UI::CENTER);
+	}
+	int n = 0;
+	for (int i = 0; i < Count; ++i)
+	{
+		if (list[i].page != _controlPage) continue;
+		const float x = cx + (n % 2 - 1) * width / 2, cy = y(505 + 55 * (n / 2));
+		const float bw = width * 0.20f;
+		_ui.text(list[i].label, x + 24*s, cy, UI::REGULAR, 25*s, glm::vec4(1));
+		const std::string value = _binding == i ? "Press input..." : bindingName(p.bindings, i);
+		const float bh = std::min(44*s, (bw - 16*s) / _ui.textWidth(value, UI::REGULAR, 42) * 100);
+		if (_ui.button(std::string("bind.") + list[i].id, value, x + width/2 - bw/2 - 24*s, cy, bw, bh))
+			_binding = i;
+		++n;
+	}
+	std::string hint = "Click a binding to change it. Occupied inputs swap.";
+	if (_binding != Count)
+		hint = _controlPage == Toolbar ? "Press a key, mouse button or scroll. Esc cancels."
+			: "Press a key or mouse button. Esc cancels.";
+	_ui.text(hint, cx - 140*s, y(850), UI::REGULAR, 23*s, glm::vec4(1), UI::CENTER);
+	if (_ui.button("controls.reset", "Reset bindings", cx + 330*s, y(850), 255*s, 48*s))
+		p.bindings = Bindings{};
 }
 
 void StoneEngine::drawTitle(const std::string &title, float y, float px)
@@ -2191,6 +2328,7 @@ void StoneEngine::openSettings()
 	_pendingServer = rules();
 	_settingsReturn = _screen;
 	_settingsTab = TAB_VIDEO;
+	_controlPage = controls::Movement;
 	_microphones = _audio.microphones();
 	setScreen(SCREEN_SETTINGS);
 }
@@ -2257,19 +2395,7 @@ void StoneEngine::drawSettings()
 		}
 	}
 	else if (_settingsTab == TAB_CONTROLS)
-	{
-		float percent = p.mouseSensitivity * 100.0f;
-		if (_ui.slider("settings.sensitivity", percent, ClientSettings::MIN_SENSITIVITY * 100.0f,
-			ClientSettings::MAX_SENSITIVITY * 100.0f, 5.0f,
-			[](float v) { return "Mouse sensitivity: " + std::to_string(int(std::lround(v))) + "%"; }, cx, row(0), rowW, rowH))
-			p.mouseSensitivity = percent / 100.0f;
-		_ui.slider("settings.fovEffects", p.fovEffects, 0.0f, 1.0f, 0.05f,
-			[](float v) { return "Movement FOV effects: " + std::to_string(int(std::lround(100 * v))) + "%"; },
-			cx, row(1), rowW, rowH);
-		_ui.slider("settings.sneakFov", p.sneakFov, 0.95f, 1.0f, 0.01f,
-			[](float v) { return "Sneaking FOV: " + std::to_string(int(std::lround(100 * v))) + "%"; },
-			cx, row(2), rowW, rowH);
-	}
+		drawControls();
 	else if (_settingsTab == TAB_SHADERS)
 	{
 		// Two columns of toggles, then MSAA: its list opens downward over the free space.
@@ -2384,7 +2510,7 @@ void StoneEngine::drawSettings()
 		}
 		if (_ui.button("settings.mic", std::string("Microphone: ") + (p.micEnabled ? "ON" : "OFF"), left, row(3), colW, rowH))
 			p.micEnabled = !p.micEnabled;
-		if (_ui.button("settings.ptt", p.pushToTalk ? "Push to talk (V)" : "Open mic", right, row(3), colW, rowH))
+		if (_ui.button("settings.ptt", p.pushToTalk ? "Push to talk (" + bindingName(p.bindings, controls::Talk) + ")" : "Open mic", right, row(3), colW, rowH))
 			p.pushToTalk = !p.pushToTalk;
 		std::string status;
 		switch (_voiceChat.status())
@@ -2447,7 +2573,7 @@ void StoneEngine::drawSettingsButtons()
 	const float bw = 320.0f * s, bh = 70.0f * s;
 	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
 	{
-		if (serverTabVisible() && _world->isOp)
+		if (serverTabVisible())
 			changeRules(_pendingServer);
 		applySettings(_pendingSettings);
 		setScreen(_settingsReturn);
@@ -5525,7 +5651,7 @@ void StoneEngine::drawSkyTuning()
 	const auto &fields = AtmosphereParams::fields();
 	const float x = _ui.width() - w - 20.0f * k, top = 80.0f * k;
 	_ui.rect(x - 10.0f * k, top - 50.0f * k, w + 20.0f * k, rowH * (fields.size() + 3) + 30.0f * k, glm::vec4(0, 0, 0, 0.6f));
-	_ui.text("Sky tuning (F3+T closes, F3+S reloads shaders)", x, top - 30.0f * k, UI::BOLD, 18.0f * k, glm::vec4(1));
+	_ui.text("Sky tuning (" + bindingName(_settings.bindings, controls::Sky) + " closes)", x, top - 30.0f * k, UI::BOLD, 18.0f * k, glm::vec4(1));
 	float y = top;
 	for (const AtmosphereParams::Field &f : fields)
 	{
@@ -5821,7 +5947,16 @@ void StoneEngine::renderOverlayAndUI()
 		drawTextLines(lines, 16.0f);
 	}
 	else if (showHelp)
-		drawTextLines(helpLines(), 20.0f);
+	{
+		const auto lines = helpLines();
+		const float step = std::min(21.0f, (_ui.height() - 10.0f) / (lines.size() + 1));
+		float width = 0;
+		for (const auto &line : lines)
+			width = std::max(width, _ui.textWidth(line, UI::MONO, step));
+		_ui.rect(0, 0, width + 16, step * (lines.size() + 0.5f), glm::vec4(0, 0, 0, 0.55f));
+		for (size_t i = 0; i < lines.size(); ++i)
+			_ui.textBaseline(lines[i], 8, (i + 1) * step, UI::MONO, step, glm::vec4(1));
+	}
 	else if (showDebugInfo)
 		drawTextLines(debugLines(), 20.0f);
 	if (!_menuWorld && !_world->chunkMgr.loader().oreView())
@@ -5844,7 +5979,7 @@ void StoneEngine::renderOverlayAndUI()
 	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _skyTuning)
 		drawSkyTuning();
-	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && glfwGetKey(_window, GLFW_KEY_TAB) == GLFW_PRESS)
+	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && controlHeld(controls::Players))
 		drawPlayerList();
 	drawLoadingCover();
 	drawMenus();
@@ -5964,7 +6099,7 @@ void StoneEngine::openChat(bool open)
 	_chatInput.reset();
 	if (open)
 	{
-		_world->player.releaseKeys();
+		releaseControls();
 		_ui.focus("chat");
 	}
 	applyMouseCapture();
@@ -6248,7 +6383,7 @@ void StoneEngine::updateAudio()
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
-	talk.talkKey = wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED) && glfwGetKey(_window, GLFW_KEY_V) == GLFW_PRESS;
+	talk.talkKey = wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED) && controlHeld(controls::Talk);
 	talk.threshold = _settings.micThreshold;
 	_voiceChat.update(_audio, talk, now);
 	for (Entity &e : _world->entities) // the mouths
@@ -6376,7 +6511,7 @@ void StoneEngine::update()
 	if (canMove) _world->player.updatePlayerDirection();
 	// Sprint flight: Ctrl held while flying goes where you look, fast.
 	_world->player.setFlyForward(!_world->player.hasGravity() && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-		&& glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS);
+		&& controlHeld(controls::Sprint));
 	perf::mark("placing");
 	if (canMove) _world->player.updateMovement();
 	updateZoom();
@@ -6432,7 +6567,7 @@ void StoneEngine::resetFrameBuffers()
 void StoneEngine::updateBlockBreaking()
 {
 	const bool held = wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
-		&& glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+		&& controlHeld(controls::Break);
 	const double now = glfwGetTime();
 	if (_world->gamemode == net::GameMode::SURVIVAL && _world->link)
 	{
@@ -6526,17 +6661,17 @@ void StoneEngine::breakTargetedBlock()
 	}
 }
 
-void StoneEngine::mouseButtonAction(int button, int action, int mods)
+void StoneEngine::mouseButtonAction(int button, int action, int)
 {
+	if (captureBinding(button, action)) return;
 	_ui.onMouseButton(button, action);
-	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
+	controlAction(button, action);
+}
+
+void StoneEngine::blockAction(controls::Action control, int action)
+{
+	if (control == controls::Break && action == GLFW_RELEASE)
 		_breakingBlocks = false;
-	if (_inventoryOpen)
-	{
-		if (action == GLFW_PRESS && (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT))
-			inventoryClick(button, mods & GLFW_MOD_SHIFT);
-		return;
-	}
 	// Only when mouse is captured (so clicks aren't for UI)
 	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
 		return;
@@ -6547,7 +6682,7 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 	const bool survival = _world->gamemode == net::GameMode::SURVIVAL;
 	glm::ivec3 tableHit;
 	BlockType station = AIR;
-	if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
+	if (control == controls::Break && action == GLFW_PRESS)
 	{
 		_breakingBlocks = true;
 		_nextBlockBreakTime = glfwGetTime() + BLOCK_BREAK_INTERVAL;
@@ -6558,19 +6693,19 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 			breakTargetedBlock();
 		startSwing(_world->entities[0]);
 	}
-	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && !(mods & GLFW_MOD_SHIFT)
+	else if (control == controls::Use && action == GLFW_PRESS && !controlHeld(controls::Sneak)
 		&& ((station = _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, tableHit)) == CRAFTING_TABLE
 			|| isFurnace(station)))
 	{
 		startSwing(_world->entities[0]);
 		openTable(tableHit, isFurnace(station)); // shift + right click places against it instead
 	}
-	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && piece != items::NO_PIECE)
+	else if (control == controls::Use && action == GLFW_PRESS && piece != items::NO_PIECE)
 	{
 		inventoryAction(inventory::ARMOR_SLOT + piece, inventory::KEY_1 + inv.selected);
 		startSwing(_world->entities[0]);
 	}
-	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && selectedBlock != AIR)
+	else if (control == controls::Use && action == GLFW_PRESS && selectedBlock != AIR)
 	{
 		// Ray origin and direction in WORLD space
 		glm::dvec3 origin = _world->camera.getWorldPosition();
@@ -6606,9 +6741,9 @@ void StoneEngine::mouseButtonAction(int button, int action, int mods)
 		// Start cooldown immediately to avoid a second place on the same frame
 		_world->player.setPlaceCd();
 	}
-	else if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_RELEASE)
+	else if (control == controls::Use && action == GLFW_RELEASE)
 		_world->player.setPlacing(false); // even with an empty hand: the last block may have just gone
-	else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS && !survival)
+	else if (control == controls::Pick && action == GLFW_PRESS && !survival)
 	{
 		// Ray origin and direction in WORLD space
 		glm::dvec3 origin = _world->camera.getWorldPosition();
@@ -6637,7 +6772,7 @@ void StoneEngine::mouseButtonCallback(GLFWwindow *window, int button, int action
 void StoneEngine::charCallback(GLFWwindow *window, unsigned int codepoint)
 {
 	StoneEngine *engine = static_cast<StoneEngine *>(glfwGetWindowUserPointer(window));
-	if (engine)
+	if (engine && !engine->_chatJustOpened)
 		engine->_ui.onChar(codepoint);
 }
 
@@ -6672,21 +6807,41 @@ void StoneEngine::reshape(GLFWwindow *window, int width, int height)
 		engine->reshapeAction(width, height);
 }
 
+bool StoneEngine::controlHeld(controls::Action a) const
+{
+	const int input = _settings.bindings.keys[a];
+	if (input <= GLFW_MOUSE_BUTTON_LAST) return glfwGetMouseButton(_window, input) == GLFW_PRESS;
+	return !controls::wheel(input) && glfwGetKey(_window, input) == GLFW_PRESS;
+}
+
+bool StoneEngine::captureBinding(int input, int action)
+{
+	if (_binding == controls::Count) return false;
+	if (action != GLFW_PRESS) return true;
+	if (input != GLFW_KEY_ESCAPE && controls::allowed(_binding, serverTabVisible()))
+	{
+		auto &bindings = _pendingSettings.bindings;
+		const auto other = bindings.find(input, true, controls::chord(_binding));
+		if (!bindings.bind(_binding, input))
+			_ui.toast("Cannot use that input here. Try a different key.");
+		else if (other != _binding && controls::allowed(other, serverTabVisible()))
+			_ui.toast(std::string("Swapped with ") + controls::list[other].label);
+	}
+	_binding = controls::Count;
+	return true;
+}
+
 void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 {
+	if (captureBinding(key, action)) return;
 	_ui.onKey(key, scancode, action, mods);
 	if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
 	{
-		if (_ui.closePopup())
-			return;
-		if (_chatOpen)
-			return openChat(false);
-		if (_inventoryOpen)
-			return closeInventory();
+		if (_ui.closePopup()) return;
+		if (_chatOpen) return openChat(false);
+		if (_inventoryOpen) return closeInventory();
 		if (_screen == SCREEN_SETTINGS)
-			setScreen(_settingsReturn); // Cancel
-		else if (_screen == SCREEN_GAME && _world->shown)
-			setScreen(SCREEN_PAUSE);
+			setScreen(_settingsReturn);
 		else if (_screen == SCREEN_PAUSE)
 			setScreen(SCREEN_GAME);
 		else if (_screen == SCREEN_WORLDS)
@@ -6700,69 +6855,111 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		}
 		else if (_screen == SCREEN_SERVER_EDIT)
 			setScreen(SCREEN_JOIN);
+		else if (_screen == SCREEN_GAME)
+			controlAction(key, action);
 		return;
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_F11)
+	controlAction(key, action);
+}
+
+void StoneEngine::controlAction(int input, int action)
+{
+	using namespace controls;
+	if (action == GLFW_REPEAT) return;
+	const auto &bindings = _settings.bindings;
+	const Action a = bindings.find(input, operatorControls());
+	const bool press = action == GLFW_PRESS;
+	const bool menu = _screen != SCREEN_GAME || _chatOpen || _inventoryOpen;
+	if (!menu && press && controlHeld(Debug))
+	{
+		const Action combo = bindings.find(input, false, true);
+		if (combo == Reload || combo == Sky)
+		{
+			_debugCombo = true;
+			if (combo == Reload)
+			{
+				const int failed = reloadShaderPrograms();
+				_ui.toast(failed ? std::to_string(failed) + " shader(s) failed: see the console" : "Shaders reloaded");
+			}
+			else
+			{
+				_skyTuning = !_skyTuning;
+				applyMouseCapture();
+			}
+			return;
+		}
+	}
+	// Keep F11 in menus without turning typed letters or UI clicks into fullscreen toggles.
+	if (a == Fullscreen && press && (!menu || input == GLFW_KEY_F11))
 	{
 		setFullscreen(!_isFullscreen);
 		_settings.fullscreen = _pendingSettings.fullscreen = _isFullscreen;
 		saveSettings();
-	}
-	// Menus take no game keys (text goes to the UI through the char callback).
-	if (_screen != SCREEN_GAME || _chatOpen)
 		return;
+	}
+	if (_screen != SCREEN_GAME || _chatOpen || !_world) return;
 	if (_inventoryOpen)
 	{
-		if (action == GLFW_PRESS && key == GLFW_KEY_E)
-			closeInventory();
-		else if (action == GLFW_PRESS && key >= GLFW_KEY_1 && key <= GLFW_KEY_9)
-			inventoryNumberKey(key - GLFW_KEY_1);
+		if (!press) return;
+		if (a == Inventory) closeInventory();
+		else if (a >= Slot1 && a <= Slot9) inventoryNumberKey(a - Slot1);
+		else if (a == Break || a == Use) inventoryClick(list[a].key, controlHeld(Sneak));
 		return;
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_E && _world->shown)
+	if (a == Count) return;
+	if (a == Debug)
+	{
+		if (press) _debugCombo = false;
+		else if (!_debugCombo)
+		{
+			showDebugInfo = !showDebugInfo;
+			if (showDebugInfo) showHelp = false;
+		}
+		return;
+	}
+	if (a == Break || a == Use || a == Pick) return blockAction(a, action);
+	if (a == Zoom) _zoomHeld = press;
+	if (a == Advance) accelPlus = press;
+	if (a == Rewind) accelMinus = press;
+	// Player's movement state uses the original GLFW codes as logical indices.
+	if (a >= Forward && a <= Sneak)
+		_world->player.keyAction(list[a].key, 0, action, 0);
+	if (!press) return;
+	if (a == Pause && _world->shown) return setScreen(SCREEN_PAUSE);
+	if (a == Inventory && _world->shown)
 	{
 		_inventoryOpen = true;
-		_world->player.releaseKeys();
-		_breakingBlocks = false;
+		releaseControls();
 		return applyMouseCapture();
 	}
-	if (action == GLFW_PRESS && (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) && _world->shown && _world->link)
-		return openChat(true);
-	if (action == GLFW_PRESS && key == GLFW_KEY_F)
-		playerLightEnabled = !playerLightEnabled;
-	if (action == GLFW_PRESS && key == GLFW_KEY_C)
+	if ((a == Chat || a == ChatAlt) && _world->shown && _world->link) return openChat(true);
+	if (a == Light) playerLightEnabled = !playerLightEnabled;
+	if (a == Generation || a == PauseTime)
 	{
 		net::Rules r = rules();
-		r.generation = !r.generation;
+		if (a == Generation) r.generation = !r.generation;
+		else r.pauseTime = !r.pauseTime;
 		changeRules(r);
 	}
-	if (key == GLFW_KEY_Z && action != GLFW_REPEAT)
-		_zoomHeld = action == GLFW_PRESS;
-	if (action == GLFW_PRESS && key == GLFW_KEY_SPACE && _world->gamemode == net::GameMode::CREATIVE)
+	if (a == Jump && _world->gamemode == net::GameMode::CREATIVE)
 	{
-		// Double Space: only this player; the Gravity rule (Settings > Server) is everyone's.
 		const double now = glfwGetTime();
-		if (now - _lastSpacePress < 0.3)
+		if (now - _lastJumpPress < 0.3)
 		{
 			_world->player.toggleGravity();
-			const bool flying = !_world->player.hasGravity();
-			_ui.toast(flying ? "You are now flying" : "You stopped flying");
-			_lastSpacePress = -1.0;
+			_ui.toast(_world->player.hasGravity() ? "You stopped flying" : "You are now flying");
+			_lastJumpPress = -1.0;
 		}
-		else
-			_lastSpacePress = now;
+		else _lastJumpPress = now;
 	}
-	if (action == GLFW_PRESS && key >= GLFW_KEY_1 && key <= GLFW_KEY_9)
-		selectSlot(key - GLFW_KEY_1);
-	if (action == GLFW_PRESS && key == GLFW_KEY_F4)
-		showTriangleMesh = !showTriangleMesh;
-	if (action == GLFW_PRESS && key == GLFW_KEY_F1)
-		showUI = !showUI;
-	if (action == GLFW_PRESS && key == GLFW_KEY_L)
-		fullBright = !fullBright;
-	if (action == GLFW_PRESS && key == GLFW_KEY_F7)
-		_showWaterDebug = !_showWaterDebug;
-	if (action == GLFW_PRESS && key == GLFW_KEY_F8 && _world->shown)
+	if (a >= Slot1 && a <= Slot9) selectSlot(a - Slot1);
+	if (a == Previous || a == Next)
+		selectSlot((_world->inventory.selected + (a == Previous ? -1 : 1) + net::TOOLBAR_SLOTS) % net::TOOLBAR_SLOTS);
+	if (a == Mesh) showTriangleMesh = !showTriangleMesh;
+	if (a == Hud) showUI = !showUI;
+	if (a == Lighting) fullBright = !fullBright;
+	if (a == Water) _showWaterDebug = !_showWaterDebug;
+	if (a == Ores && _world->shown)
 	{
 		auto& loader = _world->chunkMgr.loader();
 		const bool enabled = !loader.oreView();
@@ -6770,68 +6967,23 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 		_world->shadowCache.inited = false;
 		_ui.toast(enabled ? "Ores-only view on" : "Ores-only view off");
 	}
-	// F3+letter: the letter the layout types (A on AZERTY is GLFW_KEY_Q), as UI::onKey does.
-	const char *keyName = glfwGetKeyName(key, scancode);
-	const char letter = keyName && keyName[0] && !keyName[1] ? char(std::tolower((unsigned char)keyName[0])) : 0;
-	if (action == GLFW_PRESS && (letter == 's' || letter == 't') && glfwGetKey(_window, GLFW_KEY_F3) == GLFW_PRESS)
-	{
-		_f3Combo = true;
-		if (letter == 's')
-		{
-			const int failed = reloadShaderPrograms();
-			_ui.toast(failed ? std::to_string(failed) + " shader(s) failed: see the console" : "Shaders reloaded");
-		}
-		else
-		{
-			_skyTuning = !_skyTuning;
-			applyMouseCapture();
-		}
-		return; // not a move key
-	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_F3)
-		_f3Combo = false;
-	// On release, like Minecraft, so F3+key leaves the overlay as it was.
-	if (action == GLFW_RELEASE && key == GLFW_KEY_F3 && !_f3Combo)
-	{
-		showDebugInfo = !showDebugInfo;
-		if (showDebugInfo)
-			showHelp = false; // debug replaces help
-	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_H)
+	if (a == Help)
 	{
 		showHelp = !showHelp;
-		if (showHelp)
-			showDebugInfo = false; // help replaces debug
+		if (showHelp) showDebugInfo = false;
 	}
-	if (action == GLFW_PRESS && (key == GLFW_KEY_M || key == GLFW_KEY_SEMICOLON))
+	if (a == Capture || a == CaptureAlt)
 	{
 		mouseCaptureToggle = !mouseCaptureToggle;
 		applyMouseCapture();
 	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_F5) { // first person, behind, in front, first person
+	if (a == controls::Camera)
+	{
 		_frontView = _thirdPerson && !_frontView;
 		_thirdPerson = _frontView || !_thirdPerson;
 	}
-	if (action == GLFW_PRESS && (key == GLFW_KEY_P))
-	{
-		net::Rules r = rules();
-		r.pauseTime = !r.pauseTime;
-		changeRules(r);
-	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_F6) {
-		_gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
-	}
-	if (action == GLFW_PRESS && key == GLFW_KEY_LEFT_CONTROL && _world->player.hasGravity()) // flying: held (sprint flight)
-		_world->player.toggleSprint();
-	if (action == GLFW_PRESS && key == GLFW_KEY_KP_ADD)
-		accelPlus = true;
-	else if (action == GLFW_RELEASE && key == GLFW_KEY_KP_ADD)
-		accelPlus = false;
-	if (action == GLFW_PRESS && key == GLFW_KEY_KP_SUBTRACT)
-		accelMinus = true;
-	if (action == GLFW_RELEASE && key == GLFW_KEY_KP_SUBTRACT)
-		accelMinus = false;
-	_world->player.keyAction(key, scancode, action, mods);
+	if (a == Grid) _gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
+	if (a == Sprint && _world->player.hasGravity()) _world->player.toggleSprint();
 }
 
 void StoneEngine::keyPress(GLFWwindow *window, int key, int scancode, int action, int mods)
@@ -6925,7 +7077,7 @@ void StoneEngine::focusCallback(GLFWwindow* window, int focused)
 	engine->_resetTickClock = true;
 	// Key releases now go to another window: held keys would stay held.
 	if (!focused && engine->_world)
-		engine->_world->player.releaseKeys();
+		engine->releaseControls();
 	engine->_mouseCapture.apply(window, focused && engine->wantCapture());
 }
 
@@ -7690,7 +7842,7 @@ void StoneEngine::openTable(const glm::ivec3 &at, bool smelting)
 	if (smelting) _furnace.emplace();
 	else _furnace.reset();
 	_inventoryOpen = true;
-	_world->player.releaseKeys();
+	releaseControls();
 	_breakingBlocks = false;
 	applyMouseCapture();
 }
@@ -7764,13 +7916,21 @@ void StoneEngine::applyWelcome(const net::Welcome &welcome)
 
 void StoneEngine::scrollAction(double yoffset)
 {
+	if (yoffset && captureBinding(yoffset > 0 ? controls::WheelUp : controls::WheelDown, GLFW_PRESS)) return;
 	if (_screen != SCREEN_GAME || !_world || !_world->shown || _menuWorld || _chatOpen || _inventoryOpen)
 		return;
 	_scrollAccum += yoffset; // touchpads send fractions of a notch
 	const int steps = int(_scrollAccum);
 	_scrollAccum -= steps;
-	if (steps) // wheel down (negative): next slot to the right
-		selectSlot(((_world->inventory.selected - steps) % net::TOOLBAR_SLOTS + net::TOOLBAR_SLOTS) % net::TOOLBAR_SLOTS);
+	if (!steps) return;
+	const auto a = _settings.bindings.find(steps > 0 ? controls::WheelUp : controls::WheelDown, false);
+	if (a == controls::Previous || a == controls::Next)
+	{
+		const int delta = std::abs(steps % net::TOOLBAR_SLOTS) * (a == controls::Previous ? -1 : 1);
+		selectSlot((_world->inventory.selected + delta + net::TOOLBAR_SLOTS) % net::TOOLBAR_SLOTS);
+	}
+	else if (a >= controls::Slot1 && a <= controls::Slot9)
+		selectSlot(a - controls::Slot1);
 }
 
 void StoneEngine::scrollCallback(GLFWwindow *window, double xoffset, double yoffset)

@@ -5,8 +5,45 @@
 #include <iostream>
 #include <sstream>
 
+static void testControls()
+{
+	using namespace controls;
+	Bindings b;
+	assert(b.consistent());
+	for (int i = 0; i < Count; ++i) {
+		assert(b.find(list[i].key, true, chord(i)) == i);
+		assert(b.find(list[i].key, false, chord(i)) == (list[i].page == Operator ? Count : i));
+	}
+	assert(b.find(GLFW_KEY_C, false) == Count && b.find(GLFW_KEY_P, false) == Count);
+	assert(b.find(GLFW_KEY_KP_ADD, false) == Count && b.find(GLFW_KEY_KP_SUBTRACT, false) == Count);
+	assert(b.bind(PauseTime, GLFW_KEY_B));
+	assert(b.find(GLFW_KEY_B, false) == Count && b.find(GLFW_KEY_B, true) == PauseTime);
+	assert(b.bind(Jump, GLFW_MOUSE_BUTTON_MIDDLE));
+	assert(b.find(GLFW_KEY_SPACE, false) == Pick && b.find(GLFW_MOUSE_BUTTON_MIDDLE, false) == Jump);
+	assert(b.bind(Previous, WheelDown) && b.find(WheelUp, false) == Next);
+	assert(b.bind(Reload, GLFW_KEY_W) && b.find(GLFW_KEY_W, false) == Forward);
+	assert(b.find(GLFW_KEY_W, false, true) == Reload);
+	assert(!b.bind(Debug, GLFW_KEY_W) && !b.bind(Sky, b.keys[Debug]));
+	assert(!b.bind(Forward, WheelUp) && !b.bind(Jump, GLFW_KEY_ESCAPE));
+	assert(!b.bind(Use, GLFW_KEY_UNKNOWN) && !b.bind(Talk, GLFW_KEY_LAST + 1));
+	assert(b.consistent());
+
+	ClientSettings settings;
+	settings.bindings = b;
+	assert(settings != ClientSettings{});
+	std::stringstream saved;
+	settings.save(saved);
+	ClientSettings loaded;
+	loaded.load(saved);
+	assert(loaded == settings);
+	std::istringstream bad("bind.forward=9999\nbind.use=-1\nbind.jump=87\nbind.unknown=44\n");
+	loaded.load(bad);
+	assert(loaded == settings);
+}
+
 int main()
 {
+	testControls();
 	// Round trip keeps every value.
 	ClientSettings a;
 	a.fovEffects = 0.5f; a.sneakFov = 0.98f;

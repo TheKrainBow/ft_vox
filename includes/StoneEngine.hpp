@@ -236,8 +236,8 @@ class StoneEngine {
 		double _beltUntil = 0.0; // ...until then (put back a moment after the last hit)
 		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
 		int _previewW = 0, _previewH = 0;
-		double _lastSpacePress = -1.0;   // double Space: creative flight
-		bool _f3Combo = false;           // F3 was used with another key: its release keeps the overlay
+		double _lastJumpPress = -1.0;   // double jump: creative flight
+		bool _debugCombo = false;           // Debug was used with another key: its release keeps the overlay
 		// Physical sky: the sky for every direction, drawn each frame into a small texture
 		// (shaders/postProcess/skyView.frag) that the sky and the fog sample.
 		static constexpr int SKY_VIEW_W = 256, SKY_VIEW_H = 128;
@@ -412,10 +412,13 @@ class StoneEngine {
 		std::vector<std::string> _microphones; // Settings > Audio, listed when Settings opens
 		ClientSettings _pendingSettings;
 		int _settingsTab = TAB_VIDEO;
+		int _controlPage = controls::Movement;
+		int _binding = controls::Count;
+		bool operatorControls() const { return !_menuWorld && _world && (_world->server || _world->isOp); }
 		std::string _distanceText; // render distance typed in Settings, applied on Enter or focus loss
 		// Settings > Server: the host's world rules, edited until Apply.
 		net::Rules _pendingServer{};
-		bool serverTabVisible() const { return _settingsReturn == SCREEN_PAUSE && !_menuWorld && _world && _world->isOp; }
+		bool serverTabVisible() const { return _settingsReturn == SCREEN_PAUSE && operatorControls(); }
 		Screen _settingsReturn = SCREEN_MAIN;
 
 		// Time data
@@ -590,6 +593,12 @@ class StoneEngine {
 		void drawPlayerList();
 		void drawNameTags();
 		void drawSettingsButtons();
+		void drawControls();
+		bool captureBinding(int input, int action);
+		bool controlHeld(controls::Action a) const;
+		void controlAction(int input, int action);
+		void blockAction(controls::Action control, int action);
+		void releaseControls();
 		void drawVoiceHud();
 		void drawChat();
 		void loadItemIcons();

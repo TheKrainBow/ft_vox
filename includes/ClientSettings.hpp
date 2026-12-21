@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.hpp"
+#include "Controls.hpp"
 #include <algorithm>
 #include <fstream>
 #include <istream>
@@ -36,6 +37,7 @@ struct ClientSettings {
 	int flowerDistance = 12; // rings around the player where flowers and grass show
 	int leafDistance = 2; // rings around the player with see-through leaves; solid beyond (0: solid everywhere)
 	// Controls
+	controls::Bindings bindings;
 	float mouseSensitivity = 1.0f;
 	// Audio (0..1)
 	float masterVolume = 1.0f;
@@ -43,7 +45,7 @@ struct ClientSettings {
 	float effectsVolume = 1.0f;
 	float voiceVolume = 1.0f;
 	bool micEnabled = true;
-	bool pushToTalk = true;     // V held; else open mic over micThreshold
+	bool pushToTalk = true;     // talk key held; else open mic over micThreshold
 	float micThreshold = 0.05f; // RMS level 0..1
 	std::string microphone;     // device name; empty: the system's default
 	// Shaders
@@ -70,7 +72,7 @@ struct ClientSettings {
 	std::string lastServer;          // the Multiplayer screen's address
 
 	bool operator==(const ClientSettings &o) const {
-		return renderDistance == o.renderDistance && fov == o.fov && fovEffects == o.fovEffects && sneakFov == o.sneakFov && fullscreen == o.fullscreen
+		return bindings.keys == o.bindings.keys && renderDistance == o.renderDistance && fov == o.fov && fovEffects == o.fovEffects && sneakFov == o.sneakFov && fullscreen == o.fullscreen
 			&& vsync == o.vsync && lod == o.lod && lodDistance == o.lodDistance && simulationDistance == o.simulationDistance && lavaLightDistance == o.lavaLightDistance && flowerDistance == o.flowerDistance && leafDistance == o.leafDistance && mouseSensitivity == o.mouseSensitivity
 			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume
 			&& voiceVolume == o.voiceVolume && micEnabled == o.micEnabled && pushToTalk == o.pushToTalk
@@ -87,13 +89,22 @@ struct ClientSettings {
 	}
 
 	void load(std::istream &in) {
+		auto bindingsRead = bindings;
 		std::string line;
 		while (std::getline(in, line)) {
 			if (!line.empty() && line.back() == '\r') line.pop_back();
 			const size_t eq = line.find('=');
 			if (eq == std::string::npos) continue;
 			const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
-			if (key == "renderDistance") readInt(value, renderDistance, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE);
+			if (key.compare(0, 5, "bind.") == 0) {
+				for (int i = 0; i < controls::Count; ++i)
+					if (key.compare(5, std::string::npos, controls::list[i].id) == 0) {
+						int code = -1;
+						readInt(value, code, 0, GLFW_KEY_LAST);
+						if (controls::valid(i, code)) bindingsRead.keys[i] = code;
+					}
+			}
+			else if (key == "renderDistance") readInt(value, renderDistance, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE);
 			else if (key == "fovEffects") readFloat(value, fovEffects, 0.0f, 1.0f);
 			else if (key == "sneakFov") readFloat(value, sneakFov, 0.95f, 1.0f);
 			else if (key == "fov") readFloat(value, fov, MIN_FOV, MAX_FOV);
@@ -137,9 +148,13 @@ struct ClientSettings {
 			}
 		}
 		renderDistance = clampRenderDistance(renderDistance);
+		// Validate the full set together so swaps are independent of file order.
+		if (bindingsRead.consistent()) bindings = bindingsRead;
 	}
 
 	void save(std::ostream &out) const {
+		for (int i = 0; i < controls::Count; ++i)
+			out << "bind." << controls::list[i].id << "=" << bindings.keys[i] << "\n";
 		out << "renderDistance=" << renderDistance << "\n"
 			<< "fovEffects=" << fovEffects << "\n"
 			<< "sneakFov=" << sneakFov << "\n"
@@ -198,7 +213,7 @@ private:
 	}
 	static void readInt(const std::string &value, int &field, int lo, int hi) {
 		double v;
-		if (parse(value, v) && v == double(int(v)) && v >= lo && v <= hi) field = int(v);
+		if (parse(value, v) && v >= lo && v <= hi && v == double(int(v))) field = int(v);
 	}
 	static void readFloat(const std::string &value, float &field, float lo, float hi) {
 		double v;

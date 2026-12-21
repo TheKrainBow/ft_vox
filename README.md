@@ -44,7 +44,10 @@ Run
 - ./ft_vox <seed> 
   - Skips the menu and plays that seed (an integer in the int range).
  
-Basic Controls 
+Default controls
+
+Open Settings > Controls to change gameplay bindings. Click a binding, then press a key or mouse button. Toolbar actions also accept the mouse wheel. Choosing an occupied input swaps the two actions when possible. Esc cancels input capture. Apply saves the changes, and H opens Help with the current bindings.
+
 - Move: W / A / S / D 
 - Look: Mouse (toggle capture with M or ;) 
 - Jump: Space (with gravity on) 
@@ -52,7 +55,7 @@ Basic Controls
 - Fly up/down: Space / Left Shift (with gravity off) 
 - Sprint: Left Ctrl (toggle when gravity on; hold for fast fly when off) 
 - Swim: Space to rise; with sprint on, forward swims a front crawl that follows the mouse (dive or climb where you look)
-- Break / Place / Pick block: Mouse Left / Right / Middle (while flying, hold Middle to fly where you look at fast-fly speed) 
+- Break / Place / Pick block: Mouse Left / Right / Middle (pick block in creative)
 - Zoom: hold Z (a quarter of the FOV setting, like a spyglass)
 - Fullscreen: F11 
  
@@ -68,16 +71,18 @@ Toggles & Tools
 - Space twice (creative): Toggle flying (passes through blocks)
 - E: Creative inventory (click to pick an item, click a toolbar slot to put it; Shift-click moves across; 1-9 over an item puts it in that slot)
 - 1-9 or mouse wheel: Select a toolbar slot; mouse middle: pick the aimed block
-- C: Toggle world generation/streaming 
-- P: Pause day/night time update 
-- Numpad + / −: Accelerate or rewind time 
-- Esc: Pause menu (Resume, Settings, Back to menu, Quit Game) 
+- Esc: Pause menu (Resume, Settings, Back to menu, Quit Game)
+
+Only operators and hosts see the Operator only section while playing.
+- C toggles world generation.
+- P pauses or resumes the day/night cycle.
+- Hold Numpad + or − to advance or rewind time.
 
 Settings (main menu or pause menu; Apply saves to settings.cfg, Cancel or Esc drops the changes) 
 - Video: render distance (5-63 chunks), FOV, fullscreen, vsync, level of detail on/off and the distance (4-32 chunks) at which far blocks start doubling in size
-- Controls: mouse sensitivity 
+- Controls includes gameplay bindings, mouse sensitivity, and movement and sneak FOV effects.
 - Shaders: shadows, god rays, fog, water waves & reflection, foliage sway, chunk rise animation, MSAA 
-- Server (pause menu of a played world): pause time, gravity, generation, tick rate (1-100 ticks/s); reset with each new world 
+- Server (pause menu for operators and hosts): pause time, gravity, generation, tick rate (1-100 ticks/s); reset with each new world
  
 Notes 
 - The project links against OpenGL, GLU, GLEW and GLFW (see Makefile:4). GLM is header‑only. 
