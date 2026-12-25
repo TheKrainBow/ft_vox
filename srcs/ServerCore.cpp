@@ -1,7 +1,7 @@
 #include "ServerCore.hpp"
 #include "WorldPosition.hpp"
 #include "OceanUpdates.hpp"
-#include "Furnace.hpp"
+#include "InventoryActions.hpp"
 #include "Placement.hpp"
 #include "Lightning.hpp"
 #include "Utf8.hpp"
@@ -72,6 +72,7 @@ ServerCore::~ServerCore()
 void ServerCore::load()
 {
 	if (_config.saveDir.empty()) return;
+	_drops.load(_config.saveDir);
 	std::ifstream gravity(_config.saveDir + "/falling-blocks.txt");
 	_blockGravity.load(gravity);
 	// Only restore inventories at furnace positions present in the region edits.
@@ -121,6 +122,7 @@ void ServerCore::load()
 void ServerCore::save()
 {
 	if (_config.saveDir.empty()) return;
+	_drops.save(_config.saveDir);
 	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time,
 		_config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime, _config.defaultGameMode});
 	std::unordered_set<ivec2, ivec2_hash> regions;
@@ -248,6 +250,7 @@ void ServerCore::run()
 		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - furnaceTime);
 		furnaceTime += elapsed;
 		stepFurnaces(elapsed.count());
+		_drops.step(*_world, 1.0 / std::max<int>(1, _config.rules.tickRate));
 		{
 			std::lock_guard<std::mutex> lock(_pendingMutex);
 			for (auto &client : _pending) _clients.push_back(std::move(client));
@@ -347,6 +350,7 @@ void ServerCore::run()
 			client->conn->send(encode(FurnaceSync{p.x, p.y, p.z, _furnaces[p], client->clickSequence}));
 		}
 		sendFallingBlocks(falling);
+		syncDrops();
 		updateVoice();
 		if (Clock::now() >= nextSave) {
 			save();
@@ -485,12 +489,19 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		InventoryClick m;
 		if (!decode(payload, m)) return false;
 		const auto station = openStation(client);
-		if (isFurnace(station)) {
-			const auto p = *client.table;
-			if (furnace::click(client.inventory, _furnaces[p], m.slot, m.action))
-				_activeFurnaces.insert(p);
-		} else
-			inventory::click(client.inventory, m.slot, m.action, client.gamemode == GameMode::CREATIVE, station == CRAFTING_TABLE);
+		auto *oven = isFurnace(station) ? &_furnaces[*client.table] : nullptr;
+		inventory::Screen screen{client.inventory, client.gamemode == GameMode::CREATIVE, station == CRAFTING_TABLE, oven};
+		Slot dropped;
+		const bool dropping = m.action == inventory::DROP_ONE || m.action == inventory::DROP_STACK;
+		if ((!dropping || (client.hasState && std::abs(client.state.position.y) < 1e7)) && screen.apply(m, dropped)) {
+			if (oven) _activeFurnaces.insert(*client.table);
+			if (dropped.count) {
+				const double yaw = glm::radians(double(client.state.headYaw)), pitch = glm::radians(double(client.state.headPitch));
+				const glm::dvec3 dir(-std::cos(pitch) * std::sin(yaw), std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+				_drops.toss(playerEye(client.state), dir, dropped);
+				client.throwPending = true;
+			}
+		}
 		if (m.action == inventory::CLOSE) client.table.reset();
 		client.clickSequence = m.sequence;
 		syncInventory(client); // also when refused: the client's guess is replaced
@@ -635,6 +646,11 @@ void ServerCore::onState(Client &client, EntityState state)
 			return;
 		}
 	}
+	state.flags &= ~EntityState::FLAG_THROW;
+	if (client.throwPending) {
+		state.flags |= EntityState::FLAG_THROW;
+		client.throwPending = false;
+	}
 	client.state = state;
 	client.hasState = true;
 	client.stateTime = now;
@@ -732,9 +748,8 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 }
 
 // Survival breaking: each block hit gains 1 / (breakSeconds x tick rate) per player
-// hitting it each tick; at 1 it breaks and the first of them gets the drop. Nobody
-// hits it any more: its progress is gone. Stages go to the column's subscribers.
-// shortcut: plants and cacti that fall with it (dropUnsupported) drop nothing.
+// hitting it each tick. The first hitter's tool determines the world drop.
+// Progress ends when nobody hits it. Stages go to the column's subscribers.
 void ServerCore::stepBreaks()
 {
 	std::unordered_map<ivec3, std::vector<Client *>, ivec3_hash> hitters;
@@ -774,7 +789,7 @@ void ServerCore::stepBreaks()
 		FurnaceState contents;
 		if (isFurnace(block)) contents = _furnaces[p];
 		edit(p, AIR);
-		dropUnsupported(p);
+		dropUnsupported(p, true);
 		progress(p, BreakProgress::NONE);
 		_breaks.erase(p);
 		Client *first = *std::min_element(who.begin(), who.end(),
@@ -787,11 +802,10 @@ void ServerCore::stepBreaks()
 		const uint8_t drop = inventory::canHarvest(block, id) ? inventory::dropOf(block) : uint8_t(AIR);
 		const int uses = inventory::wearOf(block, id);
 		inventory::wear(tool, uses, belt >= 0);
-		if (drop != uint8_t(AIR))
-			inventory::add(first->inventory, drop, 1); // full: lost
+		if (drop != uint8_t(AIR)) _drops.mined(p, inventory::item(drop));
 		for (const Slot &s : contents.slots)
-			if (!inventory::empty(s)) inventory::add(first->inventory, s);
-		if (drop != uint8_t(AIR) || uses || isFurnace(block)) syncInventory(*first);
+			if (!inventory::empty(s)) _drops.mined(p, s);
+		if (uses) syncInventory(*first);
 	}
 }
 
@@ -817,14 +831,18 @@ void ServerCore::sendToColumn(ivec2 c, const std::vector<uint8_t> &bytes)
 
 // Side effects of a break: a cactus column or a plant above it loses its support
 // (plants stand only on sand, dirt, grass or cactus, so no need to know what broke).
-void ServerCore::dropUnsupported(ivec3 broken)
+void ServerCore::dropUnsupported(ivec3 broken, bool survival)
 {
 	ivec3 q = broken + ivec3(0, 1, 0);
 	const BlockType above = _world->getBlock(q);
-	if (above == CACTUS)
-		for (; _world->getBlock(q) == CACTUS; ++q.y) edit(q, AIR);
-	else if (isFlower(above) && !isVine(above) && !oceanDecoration(above))
+	auto remove = [&] {
 		edit(q, AIR);
+		if (survival) _drops.mined(q, inventory::item(inventory::dropOf(above)));
+	};
+	if (above == CACTUS)
+		for (; _world->getBlock(q) == CACTUS; ++q.y) remove();
+	else if (isFlower(above) && !isVine(above) && !oceanDecoration(above))
+		remove();
 }
 
 void ServerCore::edit(ivec3 p, BlockType block)
@@ -880,6 +898,27 @@ void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cel
 		Edits m{c.x, c.y, version, {}};
 		m.cells.assign(cells.begin() + i, cells.begin() + std::min(cells.size(), i + PER_MESSAGE));
 		client.conn->send(encode(m));
+	}
+}
+
+void ServerCore::syncDrops()
+{
+	for (auto &c : _clients)
+		if (c->joined && c->hasState && _drops.collect(c->state.position, c->inventory)) syncInventory(*c);
+	for (auto &c : _clients) {
+		if (!c->joined || !c->hasState) continue;
+		auto visible = _drops.visible(c->state.position);
+		if (visible == c->lastDrops) continue; // settled piles need no traffic
+		c->lastDrops = std::move(visible);
+		ItemDrops batch;
+		auto it = c->lastDrops.begin();
+		do {
+			const auto end = it + std::min<ptrdiff_t>(4096, c->lastDrops.end() - it);
+			batch.instances.assign(it, end);
+			c->conn->send(encode(batch));
+			batch.first = false;
+			it = end;
+		} while (it != c->lastDrops.end());
 	}
 }
 

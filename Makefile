@@ -60,6 +60,7 @@ SRC_NAME	=	stb_truetype.cpp		\
 				ServerChunks.cpp		\
 				ServerCore.cpp			\
 				FallingBlocks.cpp			\
+				DroppedItems.cpp			\
 				WorldSave.cpp			\
 				Net.cpp					\
 				Ocean.cpp				\
@@ -94,7 +95,7 @@ DEBUG_OBJ	=	$(addprefix $(DEBUG_OBJ_PATH), $(OBJ_NAME))
 
 # Headless dedicated server: generation only, no GLFW/GL (docs/adr/0001-multiplayer.md).
 SERVER_NAME		=	ft_vox_server
-SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o FallingBlocks.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o Ocean.o SurfaceTerrain.o \
+SERVER_OBJ_NAME	=	server_main.o ServerChunks.o ServerCore.o FallingBlocks.o DroppedItems.o VoiceRelay.o WorldSave.o Net.o Chunk.o SubChunk.o NoiseGenerator.o Ocean.o SurfaceTerrain.o \
 					SplineInterpolator.o Noise3DGenerator.o CaveGenerator.o \
 					CaveWaterGenerator.o LavaGenerator.o OreGenerator.o ThreadPool.o Chrono.o
 SERVER_OBJ		=	$(addprefix $(OBJ_PATH), $(SERVER_OBJ_NAME))
@@ -908,3 +909,10 @@ test-furnace: | deps
 	$(CC) $(CFLAGS) $(INCLUDES) tests/furnace.cpp -o /tmp/ft_vox-furnace-test
 	/tmp/ft_vox-furnace-test
 test: test-furnace
+
+.PHONY: test-dropped-items
+test-dropped-items: $(OBJ_PATH)DroppedItems.o $(OBJ_PATH)WorldSave.o | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/dropped_items.cpp $^ -o /tmp/ft_vox-dropped-items-test
+	/tmp/ft_vox-dropped-items-test
+
+test: test-dropped-items

@@ -102,7 +102,6 @@ inline bool click(net::Inventory &inv, net::FurnaceState &f, uint8_t slot, uint8
 	auto &s = f.slots[slot - INPUT];
 	const uint8_t before = s.block;
 	const bool key = action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS;
-	if (key && !empty(inv.cursor)) return false;
 	auto &other = key ? inv.slots[action - KEY_1] : inv.cursor;
 	if (action == SHIFT) {
 		if (empty(s)) return false;

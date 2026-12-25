@@ -78,6 +78,8 @@ public:
 	// (StoneEngine::updatePlayerEntity); remote players and mobs come after it.
 	std::vector<Entity> entities{Entity{}};
 	std::vector<net::FallingBlocks::Instance> fallingBlocks;
+	std::vector<net::ItemDrops::Instance> drops;
+	double dropSnapshotTime = 0;
 	double fallingSnapshotTime = 0.0;
 	float fallingFraction(double now) const { return std::clamp(float((now - fallingSnapshotTime) * tickRate), 0.0f, 1.0f); }
 

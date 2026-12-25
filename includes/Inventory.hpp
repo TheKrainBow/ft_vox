@@ -24,9 +24,10 @@ enum Action : uint8_t {
 	LEFT,   // pick up, put down, merge or swap
 	RIGHT,  // pick up half, or put down one
 	SHIFT,  // move the stack across (toolbar <-> storage, craft -> slots, armour); a stack off the grid
-	DELETE, // creative tab: shift-click empties a toolbar slot (creative only)
+	DELETE, // explicit creative deletion only
 	CLOSE,  // screen closed: the craft grid and the mouse go back into the slots
 	KEY_1,  // KEY_1 + n (0..8): swap with toolbar slot n
+	DROP_ONE = KEY_1 + net::TOOLBAR_SLOTS, DROP_STACK, CLONE, DRAG_LEFT, DRAG_RIGHT, FILL, GATHER, TRANSFER_ALL
 };
 
 // Every block but air, in block_types order.
@@ -173,15 +174,15 @@ inline void consumeCraft(net::Inventory &inv)
 		if (!empty(s) && --s.count == 0) s = {};
 }
 
-// The craft grid and the mouse back into the slots; what does not fit is lost.
+// The craft grid and the mouse back into the slots; overflow stays available on reopening.
 inline void close(net::Inventory &inv)
 {
-	for (net::Slot &s : inv.craft) {
-		if (!empty(s)) add(inv, s);
-		s = {};
-	}
-	if (!empty(inv.cursor)) add(inv, inv.cursor);
-	inv.cursor = {};
+	auto putBack = [&](net::Slot &s) {
+		if (!empty(s)) s.count = uint8_t(add(inv, s));
+		if (!s.count) s = {};
+	};
+	for (auto &s : inv.craft) putBack(s);
+	putBack(inv.cursor);
 }
 
 inline bool cursorClick(net::Slot &s, net::Slot &cursor, uint8_t action)
@@ -209,11 +210,25 @@ inline bool cursorClick(net::Slot &s, net::Slot &cursor, uint8_t action)
 			s = cursor;
 			s.count = uint8_t(had + 1);
 			if (--cursor.count == 0) cursor = {};
-		} else
-			std::swap(cursor, s);
+		} else return false;
 		return true;
 	default: return false;
 	}
+}
+
+// Creative catalog slots are virtual. Preserve a different item before
+// replacing it, or refuse the operation if there is nowhere for it to go.
+inline bool creativeStack(net::Inventory &inv, net::Slot &dest, net::Slot source)
+{
+	if (!empty(dest) && !same(dest, source)) {
+		auto trial = inv;
+		const int first = &dest == &inv.cursor ? 0 : net::TOOLBAR_SLOTS;
+		if (add(trial, dest, first)) return false;
+		inv = trial;
+	}
+	source.count = uint8_t(stackOf(source.block));
+	dest = source;
+	return true;
 }
 
 // One click of the inventory screen (slot and action above). False: not allowed
@@ -231,15 +246,15 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 		if (!creative || action == DELETE || cell >= int(gridItems().size())) return false;
 		const uint8_t id = gridItems()[size_t(cell)];
 		if (action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS)
-			inv.slots[action - KEY_1] = item(id, stackOf(id));
+			return creativeStack(inv, inv.slots[action - KEY_1], item(id));
 		else if (action == SHIFT)
-			cursor = item(id, stackOf(id));
+			return creativeStack(inv, cursor, item(id));
 		else if (empty(cursor))
 			cursor = item(id);
 		else if (same(cursor, item(id)))
 			cursor.count = uint8_t(std::min(stackOf(id), cursor.count + 1));
 		else
-			cursor = {}; // dropped on the grid: deleted
+			return false; // a catalog cell cannot take the held stack
 		return true;
 	}
 	if (slot == CRAFT_OUTPUT) {
@@ -253,6 +268,13 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 				inv = trial;
 				consumeCraft(inv);
 			}
+			return true;
+		}
+		if (action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS) {
+			auto &dest = inv.slots[action - KEY_1];
+			if (!empty(dest) && (!same(dest, result) || dest.count + result.count > stackOf(result.block))) return false;
+			cursorClick(dest, result, LEFT);
+			consumeCraft(inv);
 			return true;
 		}
 		if (action != LEFT && action != RIGHT) return false;
@@ -269,10 +291,11 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 			b = {};
 			return true;
 		}
-		if (action != LEFT && action != RIGHT) return false;
-		if (!empty(cursor) && beltSlotOf(cursor.block) != slot - BELT_SLOT) return false;
-		if (empty(cursor) && empty(b)) return false;
-		std::swap(cursor, b);
+		const bool key = action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS;
+		if (!key && action != LEFT && action != RIGHT) return false;
+		auto &other = key ? inv.slots[action - KEY_1] : cursor;
+		if (empty(other) ? empty(b) : beltSlotOf(other.block) != slot - BELT_SLOT) return false;
+		std::swap(other, b);
 		return true;
 	}
 	if (slot >= ARMOR_SLOT && slot < ARMOR_SLOT + net::ARMOR_SLOTS) {
@@ -321,7 +344,7 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 		s = {};
 		return true;
 	default:
-		if (action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS && empty(cursor)) {
+		if (action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS) {
 			std::swap(s, inv.slots[action - KEY_1]);
 			return true;
 		}
@@ -388,7 +411,7 @@ inline float breakSeconds(BlockType block, uint8_t held = 0)
 	if (r.hardness <= 0.0f) return r.hardness;
 	const items::ToolKind kind = items::toolKind(held);
 	float speed = 1.0f;
-	if (kind == r.tool) speed = kind == items::SWORD ? 1.5f : items::TOOL_SPEED[items::toolTier(held)];
+	if (kind != items::NO_TOOL && kind == r.tool) speed = kind == items::SWORD ? 1.5f : items::TOOL_SPEED[items::toolTier(held)];
 	return r.hardness * (canHarvest(block, held) ? 1.5f : 5.0f) / speed;
 }
 

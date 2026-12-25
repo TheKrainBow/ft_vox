@@ -59,6 +59,8 @@ int main()
 	// Put the falling blocks' top edges inside a pixel, between MSAA samples.
 	const int x0 = int(origin.x), z0 = int(origin.z) - 2;
 	renderer.renderFallingBlocks({{x0,z0,3,1,SAND}, {x0+2,z0,3,1,GRAVEL}, {x0+3,z0,1,1,SAND}}, 0.5f, {}, origin);
+	const auto p = glm::dvec3(origin) + glm::dvec3(1.5, 3.5, -2);
+	renderer.renderDrops({{p, {}, SAND}, {p + glm::dvec3(2,0,0), {2,0,0}, SAND}}, 0.5f, {}, origin);
 	glEnable(GL_MULTISAMPLE);
 	glUniform1i(worldPass, GL_FALSE);
 	auto pixel = [](int x, int y) {
@@ -73,6 +75,8 @@ int main()
 			if (std::equal(color.begin(), color.begin() + 3, image.begin() + i)) return true;
 		return false;
 	};
+	assert(contains(SAND, pixel(30, 70)) && contains(SAND, pixel(50, 70)));
+	assert(pixel(26, 70)[0] == 0 && pixel(34, 70)[0] == 0 && pixel(70, 70)[0] == 0);
 	assert(sand != gravel && contains(SAND, sand) && contains(GRAVEL, gravel));
 	assert(pixel(70, 30) == sand && pixel(10, 30)[0] == 0);
 	assert(pixel(30, 20)[3] == 0 && pixel(50, 20)[3] == 0);

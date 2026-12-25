@@ -9,6 +9,15 @@ static void testControls()
 {
 	using namespace controls;
 	Bindings b;
+	assert(b.find(GLFW_KEY_Q, false) == Drop);
+	DropRepeat repeat;
+	repeat.start(2, 5, 0);
+	assert(!repeat.due(2, 5, 0.21) && repeat.due(2, 5, 0.22));
+	assert(!repeat.due(2, 5, 0.29) && repeat.due(2, 5, 0.31));
+	assert(repeat.due(2, 5, 2) && !repeat.due(2, 5, 2));
+	assert(!repeat.due(3, 5, 3) && !repeat.due(2, 5, 4));
+	repeat.start(2, 5, 5);
+	assert(!repeat.due(2, 6, 6));
 	assert(b.consistent());
 	for (int i = 0; i < Count; ++i) {
 		assert(b.find(list[i].key, true, chord(i)) == i);

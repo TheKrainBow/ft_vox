@@ -41,6 +41,7 @@ struct Entity {
 	float kickAmount = 0.0f;  // leg flutter while swimming up
 	float swimPhase = 0.0f;
 	float voice = 0.0f;       // loudness of what they say now, 0..1 (the mouth)
+	double throwMouthUntil = 0.0;
 	uint8_t held = 0;         // block or item in the right hand (Items.hpp), 0: none
 	uint8_t belt[3] = {};     // pickaxe, axe, shovel on the belt
 	uint8_t back = 0;         // sword on the back
@@ -113,6 +114,18 @@ inline int mouthFrame(float voice, int frames)
 	if (frames < 2 || voice < MOUTH_QUIET) return 0;
 	const float k = std::clamp((voice - MOUTH_QUIET) / (MOUTH_LOUD - MOUTH_QUIET), 0.0f, 1.0f);
 	return 1 + std::min(frames - 2, int(k * float(frames - 1)));
+}
+
+inline void startThrow(Entity &e, double now)
+{
+	e.throwMouthUntil = now + 0.22;
+}
+
+inline int mouthFrame(const Entity &e, int frames, double now)
+{
+	// Open immediately, then ease back to the current speech pose.
+	const float amount = float(std::clamp((e.throwMouthUntil - now) / 0.1, 0.0, 1.0));
+	return mouthFrame(std::max(e.voice, amount * MOUTH_LOUD), frames);
 }
 
 // Procedural walk: limbs swing with the horizontal speed, the body turns toward

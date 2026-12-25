@@ -28,6 +28,7 @@ public:
 	// of the view, swinging with e.swing and bobbing with the walk. Same program state as render.
 	void renderFirstPerson(const Entity &e, const glm::mat4 &viewRot, const glm::mat4 &projection, const glm::vec3 &cameraPos);
 	void renderFallingBlocks(const std::vector<net::FallingBlocks::Instance> &blocks, float fraction, const glm::vec3 &camera, const glm::vec3 &origin);
+	void renderDrops(const std::vector<net::ItemDrops::Instance> &drops, float fraction, const glm::vec3 &camera, const glm::vec3 &origin);
 	GLuint program() const { return _program; }
 
 	// 16x16 RGBA of an item (face 0) or of a block's top, side and bottom (faces 0, 1, 2);
@@ -56,6 +57,8 @@ private:
 		std::vector<ArmorPart> pieces[net::ARMOR_SLOTS];
 	};
 	std::vector<ArmorSet> _armor;
+	using Batches = std::unordered_map<uint8_t, std::vector<glm::vec3>>;
+	void renderInstances(const Batches &batches, const glm::mat4 &transform);
 	GLuint _fallingInstances = 0;
 	bool loadModel(const std::string &path, GpuModel &out);
 	static FaceSheet loadFaceSheet(const std::string &path);

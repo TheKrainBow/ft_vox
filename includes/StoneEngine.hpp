@@ -229,6 +229,20 @@ class StoneEngine {
 		// Inventory (E): survival screen (armor, preview, 2x2 craft, slots), or in
 		// creative the creative grid with a tab to the survival one.
 		bool _inventoryOpen = false;
+		controls::DropRepeat _dropRepeat;
+		void repeatDrop();
+		struct InventoryDrag {
+			int button = -1, start = -1, count = 0;
+			uint64_t visited = 0;
+			net::Slot cursor{};
+			bool cloned = false;
+		} _drag;
+		struct InventoryPress {
+			double time = -1;
+			int slot = -1;
+			bool shift = false;
+			net::Slot stack{};
+		} _lastPress;
 		bool _survivalTab = false; // creative: the survival tab is shown
 		std::optional<glm::ivec3> _tableOpen; // open crafting table or furnace
 		std::optional<net::FurnaceState> _furnace;
@@ -611,8 +625,9 @@ class StoneEngine {
 		int inventoryHit() const;
 		int inventoryTabHit() const;
 		net::Slot inventorySlot(int id) const;
-		void inventoryClick(int button, bool shift);
-		void inventoryAction(uint8_t slot, uint8_t action);
+		void inventoryClick(int button, bool shift, bool press);
+		void visitInventorySlot();
+		void inventoryAction(uint8_t slot, uint8_t action, uint64_t visited = 0, net::Slot match = {});
 		void inventoryNumberKey(int index);
 		void consumeHeld();
 		void drawCount(const net::Slot &slot, float x, float y, float size);

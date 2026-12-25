@@ -42,8 +42,11 @@ int main() {
 	assert(inv2.inventory.slots[35] == inv.inventory.slots[35] && inv2.inventory.slots[0] == Slot{}
 		&& inv2.inventory.craft[3] == inv.inventory.craft[3] && inv2.inventory.cursor == inv.inventory.cursor
 		&& inv2.inventory.selected == 8 && inv2.sequence == 77);
-	InventoryClick click = roundTrip(InventoryClick{40, 2, 9});
+	InventoryClick click = roundTrip(InventoryClick{40, 2, 9, 1ull << 54, {6, 2, 17}});
 	assert(click.slot == 40 && click.action == 2 && click.sequence == 9);
+	assert(click.visited == (1ull << 54) && click.match.damage == 17);
+	ItemDrops drops{false, {{{-4999999.123, 20.25, 30}, {0.01f, -0.5f, 0}, 129}}};
+	assert(!roundTrip(drops).first && roundTrip(drops).instances == drops.instances);
 	assert(roundTrip(SelectSlot{4}).slot == 4 && roundTrip(GameModeSet{1}).mode == 1);
 	BreakStart bs = roundTrip(BreakStart{-5, 70, 1 << 20});
 	assert(bs.x == -5 && bs.y == 70 && bs.z == 1 << 20);

@@ -231,6 +231,13 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 		p.inventory.belt[i].count = p.inventory.belt[i].block ? 1 : 0;
 		word("beltDamage" + std::to_string(i), p.inventory.belt[i].damage);
 	}
+	for (int i = 0; i <= net::CRAFT_SLOTS; ++i) {
+		auto &s = i == net::CRAFT_SLOTS ? p.inventory.cursor : p.inventory.craft[i];
+		const auto key = "overflow" + std::to_string(i);
+		byte(key, s.block);
+		byte(key + "count", s.count);
+		word(key + "damage", s.damage);
+	}
 	byte("selected", p.inventory.selected);
 	if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) || !std::isfinite(p.position.z)) return std::nullopt;
 	return p;
@@ -249,6 +256,13 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 		out << "armor" << i << "=" << int(p.inventory.armor[i].block) << "\narmorDamage" << i << "=" << p.inventory.armor[i].damage << "\n";
 	for (int i = 0; i < net::BELT_SLOTS; ++i)
 		out << "belt" << i << "=" << int(p.inventory.belt[i].block) << "\nbeltDamage" << i << "=" << p.inventory.belt[i].damage << "\n";
+	for (int i = 0; i <= net::CRAFT_SLOTS; ++i) {
+		const auto &s = i == net::CRAFT_SLOTS ? p.inventory.cursor : p.inventory.craft[i];
+		if (!s.count) continue;
+		const auto key = "overflow" + std::to_string(i);
+		out << key << "=" << int(s.block) << "\n" << key << "count=" << int(s.count)
+			<< "\n" << key << "damage=" << s.damage << "\n";
+	}
 	out << "selected=" << int(p.inventory.selected) << "\n";
 	return writeFile((fs::path(dir) / "players" / (username + ".cfg")).string(), out.str());
 }

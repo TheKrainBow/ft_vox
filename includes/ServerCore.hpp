@@ -10,6 +10,7 @@
 #include "Protocol.hpp"
 #include "ServerChunks.hpp"
 #include "FallingBlocks.hpp"
+#include "DroppedItems.hpp"
 #include "VoiceRelay.hpp"
 #include <atomic>
 #include <chrono>
@@ -104,6 +105,8 @@ private:
 		bool host = false, op = false, joined = false, hasState = false;
 		bool awaitingSpawn = false;
 		bool sawFallingBlocks = false;
+		bool throwPending = false;
+		std::vector<net::ItemDrops::Instance> lastDrops;
 		bool statusQuery = false; // asked the server list's status: not logged
 		uint32_t id = 0;
 		std::string name;
@@ -143,6 +146,8 @@ private:
 	std::unordered_map<ivec3, Break, ivec3_hash> _breaks; // blocks players are hitting
 	uint64_t _tick = 0;
 	BlockGravity _blockGravity;
+	DroppedItems _drops;
+	void syncDrops();
 	void recordChange(ivec3 pos, BlockType block);
 	void sendFallingBlocks(const BlockGravity::Snapshot &snapshot);
 	std::mutex _pendingMutex;
@@ -216,7 +221,7 @@ private:
 	void sendToColumn(ivec2 column, const std::vector<uint8_t> &bytes);
 	void retryDeferred(Client &client);
 	void edit(ivec3 pos, BlockType block); // applies it and queues it for subscribers
-	void dropUnsupported(ivec3 broken);
+	void dropUnsupported(ivec3 broken, bool survival = false);
 	void sendEdits(Client &client, ivec2 column, const std::vector<net::Edits::Cell> &cells);
 	void updateCenters();
 	void flushEdits();

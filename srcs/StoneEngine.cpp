@@ -9,7 +9,7 @@
 #include "Reveal.hpp"
 #include "Seed.hpp"
 #include "stb_image.h"
-#include "Furnace.hpp"
+#include "InventoryActions.hpp"
 
 #include <iomanip>
 
@@ -265,6 +265,8 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_voiceChat.stop(_audio);
 	// Render state carried from the previous world.
 	_breakingBlocks = false;
+	_drag = {};
+	_lastPress = {};
 	_inventoryOpen = false;
 	_tableOpen.reset();
 	_furnace.reset();
@@ -591,6 +593,7 @@ void StoneEngine::pollServer()
 		net::EntityState state;
 		net::Refuse refuse;
 		net::Edits edits;
+		net::ItemDrops drops;
 		net::FallingBlocks falling;
 		net::Extinguish hiss;
 		net::Ping ping;
@@ -639,6 +642,15 @@ void StoneEngine::pollServer()
 			_world->link->send(net::encode(ping)); // the server measures the round trip
 		else if (type == net::Msg::Extinguish && net::decode(payload, hiss))
 			_audio.extinguish(vec3(hiss.x, hiss.y, hiss.z) + 0.5f);
+		else if (type == net::Msg::ItemDrops && net::decode(payload, drops))
+		{
+			if (drops.first) {
+				_world->drops.clear();
+				_world->dropSnapshotTime = glfwGetTime();
+			}
+			for (const auto &d : drops.instances)
+				if (inventory::isItem(d.block)) _world->drops.push_back(d);
+		}
 		else if (type == net::Msg::FallingBlocks && net::decode(payload, falling))
 		{
 			if (falling.first) {
@@ -824,6 +836,7 @@ bool StoneEngine::wantCapture() const
 
 void StoneEngine::applyMouseCapture()
 {
+	_dropRepeat = {};
 	_breakingBlocks = false;
 	_firstMouse = true;
 	_mouseGlide = fvec2(0.0f);
@@ -832,6 +845,7 @@ void StoneEngine::applyMouseCapture()
 
 void StoneEngine::releaseControls()
 {
+	_dropRepeat = {};
 	if (_world) _world->player.releaseKeys();
 	accelPlus = accelMinus = _zoomHeld = _breakingBlocks = false;
 	_debugCombo = true;
@@ -1021,6 +1035,7 @@ void StoneEngine::run()
 	while (!glfwWindowShouldClose(_window))
 	{
 		glfwPollEvents();
+		if (_dropRepeat.slot >= 0) repeatDrop();
 		perf::mark("events");
 		if (glfwWindowShouldClose(_window))
 			break;
@@ -5756,6 +5771,8 @@ void StoneEngine::renderEntities()
 	glDisable(GL_MULTISAMPLE);
 	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _renderEye, _renderOrigin, glfwGetTime());
 	const float fraction = _world->fallingFraction(glfwGetTime());
+	const float dropFraction = std::clamp(float((glfwGetTime() - _world->dropSnapshotTime) * _world->tickRate), 0.f, 1.f);
+	_entityRenderer.renderDrops(_world->drops, dropFraction, _renderEye, _renderOrigin);
 	_entityRenderer.renderFallingBlocks(_world->fallingBlocks, fraction, _renderEye, _renderOrigin);
 	if (!_thirdPerson)
 		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _renderEye);
@@ -6862,6 +6879,19 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 	controlAction(key, action);
 }
 
+void StoneEngine::repeatDrop()
+{
+	if (!_world || !_world->shown || _menuWorld || _screen != SCREEN_GAME || _chatOpen
+		|| !glfwGetWindowAttrib(_window, GLFW_FOCUSED) || !controlHeld(controls::Drop)
+		|| glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) || glfwGetKey(_window, GLFW_KEY_RIGHT_CONTROL)) {
+		_dropRepeat = {};
+		return;
+	}
+	const int slot = _inventoryOpen ? inventoryHit() : _world->inventory.selected;
+	if (_dropRepeat.due(slot, inventorySlot(slot).block, glfwGetTime()))
+		inventoryAction(slot, inventory::DROP_ONE);
+}
+
 void StoneEngine::controlAction(int input, int action)
 {
 	using namespace controls;
@@ -6898,12 +6928,30 @@ void StoneEngine::controlAction(int input, int action)
 		return;
 	}
 	if (_screen != SCREEN_GAME || _chatOpen || !_world) return;
+	if (a == Drop)
+	{
+		_dropRepeat = {};
+		if (!press || !_world->shown || _menuWorld) return;
+		const int slot = _inventoryOpen ? inventoryHit() : _world->inventory.selected;
+		const bool all = glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) || glfwGetKey(_window, GLFW_KEY_RIGHT_CONTROL);
+		_drag = {};
+		_lastPress = {};
+		if (slot >= 0) {
+			const auto stack = inventorySlot(slot);
+			if (inventory::empty(stack)) return;
+			if (!all) _dropRepeat.start(slot, stack.block, glfwGetTime());
+			inventoryAction(slot, all ? inventory::DROP_STACK : inventory::DROP_ONE);
+		}
+		return;
+	}
 	if (_inventoryOpen)
 	{
+		if (a == Break || a == Use || a == Pick)
+			return inventoryClick(list[a].key, controlHeld(Sneak) || glfwGetKey(_window, GLFW_KEY_RIGHT_SHIFT)
+				|| glfwGetKey(_window, GLFW_KEY_LEFT_SHIFT), press);
 		if (!press) return;
 		if (a == Inventory) closeInventory();
 		else if (a >= Slot1 && a <= Slot9) inventoryNumberKey(a - Slot1);
-		else if (a == Break || a == Use) inventoryClick(list[a].key, controlHeld(Sneak));
 		return;
 	}
 	if (a == Count) return;
@@ -7022,6 +7070,7 @@ void StoneEngine::updateMouseLook()
 
 void StoneEngine::mouseAction(double x, double y)
 {
+	if (_inventoryOpen && _drag.button >= 0) return visitInventorySlot();
 	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
 		return;
 
@@ -7070,6 +7119,8 @@ void StoneEngine::focusCallback(GLFWwindow* window, int focused)
 	StoneEngine* engine = static_cast<StoneEngine*>(glfwGetWindowUserPointer(window));
 	if (!engine)
 		return;
+	engine->_drag = {};
+	engine->_lastPress = {};
 	engine->_breakingBlocks = false;
 	engine->_firstMouse = true;
 	engine->_mouseGlide = fvec2(0.0f);
@@ -7428,6 +7479,13 @@ static auto itemTint(uint8_t id, int face = 1) -> void (*)(unsigned char*, int, 
 // block's top, 1 its front, 2 its bottom, 3 a closed furnace side.
 static std::vector<uint8_t> itemImage(uint8_t id, int face)
 {
+	// Lava's inventory icon is painted directly by drawItem, with no image file.
+	if (id == LAVA) {
+		std::vector<uint8_t> pixels(16 * 16 * 4);
+		const uint8_t orange[] = {242, 107, 20, 255};
+		for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = orange[i % 4];
+		return pixels;
+	}
 	std::string path = iconPath(id);
 	if (id == FURNACE && face != 1)
 		path = face == 0 ? "textures/furnace_top.png" : face == 2 ? "textures/furnace_bottom.png" : "textures/furnace_side.png";
@@ -7683,6 +7741,7 @@ net::Slot StoneEngine::inventorySlot(int id) const
 
 void StoneEngine::drawInventory()
 {
+	if (_drag.button >= 0) visitInventorySlot();
 	const InventoryLayout l = inventoryLayout();
 	const float s = _ui.scale(), pad = 20.0f * s;
 	const int hit = inventoryHit();
@@ -7691,7 +7750,7 @@ void StoneEngine::drawInventory()
 	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	if (creative)
 	{
-		const char *names[2] = {"Creative", "Survival"};
+		const char *names[2] = {"Creative", "Storage"};
 		for (int i = 0; i < 2; ++i)
 		{
 			const bool active = (i == 1) == _survivalTab;
@@ -7740,7 +7799,8 @@ void StoneEngine::drawInventory()
 	for (const SlotBox &b : l.boxes)
 	{
 		const net::Slot slot = inventorySlot(b.id);
-		drawSlot(slot, b.x, b.y, l.size, hit == b.id);
+		const bool visited = b.id < inventory::SLOT_END && (_drag.visited & (uint64_t(1) << b.id));
+		drawSlot(slot, b.x, b.y, l.size, hit == b.id || visited);
 		if (b.id >= inventory::BELT_SLOT && b.id < inventory::BELT_SLOT + net::BELT_SLOTS && inventory::empty(slot))
 		{
 			// An empty belt slot shows a faint outline of the tool it takes.
@@ -7783,40 +7843,107 @@ void StoneEngine::drawInventory()
 
 // Applied at once, and sent: the server replays it (Inventory.hpp) and answers with
 // the inventory it gets.
-void StoneEngine::inventoryAction(uint8_t slot, uint8_t action)
+void StoneEngine::inventoryAction(uint8_t slot, uint8_t action, uint64_t visited, net::Slot match)
 {
 	if (!_world->link) return;
-	const bool applied = _furnace ? furnace::click(_world->inventory, *_furnace, slot, action)
-		: inventory::click(_world->inventory, slot, action, _world->gamemode == net::GameMode::CREATIVE, _tableOpen.has_value());
-	if (!applied)
-		return;
-	_world->link->send(net::encode(net::InventoryClick{slot, action, ++_world->clickSequence}));
+	inventory::Screen screen{_world->inventory, _world->gamemode == net::GameMode::CREATIVE,
+		_tableOpen.has_value() && !_furnace, _furnace ? &*_furnace : nullptr};
+	// A second player may have changed a shared slot during the round trip.
+	if ((action == inventory::DROP_ONE || action == inventory::DROP_STACK) && slot < inventory::GRID_SLOT)
+		match = slot == inventory::CURSOR ? _world->inventory.cursor : inventorySlot(slot);
+	net::InventoryClick m{slot, action, _world->clickSequence + 1, visited, match};
+	net::Slot dropped;
+	if (!screen.apply(m, dropped)) return;
+	if (dropped.count) startThrow(_world->entities[0], glfwGetTime());
+	_world->clickSequence = m.sequence;
+	_world->link->send(net::encode(m));
 	toolbarChanged();
 }
 
-// Left: pick up, put down, merge, swap; right: half, or one; shift: move the stack
-// (in the creative tab, shift on a toolbar slot empties it).
-void StoneEngine::inventoryClick(int button, bool shift)
+void StoneEngine::visitInventorySlot()
 {
+	const int hit = inventoryHit();
+	if (_drag.cloned && hit == _drag.start) return;
+	inventory::Screen screen{_world->inventory, _world->gamemode == net::GameMode::CREATIVE,
+		_tableOpen.has_value() && !_furnace, _furnace ? &*_furnace : nullptr};
+	if (!screen.compatible(hit)) return;
+	if (_drag.button != GLFW_MOUSE_BUTTON_MIDDLE && _drag.count >= _drag.cursor.count) return;
+	const auto bit = uint64_t(1) << hit;
+	if (!(_drag.visited & bit)) ++_drag.count;
+	_drag.visited |= bit;
+}
+
+void StoneEngine::inventoryClick(int button, bool shift, bool press)
+{
+	using namespace inventory;
+	const bool middle = button == GLFW_MOUSE_BUTTON_MIDDLE;
+	const bool right = button == GLFW_MOUSE_BUTTON_RIGHT;
+	auto &cursor = _world->inventory.cursor;
+	if (!press) {
+		if (_drag.button != button) return;
+		visitInventorySlot();
+		const auto drag = _drag;
+		_drag = {};
+		if (!(cursor == drag.cursor)) return; // resync during a drag
+		if (middle) {
+			if (drag.count) inventoryAction(drag.start, FILL, drag.visited);
+			else if (!drag.cloned) inventoryAction(drag.start, CLONE);
+			return;
+		}
+		if (drag.count > 1 || (drag.count && !(drag.visited & (uint64_t(1) << drag.start))))
+			inventoryAction(drag.start, right ? DRAG_RIGHT : DRAG_LEFT, drag.visited);
+		else
+			inventoryAction(drag.start, right ? RIGHT : LEFT);
+		return;
+	}
+	if (_drag.button >= 0) return;
 	const int tab = inventoryTabHit();
-	if (tab >= 0)
-	{
+	const int hit = inventoryHit();
+	const auto last = _lastPress;
+	_lastPress = {};
+	if (tab >= 0) {
 		_survivalTab = tab == 1;
 		return;
 	}
-	const int hit = inventoryHit();
-	if (hit < 0)
+	if (hit < 0) {
+		const auto l = inventoryLayout();
+		const auto p = cursorPixels();
+		if (!middle && !empty(cursor) && (p.x < l.x || p.x >= l.x+l.w || p.y < l.y || p.y >= l.y+l.h))
+			inventoryAction(CURSOR, right ? DROP_ONE : DROP_STACK);
 		return;
-	uint8_t action = button == GLFW_MOUSE_BUTTON_RIGHT ? inventory::RIGHT : inventory::LEFT;
-	if (shift)
-		action = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen && !_survivalTab && hit < net::TOOLBAR_SLOTS
-			&& inventory::empty(_world->inventory.cursor) ? inventory::DELETE : inventory::SHIFT;
-	inventoryAction(uint8_t(hit), action);
+	}
+	const auto stack = inventorySlot(hit);
+	const bool clone = middle && (empty(cursor) || hit >= GRID_SLOT);
+	if (middle) {
+		if (_world->gamemode != net::GameMode::CREATIVE) return;
+		if (clone) {
+			inventoryAction(hit, CLONE);
+			if (empty(cursor) || !same(stack, cursor)) return;
+		}
+	} else {
+		if (!right && hit < GRID_SLOT) {
+			const auto now = glfwGetTime();
+			if (last.slot == hit && last.shift == shift && now - last.time <= 0.3
+				&& (shift ? !empty(last.stack) : !empty(cursor))) {
+				inventoryAction(hit, shift ? TRANSFER_ALL : GATHER, 0, last.stack);
+				return;
+			}
+			_lastPress = {now, hit, shift, stack};
+		}
+		if (shift) return inventoryAction(hit, SHIFT);
+		if (empty(cursor) || hit >= GRID_SLOT || hit == CRAFT_OUTPUT || hit == furnace::OUTPUT)
+			return inventoryAction(hit, right ? RIGHT : LEFT);
+	}
+	// Delay placement until release, when the number of destinations is known.
+	_drag = {button, hit, 0, 0, cursor, clone};
+	visitInventorySlot();
 }
 
 // 1-9 over a slot swaps it with that toolbar slot (a grid item: a stack of it there).
 void StoneEngine::inventoryNumberKey(int index)
 {
+	_drag = {};
+	_lastPress = {};
 	const int hit = inventoryHit();
 	if (hit >= 0)
 		inventoryAction(uint8_t(hit), uint8_t(inventory::KEY_1 + index));
@@ -7825,6 +7952,8 @@ void StoneEngine::inventoryNumberKey(int index)
 // The craft grid and the held item go back into the slots (the server does the same).
 void StoneEngine::closeInventory()
 {
+	_drag = {};
+	_lastPress = {};
 	inventoryAction(0, inventory::CLOSE);
 	_inventoryOpen = false;
 	_tableOpen.reset();

@@ -26,7 +26,7 @@ constexpr size_t MAX_STRING = 1024;
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
 	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
-	OpenTable, Lightning, FallingBlocks, Extinguish, FurnaceSync,
+	OpenTable, Lightning, FallingBlocks, Extinguish, FurnaceSync, ItemDrops,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -89,7 +89,8 @@ struct Refuse {
 // entities in range, or the client's own id to snap it back.
 struct EntityState {
 	static constexpr Msg TYPE = Msg::EntityState;
-	enum Flag : uint8_t { FLAG_FLYING = 1, FLAG_SWIMMING = 2, FLAG_CRAWLING = 4, FLAG_SNEAKING = 8 };
+	enum Flag : uint8_t { FLAG_FLYING = 1, FLAG_SWIMMING = 2, FLAG_CRAWLING = 4, FLAG_SNEAKING = 8,
+		FLAG_THROW = 16 }; // server pulse on the first state after a toss
 	uint32_t id = 0;
 	uint8_t type = 0; // 0 player
 	glm::dvec3 position{0.0}; // feet, world
@@ -103,6 +104,20 @@ struct EntityState {
 	uint8_t armor[ARMOR_SLOTS] = {}; // what it wears, helmet to boots (set by the server)
 	uint8_t beltInUse = 0;         // 1 + the belt slot whose tool is in the hand, 0: none (the client's, drawn only)
 };
+struct ItemDrops {
+	static constexpr Msg TYPE = Msg::ItemDrops;
+	struct Instance {
+		glm::dvec3 position;
+		glm::vec3 displacement;
+		uint8_t block;
+		bool operator==(const Instance &b) const {
+			return position == b.position && displacement == b.displacement && block == b.block;
+		}
+	};
+	bool first = true;
+	std::vector<Instance> instances;
+};
+
 // Server -> client every second; client (op) -> server to set it.
 struct Time {
 	static constexpr Msg TYPE = Msg::Time;
@@ -231,6 +246,8 @@ struct InventoryClick {
 	static constexpr Msg TYPE = Msg::InventoryClick;
 	uint8_t slot = 0, action = 0;
 	uint32_t sequence = 0; // the client's click count
+	uint64_t visited = 0; // one bit per real slot in a drag
+	Slot match{}; // filter for shift-double-click after the first stack has moved
 };
 // Server -> client: the player's whole inventory, after a click (the client's guess
 // is replaced only if `sequence` is its last click) or any change the server made.
@@ -339,6 +356,8 @@ template <class IO> void io(IO &x, Subscribe &m) { x(m.x); x(m.z); }
 template <class IO> void io(IO &x, Unsubscribe &m) { x(m.x); x(m.z); }
 template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m.block); }
 template <class IO> void io(IO &x, Extinguish &m) { x(m.x); x(m.y); x(m.z); }
+template <class IO> void io(IO &x, ItemDrops::Instance &m) { x(m.position); x(m.displacement); x(m.block); }
+template <class IO> void io(IO &x, ItemDrops &m) { x(m.first); x(m.instances); }
 template <class IO> void io(IO &x, FallingBlocks::Instance &m) { x(m.x); x(m.z); x(m.previousY); x(m.y); x(m.block); }
 template <class IO> void io(IO &x, FallingBlocks &m) { x(m.first); x(m.instances); }
 template <class IO> void io(IO &x, Edits::Cell &m) { x(m.x); x(m.z); x(m.y); x(m.block); }
@@ -351,7 +370,7 @@ template <class IO> void io(IO &x, std::string &m) { x(m); }
 template <class IO> void io(IO &x, DebugLog &m) { x(m.lines); }
 template <class IO> void io(IO &x, DebugInfo &m) { x(m.lines); }
 template <class IO> void io(IO &x, SelectSlot &m) { x(m.slot); }
-template <class IO> void io(IO &x, InventoryClick &m) { x(m.slot); x(m.action); x(m.sequence); }
+template <class IO> void io(IO &x, InventoryClick &m) { x(m.slot); x(m.action); x(m.sequence); x(m.visited); io(x, m.match); }
 template <class IO> void io(IO &x, InventorySync &m) { io(x, m.inventory); x(m.sequence); }
 template <class IO> void io(IO &x, GameModeSet &m) { x(m.mode); }
 template <class IO> void io(IO &x, BreakStart &m) { x(m.x); x(m.y); x(m.z); }

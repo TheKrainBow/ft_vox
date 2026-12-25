@@ -308,7 +308,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 			glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(placement * _pose[size_t(m->head)]));
 			glBindVertexArray(m->faceVao);
 			const std::pair<const FaceSheet *, int> layers[] = {
-				{&_eyes, blinkFrame(e.id, now, _eyes.frames)}, {&_mouths, mouthFrame(e.voice, _mouths.frames)}};
+				{&_eyes, blinkFrame(e.id, now, _eyes.frames)}, {&_mouths, mouthFrame(e, _mouths.frames, now)}};
 			for (const auto &[sheet, frame] : layers) {
 				if (!sheet->texture) continue;
 				glBindTexture(GL_TEXTURE_2D, sheet->texture);
@@ -437,16 +437,30 @@ void EntityRenderer::renderFallingBlocks(const std::vector<net::FallingBlocks::I
 	float fraction, const glm::vec3 &camera, const glm::vec3 &origin)
 {
 	if (blocks.empty() || !_program) return;
-	std::unordered_map<uint8_t, std::vector<glm::vec3>> batches;
+	Batches batches;
 	for (const auto &b : blocks) {
 		const float y = glm::mix(b.previousY, b.y, fraction);
 		batches[b.block].push_back(glm::vec3(b.x, y, b.z) - origin - camera + glm::vec3(0.5f));
 	}
+	renderInstances(batches, glm::mat4(1));
+}
+
+void EntityRenderer::renderDrops(const std::vector<net::ItemDrops::Instance> &drops,
+	float fraction, const glm::vec3 &camera, const glm::vec3 &origin)
+{
+	if (drops.empty() || !_program) return;
+	Batches batches;
+	for (const auto &d : drops)
+		batches[d.block].push_back(glm::vec3(d.position - glm::dvec3(origin)) - camera - d.displacement * (1 - fraction));
+	renderInstances(batches, glm::scale(glm::mat4(1), glm::vec3(0.28f)));
+}
+
+void EntityRenderer::renderInstances(const Batches &batches, const glm::mat4 &transform)
+{
 	if (!_fallingInstances) glGenBuffers(1, &_fallingInstances);
-	const glm::mat4 identity(1.0f);
 	const GLint instanced = glGetUniformLocation(_program, "instanced");
 	glUniform1i(instanced, GL_TRUE);
-	glUniformMatrix4fv(glGetUniformLocation(_program, "model"), 1, GL_FALSE, glm::value_ptr(identity));
+	glUniformMatrix4fv(glGetUniformLocation(_program, "model"), 1, GL_FALSE, glm::value_ptr(transform));
 	glCullFace(GL_BACK);
 	glActiveTexture(GL_TEXTURE1);
 	for (const auto &[block, offsets] : batches) {

@@ -3,7 +3,7 @@
 // EditRequest is pushed to subscribers only (with its side effects), an invalid one
 // sends the sender the real block back. Survival: placing uses the held item, breaking
 // is hitting the block until the server breaks it (faster with two players), the drop
-// going to the first. ServerChunks: liquids flow on stepLiquids.
+// available to nearby players. ServerChunks: liquids flow on stepLiquids.
 #include "ServerCore.hpp"
 #include "Furnace.hpp"
 #include <filesystem>
@@ -164,6 +164,7 @@ int main() {
 		assert(alice.gets(bedrock, BEDROCK) && bob.gets(bedrock, BEDROCK));
 		alice.send(request(bedrock, AIR));
 		assert(bob.gets(bedrock, AIR));
+		assert(!bob.last<ItemDrops>([](const ItemDrops &m) { return !m.instances.empty(); }, 120));
 
 		// The shelf cell overlaps Alice, then the edge of Bob's hitbox. Both a
 		// remote request and a host request must leave it empty.
@@ -255,6 +256,10 @@ int main() {
 		assert(dave.gets(ground, AIR) && erin.gets(ground, AIR));
 		const float alone = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 		assert(alone >= inventory::breakSeconds(top) * 0.9f);
+		assert(erin.last<ItemDrops>([&](const ItemDrops &m) {
+			return m.instances.size() == 1 && m.instances.front().block == drop;
+		}));
+		assert(!dave.holds(0, Slot{drop, 1}, 200));
 		assert(dave.holds(0, Slot{drop, 1}));
 		assert(erin.last<BreakProgress>([](const BreakProgress &m) { return m.stage == BreakProgress::NONE; }));
 
@@ -275,7 +280,7 @@ int main() {
 		assert(erin.gets(ground, BlockType(drop)));
 		assert(dave.holds(0, Slot{}));
 
-		// Two players: twice as fast, the first to hit gets the drop.
+		// Two players: twice as fast, the item lands below pickup range.
 		const ivec3 under = ground - ivec3(0, 1, 0);
 		const BlockType below = probe.getBlock(under);
 		const float seconds = inventory::breakSeconds(below);
@@ -289,7 +294,18 @@ int main() {
 			assert(dave.gets(under, AIR, int(seconds * 2000)));
 			const float together = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 			assert(together < seconds * 0.75f && together > seconds * 0.4f);
+			assert(erin.last<ItemDrops>([&](const ItemDrops &m) {
+				return m.instances.size() == 1 && m.instances.front().block == inventory::dropOf(below);
+			}));
+			erin.send(inHole);
 			assert(erin.holds(0, Slot{inventory::dropOf(below), 1}));
+			// Only the first state after an accepted throw triggers the mouth.
+			erin.send(InventoryClick{0, inventory::DROP_ONE, 1});
+			erin.send(inHole);
+			assert(dave.last<EntityState>([](const EntityState &e) { return e.flags & EntityState::FLAG_THROW; }));
+			erin.send(InventoryClick{0, inventory::DROP_ONE, 2}); // now empty
+			erin.send(inHole);
+			assert(dave.last<EntityState>([](const EntityState &e) { return !(e.flags & EntityState::FLAG_THROW); }));
 		}
 	}
 
@@ -355,6 +371,21 @@ int main() {
 		fay.send(BreakStart{ore.x, ore.y, ore.z});
 		assert(fay.gets(ore, AIR, int(inventory::breakSeconds(IRON_ORE, pick) * 3000)));
 		assert(fay.holds(4, inventory::item(IRON_ORE)) && fay.holds(2, Slot{pick, 1, 1}));
+		click(2, inventory::DROP_ONE);
+		assert(fay.holds(2, Slot{}));
+		assert(fay.last<ItemDrops>([&](const ItemDrops &m) {
+			return m.instances.size() == 1 && m.instances.front().block == pick;
+		}));
+		// Several taps can reach the same server tick. Each consumes one item
+		// and stays independently visible while travelling.
+		for (int i = 0; i < 10; ++i)
+			fay.send(InventoryClick{3, inventory::DROP_ONE, ++seq, 0, inventory::item(PLANKS, 64 - i)});
+		assert(fay.holds(3, inventory::item(PLANKS, 54)));
+		assert(fay.last<ItemDrops>([](const ItemDrops &m) {
+			return std::count_if(m.instances.begin(), m.instances.end(), [](const auto &d) {
+				return d.block == PLANKS && d.displacement.z < 0;
+			}) == 10;
+		}));
 	}
 
 	// Two viewers share a furnace. Close both screens, restart the server,

@@ -34,6 +34,18 @@ int main() {
 	r.update(1.3, 0.016f, out);
 	assert(out.size() == 1 && out[0].position.x == 3.0f); // back in range
 	assert(out[0].sneaking && out[0].sneakAmount > 0.0f);
+	auto throwing = at(7, 3.0f);
+	throwing.flags = net::EntityState::FLAG_THROW;
+	r.receive(throwing, 1.4);
+	r.receive(throwing, 1.5);
+	r.receive(at(7, 3.0f), 1.55);
+	out.clear();
+	r.update(1.63, 0.016f, out);
+	assert(mouthFrame(out.at(0), 4, 1.63) == 3);
+	assert(mouthFrame(out[0], 4, 1.68) == 2);
+	assert(mouthFrame(out[0], 4, 1.75) == 0);
+	out[0].voice = MOUTH_LOUD;
+	assert(mouthFrame(out[0], 4, 1.68) == 3 && mouthFrame(out[0], 4, 1.75) == 3);
 	net::PlayerList list;
 	list.players.push_back({8, "other", 0, {}});
 	r.keep(list);

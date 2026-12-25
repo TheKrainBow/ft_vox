@@ -24,6 +24,7 @@ public:
 		r.states.push_back({now, s});
 		while (r.states.size() > 64) r.states.pop_front();
 		if (s.swing >= 0.0f && s.swing < 0.5f) startSwing(r.entity, false);
+		if (s.flags & net::EntityState::FLAG_THROW) startThrow(r.entity, now);
 	}
 
 	// Players no longer on the server's list are forgotten.

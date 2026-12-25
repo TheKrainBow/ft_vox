@@ -1,6 +1,6 @@
 // Inventory.hpp: stacking, the clicks of the inventory screen (survival and creative),
 // the 2x2 craft, closing the screen, and the breaking table.
-#include "Inventory.hpp"
+#include "InventoryActions.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -41,7 +41,7 @@ int main() {
 	assert(inv.slots[0] == before.slots[0] && inv.cursor == Slot{});
 	assert(click(inv, GRID_SLOT, LEFT, true) && inv.cursor == item(creativeItems()[0]));
 	assert(click(inv, GRID_SLOT, LEFT, true) && inv.cursor == item(creativeItems()[0], 2));
-	assert(click(inv, GRID_SLOT + 1, LEFT, true) && inv.cursor == Slot{}); // another item: deleted
+	assert(!click(inv, GRID_SLOT + 1, LEFT, true) && inv.cursor == item(creativeItems()[0], 2));
 	assert(click(inv, GRID_SLOT + 1, SHIFT, true) && inv.cursor == item(creativeItems()[1], STACK));
 	assert(click(inv, GRID_SLOT + 1, LEFT, true) && inv.cursor == item(creativeItems()[1], STACK));
 	assert(click(inv, 0, DELETE, true) && inv.slots[0] == Slot{});
@@ -82,10 +82,52 @@ int main() {
 	inv = sanitize(inv);
 	assert(inv.slots[0] == Slot{} && inv.slots[1] == Slot{} && inv.slots[2] == item(DIRT, 64) && inv.cursor == Slot{} && inv.selected == 3);
 
+	// Gestures use the same validated slot set in prediction and replay.
+	inv = {};
+	Screen screen{inv, false, false, nullptr};
+	Slot dropped;
+	auto act = [&](uint8_t slot, uint8_t action, uint64_t bits = 0, Slot match = {}) {
+		return screen.apply({slot, action, 1, bits, match}, dropped);
+	};
+	auto bit = [](int i) { return uint64_t(1) << i; };
+	inv.cursor = item(SAND, 11);
+	inv.slots[2] = item(SAND, 63);
+	inv.slots[3] = item(DIRT);
+	assert(act(0, DRAG_LEFT, 15 | bit(CRAFT_SLOT+2) | bit(ARMOR_SLOT) | bit(CRAFT_OUTPUT)));
+	assert(inv.slots[0] == item(SAND, 3) && inv.slots[1] == item(SAND, 3)
+		&& inv.slots[2] == item(SAND, 64) && inv.slots[3] == item(DIRT) && inv.cursor == item(SAND, 4));
+	assert(act(0, DRAG_RIGHT, 7 | bit(CRAFT_SLOT)));
+	assert(inv.cursor == item(SAND) && inv.craft[0] == item(SAND));
+	assert(act(0, GATHER) && inv.cursor == item(SAND, 64) && inv.slots[2] == item(SAND, 9));
+	assert(act(CURSOR, DROP_ONE) && dropped == item(SAND) && inv.cursor == item(SAND, 63));
+	assert(act(CURSOR, DROP_STACK) && dropped == item(SAND, 63) && empty(inv.cursor));
+	assert(!act(3, CLONE) && !act(GRID_SLOT, DROP_STACK));
+	inv.slots[0] = item(SAND, 6);
+	assert(act(0, SHIFT) && act(0, TRANSFER_ALL, 0, item(SAND, 6)));
+	assert(inv.slots[9] == item(SAND, 15) && empty(inv.slots[2]) && inv.slots[3] == item(DIRT));
+	screen.creative = true;
+	assert(act(9, CLONE) && inv.cursor == item(SAND, 64) && inv.slots[9] == item(SAND, 15));
+	assert(act(0, FILL, 7 | bit(ARMOR_SLOT)) && inv.cursor == item(SAND, 64)
+		&& inv.slots[2] == item(SAND, 64) && empty(inv.armor[0]));
+	net::FurnaceState oven;
+	screen.oven = &oven;
+	assert(act(0, FILL, bit(furnace::INPUT) | bit(furnace::OUTPUT) | bit(furnace::FUEL) | bit(CRAFT_SLOT)));
+	assert(oven.slots[0] == item(SAND, 64) && empty(oven.slots[1]) && empty(oven.slots[2]));
+	oven.progressMs = 100;
+	assert(!act(furnace::INPUT, DROP_STACK, 0, item(SAND, 63))); // another viewer changed it
+	assert(empty(dropped) && oven.slots[0] == item(SAND, 64) && oven.progressMs == 100);
+	assert(act(furnace::INPUT, DROP_STACK) && dropped == item(SAND, 64) && !oven.progressMs);
+	assert(!act(CRAFT_SLOT, DROP_STACK));
+	screen.oven = nullptr;
+	inv = {};
+	inv.craft[0] = item(OAK_LOG, 2);
+	assert(act(CRAFT_OUTPUT, DROP_ONE) && dropped == item(PLANKS) && inv.cursor == item(PLANKS, 3));
+	assert(act(CRAFT_OUTPUT, KEY_1) && inv.slots[0] == item(PLANKS, 4) && empty(inv.craft[0]));
+
 	// Breaking: Minecraft hand times, unbreakable blocks, drops.
 	assert(breakSeconds(DIRT) == 0.75f && breakSeconds(STONE) == 7.5f && breakSeconds(LOG) == 3.0f);
 	assert(breakSeconds(FLOWER_POPPY) == 0.0f && breakSeconds(BEDROCK) < 0.0f && breakSeconds(WATER) < 0.0f && breakSeconds(LAVA) < 0.0f);
-	assert(breakSeconds(AIR) < 0.0f);
+	assert(breakSeconds(AIR) < 0.0f && std::abs(breakSeconds(GLASS) - 0.45f) < 1e-6f);
 	assert(dropOf(STONE) == uint8_t(COBBLE) && dropOf(GRASS) == uint8_t(DIRT) && dropOf(LEAF) == uint8_t(AIR) && dropOf(DIAMOND_ORE) == items::DIAMOND);
 	for (BlockType b : creativeItems())
 		assert(b == BEDROCK || isLiquid(b) || breakSeconds(b) >= 0.0f);

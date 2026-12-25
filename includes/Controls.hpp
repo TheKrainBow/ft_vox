@@ -17,7 +17,7 @@ enum Page { Movement, Toolbar, Interface, Debugging, Operator };
 inline constexpr const char *pages[] = {"Movement", "Toolbar", "Interface", "Debug", "Operator only"};
 
 enum Action {
-	Forward, Back, Left, Right, Jump, Sneak, Sprint, Break, Use, Pick, Inventory, Zoom,
+	Forward, Back, Left, Right, Jump, Sneak, Sprint, Break, Use, Pick, Inventory, Zoom, Drop,
 	Slot1, Slot2, Slot3, Slot4, Slot5, Slot6, Slot7, Slot8, Slot9, Previous, Next,
 	Pause, Chat, ChatAlt, Players, Talk, Camera, Light, Hud, Help, Fullscreen, Capture, CaptureAlt,
 	Debug, Reload, Sky, Mesh, Grid, Water, Ores, Lighting,
@@ -41,6 +41,7 @@ inline constexpr Control list[] = {
 	{Movement, "pick", "Pick block (creative)", GLFW_MOUSE_BUTTON_MIDDLE},
 	{Movement, "inventory", "Inventory", GLFW_KEY_E},
 	{Movement, "zoom", "Zoom", GLFW_KEY_Z},
+	{Toolbar, "drop", "Drop / Ctrl: stack", GLFW_KEY_Q},
 	{Toolbar, "slot1", "Slot 1", GLFW_KEY_1},
 	{Toolbar, "slot2", "Slot 2", GLFW_KEY_2},
 	{Toolbar, "slot3", "Slot 3", GLFW_KEY_3},
@@ -95,6 +96,28 @@ inline bool valid(int a, int key)
 		|| (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F25) || (key >= GLFW_KEY_KP_0 && key <= GLFW_KEY_KP_EQUAL)
 		|| (key >= GLFW_KEY_LEFT_SHIFT && key <= GLFW_KEY_LAST);
 }
+
+// A tap is handled immediately. Only repeat while pointing at the same stack.
+struct DropRepeat {
+	int slot = -1, item = 0;
+	double next = 0;
+
+	void start(int target, int id, double now) {
+		slot = target;
+		item = id;
+		next = now + 0.22;
+	}
+	bool due(int target, int id, double now) {
+		if (slot < 0 || target != slot || id != item || !id) {
+			slot = -1;
+			return false;
+		}
+		if (now < next) return false;
+		next += 0.085;
+		if (next <= now) next = now + 0.085; // no burst after a stalled frame
+		return true;
+	}
+};
 
 struct Bindings {
 	std::array<int, Count> keys{};

@@ -87,6 +87,14 @@ int main() {
 	auto player = save::readPlayer(dir, "alice");
 	assert(player && player->position == glm::dvec3(4999999.912345, 70.25, -4999999.989876) && player->yaw == 90.0f && player->pitch == -10.0f);
 	assert(!save::readPlayer(dir, "bob"));
+	for (auto &s : player->inventory.slots) s = inventory::item(STONE, 64);
+	player->inventory.craft[8] = inventory::item(DIRT, 7);
+	player->inventory.cursor = {items::tool(items::WOOD, items::AXE), 1, 5};
+	inventory::close(player->inventory);
+	assert(save::writePlayer(dir, "overflow", *player));
+	const auto overflow = save::readPlayer(dir, "overflow");
+	assert(overflow && overflow->inventory.craft[8] == inventory::item(DIRT, 7)
+		&& overflow->inventory.cursor == player->inventory.cursor && overflow->inventory.cursor.damage == 5);
 	assert(save::listWorlds() == std::vector<std::string>{"Test"});
 	// Same-version flows resume. Older and unversioned regions rebuild flow
 	// from the current terrain and source edits, even with a current world.cfg.

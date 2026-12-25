@@ -1,5 +1,14 @@
 [next]
 
+Inventory
+• Your player opens their mouth when tossing items. Other players can see it too.
+• In Survival, mined items land in the world. Walk near them to pick them up after half a second. They float in water, stack together and disappear after five minutes in loaded chunks.
+• Tap Q to toss one item, hold it to throw a stream, or press Ctrl+Q for a stack. Throws spread out as they fly, slide to a stop and can be collected after two seconds. Q also works over inventory slots. Click outside the inventory to drop what you’re carrying.
+• Drag with the left button to split a stack evenly, or the right button to place one per slot. Double-click to gather matching items. Hold Shift to move a stack with one click or all matching stacks with a double-click.
+• Use 1–9 over a slot to swap with the hotbar. In Creative, use the Storage tab to organize your items and middle-click to clone a stack or drag to fill slots.
+• Closing a full inventory keeps leftover items on the cursor or in the crafting grid.
+• Fixed inconsistent mining times when breaking glass and other blocks by hand.
+
 Controls
 • View and change gameplay keys and mouse buttons in Settings > Controls. Help shows your saved bindings.
 • Only operators and hosts see the shortcuts for world generation and time, marked “Operator only”.
