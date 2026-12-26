@@ -1,6 +1,7 @@
 [next]
 
 Nether
+• Portal views stay in place as you turn at the threshold or step through backwards.
 • Look farther through portals with the destination’s terrain textures, moving lava, flames, lighting and fog. Nearby portals keep lighting and terrain ready for quicker return trips.
 • Look through nearby portals from either side to see the terrain at the exit. Soul sand is now a full block and slows you to 40% of normal speed.
 • Build a vertical obsidian frame with an opening at least two blocks wide and three tall. Light it with flint and steel. Walk through from either side in Survival or Creative. Nearby exits load in advance so you can keep moving and turn straight back.

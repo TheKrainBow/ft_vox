@@ -104,10 +104,7 @@ bool portalWindow(int layer, out vec3 color) {
 		vec3 p=vWorldPos-entrances[i].xyz;
 		vec3 local=layer==41 ? p : p.zyx;
 		if (abs(local.z)>.01 || abs(local.x)>sizes[i].x+.001 || local.y<-.001 || local.y>sizes[i].y+.001) continue;
-		if ((liveViews & (1<<i)) != 0) {
-			color=texelFetch(portalScene,ivec3(ivec2(gl_FragCoord.xy),i),0).rgb;
-			return true;
-		}
+		if ((liveViews & (1<<i)) != 0) discard;
 		color=throughPortal(i,p);
 		float edge=min(sizes[i].x-abs(local.x),min(local.y,sizes[i].y-local.y));
 		color+=vec3(.24,.04,.45)*(1.-smoothstep(0.,.09,edge))*(.8+.2*sin(time*2.+local.y*6.));

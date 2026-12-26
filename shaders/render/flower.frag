@@ -151,8 +151,13 @@ vec4 fireSample(vec2 coord, vec2 cell) {
 
 #include "portal.glsl"
 
+uniform int windowIndex;
 uniform vec4 exitClip;
 void main() {
+	if (windowIndex>0) {
+		FragColor=vec4(texelFetch(portalScene,ivec3(ivec2(gl_FragCoord.xy),windowIndex-1),0).rgb,1.);
+		return;
+	}
 	if (dot(exitClip,vec4(vWorldPos,1.))<0.) discard;
 	const int dryGrass = 256;
 	int layer = vType & 255;

@@ -60,6 +60,15 @@ inline bool crossesPlane(char axis, double before, double after) {
 	return axis == PORTAL_X ? (before < 0) != (after < 0) : (before > 0) != (after > 0);
 }
 
+// A camera exactly in the opening projects a zero-area polygon. Keep the
+// render eye a fraction of a pixel's world extent on its own side, using
+// the same tie break as movement. Never move the physical player.
+inline double renderOffset(char axis, double distance) {
+	constexpr double gap = .0005;
+	if (std::abs(distance) >= gap) return distance;
+	return (distance < 0 || (distance == 0 && axis == PORTAL_Z)) ? -gap : gap;
+}
+
 inline bool crosses(const Frame &f, glm::dvec3 before, glm::dvec3 after, double height) {
 	const int normal = f.axis == PORTAL_X ? 2 : 0;
 	auto a = before - f.center(), b = after - f.center();

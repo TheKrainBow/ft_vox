@@ -34,7 +34,24 @@ flat out int vType;
 out float vHeightMask;    // for wind sway: 0 at base, 1 at top
 out vec3 vWorldPos;
 
+uniform int windowIndex; // one based, zero for the ordinary instanced draw
+uniform vec4 entrances[3];
+uniform vec2 sizes[3];
+uniform int liveViews;
+
 void main() {
+	if (windowIndex>0) {
+		int i=windowIndex-1;
+		vec3 p=entrances[i].xyz;
+		vType=int(entrances[i].w);
+		p.y+=aUV.y*sizes[i].y;
+		p[vType==41 ? 0 : 2]+=(2.*aUV.x-1.)*sizes[i].x;
+		vWorldPos=p;
+		vUV=aUV;
+		vHeightMask=0.;
+		gl_Position=projection*(view*vec4(p-cameraPos,1.));
+		return;
+	}
 	float scale = iScaleHeights.x;
 	float hscale = iScaleHeights.y;
 	if ((iType & 256) != 0) hscale *= 1.35;
@@ -105,6 +122,17 @@ void main() {
 	}
 
 	if (layer==41 || layer==42) {
+		// Live gates are drawn once, independently of per-column plant
+		// visibility, chunk seams and the near plane.
+		for (int i=0; i<3; ++i) {
+			if ((liveViews & (1<<i))==0 || layer!=int(entrances[i].w)) continue;
+			vec3 d=base-entrances[i].xyz;
+			if (layer==42) d=d.zyx;
+			if (abs(d.z)<.01 && abs(d.x)<sizes[i].x && d.y>=0. && d.y<sizes[i].y) {
+				gl_Position=vec4(2.,2.,2.,1.);
+				return;
+			}
+		}
 		worldP=base;
 		if (gl_VertexID<6) {
 			worldP.y+=aUV.y;

@@ -124,6 +124,8 @@ class StoneEngine {
 		GLsizei _exitFlowerCount = 0;
 		glm::ivec3 _portalSize{0};
 		int _liveViews = 0;
+		net::PortalView _returnView{};
+		const net::PortalView &renderGate(int slot) const;
 		bool _drawingExit = false;
 		glm::vec4 _exitClip{0};
 		glm::mat4 _exitCrop{1.f};

@@ -35,7 +35,15 @@ static void frames()
 	assert(portal::convert(portal::convert(p, true), false) == p);
 	for (char first : {PORTAL_X, PORTAL_Z}) for (char second : {PORTAL_X, PORTAL_Z}) {
 		portal::Frame a{{-33,61,-97},first}, b{{15,101,-1},second};
+		// Turning while exactly on a gate must keep the render eye on
+		// the same local side after either quarter turn.
+		auto offset = glm::dvec3(0);
+		offset[first==PORTAL_X ? 2 : 0] = portal::renderOffset(first,0.);
+		auto rotated = portal::rotate(offset,portal::turn(first,second));
+		assert(rotated[second==PORTAL_X ? 2 : 0] == portal::renderOffset(second,0.));
 		for (double sign : {-1.,1.}) {
+			assert(sign*portal::renderOffset(first,sign*1e-8)>0.);
+			assert(portal::renderOffset(first,sign*.15)==sign*.15);
 			auto near = a.center() + portal::rotate(glm::dvec3(.31,.18,sign*.15),portal::turn(PORTAL_X,first));
 			auto far = a.center() + portal::rotate(glm::dvec3(.31,.18,-sign*.1),portal::turn(PORTAL_X,first));
 			assert(portal::crosses(a,near,far,PLAYER_HEIGHT));

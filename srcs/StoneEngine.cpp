@@ -384,6 +384,7 @@ void StoneEngine::connectChunks(World &world)
 void StoneEngine::discardStandby()
 {
 	if (!_standby) return;
+	_returnView = {};
 	_standby->stop();
 	glDeleteTextures(1, &_portalScene);
 	_portalScene = 0;
@@ -415,6 +416,7 @@ void StoneEngine::prepareExit()
 			_world->passRequested = true;
 		}
 	}
+	if (_returnView.width && glfwGetTime()-_lastWindow>2.) _returnView = {};
 	const auto &view = _views[0];
 	if (!view.width) {
 		if (_standby && glfwGetTime()-_lastWindow > 4.) discardStandby();
@@ -495,6 +497,7 @@ void StoneEngine::swapRealms(glm::dvec3 feet, int turn, float yaw)
 	_world->chunkMgr.setRiseAnimation(false);
 	swapViewBuffers();
 	_views = {};
+	_returnView = {};
 	_lastWindow = glfwGetTime();
 	_cloudShadowValid = false;
 	_audio.stopEntities();
@@ -549,8 +552,21 @@ void StoneEngine::checkCrossing(glm::dvec3 before)
 		const float yaw = _world->camera.getAngles().x;
 		_world->link->send(net::encode(net::CrossPortal{uint8_t(_world->dimension),
 			view.entrance,view.destination,before,after,yaw}));
+		// Looking back through the plane must work in the crossing frame,
+		// before the server can send the reverse link. This is render-only:
+		// never reuse the outgoing volume or predict the next travel request.
+		net::PortalView reverse;
+		reverse.entrance = view.destination;
+		reverse.destination = view.entrance;
+		reverse.axis = view.exitAxis;
+		reverse.exitAxis = view.axis;
+		reverse.width = view.exitWidth;
+		reverse.height = view.exitHeight;
+		reverse.exitWidth = view.width;
+		reverse.exitHeight = view.height;
 		_crossing = true;
 		swapRealms(feet,turn,yaw-90.f*turn);
+		_returnView = reverse;
 		return;
 	}
 	// A portal can be present in the block stream before its view arrives.
@@ -4127,6 +4143,7 @@ void StoneEngine::uploadPortal(net::PortalView &view)
 		view.width<2 || view.height<3 || view.exitWidth<2 || view.exitWidth>21 ||
 		view.exitHeight<3 || view.exitHeight>21 ||
 		glm::length(view.entrance)>1.e7 || glm::length(view.destination)>1.e7)) return;
+	if (slot == 0) _returnView = {};
 	if (cells.empty()) {
 		_views[slot] = {};
 		return;
@@ -4187,6 +4204,11 @@ void StoneEngine::swapViewBuffers()
 	_world.swap(_standby);
 }
 
+const net::PortalView &StoneEngine::renderGate(int slot) const
+{
+	return slot==0 && _returnView.width ? _returnView : _views[slot];
+}
+
 // Bound the opening in screen pixels. A frame crossing the eye plane can
 // cover the whole screen. Keep that case conservative at grazing angles.
 static glm::ivec4 portalRect(const net::PortalView &gate, glm::vec3 offset,
@@ -4224,13 +4246,14 @@ void StoneEngine::renderPortalViews()
 	glm::ivec4 rects[net::PortalView::SLOTS]{};
 	int layers = 0;
 	for (int i=0; i<int(_views.size()); ++i) {
-		const auto &gate = _views[i];
+		const auto &gate = renderGate(i);
 		if (!gate.width) continue;
 		auto rect = portalRect(gate,glm::vec3(gate.entrance-eye),vp,size);
 		if (!rect.z || !rect.w) continue;
 		// Other visible frames may lead outside the streamed area. Their
 		// server previews remain usable while this exit is loading.
-		if (!_standby->chunkMgr.loader().fullyLoaded(LeafDecay::column(ivec3(glm::floor(gate.destination))))) continue;
+		if (&gate != &_returnView &&
+			!_standby->chunkMgr.loader().fullyLoaded(LeafDecay::column(ivec3(glm::floor(gate.destination))))) continue;
 		rects[i] = rect;
 		layers = i+1;
 	}
@@ -4259,7 +4282,7 @@ void StoneEngine::renderPortalViews()
 	for (int i=0; i<layers; ++i) {
 		const auto r = rects[i];
 		if (!r.z) continue;
-		const auto &gate = _views[i];
+		const auto &gate = renderGate(i);
 		int turn = portal::turn(gate.axis,gate.exitAxis);
 		const auto offset = portal::rotate(eye-gate.entrance,turn);
 		const auto camera = gate.destination + offset;
@@ -4341,10 +4364,13 @@ void StoneEngine::bindPortalViews()
 	glm::vec4 entrances[3], exits[3];
 	glm::vec2 sizes[3];
 	for (int i = 0; i < 3; ++i) {
-		auto &v = _views[i];
+		const auto &v = renderGate(i);
 		entrances[i] = glm::vec4(glm::vec3(v.entrance - glm::dvec3(_renderOrigin)), v.axis == PORTAL_X ? 41 : 42);
 		exits[i] = glm::vec4(glm::vec3(v.exit), v.axis == v.exitAxis ? 0 : v.axis == PORTAL_X ? 1 : -1);
 		sizes[i] = {v.width * .5f, float(v.height)};
+		// The provisional link has no snapshot. Slot zero still contains
+		// the old dimension's volume until the server supplies a new one.
+		if (&v == &_returnView && !(_liveViews & (1<<i))) sizes[i] = {};
 	}
 	glUniform4fv(uniform("entrances"),3,glm::value_ptr(entrances[0]));
 	glUniform4fv(uniform("exits"),3,glm::value_ptr(exits[0]));
@@ -4358,8 +4384,8 @@ void StoneEngine::renderFlowers()
 	if (!flowerProgram || flowerVAO == 0)
 		return;
 	rebuildVisibleFlowersVBO();
-	if (flowerInstanceCount == 0)
-		return;
+	const int windows = _drawingExit ? 0 : _liveViews;
+	if (flowerInstanceCount == 0 && !windows) return;
 
 	glUseProgram(flowerProgram);
 	setLightingUniforms(flowerProgram);
@@ -4396,7 +4422,19 @@ void StoneEngine::renderFlowers()
 	// Match quad edges to the pixel-centre alpha test. Otherwise a tip can
 	// resolve to mixed sky/plant colour but plant depth before underwater fog.
 	glDisable(GL_MULTISAMPLE);
-	glDrawArraysInstanced(GL_TRIANGLES, 0, 12, flowerInstanceCount);
+	if (flowerInstanceCount) glDrawArraysInstanced(GL_TRIANGLES, 0, 12, flowerInstanceCount);
+	if (windows) {
+		// Clip the whole rectangle in homogeneous coordinates. Clamping
+		// individual block vertices before clipping distorts depth at a turn.
+		glEnable(GL_DEPTH_CLAMP);
+		const GLint slot = glGetUniformLocation(flowerProgram, "windowIndex");
+		for (int i=0; i<int(_views.size()); ++i) if (windows & (1<<i)) {
+			glUniform1i(slot,i+1);
+			glDrawArrays(GL_TRIANGLES,0,6);
+		}
+		glUniform1i(slot,0);
+		glDisable(GL_DEPTH_CLAMP);
+	}
 	glDisable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
 	glEnable(GL_MULTISAMPLE);
@@ -5029,7 +5067,7 @@ void StoneEngine::postProcessFog()
 		glm::vec4 frames[3];
 		glm::vec2 spans[3];
 		for (int i=0; i<3; ++i) {
-			const auto &gate = _views[i];
+			const auto &gate = renderGate(i);
 			frames[i] = glm::vec4(glm::vec3(gate.entrance-glm::dvec3(_renderOrigin)),gate.axis==PORTAL_X ? 0 : 1);
 			spans[i] = {gate.width*.5f,float(gate.height)};
 		}
@@ -6956,6 +6994,14 @@ void StoneEngine::updateViewPosition(float dt)
 	const glm::dvec3 eye = _world->camera.getWorldPosition();
 	_renderOrigin = worldPosition::renderOrigin(eye);
 	auto setView = [&](glm::dvec3 at) {
+		for (int i=0; i<int(_views.size()); ++i) {
+			const auto &gate = renderGate(i);
+			if (!gate.width) continue;
+			int n = gate.axis==PORTAL_X ? 2 : 0;
+			auto d = at-gate.entrance;
+			if (std::abs(d[2-n])<=gate.width*.5 && d.y>=0. && d.y<=gate.height)
+				at[n] = gate.entrance[n]+portal::renderOffset(gate.axis,d[n]);
+		}
 		_viewPos = at;
 		_renderEye = at - glm::dvec3(_renderOrigin);
 	};
