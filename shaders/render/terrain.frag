@@ -13,7 +13,9 @@ in vec3 FragPos;
 
 out vec4 FragColor;
 
+uniform vec4 exitClip;
 void main() {
+	if (dot(exitClip,vec4(FragPos,1.))<0.) discard;
 	vec4 texColor = texture(textureArray, vec3(TexCoord, TextureID));
 	if (TextureID == 55 && texColor.a < 0.5) discard; // glass
 	// Solid leaves (SubChunk_faces.cpp) keep their texture; its holes take the mean

@@ -40,6 +40,11 @@ static void frames()
 			auto far = a.center() + portal::rotate(glm::dvec3(.31,.18,-sign*.1),portal::turn(PORTAL_X,first));
 			assert(portal::crosses(a,near,far,PLAYER_HEIGHT));
 			assert(!portal::crosses(a,near,near,PLAYER_HEIGHT));
+			// Split one step exactly on the plane, including perpendicular frames.
+			auto plane = a.center();
+			bool firstHalf = portal::crosses(a,near,plane,PLAYER_HEIGHT);
+			bool secondHalf = portal::crosses(b,b.center(),portal::through(a,b,far,PLAYER_HEIGHT),PLAYER_HEIGHT);
+			assert(firstHalf != secondHalf);
 			auto exit = portal::through(a,b,far,PLAYER_HEIGHT);
 			assert(glm::length(portal::through(b,a,exit,PLAYER_HEIGHT)-far)<1.e-9);
 			assert(portal::crosses(b,exit,portal::through(a,b,near,PLAYER_HEIGHT),PLAYER_HEIGHT));

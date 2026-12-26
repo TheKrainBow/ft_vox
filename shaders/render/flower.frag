@@ -139,21 +139,30 @@ vec3 lavaRadiance(vec3 worldPos) {
 	return light;
 }
 
+// Both the render origin and portal volume origin are chunk aligned.
+vec4 fireSample(vec2 coord, vec2 cell) {
+	vec2 uv=floor(coord*16.)/16.;
+	float t=floor(time*12.)/12.+dot(mod(cell,32.),vec2(1.7,2.4));
+	float tongue=.29*sin(uv.x*17.+t*6.)+.17*sin(uv.x*31.-t*9.+uv.y*5.);
+	float heat=uv.y*1.35+ tongue - .4*abs(uv.x-.5);
+	if (heat<.21) return vec4(0.);
+	return vec4(1.,clamp(heat*.83,.13,.98),max(0.,heat-.91),1.);
+}
+
 #include "portal.glsl"
 
+uniform vec4 exitClip;
 void main() {
+	if (dot(exitClip,vec4(vWorldPos,1.))<0.) discard;
 	const int dryGrass = 256;
 	int layer = vType & 255;
 	if (layer==40) {
-		vec2 uv=floor(vUV*16.)/16.;
-		float t=floor(time*12.)/12.+dot(floor(vWorldPos.xz),vec2(1.7,2.4));
-		float tongue=.29*sin(uv.x*17.+t*6.)+.17*sin(uv.x*31.-t*9.+uv.y*5.);
-		float heat=uv.y*1.35+ tongue - .4*abs(uv.x-.5);
-		if (heat<.21) discard;
-		FragColor=vec4(1.,clamp(heat*.83,.13,.98),max(0.,heat-.91),1.);
+		FragColor=fireSample(vUV,floor(vWorldPos.xz));
+		if (FragColor.a==0.) discard;
 		return;
 	}
 	if (layer==41 || layer==42) {
+		if (drawingExit) discard;
 		vec3 destination;
 		if (portalWindow(layer, destination)) {
 			FragColor = vec4(destination,1.);

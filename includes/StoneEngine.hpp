@@ -105,9 +105,11 @@ class StoneEngine {
 		ivec2 _tintOrigin{};
 		size_t _tintSeed = 0;
 		GLuint waterNormalMap = 0;
-		GLuint _lavaLightCellsBuffer=0, _lavaEmittersBuffer=0;
-		GLsizeiptr _lavaCellsCapacity=0, _lavaEmittersCapacity=0; // bytes
-		int _lavaLightMask=0;
+		struct LavaBuffers {
+			GLuint cells=0, emitters=0;
+			GLsizeiptr cellsCapacity=0, emittersCapacity=0;
+			int mask=0;
+		} _lights, _exitLights;
 
 		// Masked alpha pass (leaves)
 		GLuint alphaShaderProgram = 0;
@@ -118,6 +120,16 @@ class StoneEngine {
 		GLuint flowerVBO = 0;    // base X-quad mesh
 		GLuint flowerInstanceVBO = 0;  // per-instance data
 		GLuint _portalVolume = 0;
+		GLuint _portalScene = 0, _exitFlowers = 0;
+		GLsizei _exitFlowerCount = 0;
+		glm::ivec3 _portalSize{0};
+		int _liveViews = 0;
+		bool _drawingExit = false;
+		glm::vec4 _exitClip{0};
+		glm::mat4 _exitCrop{1.f};
+		fvec2 _exitAngles{0.f};
+		void renderPortalViews();
+		void swapViewBuffers();
 		std::array<net::PortalView, net::PortalView::SLOTS> _views{};
 		void uploadPortal(net::PortalView &view);
 		void bindPortalViews();
@@ -364,7 +376,7 @@ class StoneEngine {
 		// The current world: the menu's background world or the played one.
 		std::unique_ptr<World> _world, _standby;
 		bool _crossing = false;
-		double _lastWindow = 0;
+		double _lastWindow = 0, _expandAfter = 0;
 		void discardStandby();
 		void prepareExit();
 		void checkCrossing(glm::dvec3 before);
@@ -496,7 +508,7 @@ class StoneEngine {
 		void	initWireframeResources();
 		void	renderAimHighlight();
 		void	setLightingUniforms(GLuint program);
-		void updateLavaLighting();
+		void updateLavaLighting(World &world, LavaBuffers &buffers);
 		void	setFullscreen(bool enable);
 		void	renderLoadingScreen();
 		void	beginUIFrame();
@@ -580,7 +592,7 @@ class StoneEngine {
 		float auroraVisibility() const;
 		float eyeAirTemperature() const;
 		void drawCelestialBodies(const glm::vec3& cameraPos, const glm::mat4& view, const glm::mat4& projection, GLuint sceneDepth = 0);
-		void renderShadowMap();
+		void renderShadowMap(World &world, glm::vec3 origin);
 		void activateRenderShader();
 		size_t renderOres();
 		void renderPlanarReflection();

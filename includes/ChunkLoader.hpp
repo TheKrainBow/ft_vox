@@ -436,6 +436,7 @@ public:
 	size_t	*getMemorySizePtr();
 	int		*getRenderDistancePtr();
 	// Chunks across; the next loading pass loads and unloads to match.
+	int		renderDistance() const { return _renderDistance.load(); }
 	void	setRenderDistance(int chunks) { _renderDistance = chunks; }
 	// Settings > Shaders: columns revealed from now on rise, or appear at once.
 	void	setRiseAnimation(bool enabled) { _riseAnimation = enabled; }

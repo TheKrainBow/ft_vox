@@ -155,6 +155,16 @@ void main() {
 	const float sun = render(0, false, false);
 	const float dark = render(0, false, true);
 	require(sun > dark + 0.02f, "Fixture must contain a visible sun shadow");
+	// The same lit fragment at the origin must be clipped on the camera
+	// side of a portal and keep its full terrain shading on the far side.
+	for (float sign : {-1.f,1.f}) {
+		glUniform4f(loc("exitClip"),sign,0,0,-.5f);
+		require(render(0,false,false)==dark, "Portal drew terrain in front of the exit");
+		glUniform4f(loc("exitClip"),sign,0,0,.5f);
+		require(render(0,false,false)==sun, "Portal changed the terrain lighting");
+		glUniform4f(loc("exitClip"),0,0,0,0);
+		require(render(0,false,true)==dark, "Portal clipping leaked into the main view");
+	}
 	// A low surface occluder blocks the sun but leaves the raised sky sample
 	// exposed. A thick cave roof blocks both samples and keeps its old darkness.
 	const float surfaceShade = render(0,false,true,0.40f);

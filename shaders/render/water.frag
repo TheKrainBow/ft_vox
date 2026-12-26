@@ -208,7 +208,9 @@ vec3 samplePlanarBlur(vec2 uv) {               // very small 5-tap blur
 // ============================================================================
 // Main
 // ============================================================================
+uniform vec4 exitClip;
 void main() {
+	if (dot(exitClip,vec4(FragPos,1.))<0.) discard;
 	// Debug/wireframe mode: bright, saturated blue for clear visibility
 	if (showtrianglemesh) {
 		FragColor = vec4(TextureID == 15 ? vec3(1.0,0.25,0.02) : DEBUG_WIREFRAME_BLUE, 1.0);

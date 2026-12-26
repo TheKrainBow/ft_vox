@@ -2,12 +2,35 @@
 // that point in the exit frame, preserving its angle from either side.
 uniform vec4 entrances[3], exits[3];
 uniform vec2 sizes[3];
+uniform sampler2DArray portalScene;
+uniform int liveViews;
+uniform bool drawingExit;
 uniform sampler3D portalVolume;
 uniform sampler2DArray portalAtlas;
 uniform vec3 skyColor;
 
 vec3 turnPortal(vec3 p, float turn) {
 	return turn == 0. ? p : vec3(-turn*p.z, p.y, turn*p.x);
+}
+
+// Intersect the two 0.7-wide quads from the flower mesh. Transparent
+// pixels leave the other quad and the rest of the ray visible.
+vec4 portalFire(vec3 localStart, vec3 d, vec2 cell, inout float entry, float end) {
+	vec4 color=vec4(0.);
+	for (int axis=0; axis<=2; axis+=2) {
+		if (abs(d[axis])<1e-7) continue;
+		float dist=(.5-localStart[axis])/d[axis];
+		if (dist<entry || dist>end) continue;
+		vec3 p=localStart+dist*d;
+		float u=(p[2-axis]-.15)/.7;
+		if (u<0. || u>1.) continue;
+		vec4 flame=fireSample(vec2(u,1.-p.y),cell);
+		if (flame.a==0.) continue;
+		end=dist;
+		color=flame;
+	}
+	if (color.a>0.) entry=end;
+	return color;
 }
 
 vec3 throughPortal(int slot, vec3 offset) {
@@ -34,9 +57,16 @@ vec3 throughPortal(int slot, vec3 offset) {
 				if (layer==3) layer = d.y<0. ? 4 : 0;
 				else if (layer==9 || layer==12 || layer==21 || layer==24 || layer==32) layer++;
 			}
-			vec4 tex = textureLod(portalAtlas,vec3(uv,min(66,layer)),clamp(log2(max(1.,t/15.)),0.,4.));
-			float flame = .44+.14*sin(time*6.+uv.x*14.)+.1*cos(time*9.+uv.x*21.);
-			bool visible = material==242 ? axis!=1 && uv.y<flame : material>=240 || tex.a>.35;
+			vec4 tex;
+			bool visible;
+			if (material==242) {
+				tex=portalFire(start-vec3(cell),d,vec2(cell.xz),t,min(edge.x,min(edge.y,edge.z)));
+				visible=tex.a>0.;
+				hit=start+t*d;
+			} else {
+				tex=textureLod(portalAtlas,vec3(uv,min(66,layer)),clamp(log2(max(1.,t/15.)),0.,4.));
+				visible=material>=240 || tex.a>.35;
+			}
 			if (visible) {
 				vec3 coord = (clamp(hit.xzy,vec3(4.),vec3(92.))+vec3(0,0,96*slot))/vec3(96,96,288);
 				vec3 field = textureLod(portalVolume,coord,2.).gba;
@@ -47,7 +77,8 @@ vec3 throughPortal(int slot, vec3 offset) {
 					+ vec3(.44,.12,.84)*min(1.,field.y*9.);
 				vec3 color = tex.rgb * (fullBright ? vec3(1.) : light);
 				if (layer==65) color = tex.rgb*1.3;
-				if (material==240 || material==242) {
+				if (material==242) color=tex.rgb;
+				if (material==240) {
 					vec2 p=floor(uv*16.)/16.;
 					float wave=sin(p.x*11.+time+sin(p.y*13.-time*2.));
 					color=vec3(1.,.32+.14*wave,.025);
@@ -73,6 +104,10 @@ bool portalWindow(int layer, out vec3 color) {
 		vec3 p=vWorldPos-entrances[i].xyz;
 		vec3 local=layer==41 ? p : p.zyx;
 		if (abs(local.z)>.01 || abs(local.x)>sizes[i].x+.001 || local.y<-.001 || local.y>sizes[i].y+.001) continue;
+		if ((liveViews & (1<<i)) != 0) {
+			color=texelFetch(portalScene,ivec3(ivec2(gl_FragCoord.xy),i),0).rgb;
+			return true;
+		}
 		color=throughPortal(i,p);
 		float edge=min(sizes[i].x-abs(local.x),min(local.y,sizes[i].y-local.y));
 		color+=vec3(.24,.04,.45)*(1.-smoothstep(0.,.09,edge))*(.8+.2*sin(time*2.+local.y*6.));

@@ -385,6 +385,17 @@ void StoneEngine::discardStandby()
 {
 	if (!_standby) return;
 	_standby->stop();
+	glDeleteTextures(1, &_portalScene);
+	_portalScene = 0;
+	_portalSize = {};
+	_liveViews = 0;
+	glDeleteBuffers(1, &_exitFlowers);
+	_exitFlowers = 0;
+	_exitFlowerCount = 0;
+	_standby->lavaLightWorker.reset();
+	GLuint buffers[]{_exitLights.cells, _exitLights.emitters};
+	glDeleteBuffers(2, buffers);
+	_exitLights = {};
 	_standby->chunkMgr.loader().unsubscribeAll();
 	_standby->chunkMgr.shutDownGL();
 	_standby.reset();
@@ -395,6 +406,15 @@ void StoneEngine::discardStandby()
 void StoneEngine::prepareExit()
 {
 	if (!_world->link || _crossing) return;
+	// Let the first frames use the preloaded meshes before requesting distant terrain.
+	if (_expandAfter && glfwGetTime() >= _expandAfter) {
+		_expandAfter = 0;
+		const int distance = _world->inNether() ? std::min(9,_settings.renderDistance) : _settings.renderDistance;
+		if (_world->chunkMgr.loader().renderDistance() != distance) {
+			_world->chunkMgr.setRenderDistance(distance);
+			_world->passRequested = true;
+		}
+	}
 	const auto &view = _views[0];
 	if (!view.width) {
 		if (_standby && glfwGetTime()-_lastWindow > 4.) discardStandby();
@@ -402,25 +422,48 @@ void StoneEngine::prepareExit()
 	}
 	_lastWindow = glfwGetTime();
 	const auto eye = view.destination + glm::dvec3(0,EYE_HEIGHT,0);
+	// Cover the Nether fog range and up to six rings of Overworld terrain.
+	const int previewDistance = std::min(_settings.renderDistance,_world->inNether() ? 13 : 9);
 	if (!_standby) {
 		_standby = std::make_unique<World>(_world->seed, _pool, chronoHelper);
 		auto &next = *_standby;
 		next.dimension = _world->inNether() ? Dimension::Overworld : Dimension::Nether;
 		connectChunks(next);
-		next.chunkMgr.setRenderDistance(5);
-		next.chunkMgr.setLodDistance(0);
+		next.chunkMgr.setRenderDistance(previewDistance);
+		next.chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
 		next.chunkMgr.setRiseAnimation(false);
 		next.chunkMgr.loader().setLeafDistance(_settings.leafDistance);
 		next.chunkMgr.setSimulationDistance(_settings.simulationDistance);
 		next.chunkMgr.initGLBuffer();
 		next.camera.setPos(-eye);
 		next.start(false,true);
-	} else if (glm::length(_standby->camera.getWorldPosition()-eye) > 1.) {
+	} else if (glm::length(_standby->camera.getWorldPosition()-eye) > CHUNK_SIZE/2.) {
 		_standby->camera.setPos(-eye);
 	}
+	auto &next = *_standby;
+	// Keep the full return view for quick reversals. Trim it once we walk away.
+	if (next.chunkMgr.loader().renderDistance() > previewDistance &&
+		glm::length(_world->player.position()-view.entrance) > 16.) {
+		next.chunkMgr.setRenderDistance(previewDistance);
+		next.passRequested = true;
+	}
+	if (!next.chunkMgr.firstPassPublished()) return;
+	if (next.lavaLightChunks != _settings.lavaLightDistance) {
+		next.lavaLightChunks = _settings.lavaLightDistance;
+		++next.lavaLightRecenters;
+	}
+	updateLavaLighting(next, _exitLights);
 	bool urgent = false;
-	if (_standby->chunkMgr.firstPassPublished() && _standby->chunkMgr.hasStagedData(urgent))
-		_standby->chunkMgr.preload();
+	if (next.inNether() || !_settings.shadows || !shadowShaderProgram) {
+		next.shadowCache.inited = false;
+		if (next.chunkMgr.hasStagedData(urgent)) next.chunkMgr.preload();
+	} else if (!next.shadowCache.inited || (next.chunkMgr.hasStagedData(urgent) &&
+		(urgent || next.shadowCache.center != worldPosition::renderOrigin(next.camera.getWorldPosition())))) {
+		// Only the Overworld uses the sun shadow maps. Keep its last meshes
+		// and shadows together until a player edit or a move to a new area.
+		next.timeValue = _world->timeValue.load();
+		renderShadowMap(next, worldPosition::renderOrigin(next.camera.getWorldPosition()));
+	}
 }
 
 void StoneEngine::swapRealms(glm::dvec3 feet, int turn, float yaw)
@@ -440,28 +483,19 @@ void StoneEngine::swapRealms(glm::dvec3 feet, int turn, float yaw)
 	next.coverStart = next.fadeStart = -1.;
 	next.stateSent = {};
 	next.flowersDirty = true;
-	next.shadowCache = {};
-	next.uploadedLavaGrid.reset();
-	next.lavaLightChunks = _settings.lavaLightDistance;
 	next.breakStages.clear();
 	next.remotes = {};
 	next.drops.clear();
 	next.fallingBlocks.clear();
-	next.chunkMgr.setRenderDistance(next.inNether() ? std::min(9,_settings.renderDistance) : _settings.renderDistance);
 	next.chunkMgr.setRiseAnimation(_settings.riseAnimation);
 	next.chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
 	next.chunkMgr.setSimulationDistance(_settings.simulationDistance);
 	next.chunkMgr.loader().setLeafDistance(_settings.leafDistance);
-	next.passRequested = true;
-	// Keep the source around for reversal. No thread joins, glFinish or
-	// synchronous terrain generation on the crossing frame.
-	_world->chunkMgr.setRenderDistance(5);
+	_expandAfter = glfwGetTime()+.4;
 	_world->chunkMgr.setRiseAnimation(false);
-	_world->passRequested = true;
-	_world.swap(_standby);
+	swapViewBuffers();
 	_views = {};
 	_lastWindow = glfwGetTime();
-	_lavaLightMask = 0;
 	_cloudShadowValid = false;
 	_audio.stopEntities();
 	_breakingBlocks = false;
@@ -523,12 +557,13 @@ void StoneEngine::checkCrossing(glm::dvec3 before)
 	for (int n : {0,2}) {
 		double delta = after[n]-before[n];
 		if (!delta) continue;
-		for (double plane=std::floor(std::min(before[n],after[n])+.5)+.5;
+		for (double plane=std::ceil(std::min(before[n],after[n])-.5)+.5;
 			plane<=std::max(before[n],after[n]); ++plane) {
 			auto p = glm::mix(before,after,(plane-before[n])/delta);
 			ivec3 cell(glm::floor(p+glm::dvec3(0,.5,0)));
 			char axis = n==0 ? PORTAL_Z : PORTAL_X;
-			if (_world->chunkMgr.getBlock(LeafDecay::column(cell),cell)==axis) return hold(axis);
+			if (portal::crossesPlane(axis,before[n]-plane,after[n]-plane) &&
+				_world->chunkMgr.getBlock(LeafDecay::column(cell),cell)==axis) return hold(axis);
 		}
 	}
 }
@@ -577,7 +612,7 @@ void StoneEngine::switchDimension(const net::Travel &travel)
 	_furnace.reset();
 	_breakTarget.reset();
 	_drag = {};
-	_lavaLightMask = 0;
+	_lights.mask = 0;
 	_cloudShadowValid = false;
 	toolbarChanged();
 	_world->link->send(net::encode(travel));
@@ -1118,6 +1153,7 @@ void StoneEngine::destroyWorld()
 	if (!_world)
 		return;
 	discardStandby();
+	_expandAfter = 0;
 	_crossing = false;
 	_views = {};
 	if (_portalVolume) glDeleteTextures(1, &_portalVolume);
@@ -1170,7 +1206,7 @@ StoneEngine::~StoneEngine()
 	glDeleteProgram(shaderProgram);
 	glDeleteProgram(waterShaderProgram);
 	glDeleteTextures(1,&_oceanTint);
-	GLuint lavaBuffers[]{_lavaLightCellsBuffer,_lavaEmittersBuffer};
+	GLuint lavaBuffers[]{_lights.cells,_lights.emitters};
 	glDeleteBuffers(2,lavaBuffers);
 	glDeleteProgram(alphaShaderProgram);
 	glDeleteProgram(sunShaderProgram);
@@ -1720,6 +1756,8 @@ void StoneEngine::rebuildShadowResources(int effectiveRender)
 	};
 	create(shadowFBO, shadowMap);
 	create(shadowBuildFBO, shadowBuildMap);
+	if (_world) _world->shadowCache.inited = false;
+	if (_standby) _standby->shadowCache.inited = false;
 }
 
 void StoneEngine::setShadowResolution(int newSize)
@@ -2869,6 +2907,11 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		_world->chunkMgr.setLodDistance(next.lod ? next.lodDistance : 0);
 		_world->passRequested = true;
 	}
+	if (_standby && (lodChanged || next.renderDistance != old.renderDistance)) {
+		_standby->chunkMgr.setRenderDistance(std::min(next.renderDistance,_standby->inNether() ? 9 : 13));
+		_standby->chunkMgr.setLodDistance(next.lod ? next.lodDistance : 0);
+		_standby->passRequested = true;
+	}
 	if (next.simulationDistance != old.simulationDistance && _world)
 		_world->chunkMgr.setSimulationDistance(next.simulationDistance);
 	if (next.leafDistance != old.leafDistance && _world)
@@ -2958,37 +3001,37 @@ void StoneEngine::calculateFps()
 	}
 }
 
-void StoneEngine::updateLavaLighting()
+void StoneEngine::updateLavaLighting(World &world, LavaBuffers &buffers)
 {
 	// Only lava near the player lights blocks. The worker gathers 2 chunks more
 	// than the Lava light setting around the player, so it re-gathers after 2 chunks of walking.
-	const glm::ivec2 here = _world->camera.getChunkPosition(CHUNK_SIZE);
-	const glm::ivec2 moved = glm::abs(here - _world->lavaLightCenter);
-	if (_world->lavaLightRecenters == 0 || std::max(moved.x, moved.y) >= 2)
+	const glm::ivec2 here = world.camera.getChunkPosition(CHUNK_SIZE);
+	const glm::ivec2 moved = glm::abs(here - world.lavaLightCenter);
+	if (world.lavaLightRecenters == 0 || std::max(moved.x, moved.y) >= 2)
 	{
-		_world->lavaLightCenter = here;
-		++_world->lavaLightRecenters;
+		world.lavaLightCenter = here;
+		++world.lavaLightRecenters;
 	}
-	if (!_world->lavaLightWorker)
-		_world->lavaLightWorker=std::make_unique<LavaLightWorker>([world = _world.get()] {
-			return world->chunkMgr.lavaEmitters(world->camera.getChunkPosition(CHUNK_SIZE), world->lavaLightChunks + 2);
+	if (!world.lavaLightWorker)
+		world.lavaLightWorker=std::make_unique<LavaLightWorker>([&world] {
+			return world.chunkMgr.lavaEmitters(world.camera.getChunkPosition(CHUNK_SIZE), world.lavaLightChunks + 2);
 		});
-	_world->lavaLightWorker->request(_world->chunkMgr.lavaLightRevision() + (_world->lavaLightRecenters << 40));
-	auto ready=_world->lavaLightWorker->takeReady();
-	auto nextGrid=ready ? std::move(ready->grid) : _world->uploadedLavaGrid;
+	world.lavaLightWorker->request(world.chunkMgr.lavaLightRevision() + (world.lavaLightRecenters << 40));
+	auto ready=world.lavaLightWorker->takeReady();
+	auto nextGrid=ready ? std::move(ready->grid) : world.uploadedLavaGrid;
 	// Bind valid empty storage while the first background snapshot is pending.
 	if (!nextGrid) nextGrid=std::make_shared<LavaLightGrid>(buildLavaLightGrid({}));
-	if (nextGrid==_world->uploadedLavaGrid) return;
+	if (nextGrid==world.uploadedLavaGrid) return;
 	// Any lava change in the loaded world (a chunk with cave lava loading, a far
 	// flow) rebuilds the grid: the same emitters need no new upload (5-15 ms frames).
-	if (_world->uploadedLavaGrid && _lavaLightCellsBuffer && nextGrid->emitters==_world->uploadedLavaGrid->emitters) {
-		_world->uploadedLavaGrid=std::move(nextGrid);
+	if (world.uploadedLavaGrid && buffers.cells && nextGrid->emitters==world.uploadedLavaGrid->emitters) {
+		world.uploadedLavaGrid=std::move(nextGrid);
 		return;
 	}
 	const auto& grid=*nextGrid;
-	if (!_lavaLightCellsBuffer) {
-		glGenBuffers(1,&_lavaLightCellsBuffer);
-		glGenBuffers(1,&_lavaEmittersBuffer);
+	if (!buffers.cells) {
+		glGenBuffers(1,&buffers.cells);
+		glGenBuffers(1,&buffers.emitters);
 	}
 	// Reuse the storage while it is big enough: no reallocation per change.
 	auto upload=[](GLuint buffer, GLsizeiptr& capacity, GLsizeiptr bytes, const void* data) {
@@ -2996,11 +3039,11 @@ void StoneEngine::updateLavaLighting()
 		if (bytes>capacity) { glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,data,GL_DYNAMIC_DRAW); capacity=bytes; }
 		else glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bytes,data);
 	};
-	upload(_lavaLightCellsBuffer,_lavaCellsCapacity,GLsizeiptr(grid.cells.size()*sizeof(LavaLightCell)),grid.cells.data());
-	upload(_lavaEmittersBuffer,_lavaEmittersCapacity,GLsizeiptr(grid.emitters.size()*sizeof(LavaEmitter)),grid.emitters.data());
+	upload(buffers.cells,buffers.cellsCapacity,GLsizeiptr(grid.cells.size()*sizeof(LavaLightCell)),grid.cells.data());
+	upload(buffers.emitters,buffers.emittersCapacity,GLsizeiptr(grid.emitters.size()*sizeof(LavaEmitter)),grid.emitters.data());
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER,0);
-	_lavaLightMask=grid.mask;
-	_world->uploadedLavaGrid=std::move(nextGrid);
+	buffers.mask=grid.mask;
+	world.uploadedLavaGrid=std::move(nextGrid);
 }
 
 // Keep the breeze continuous when the view or a cached shadow switches origins.
@@ -3012,7 +3055,9 @@ static float leafPhase(glm::vec3 origin)
 void StoneEngine::setLightingUniforms(GLuint program)
 {
 	// Use the actual player position even when the render camera is mirrored.
-	const glm::vec3 position = _world->camera.getWorldPosition() - glm::dvec3(_renderOrigin);
+	const glm::vec3 position = _drawingExit ? _renderEye :
+		glm::vec3(_world->camera.getWorldPosition() - glm::dvec3(_renderOrigin));
+	glUniform4fv(glGetUniformLocation(program, "exitClip"), 1, glm::value_ptr(_exitClip));
 	if (program == alphaShaderProgram) glUniform1f(glGetUniformLocation(program, "leafPhase"), leafPhase(_renderOrigin));
 	glUniform3fv(glGetUniformLocation(program, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glUniform3fv(glGetUniformLocation(program, "playerLightPos"), 1, glm::value_ptr(position));
@@ -3021,9 +3066,9 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform1f(glGetUniformLocation(program, "netherAmbient"), settingsFor(_world->dimension).ambient);
 	glUniform1i(glGetUniformLocation(program, "shadowsEnabled"), _settings.shadows && !_world->inNether());
 	glUniform1i(glGetUniformLocation(program, "fullBright"), fullBright ? 1 : 0);
-	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lavaLightMask);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,13,_lavaLightCellsBuffer);
-	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,14,_lavaEmittersBuffer);
+	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lights.mask);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,13,_lights.cells);
+	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,14,_lights.emitters);
 	glUniformMatrix4fv(glGetUniformLocation(program, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(glm::translate(lightSpaceMatrix, _renderOrigin - _shadowCenter)));
 	glUniform1f(glGetUniformLocation(program, "shadowTexelWorld"), _shadowTexelWorld);
 	glUniform1f(glGetUniformLocation(program, "shadowNear"), _shadowNear);
@@ -3061,6 +3106,7 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform4fv(glGetUniformLocation(program, "lightningStrike"), 1, glm::value_ptr(_strikeLight - glm::vec4(_renderOrigin, 0.0f)));
 	glUniform1f(glGetUniformLocation(program, "lightningTop"), _strikeTop);
 	_entityRenderer.setShadowUniforms(program);
+	if (_drawingExit) glUniform1i(glGetUniformLocation(program, "entityShadowsEnabled"), 0);
 }
 
 // F8: every ore of the displayed columns as a cube, from the lists their meshing keeps
@@ -3111,7 +3157,7 @@ void StoneEngine::activateRenderShader()
 	viewFull = translate(viewFull, -_renderEye);
 
 	this->viewMatrix = viewFull;
-	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix, _renderOrigin);
+	_world->chunkMgr.setViewProj(this->viewMatrix, _exitCrop * projectionMatrix, _renderOrigin, !_drawingExit);
 
 	glUseProgram(shaderProgram);
 	setLightingUniforms(shaderProgram);
@@ -3134,18 +3180,18 @@ void StoneEngine::activateRenderShader()
 	glFrontFace(GL_CCW);
 }
 
-void StoneEngine::renderShadowMap()
+void StoneEngine::renderShadowMap(World &world, glm::vec3 origin)
 {
 	// New world meshes are swapped in only here, so the shadow map and the frame
 	// always draw the same geometry: a remeshed column (LOD change) lit by the old
 	// shape's shadow flashed dark for a frame.
-	if (!shadowShaderProgram || !_settings.shadows) _world->chunkMgr.updateDrawData();
+	if (!shadowShaderProgram || !_settings.shadows) world.chunkMgr.updateDrawData();
 	if (!shadowShaderProgram) return;
 	if (shadowMap == 0 || shadowFBO == 0)
 		rebuildShadowResources(RENDER_DISTANCE);
 
 	// ---------- Cached state: stabilize + avoid needless rebuilds ----------
-	World::ShadowCache &cache = _world->shadowCache;
+	World::ShadowCache &cache = world.shadowCache;
 	// Settings > Shaders > Shadows off: no pass; the shaders treat everything as lit
 	// (shadowsEnabled), caves included, since their darkness comes from this map.
 	if (!_settings.shadows)
@@ -3167,12 +3213,12 @@ void StoneEngine::renderShadowMap()
 	if (freezeFrames > 0) { --freezeFrames; return; }
 
 	// ---------- Sun dir depends only on time ----------
-	glm::vec3 sunDir = glm::normalize(computeSunDirection(_world->timeValue));
+	glm::vec3 sunDir = glm::normalize(computeSunDirection(world.timeValue));
 	// Reuse the directional shadow map for the body above the horizon.
 	if (sunDir.y < 0.0f) sunDir = -sunDir;
 
 	// ---------- Grid-locked center near player (X/Z only) ----------
-	const glm::vec3 center = _renderOrigin;
+	const glm::vec3 center = origin;
 
 	// ---------- Resolve world extent and quantize to texel steps ----------
 	// Shadows stop at SHADOW_DISTANCE_CHUNKS (the shaders fade to lit past it):
@@ -3214,7 +3260,11 @@ void StoneEngine::renderShadowMap()
 	uint32_t &lastRevealShadowMs = cache.lastRevealShadowMs;
 	const uint32_t nowMs = revealClockMs();
 	bool urgentMesh = false;
-	const bool staged = _world->chunkMgr.hasStagedData(urgentMesh);
+	const bool staged = world.chunkMgr.hasStagedData(urgentMesh);
+	// A quick return can coincide with a queued terrain refresh and a sun
+	// update. Show the cached mesh/map pair during arrival, unless an edit
+	// or a different render origin requires an immediate refresh.
+	if (_expandAfter && &world == _world.get() && !centerMoved && !urgentMesh) return;
 	bool newMeshes = staged && (urgentMesh
 		|| revealClockDiff(nowMs, lastRevealShadowMs) >= int32_t(REVEAL_SHADOW_INTERVAL_MS));
 
@@ -3227,28 +3277,28 @@ void StoneEngine::renderShadowMap()
 	std::vector<glm::ivec2> dirtyColumns;
 	bool dirtyAll = false;
 	if (staged) {
-		_world->chunkMgr.updateDrawData();
-		shadowedReveal = _world->chunkMgr.drawnRevealRevision();
+		world.chunkMgr.updateDrawData();
+		shadowedReveal = world.chunkMgr.drawnRevealRevision();
 		lastRevealShadowMs = nowMs;
 	}
-	_world->chunkMgr.takeShadowDirty(dirtyColumns, dirtyAll);
+	world.chunkMgr.takeShadowDirty(dirtyColumns, dirtyAll);
 
 	// The displayed map and the one being built can straddle a render origin change.
 	// Keep each relative to its own center, even during partial redraws.
 	glm::vec3 mapOrigin = center;
 	auto drawCasters = [&](const glm::mat4 &cullView, const glm::mat4 &cullProj) {
-		_world->chunkMgr.setViewProj(cullView, cullProj, mapOrigin, false);
+		world.chunkMgr.setViewProj(cullView, cullProj, mapOrigin, false);
 		// Solid geometry: cull FRONT faces in shadow pass as well
 		glEnable(GL_CULL_FACE);
 		glCullFace(GL_FRONT);
 		glFrontFace(GL_CCW);
 		glEnable(GL_POLYGON_OFFSET_FILL);
 		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 1);
-		_world->chunkMgr.renderSolidBlocks();
+		world.chunkMgr.renderSolidBlocks();
 		// Clear ice casts from the transparent batch. Keep the same slope bias
 		// so adjacent shadow samples don't darken the ice or thin snow above it.
 		glProgramUniform1i(shadowShaderProgram, glGetUniformLocation(shadowShaderProgram, "solidFaces"), 0);
-		_world->chunkMgr.renderTransparentBlocksForShadow();
+		world.chunkMgr.renderTransparentBlocksForShadow();
 		glDisable(GL_POLYGON_OFFSET_FILL);
 	};
 	auto beginPass = [&](GLuint fbo, const glm::mat4 &lightSpace) {
@@ -3261,12 +3311,12 @@ void StoneEngine::renderShadowMap()
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
 		glUniform1i(glGetUniformLocation(shadowShaderProgram, "textureArray"), 0);
-		_world->chunkMgr.setRendererSyncMode(true);
+		world.chunkMgr.setRendererSyncMode(true);
 		glViewport(0, 0, shadowMapSize, shadowMapSize);
 		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 	};
 	auto endPass = [&]() {
-		_world->chunkMgr.setRendererSyncMode(false);
+		world.chunkMgr.setRendererSyncMode(false);
 		glDisable(GL_POLYGON_OFFSET_FILL);
 		glDisable(GL_SCISSOR_TEST);
 		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -3485,7 +3535,7 @@ void StoneEngine::activateTransparentShader()
 	viewFull = translate(viewFull, -_renderEye);
 
 	this->viewMatrix = viewFull;
-	_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix, _renderOrigin);
+	_world->chunkMgr.setViewProj(this->viewMatrix, _exitCrop * projectionMatrix, _renderOrigin, !_drawingExit);
 
 	vec3 viewPos = _renderEye;
 
@@ -3496,40 +3546,43 @@ void StoneEngine::activateTransparentShader()
 	constexpr int width = 129, stride = 16;
 	const ivec2 origin =
 		ivec2(glm::floor(glm::vec2(_viewPos.x, _viewPos.z) / 128.f)) * 128 - ivec2(width / 2 * stride);
-	if (!_oceanTint || origin != _tintOrigin || _tintSeed != _world->noise.getSeed()) {
-		_tintOrigin = origin;
-		_tintSeed = _world->noise.getSeed();
-		NoiseGenerator sampler(_tintSeed);
-		_tintPixels.resize(width * width);
-		for (int z = 0; z < width; ++z)
-			for (int x = 0; x < width; ++x) {
-				auto b = sampler.getBiome(origin + ivec2(x, z) * stride, OCEAN_HEIGHT - 1);
-				unsigned rgb = ocean::profile(b).tint;
-				_tintPixels[z * width + x] = {uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb),
-											  uint8_t(ocean::biome(b) ? 255 : 0)};
+	if (!_world->inNether()) {
+		if (!_oceanTint || origin != _tintOrigin || _tintSeed != _world->noise.getSeed()) {
+			_tintOrigin = origin;
+			_tintSeed = _world->noise.getSeed();
+			NoiseGenerator sampler(_tintSeed);
+			_tintPixels.resize(width * width);
+			for (int z = 0; z < width; ++z)
+				for (int x = 0; x < width; ++x) {
+					auto b = sampler.getBiome(origin + ivec2(x, z) * stride, OCEAN_HEIGHT - 1);
+					unsigned rgb = ocean::profile(b).tint;
+					_tintPixels[z * width + x] = {uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb),
+												  uint8_t(ocean::biome(b) ? 255 : 0)};
+				}
+			if (!_oceanTint) {
+				glCreateTextures(GL_TEXTURE_2D, 1, &_oceanTint);
+				glTextureStorage2D(_oceanTint, 1, GL_RGBA8, width, width);
+				glTextureParameteri(_oceanTint, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				glTextureParameteri(_oceanTint, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+				glTextureParameteri(_oceanTint, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				glTextureParameteri(_oceanTint, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 			}
-		if (!_oceanTint) {
-			glCreateTextures(GL_TEXTURE_2D, 1, &_oceanTint);
-			glTextureStorage2D(_oceanTint, 1, GL_RGBA8, width, width);
-			glTextureParameteri(_oceanTint, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTextureParameteri(_oceanTint, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTextureParameteri(_oceanTint, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTextureParameteri(_oceanTint, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTextureSubImage2D(_oceanTint, 0, 0, 0, width, width, GL_RGBA, GL_UNSIGNED_BYTE, _tintPixels.data());
 		}
-		glTextureSubImage2D(_oceanTint, 0, 0, 0, width, width, GL_RGBA, GL_UNSIGNED_BYTE, _tintPixels.data());
+		// Use the very same bilinear sample for the submerged camera and fog.
+		const vec2 localTint = vec2(origin) - vec2(_renderOrigin.x, _renderOrigin.z);
+		const vec2 grid = (vec2(viewPos.x, viewPos.z) - localTint) / float(stride);
+		const ivec2 cell = ivec2(glm::floor(grid));
+		const vec2 t = glm::fract(grid);
+		auto sample = [&](int x, int z) { return vec4(_tintPixels[(cell.y + z) * width + cell.x + x]) / 255.f; };
+		_waterClimate =
+			glm::mix(glm::mix(sample(0, 0), sample(1, 0), t.x), glm::mix(sample(0, 1), sample(1, 1), t.x), t.y);
+		glBindTextureUnit(12, _oceanTint);
+		glUniform1i(glGetUniformLocation(waterShaderProgram, "hasOceanTint"), 1);
+		glUniform2f(glGetUniformLocation(waterShaderProgram, "tintOrigin"), localTint.x, localTint.y);
+	} else {
+		glUniform1i(glGetUniformLocation(waterShaderProgram, "hasOceanTint"), 0);
 	}
-	// Use the very same bilinear sample for the submerged camera and fog.
-	const vec2 localTint = vec2(origin) - vec2(_renderOrigin.x, _renderOrigin.z);
-	const vec2 grid = (vec2(viewPos.x, viewPos.z) - localTint) / float(stride);
-	const ivec2 cell = ivec2(glm::floor(grid));
-	const vec2 t = glm::fract(grid);
-	auto sample = [&](int x, int z) { return vec4(_tintPixels[(cell.y + z) * width + cell.x + x]) / 255.f; };
-	_waterClimate =
-		glm::mix(glm::mix(sample(0, 0), sample(1, 0), t.x), glm::mix(sample(0, 1), sample(1, 1), t.x), t.y);
-	glBindTextureUnit(12, _oceanTint);
-	glUniform1i(glGetUniformLocation(waterShaderProgram, "hasOceanTint"), 1);
-	glUniform2f(glGetUniformLocation(waterShaderProgram, "tintOrigin"), localTint.x, localTint.y);
-
 	// Matrices & camera
 	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(waterShaderProgram, "model"), 1, GL_FALSE, value_ptr(modelMatrix));
@@ -4082,7 +4135,7 @@ void StoneEngine::uploadPortal(net::PortalView &view)
 	if (!_portalVolume) {
 		glGenTextures(1, &_portalVolume);
 		glBindTexture(GL_TEXTURE_3D, _portalVolume);
-		glTexStorage3D(GL_TEXTURE_3D, 4, GL_RGBA8, n, n, n * View::SLOTS);
+		glTexStorage3D(GL_TEXTURE_3D, 3, GL_RGBA8, n, n, n * View::SLOTS);
 		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
 		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	}
@@ -4100,10 +4153,175 @@ void StoneEngine::uploadPortal(net::PortalView &view)
 	}
 	glBindTexture(GL_TEXTURE_3D, _portalVolume);
 	glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, slot*n, n, n, n, GL_RGBA, GL_UNSIGNED_BYTE, volume.data());
-	glGenerateMipmap(GL_TEXTURE_3D);
+	// Only level 2 is sampled for lighting. Average 4³ binary samples
+	// in the changed slot without rebuilding mipmaps for all three views.
+	constexpr int m = n/4;
+	std::vector<glm::u8vec4> light(m*m*m);
+	for (int z=0; z<m; ++z) for (int y=0; y<m; ++y) for (int x=0; x<m; ++x) {
+		glm::uvec3 sum(0);
+		for (int dz=0; dz<4; ++dz) for (int dy=0; dy<4; ++dy) {
+			const auto *row = &volume[((z*4+dz)*n+y*4+dy)*n+x*4];
+			for (int dx=0; dx<4; ++dx)
+				sum += glm::uvec3(row[dx].g,row[dx].b,row[dx].a);
+		}
+		light[(z*m+y)*m+x] = glm::u8vec4(0u,(sum+32u)/64u);
+	}
+	glTexSubImage3D(GL_TEXTURE_3D, 2, 0, 0, slot*m, m, m, m, GL_RGBA, GL_UNSIGNED_BYTE, light.data());
 	glBindTexture(GL_TEXTURE_3D, 0);
 	view.runs.clear();
 	_views[slot] = view;
+}
+
+// Rendering a window and walking through it use the same chunk meshes, light
+// buffers and plant instances. The streaming camera stays at the exit.
+void StoneEngine::swapViewBuffers()
+{
+	if (!_exitFlowers) glCreateBuffers(1, &_exitFlowers);
+	std::swap(flowerInstanceVBO, _exitFlowers);
+	std::swap(flowerInstanceCount, _exitFlowerCount);
+	constexpr GLsizei stride = 6*sizeof(float) + sizeof(int) + sizeof(uint32_t);
+	constexpr GLintptr offsets[] = {0, 4*sizeof(float), 6*sizeof(float), 6*sizeof(float)+sizeof(int)};
+	for (int i=0; i<4; ++i)
+		glVertexArrayVertexBuffer(flowerVAO, 2+i, flowerInstanceVBO, offsets[i], stride);
+	std::swap(_lights, _exitLights);
+	_world.swap(_standby);
+}
+
+// Bound the opening in screen pixels. A frame crossing the eye plane can
+// cover the whole screen. Keep that case conservative at grazing angles.
+static glm::ivec4 portalRect(const net::PortalView &gate, glm::vec3 offset,
+	const glm::mat4 &vp, glm::ivec2 size)
+{
+	glm::vec2 lo(1.f), hi(-1.f);
+	int behind = 0;
+	for (float sign : {-1.f,1.f}) for (float y : {0.f,float(gate.height)}) {
+		auto p = offset;
+		p[gate.axis==PORTAL_X ? 0 : 2] += sign * gate.width * .5f;
+		p.y += y;
+		auto q = vp * glm::vec4(p,1.f);
+		if (q.w <= 0.f) { ++behind; continue; }
+		auto ndc = glm::vec2(q)/q.w;
+		lo = glm::min(lo,ndc);
+		hi = glm::max(hi,ndc);
+	}
+	if (behind==4) return {};
+	if (behind) return {0,0,size.x,size.y};
+	if (lo.x>=hi.x || lo.y>=hi.y) return {};
+	glm::ivec2 start = glm::max(glm::ivec2(0),glm::ivec2((lo+1.f)*.5f*glm::vec2(size))-2);
+	glm::ivec2 end = glm::min(size,glm::ivec2((hi+1.f)*.5f*glm::vec2(size))+3);
+	return {start,end-start};
+}
+
+void StoneEngine::renderPortalViews()
+{
+	_liveViews = 0;
+	if (!_standby || showTriangleMesh || !_standby->chunkMgr.firstPassPublished()) return;
+	const glm::ivec2 size(windowWidth,windowHeight);
+	if (size.x<=0 || size.y<=0) return;
+	const auto angles = viewAngles();
+	const auto vp = projectionMatrix * viewRotation();
+	const auto eye = glm::dvec3(_renderOrigin) + glm::dvec3(_renderEye);
+	glm::ivec4 rects[net::PortalView::SLOTS]{};
+	int layers = 0;
+	for (int i=0; i<int(_views.size()); ++i) {
+		const auto &gate = _views[i];
+		if (!gate.width) continue;
+		auto rect = portalRect(gate,glm::vec3(gate.entrance-eye),vp,size);
+		if (!rect.z || !rect.w) continue;
+		// Other visible frames may lead outside the streamed area. Their
+		// server previews remain usable while this exit is loading.
+		if (!_standby->chunkMgr.loader().fullyLoaded(LeafDecay::column(ivec3(glm::floor(gate.destination))))) continue;
+		rects[i] = rect;
+		layers = i+1;
+	}
+	if (!layers) return;
+	if (glm::ivec2(_portalSize)!=size || _portalSize.z<layers) {
+		glDeleteTextures(1,&_portalScene);
+		glCreateTextures(GL_TEXTURE_2D_ARRAY,1,&_portalScene);
+		glTextureStorage3D(_portalScene,1,GL_RGBA8,size.x,size.y,layers);
+		_portalSize = {size,layers};
+	}
+
+	const auto origin = _renderOrigin, renderEye = _renderEye, pos = _viewPos;
+	const auto immersion = _viewImmersion;
+	const auto climate = _waterClimate;
+	const auto oldView = viewMatrix;
+	const auto triangles = drawnTriangles;
+	_standby->timeValue = _world->timeValue.load();
+	_standby->weatherClock = _world->weatherClock;
+	swapViewBuffers();
+	_drawingExit = true;
+	_viewImmersion = {};
+	const auto env = settingsFor(_world->dimension);
+	GLuint fog = postProcessShaders[FOG].program;
+	glProgramUniform2f(fog,glGetUniformLocation(fog,"netherFog"),env.fogStart,env.fogEnd);
+	if (env.sky) renderSkyView();
+	for (int i=0; i<layers; ++i) {
+		const auto r = rects[i];
+		if (!r.z) continue;
+		const auto &gate = _views[i];
+		int turn = portal::turn(gate.axis,gate.exitAxis);
+		const auto offset = portal::rotate(eye-gate.entrance,turn);
+		const auto camera = gate.destination + offset;
+		_exitAngles = {angles.x-90.f*turn,angles.y};
+		_viewPos = glm::vec3(camera);
+		_renderOrigin = worldPosition::renderOrigin(camera);
+		_renderEye = glm::vec3(camera-glm::dvec3(_renderOrigin));
+
+		// Only draw geometry beyond the exit plane, including for a reverse
+		// approach. The destination's own portal surfaces are skipped.
+		const int normal = gate.exitAxis==PORTAL_X ? 2 : 0;
+		_exitClip = {};
+		_exitClip[normal] = offset[normal]>0. ? -1.f : 1.f;
+		_exitClip.w = -_exitClip[normal]*float(gate.destination[normal]-_renderOrigin[normal]);
+		// Tighten GPU culling without changing the pixel projection.
+		_exitCrop = glm::mat4(1.f);
+		for (int k=0; k<2; ++k) {
+			_exitCrop[k][k] = float(size[k])/r[k+2];
+			_exitCrop[3][k] = float(size[k]-2*r[k]-r[k+2])/r[k+2];
+		}
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(r.x,r.y,r.z,r.w);
+		glDepthMask(GL_TRUE);
+		glDisable(GL_BLEND);
+		prepareRenderPipeline();
+		if (env.sky) drawSkyGradient(viewRotation());
+		activateRenderShader();
+		_world->chunkMgr.renderSolidBlocks();
+		glCleanupTextureState();
+		renderFlowers();
+		if (env.sky && _settings.waterEffects) {
+			glDisable(GL_SCISSOR_TEST);
+			renderPlanarReflection();
+			glEnable(GL_SCISSOR_TEST);
+			glBindFramebuffer(GL_FRAMEBUFFER,msaaFBO.fbo);
+		}
+		renderTransparentObjects();
+		resolveScene();
+		postProcessGreedyFix();
+		std::swap(readFBO,writeFBO);
+		postProcessFog();
+		if (env.sky) {
+			glBlitNamedFramebuffer(readFBO.fbo,writeFBO.fbo,r.x,r.y,r.x+r.z,r.y+r.w,
+				r.x,r.y,r.x+r.z,r.y+r.w,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+			displayCelestialBodies(writeFBO);
+		}
+		glBindFramebuffer(GL_READ_FRAMEBUFFER,writeFBO.fbo);
+		glCopyTextureSubImage3D(_portalScene,0,r.x,r.y,i,r.x,r.y,r.z,r.w);
+		_liveViews |= 1<<i;
+		glDisable(GL_SCISSOR_TEST);
+	}
+	_exitClip = {};
+	_exitCrop = glm::mat4(1.f);
+	_drawingExit = false;
+	swapViewBuffers();
+	_renderOrigin = origin;
+	_renderEye = renderEye;
+	_viewPos = pos;
+	_viewImmersion = immersion;
+	_waterClimate = climate;
+	viewMatrix = oldView;
+	drawnTriangles = triangles;
 }
 
 void StoneEngine::bindPortalViews()
@@ -4113,6 +4331,10 @@ void StoneEngine::bindPortalViews()
 	glActiveTexture(GL_TEXTURE10);
 	glBindTexture(GL_TEXTURE_3D, _portalVolume);
 	auto uniform = [&](const char *name) { return glGetUniformLocation(flowerProgram, name); };
+	glBindTextureUnit(12, _drawingExit ? 0 : _portalScene);
+	glUniform1i(uniform("portalScene"), 12);
+	glUniform1i(uniform("liveViews"), _drawingExit ? 0 : _liveViews);
+	glUniform1i(uniform("drawingExit"), _drawingExit);
 	glUniform1i(uniform("portalVolume"), 10);
 	glUniform1i(uniform("portalAtlas"), 0);
 	static_assert(net::PortalView::SLOTS == 3 && net::PortalView::SIDE == 96);
@@ -4273,7 +4495,7 @@ void StoneEngine::display()
 	}
 
 	perf::mark("splash-check");
-	updateLavaLighting();
+	updateLavaLighting(*_world, _lights);
 	perf::mark("lava");
 
 	renderCloudShadow();
@@ -4285,7 +4507,7 @@ void StoneEngine::display()
 		glProgramUniform1i(program, glGetUniformLocation(program, "foliageSway"), _settings.foliageSway);
 	}
 	// Pass 0: shadow map
-	if (!_world->inNether()) renderShadowMap();
+	if (!_world->inNether()) renderShadowMap(*_world, _renderOrigin);
 	else _world->chunkMgr.updateDrawData();
 	if (!_world->inNether() && _settings.shadows)
 	{
@@ -4306,6 +4528,8 @@ void StoneEngine::display()
 	const GLuint fogProgram = postProcessShaders[FOG].program;
 	glProgramUniform1i(fogProgram, glGetUniformLocation(fogProgram, "distanceFog"), _settings.fog);
 
+	renderPortalViews();
+	perf::mark("portal-view");
 	const auto env = settingsFor(_world->dimension);
 	glProgramUniform2f(fogProgram,glGetUniformLocation(fogProgram,"netherFog"),env.fogStart,env.fogEnd);
 	if (env.sky) renderSkyView();
@@ -4798,6 +5022,20 @@ void StoneEngine::postProcessFog()
 	glUniformMatrix3fv(glGetUniformLocation(shader.program, "invViewRot"), 1, GL_FALSE, glm::value_ptr(invViewRot));
 	bindSkyView(shader.program);
 	glUniform1f(glGetUniformLocation(shader.program, "weatherFog"), _weatherFog);
+	// Destination pixels have already been fogged to their real depth.
+	const int windows = _drawingExit ? 0 : _liveViews;
+	glUniform1i(glGetUniformLocation(shader.program,"liveViews"),windows);
+	if (windows) {
+		glm::vec4 frames[3];
+		glm::vec2 spans[3];
+		for (int i=0; i<3; ++i) {
+			const auto &gate = _views[i];
+			frames[i] = glm::vec4(glm::vec3(gate.entrance-glm::dvec3(_renderOrigin)),gate.axis==PORTAL_X ? 0 : 1);
+			spans[i] = {gate.width*.5f,float(gate.height)};
+		}
+		glUniform4fv(glGetUniformLocation(shader.program,"frames"),3,glm::value_ptr(frames[0]));
+		glUniform2fv(glGetUniformLocation(shader.program,"spans"),3,glm::value_ptr(spans[0]));
+	}
 
 	glClear(GL_COLOR_BUFFER_BIT);
 	glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -6141,6 +6379,7 @@ void StoneEngine::renderSolidObjects()
 // The camera's angles, turned round in the front view to look back at the player.
 fvec2 StoneEngine::viewAngles()
 {
+	if (_drawingExit) return _exitAngles;
 	const fvec2 a = _world->camera.getAngles() + _shake;
 	return _frontView && _thirdPerson && !_menuWorld ? fvec2{a.x + 180.0f, -a.y} : a;
 }
@@ -6208,7 +6447,7 @@ void StoneEngine::renderTransparentObjects()
 		mat4 viewFull = viewRot;
 		viewFull = translate(viewFull, -_renderEye);
 		this->viewMatrix = viewFull;
-		_world->chunkMgr.setViewProj(this->viewMatrix, projectionMatrix, _renderOrigin);
+		_world->chunkMgr.setViewProj(this->viewMatrix, _exitCrop * projectionMatrix, _renderOrigin, !_drawingExit);
 		vec3 viewPos = _renderEye;
 		glUseProgram(alphaShaderProgram);
 		setLightingUniforms(alphaShaderProgram);
@@ -6901,7 +7140,9 @@ void StoneEngine::update()
 	}
 	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
 	pollServer();
+	perf::mark("server");
 	prepareExit();
+	perf::mark("portal-preload");
 
 	_world->player.findMoveRotationSpeed();
 	// Get current time
@@ -6963,7 +7204,11 @@ void StoneEngine::update()
 	perf::mark("placing");
 	if (canMove) {
 		_world->player.updateMovement();
-		if (_world->link) checkCrossing(beforeMove);
+		if (_world->link) {
+			perf::mark("player-step");
+			checkCrossing(beforeMove);
+			perf::mark("portal-cross");
+		}
 	}
 	updateZoom();
 	updateViewPosition(float(delta.count()) / 1000.0f);

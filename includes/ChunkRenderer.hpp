@@ -185,6 +185,9 @@ public:
 	// Swap current rendering data with new one sent from ChunkLoader
 	void updateDrawData();
 	void preload() {
+		// A recently departed world can still be drawing. Leave its meshes
+		// staged for the next frame instead of waiting on the upload fence.
+		if (_uploadGuard && glClientWaitSync(_uploadGuard, 0, 0) == GL_TIMEOUT_EXPIRED) return;
 		updateDrawData();
 		if (_needUpdate && _solidDrawData) pushVerticesToOpenGL(false);
 		if (_needTransparentUpdate && _transparentDrawData) pushVerticesToOpenGL(true);

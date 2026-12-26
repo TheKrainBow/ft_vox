@@ -13,7 +13,9 @@ out vec4 FragColor;
 #include "weather_light.glsl"
 #include "lighting.glsl"
 
+uniform vec4 exitClip;
 void main() {
+	if (dot(exitClip,vec4(FragPos,1.))<0.) discard;
 	// Only leaves reach this shader, but keep guard
 	if (TextureID != 11 && TextureID != 26 && TextureID != 31) discard;
 

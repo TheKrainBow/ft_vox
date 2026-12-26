@@ -54,10 +54,16 @@ inline Frame centered(glm::dvec3 base, char axis, int width, int height) {
 	return {ivec3(glm::round(origin)),axis,width,height};
 }
 
+// A quarter turn maps +Z to -X. Assign the plane itself to the same
+// local side in both frames so a step ending on it crosses only once.
+inline bool crossesPlane(char axis, double before, double after) {
+	return axis == PORTAL_X ? (before < 0) != (after < 0) : (before > 0) != (after > 0);
+}
+
 inline bool crosses(const Frame &f, glm::dvec3 before, glm::dvec3 after, double height) {
 	const int normal = f.axis == PORTAL_X ? 2 : 0;
 	auto a = before - f.center(), b = after - f.center();
-	if (a[normal] == b[normal] || (a[normal] < 0) == (b[normal] < 0)) return false;
+	if (!crossesPlane(f.axis,a[normal],b[normal])) return false;
 	auto hit = glm::mix(a, b, a[normal] / (a[normal] - b[normal]));
 	return std::abs(hit[2-normal]) + PLAYER_WIDTH*.5 <= f.width*.5 + EPS &&
 		hit.y >= -EPS && hit.y + height <= f.height + EPS;

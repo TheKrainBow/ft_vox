@@ -79,6 +79,9 @@ float linearizeDepth(float depth)
 }
 
 uniform vec2 netherFog;
+uniform int liveViews;
+uniform vec4 frames[3];
+uniform vec2 spans[3];
 void main() {
 	vec2 uv=texCoords;
 	vec3 sceneSRGB = texture(screenTexture, uv).rgb;
@@ -97,6 +100,19 @@ void main() {
 		vec3 lavaTint=vec3(0.62,0.07,0.008);
 		FragColor=vec4(mix(sceneSRGB*vec3(0.8,0.18,0.025),lavaTint,fog),1.0);
 		return;
+	}
+	if (liveViews!=0 && isUnderwater==0) {
+		vec4 v=inverseProjection*vec4(texCoords*2.-1.,currentDepth*2.-1.,1.);
+		vec3 hit=viewPos+invViewRot*(v.xyz/v.w);
+		for (int i=0; i<3; ++i) {
+			if ((liveViews & (1<<i))==0) continue;
+			vec3 p=hit-frames[i].xyz;
+			if (frames[i].w>0.) p=p.zyx;
+			if (abs(p.z)<.02 && abs(p.x)<=spans[i].x && p.y>=0. && p.y<=spans[i].y) {
+				FragColor=vec4(sceneSRGB,1.);
+				return;
+			}
+		}
 	}
 	if (netherFog.y>0.) {
 		vec4 v=inverseProjection*vec4(texCoords*2.-1.,currentDepth*2.-1.,1.);
