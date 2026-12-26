@@ -3,7 +3,6 @@
 
 World::World(int seed, ThreadPool &pool, Chrono &chrono)
 	: seed(seed),
-	  _chrono(chrono),
 	  camera(),
 	  noise(seed),
 	  chunkMgr(seed, &_running, camera, chrono, pool),
@@ -25,12 +24,12 @@ World::~World()
 	stop();
 }
 
-void World::start(bool placeOnGround)
+void World::start(bool placeOnGround, bool background)
 {
 	_running = true;
 	if (placeOnGround)
 		chunkMgr.initSpawn();
-	else
+	else if (!background)
 		chunkMgr.loadColumnUnderCamera(); // a saved position: its ground, before gravity runs
 	// The spawn is placed through the camera; from here the player owns the position.
 	player.setPosition(camera.getWorldPosition() - glm::dvec3(0.0f, EYE_HEIGHT, 0.0f));

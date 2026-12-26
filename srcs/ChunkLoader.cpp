@@ -164,7 +164,9 @@ bool ChunkLoader::setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType valu
 		return false;
 	}
 
-	if (chunk->isBuilding() || chunk->needsGeneration(floor_div(worldPos.y, CHUNK_SIZE))) {
+	// A subscribed column may only have metadata so far. Even edits
+	// above the natural layers must wait until it can publish a mesh.
+	if (!chunk->hasBlockData() || chunk->needsGeneration(floor_div(worldPos.y, CHUNK_SIZE))) {
 		std::lock_guard<std::mutex> lk(_pendingMutex);
 		_pendingEdits[chunkPos].push_back({worldPos, value, byPlayer, spill});
 		return false;
@@ -264,7 +266,7 @@ void ChunkLoader::stepLiquids(std::vector<std::pair<ivec3, BlockType>> &changed)
 void ChunkLoader::applyPendingFor(const ivec2& pos) {
 	std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 	auto* chunk = getChunk(pos);
-	if (!chunk || chunk->isBuilding()) return;
+	if (!chunk || !chunk->hasBlockData()) return;
 	std::vector<PendingBlock> edits;
 	{
 		std::lock_guard<std::mutex> lock(_pendingMutex);

@@ -38,6 +38,21 @@ struct PlayerHitboxTest {
 		assert(p.horizontalInput().forward==1.f);
 	}
 
+	static void portalMotion(ChunkManager &world, Camera &camera) {
+		Player before(camera,world), after(camera,world);
+		before._sprinting = before._falling = before._gravity = true;
+		before._fallSpeed = .83f;
+		before._currentVelocity = {1,2,3};
+		before.keyStates[GLFW_KEY_W] = true;
+		before._moveSpeed = .2f;
+		after.inheritMotion(before,{-4.5,31.2,-4.5},1);
+		assert(after.isSprinting() && after._falling && after.hasGravity());
+		assert(after._fallSpeed == before._fallSpeed);
+		assert(after._currentVelocity == glm::vec3(-3,2,1));
+		assert(after.horizontalInput().forward == before.horizontalInput().forward);
+		assert(after.position()==glm::dvec3(-4.5,31.2,-4.5));
+	}
+
 	// Holding Space at sprint speed starts the next jump in the landing frame.
 	static void sprintJumps(ChunkManager &world, Camera &camera) {
 		room(world._chunkLoader);
@@ -506,6 +521,7 @@ int main() {
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::soulSand(world, camera);
+	PlayerHitboxTest::portalMotion(world, camera);
 	PlayerHitboxTest::sprintJumps(world, camera);
 	PlayerHitboxTest::walking(world, camera);
 	PlayerHitboxTest::sneaking(world, camera);

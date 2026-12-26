@@ -1,5 +1,6 @@
 #include <cstring>
 #include "Player.hpp"
+#include "Portal.hpp"
 #include "PlayerFootprint.hpp"
 #include "WorldPosition.hpp"
 
@@ -17,6 +18,36 @@ Player::~Player()
 // constants to blocks per second when movement gets tuned.
 static constexpr float LEGACY_MOVE_SCALE = 10.0f;
 static glm::vec3 legacyToWorld(const glm::vec3 &offset) { return -offset * LEGACY_MOVE_SCALE; }
+
+// Keep the input and jump trajectory. Surface, liquid and climbing contacts
+// belong to the destination and are sampled again on the next physics step.
+void Player::inheritMotion(const Player &p, glm::dvec3 feet, int turn)
+{
+	_gravity = p._gravity;
+	_falling = p._falling;
+	_fallSpeed = p._fallSpeed;
+	_jumping = p._jumping;
+	_jumpCooldown = p._jumpCooldown;
+	_swimUpCooldownOnRise = p._swimUpCooldownOnRise;
+	_sprinting = p._sprinting;
+	_sneaking = p._sneaking;
+	_eyeHeight = p._eyeHeight;
+	_flyForward = p._flyForward;
+	_currentVelocity = portal::rotate(p._currentVelocity, turn);
+	_moveSpeed = p._moveSpeed;
+	_rotationSpeed = p._rotationSpeed;
+	_selectedBlock = p._selectedBlock;
+	_placeCooldown = p._placeCooldown;
+	_now = p._now;
+	_lastSpeedTime = p._lastSpeedTime;
+	_deltaTime = p._deltaTime;
+	_playerDir = p._playerDir;
+	std::copy(std::begin(p.keyStates), std::end(p.keyStates), keyStates);
+	_placing = _swimming = _swimmingInLava = _climbing = _onSoulSand = false;
+	_nearVineFaces = 0;
+	_submerged = 0;
+	setPosition(feet);
+}
 
 void Player::setPosition(const glm::dvec3 &feet)
 {

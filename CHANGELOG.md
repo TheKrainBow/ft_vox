@@ -2,7 +2,7 @@
 
 Nether
 • Look through nearby portals from either side to see the terrain at the exit. Soul sand is now a full block and slows you to 40% of normal speed.
-• Build a vertical obsidian frame with an opening at least two blocks wide and three tall. Light it with flint and steel. Stand inside for four seconds in Survival or cross instantly in Creative. Step out before returning.
+• Build a vertical obsidian frame with an opening at least two blocks wide and three tall. Light it with flint and steel. Walk through from either side in Survival or Creative. Nearby exits load in advance so you can keep moving and turn straight back.
 • Travel eight Overworld blocks for every block you cross in the Nether. Nearby portals reconnect as you build or break them.
 • Explore dark caverns, lava seas and glowstone clusters. Soul sand slows you down, water evaporates and fire keeps burning on netherrack.
 • Mine gravel for flint and combine it with an iron ingot. Mine Nether quartz, craft quartz and glowstone blocks, or smelt netherrack into bricks.

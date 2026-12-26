@@ -106,12 +106,11 @@ private:
 		bool host = false, op = false, joined = false, hasState = false;
 		bool awaitingSpawn = false;
 		Dimension dimension = Dimension::Overworld;
-		bool awaitingAck = false, mustLeave = false;
+		bool awaitingAck = false;
 		// Commit the new saved position only when the old loader has been
 		// drained and the client acknowledges its replacement.
 		struct Departure { Dimension dimension; net::EntityState state; };
 		std::optional<Departure> departure;
-		double contact = 0, cooldown = 0;
 		struct Journey {
 			glm::dvec3 ideal;
 			char axis;
@@ -143,7 +142,7 @@ private:
 		std::optional<ivec3> breaking; // survival: the block it hits (BreakStart), until BreakStop
 		uint64_t breakingSince = 0;    // tick of that BreakStart: the first hitter gets the drop
 		std::optional<ivec3> table;    // the crafting table or furnace it opened (OpenTable), until the CLOSE click
-		std::unordered_set<ivec2, ivec2_hash> subscribed;
+		std::unordered_set<ivec2, ivec2_hash> subscribed, standby;
 		Clock::time_point connected = Clock::now();
 		std::string leaveReason; // logged when the connection goes; empty: it was lost
 		uint32_t pingSequence = 0;
@@ -189,7 +188,10 @@ private:
 	void loadRealm();
 	void saveRealm();
 	void stepTravel(Client &client);
+	bool crossPortal(Client &client, const net::CrossPortal &cross);
+	void transfer(Client &client, glm::dvec3 exit, int turn, bool seamless);
 	void arrive(Client &client);
+	bool _refreshWindows = false;
 	void stepViews();
 	std::optional<portal::Frame> destination(glm::dvec3 ideal, char axis, float yaw);
 	void activate(const portal::Frame &frame);

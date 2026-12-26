@@ -119,6 +119,7 @@ public:
 
 	// Draw data swapper
 	void updateDrawData();
+	void preload() { _chunkRenderer.preload(); }
 	float furthestLoadedDistance(const glm::vec3& eye) const {
 		return _chunkRenderer.furthestLoadedDistance(eye);
 	}

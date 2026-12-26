@@ -75,6 +75,7 @@ public:
 	bool isSneaking() const { return _sneaking; }
 	float height() const { return _sneaking ? SNEAK_HEIGHT : PLAYER_HEIGHT; }
 	void setPosition(const glm::dvec3 &feet);
+	void inheritMotion(const Player &source, glm::dvec3 feet, int turn);
 		// Forget held keys, so a key released while a menu was open does not stick.
 		void releaseKeys() { std::fill(std::begin(keyStates), std::end(keyStates), false); _placing = false; }
 	Player(Camera &cam, ChunkManager &chunkMgr);

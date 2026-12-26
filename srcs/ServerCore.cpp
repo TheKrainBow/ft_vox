@@ -1,4 +1,5 @@
 #include "ServerCore.hpp"
+#include "PlayerFootprint.hpp"
 #include "WorldPosition.hpp"
 #include "OceanUpdates.hpp"
 #include "InventoryActions.hpp"
@@ -481,8 +482,8 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		return type == Msg::Hello && decode(payload, hello) && join(client, hello);
 	}
 	_realm = &_realms[int(client.dimension)];
-	// TCP and the local pipe are ordered. Discard old input until the old
-	// loader has joined and the replacement has acknowledged the switch.
+	// The stream is ordered. Gameplay input waits for acknowledgement,
+	// but both dimension-scoped loaders can continue subscribing.
 	if (type==Msg::Travel) {
 		Travel m;
 		if (!decode(payload,m) || m.dimension!=uint8_t(client.dimension)) return false;
@@ -492,8 +493,21 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		savePlayer(client);
 		return true;
 	}
-	if (client.awaitingAck) return true;
+	if (client.awaitingAck && type != Msg::Subscribe && type != Msg::Unsubscribe) return true;
 	switch (type) {
+	case Msg::CrossPortal: {
+		CrossPortal cross;
+		if (!decode(payload, cross)) return false;
+		if (!crossPortal(client, cross)) {
+			// A predicted crossing raced a broken frame. Keep the source
+			// authoritative until the client restores its retained world.
+			client.views = {};
+			_refreshWindows = true;
+			client.awaitingAck = true;
+			client.conn->send(encode(Travel{uint8_t(client.dimension),client.state.position,client.state.headYaw}));
+		}
+		return true;
+	}
 	case Msg::EntityState: {
 		EntityState state;
 		if (!decode(payload, state)) return false;
@@ -522,10 +536,12 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::Subscribe: {
 		Subscribe m;
 		if (!decode(payload, m)) return false;
-		if (m.dimension!=uint8_t(client.dimension)) return true;
+		if (m.dimension > 1) return false;
+		_realm = &_realms[m.dimension];
+		auto &columns = m.dimension == uint8_t(client.dimension) ? client.subscribed : client.standby;
 		const ivec2 c{m.x, m.z};
-		if (!client.subscribed.insert(c).second) return true;
-		if (client.subscribed.size() > MAX_SUBSCRIPTIONS) return false;
+		if (!columns.insert(c).second) return true;
+		if (columns.size() > MAX_SUBSCRIPTIONS) return false;
 		const std::vector<Edits::Cell> cells = toCells(c, _realm->_world->edits(c));
 		if (!cells.empty()) sendEdits(client, c, cells);
 		return true;
@@ -533,8 +549,9 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::Unsubscribe: {
 		Unsubscribe m;
 		if (!decode(payload, m)) return false;
-		if (m.dimension!=uint8_t(client.dimension)) return true;
-		client.subscribed.erase({m.x, m.z});
+		if (m.dimension > 1) return false;
+		auto &columns = m.dimension == uint8_t(client.dimension) ? client.subscribed : client.standby;
+		columns.erase({m.x, m.z});
 		return true;
 	}
 	case Msg::Ping: {
@@ -653,7 +670,6 @@ bool ServerCore::join(Client &client, const Hello &hello)
 			welcome.saved = true;
 			welcome.dimension = saved->dimension;
 			client.dimension = Dimension(saved->dimension);
-			client.mustLeave = true;
 			welcome.position = worldPosition::bounded(saved->position);
 			welcome.yaw = saved->yaw;
 			welcome.pitch = saved->pitch;
@@ -998,7 +1014,7 @@ void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cel
 	constexpr size_t PER_MESSAGE = 100000;
 	const uint32_t version = _realm->_world->version(c);
 	for (size_t i = 0; i < cells.size(); i += PER_MESSAGE) {
-		Edits m{c.x, c.y, version, {}, uint8_t(client.dimension)};
+		Edits m{c.x, c.y, version, {}, uint8_t(_realm->id)};
 		m.cells.assign(cells.begin() + i, cells.begin() + std::min(cells.size(), i + PER_MESSAGE));
 		client.conn->send(encode(m));
 	}
@@ -1053,7 +1069,8 @@ void ServerCore::flushEdits()
 {
 	for (auto &[c, cells] : _realm->_outbox)
 		for (auto &client : _clients)
-			if (client->dimension==_realm->id && client->joined && client->subscribed.count(c)) sendEdits(*client, c, cells);
+			if (client->joined && (client->dimension == _realm->id ? client->subscribed : client->standby).count(c))
+				sendEdits(*client, c, cells);
 	_realm->_outbox.clear();
 }
 
@@ -1605,47 +1622,53 @@ void ServerCore::stepFire()
 		edit(p, AIR);
 }
 
+bool ServerCore::crossPortal(Client &c, const CrossPortal &m)
+{
+	if (!c.hasState || c.journey || m.dimension != uint8_t(c.dimension)) return false;
+	const auto dt = std::chrono::duration<double>(Clock::now()-c.stateTime).count();
+	if (glm::length(m.before-c.state.position) + glm::length(m.after-m.before) > MAX_SPEED*(dt+SPEED_SLACK_SECONDS)
+		|| glm::length(m.after-m.before) > 8.) return false;
+	auto &source = _realms[int(c.dimension)];
+	auto &target = _realms[1-int(c.dimension)];
+	auto find = [](Realm &r, glm::dvec3 center) -> const portal::Frame* {
+		for (auto &f : r.portals) if (f.center() == center) {
+			bool valid = true;
+			f.each([&](ivec3 p,char b) { if (r._world->getBlock(p) != b) valid = false; });
+			if (valid) return &f;
+		}
+		return nullptr;
+	};
+	const auto *from = find(source,m.entrance), *to = find(target,m.destination);
+	const double height = c.state.flags & EntityState::FLAG_SNEAKING ? SNEAK_HEIGHT : PLAYER_HEIGHT;
+	if (!from || !to || !portal::crosses(*from,m.before,m.after,height)) return false;
+	if (std::none_of(c.views.begin(),c.views.end(),[&](const auto &v) {
+		return v && v->entrance == m.entrance && v->exit == m.destination &&
+			v->axis == from->axis && v->exitAxis == to->axis;
+	})) return false;
+	// isReady includes the eight neighbouring columns. Even the widest
+	// gate plus the maximum step fits in that area. Requiring another
+	// ring around each foot would reject a step straddling a chunk seam.
+	if (!target._world->isReady(columnOf(ivec3(glm::floor(to->center()))))) return false;
+	const auto feet = portal::through(*from,*to,m.after,height);
+	PlayerFootprint bounds(feet);
+	for (int x=bounds.x0;x<=bounds.x1;++x) for (int z=bounds.z0;z<=bounds.z1;++z)
+		for (int y=int(std::floor(feet.y+EPS)); y<feet.y+height-.0001; ++y) {
+			ivec3 p{x,y,z};
+			auto b = target._world->getBlock(p);
+			if (!playerPassable(b) || isLava(b)) return false;
+		}
+	_realm = &target;
+	c.state.headYaw = m.yaw;
+	transfer(c,feet,portal::turn(from->axis,to->axis),true);
+	return true;
+}
+
+// The development command still supports an arbitrary cold destination.
 void ServerCore::stepTravel(Client &c)
 {
-	_realm = &_realms[int(c.dimension)];
-	const double dt = 1. / std::max<int>(1, _config.rules.tickRate);
-	c.cooldown = std::max(0., c.cooldown - dt);
-	char axis = 0;
-	auto feet = c.state.position;
-	if (std::abs(feet.y) > 1e6) return;
-	if (!c.journey && _realm->portals.empty()) {
-		c.contact = 0;
-		c.mustLeave = false;
-		return;
-	}
-	if (c.mustLeave && !_realm->_world->isReady(columnOf(ivec3(glm::floor(feet))))) return;
-	const float height = c.state.flags & EntityState::FLAG_SNEAKING ? SNEAK_HEIGHT : PLAYER_HEIGHT;
-	for (int x = int(std::floor(feet.x - .3)); x <= int(std::floor(feet.x + .3)) && !axis; ++x)
-		for (int z = int(std::floor(feet.z - .3)); z <= int(std::floor(feet.z + .3)) && !axis; ++z)
-			for (int y = int(std::floor(feet.y)); y < feet.y + height; ++y) {
-				ivec3 p{x, y, z};
-				char b = _realm->_world->getBlock(p);
-				if (isPortal(b) && placement::playerOccupies(p, feet, height) &&
-					std::any_of(_realm->portals.begin(), _realm->portals.end(),
-								[&](const auto &f) { return f.contains(p); })) {
-					axis = b;
-					break;
-				}
-			}
-	if (!axis) {
-		c.contact = 0;
-		c.mustLeave = false;
-		if (c.journey && c.journey->axis) c.journey.reset();
-	} else if (!c.mustLeave && !c.cooldown && !c.journey) {
-		c.contact += dt;
-		if (c.gamemode == GameMode::CREATIVE || c.contact >= 4. - 1e-6)
-			c.journey = Client::Journey{portal::convert(feet, c.dimension == Dimension::Overworld), axis,
-										Clock::now() + std::chrono::seconds(30)};
-	}
 	if (!c.journey) return;
 	if (Clock::now() > c.journey->deadline) {
 		c.journey.reset();
-		c.mustLeave = true;
 		reply(&c, "No safe destination was ready. Leave the portal and try again.");
 		return;
 	}
@@ -1657,12 +1680,15 @@ void ServerCore::stepTravel(Client &c)
 // search are shared with travel. Only changed exit volumes go over the wire.
 void ServerCore::stepViews()
 {
-	if (_tick % std::max(1, int(_config.rules.tickRate) / 3)) return;
+	// On a crossing send the reverse window in the same tick, before
+	// updateCenters can evict the terrain behind the player.
+	if (!_refreshWindows && _tick % std::max(1, int(_config.rules.tickRate) / 3)) return;
+	_refreshWindows = false;
 	static_assert(PortalView::SIDE == CHUNK_SIZE * 3);
 	std::vector<ivec2> centers[2];
 	for (auto &client : _clients) {
 		auto &c = *client;
-		if (!c.joined || !c.hasState || c.awaitingAck) continue;
+		if (!c.joined || !c.hasState) continue;
 		auto &source = _realms[int(c.dimension)];
 		const int target = 1 - int(c.dimension);
 		_realm = &_realms[target];
@@ -1723,6 +1749,9 @@ void ServerCore::stepViews()
 				continue;
 			}
 			msg.entrance = f.center();
+			msg.destination = dest->center();
+			msg.exitWidth = dest->width;
+			msg.exitHeight = dest->height;
 			msg.exit = dest->center() - glm::dvec3(corner);
 			msg.axis = f.axis;
 			msg.exitAxis = dest->axis;
@@ -1850,26 +1879,32 @@ void ServerCore::arrive(Client &c)
 	const auto ideal = trip.ideal;
 	auto best = destination(ideal, trip.axis, c.state.headYaw);
 	if (!best) return;
+	auto exit = best->nearest(ideal);
+	exit.y = best->origin.y;
+	transfer(c,exit,0,false);
+}
+
+void ServerCore::transfer(Client &c, glm::dvec3 exit, int turn, bool seamless)
+{
 	auto &world = *_realm->_world;
 	c.views = {};
 	c.departure = Client::Departure{c.dimension, c.state};
-	auto exit = best->nearest(ideal);
-	exit.y = best->origin.y;
-	if (trip.axis && trip.axis != best->axis) c.state.headYaw += best->axis == PORTAL_X ? 90.f : -90.f;
+	c.state.headYaw -= 90.f*turn;
+	c.state.bodyYaw -= 90.f*turn;
 	c.state.position = exit;
-	c.state.velocity = glm::vec3(0);
+	c.state.velocity = seamless ? portal::rotate(c.state.velocity,turn) : glm::vec3(0);
 	c.stateTime = Clock::now();
 	c.dimension = _realm->id;
-	c.subscribed.clear();
+	if (seamless) c.subscribed.swap(c.standby);
+	else { c.subscribed.clear(); c.standby.clear(); }
 	c.deferred.clear();
 	c.lastDrops.clear();
 	c.breaking.reset();
 	c.table.reset();
 	c.journey.reset();
-	c.awaitingAck = c.mustLeave = true;
-	c.cooldown = 1.5;
-	c.contact = 0;
+	c.awaitingAck = true;
 	c.conn->send(encode(Travel{uint8_t(c.dimension), exit, c.state.headYaw}));
+	if (seamless) { _refreshWindows = true; return; }
 	// Send collision edits before the first movement frame, including a
 	// generated platform that may not be present in the procedural terrain.
 	auto col = columnOf(ivec3(glm::floor(exit)));

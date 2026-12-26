@@ -42,6 +42,36 @@ struct Frame {
 	}
 };
 
+// Position and direction use the same quarter turn as portal.glsl. Travel
+// scales the distance between gates, never a step taken across the opening.
+inline int turn(char from, char to) { return from == to ? 0 : from == PORTAL_X ? 1 : -1; }
+template<class V> V rotate(V v, int quarter) {
+	return quarter ? V(-quarter*v.z, v.y, quarter*v.x) : v;
+}
+
+inline Frame centered(glm::dvec3 base, char axis, int width, int height) {
+	auto origin = base - Frame{{},axis,width,height}.center();
+	return {ivec3(glm::round(origin)),axis,width,height};
+}
+
+inline bool crosses(const Frame &f, glm::dvec3 before, glm::dvec3 after, double height) {
+	const int normal = f.axis == PORTAL_X ? 2 : 0;
+	auto a = before - f.center(), b = after - f.center();
+	if (a[normal] == b[normal] || (a[normal] < 0) == (b[normal] < 0)) return false;
+	auto hit = glm::mix(a, b, a[normal] / (a[normal] - b[normal]));
+	return std::abs(hit[2-normal]) + PLAYER_WIDTH*.5 <= f.width*.5 + EPS &&
+		hit.y >= -EPS && hit.y + height <= f.height + EPS;
+}
+
+inline glm::dvec3 through(const Frame &from, const Frame &to, glm::dvec3 feet, double height) {
+	auto delta = rotate(feet - from.center(), turn(from.axis, to.axis));
+	const int side = to.axis == PORTAL_X ? 0 : 2;
+	const double limit = (to.width - double(PLAYER_WIDTH))*.5 - .001;
+	delta[side] = std::clamp(delta[side], -limit, limit);
+	delta.y = std::clamp(delta.y, 0., to.height-height);
+	return worldPosition::bounded(to.center() + delta);
+}
+
 inline glm::dvec3 convert(glm::dvec3 feet, bool enteringNether)
 {
 	const double ratio = enteringNether ? .125 : 8.;

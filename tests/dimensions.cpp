@@ -33,6 +33,19 @@ static void frames()
 		}
 	glm::dvec3 p{-101.125, 78.25, -.25};
 	assert(portal::convert(portal::convert(p, true), false) == p);
+	for (char first : {PORTAL_X, PORTAL_Z}) for (char second : {PORTAL_X, PORTAL_Z}) {
+		portal::Frame a{{-33,61,-97},first}, b{{15,101,-1},second};
+		for (double sign : {-1.,1.}) {
+			auto near = a.center() + portal::rotate(glm::dvec3(.31,.18,sign*.15),portal::turn(PORTAL_X,first));
+			auto far = a.center() + portal::rotate(glm::dvec3(.31,.18,-sign*.1),portal::turn(PORTAL_X,first));
+			assert(portal::crosses(a,near,far,PLAYER_HEIGHT));
+			assert(!portal::crosses(a,near,near,PLAYER_HEIGHT));
+			auto exit = portal::through(a,b,far,PLAYER_HEIGHT);
+			assert(glm::length(portal::through(b,a,exit,PLAYER_HEIGHT)-far)<1.e-9);
+			assert(portal::crosses(b,exit,portal::through(a,b,near,PLAYER_HEIGHT),PLAYER_HEIGHT));
+			assert(!portal::crosses(a,near+glm::dvec3(0,3,0),far+glm::dvec3(0,3,0),PLAYER_HEIGHT));
+		}
+	}
 	assert(portal::convert({-5000000, 30, 5000000}, false).x == -5000000);
 }
 
@@ -118,7 +131,7 @@ int main()
 	player.inventory.slots[0] = inventory::item(items::FLINT_STEEL);
 	player.inventory.slots[1] = inventory::item(items::QUARTZ, 12);
 	assert(save::writePlayer(config.saveDir, "traveller", player));
-	portal::Frame frame{{-1, 235, -4}, PORTAL_X};
+	portal::Frame frame{{-1, 235, -1}, PORTAL_X};
 	std::vector<Edits> columns{{-1, -1, 1, {}}, {0, -1, 1, {}}};
 	frame.each([&](ivec3 p, char b) {
 		columns[p.x >= 0].cells.push_back(
@@ -135,7 +148,7 @@ int main()
 		assert(blockEmission(FIRE) == 15 && blockEmission(LAVA) == 15 && blockEmission(PORTAL_X) == 11);
 		peer.move(player.position);
 		peer.link->send(encode(Subscribe{-1, -1}));
-		peer.link->send(encode(EditRequest{-1, 235, -4, FIRE}));
+		peer.link->send(encode(EditRequest{-1, 235, -1, FIRE}));
 		Edits e;
 		bool lit = false;
 		for (int i = 0; i < 10 && !lit && peer.wait(e); ++i)
@@ -157,18 +170,17 @@ int main()
 		server.command("gamemode survival traveller");
 		GameModeSet mode;
 		assert(peer.wait(mode));
-		peer.move({-.5, 235, -3.5});
-		assert(!peer.wait(trip, 550));
-		peer.move(player.position);
-		assert(!peer.wait(trip, 300));
-		server.command("gamemode creative traveller");
-		assert(peer.wait(mode));
-		peer.move({-.5, 235, -3.5});
-		assert(peer.wait(trip, 12000) && trip.dimension == 1 && trip.position.y < 127);
+		// Walking into the portal cell does not cross the plane yet.
+		glm::dvec3 near(-.5,235,-.35), far(-.5,235,-.65);
+		peer.move(near);
+		assert(!peer.wait(trip, 350));
+		peer.link->send(encode(CrossPortal{0,window.entrance,window.destination,near,far,36.f}));
+		assert(peer.wait(trip, 2000) && trip.dimension == 1 && trip.position.y < 127);
+		assert(glm::length(trip.position-window.destination-(far-window.entrance)) < 1.e-9 && trip.yaw==36.f);
 		peer.link->send(encode(trip));
 		peer.move(trip.position);
-		TerrainReady ready;
-		assert(peer.wait(ready) && ready.dimension == 1);
+		server.command("gamemode creative traveller");
+		assert(peer.wait(mode));
 		ivec3 exit(glm::floor(trip.position));
 		peer.link->send(encode(Subscribe{int(std::floor(exit.x / 32.)), int(std::floor(exit.z / 32.)), 1}));
 		peer.link->send(encode(EditRequest{exit.x, exit.y, exit.z, WATER, 1}));
@@ -190,18 +202,28 @@ int main()
 		auto q = ivec3(glm::floor(window.exit));
 		assert(volume[(q.y * PortalView::SIDE + q.z) * PortalView::SIDE + q.x] == PORTAL_X);
 		std::this_thread::sleep_for(500ms);
-		peer.move(w.position);
-		assert(peer.wait(trip, 12000) && trip.dimension == 0);
-		assert(trip.position.y == 235 && trip.position.z == -3.5);
+		auto near = window.entrance-glm::dvec3(0,0,.1);
+		// The landing footprint straddles the next column in both axes.
+		auto far = window.entrance+glm::dvec3(0,0,.35);
+		peer.move(near);
+		peer.link->send(encode(CrossPortal{1,window.entrance,window.destination,near,far,180.f}));
+		assert(peer.wait(trip, 2000) && trip.dimension == 0);
+		assert(trip.position.y == 235 && std::abs(trip.position.z+.15)<1.e-9);
 		peer.link->send(encode(trip));
 		peer.link->send(encode(Subscribe{-1, -1}));
-		peer.link->send(encode(EditRequest{-1, 235, -4, AIR}));
+		peer.link->send(encode(EditRequest{-1, 235, -1, AIR}));
 		Edits e;
 		bool cleared = false;
 		for (int i = 0; i < 20 && !cleared && peer.wait(e); ++i)
 			for (auto b : e.cells)
 				cleared |= b.block == AIR && b.y == 237;
 		assert(cleared);
+		// A request sent from a stale preview must restore the source.
+		peer.link->send(encode(CrossPortal{0,frame.center(),window.entrance,
+			frame.center()+glm::dvec3(0,0,.1),frame.center()-glm::dvec3(0,0,.1),0.f}));
+		Travel refusal;
+		assert(peer.wait(refusal) && refusal.dimension==0 && refusal.position==trip.position);
+		peer.link->send(encode(refusal));
 	}
 	std::filesystem::remove_all(config.saveDir);
 	std::cout << "Portal round trip, reload and deactivation passed\n";

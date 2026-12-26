@@ -184,6 +184,11 @@ public:
 
 	// Swap current rendering data with new one sent from ChunkLoader
 	void updateDrawData();
+	void preload() {
+		updateDrawData();
+		if (_needUpdate && _solidDrawData) pushVerticesToOpenGL(false);
+		if (_needTransparentUpdate && _transparentDrawData) pushVerticesToOpenGL(true);
+	}
 	// Reveal revision of the solid data being drawn: changes when new columns appear.
 	uint64_t drawnRevealRevision() const { return _drawnRevealRevision; }
 	// Whether a newer world mesh waits for updateDrawData, and if it holds a player edit.

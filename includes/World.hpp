@@ -55,7 +55,7 @@ public:
 
 	// Starts streaming chunks; placeOnGround first puts the player's feet on
 	// the top block (or water surface) under the camera.
-	void start(bool placeOnGround);
+	void start(bool placeOnGround, bool background = false);
 	// Stops streaming. Every pool task the world submitted is joined by the
 	// thread that submitted it, so the world can be destroyed afterwards.
 	void stop();
@@ -64,14 +64,13 @@ public:
 	const int seed;
 	Dimension dimension = Dimension::Overworld;
 	bool inNether() const { return dimension==Dimension::Nether; }
-	bool waitingForTerrain = false, leavingPortal = false;
-	float portalEffect = 0;
+	bool waitingForTerrain = false;
 	double nextAmbience = 0, nextRumble = 0, nextHum = 0;
 
 private:
 	std::mutex _runningMutex;
 	std::atomic_bool _running{false};
-	Chrono &_chrono;
+	Chrono _chrono; // streaming passes can overlap across dimensions
 	std::thread _chunkThread;
 
 public:

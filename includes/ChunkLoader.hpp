@@ -307,6 +307,13 @@ public:
 	void setServerLink(ServerLink link) { _server = std::move(link); }
 	// The host shares the server grid, so placement requests are applied there after validation.
 	bool playerSetBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value);
+	// After the streaming thread joins, release this world's edit subscriptions.
+	void unsubscribeAll() {
+		std::lock_guard<std::mutex> lock(_subscribedMutex);
+		if (_server.mode == ServerLink::REMOTE)
+			for (auto pos : _subscribed) _server.column(pos, false);
+		_subscribed.clear();
+	}
 	bool serverLinked() const { return _server.mode != ServerLink::NONE; }
 	// HOST: one tick of liquids; the blocks it changed are appended to `changed`.
 	void stepLiquids(std::vector<std::pair<ivec3, BlockType>> &changed);

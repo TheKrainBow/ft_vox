@@ -362,7 +362,14 @@ class StoneEngine {
 
 
 		// The current world: the menu's background world or the played one.
-		std::unique_ptr<World> _world;
+		std::unique_ptr<World> _world, _standby;
+		bool _crossing = false;
+		double _lastWindow = 0;
+		void discardStandby();
+		void prepareExit();
+		void checkCrossing(glm::dvec3 before);
+		void swapRealms(glm::dvec3 feet, int turn, float yaw);
+		void carrySession(World &next);
 		bool _menuWorld = false;
 
 		// Menus
@@ -609,7 +616,7 @@ class StoneEngine {
 		void applyRules(const net::Rules &rules);
 		void pollServer();
 		void configureChunks();
-		void connectChunks();
+		void connectChunks(World &world);
 		void switchDimension(const net::Travel &travel);
 		void drawPlayerList();
 		void drawNameTags();

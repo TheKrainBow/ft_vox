@@ -79,12 +79,9 @@ float linearizeDepth(float depth)
 }
 
 uniform vec2 netherFog;
-uniform vec2 portal;
 void main() {
 	vec2 uv=texCoords;
-	if (portal.x>0.) uv+=.006*portal.x*sin(uv.yx*24.+portal.y*3.);
 	vec3 sceneSRGB = texture(screenTexture, uv).rgb;
-	if (portal.x>0.) sceneSRGB=mix(sceneSRGB,vec3(.6,.12,.88),portal.x*.23);
 	float currentDepth = min(texture(depthTexture, texCoords).r, texture(liquidDepth, texCoords).r);
 	vec3 finalColor = sceneSRGB;
 

@@ -1,5 +1,6 @@
 #include "StoneEngine.hpp"
 #include "Placement.hpp"
+#include "PlayerFootprint.hpp"
 #include "WorldPosition.hpp"
 #include "Lava.hpp"
 #include "WorldSave.hpp"
@@ -345,7 +346,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 		hello.patch = uint16_t(version::patch());
 		_world->link->send(net::encode(hello));
 	}
-	if (!menuBackground) connectChunks();
+	if (!menuBackground) connectChunks(*_world);
 	_world->start(placeOnGround);
 }
 
@@ -360,14 +361,14 @@ void StoneEngine::configureChunks()
 	_world->chunkMgr.initGLBuffer();
 }
 
-void StoneEngine::connectChunks()
+void StoneEngine::connectChunks(World &world)
 {
 	auto *link = _world->link.get();
-	const uint8_t id = uint8_t(_world->dimension);
+	const uint8_t id = uint8_t(world.dimension);
 	// Beyond the fully opaque fog, keep a ring for neighbour meshes.
-	if (_world->inNether()) _world->chunkMgr.setRenderDistance(std::min(9,_settings.renderDistance));
-	_world->chunkMgr.loader().getNoiseGenerator().dimension = _world->dimension;
-	_world->noise.dimension = _world->dimension;
+	if (world.inNether()) world.chunkMgr.setRenderDistance(std::min(9,_settings.renderDistance));
+	world.chunkMgr.loader().getNoiseGenerator().dimension = world.dimension;
+	world.noise.dimension = world.dimension;
 	ChunkLoader::ServerLink callbacks;
 	callbacks.mode = ChunkLoader::ServerLink::REMOTE;
 	callbacks.edit = [link,id](ivec3 p, BlockType b) {
@@ -377,7 +378,181 @@ void StoneEngine::connectChunks()
 		if (loaded) link->send(net::encode(net::Subscribe{c.x,c.y,id}));
 		else link->send(net::encode(net::Unsubscribe{c.x,c.y,id}));
 	};
-	_world->chunkMgr.setServerLink(std::move(callbacks));
+	world.chunkMgr.setServerLink(std::move(callbacks));
+}
+
+void StoneEngine::discardStandby()
+{
+	if (!_standby) return;
+	_standby->stop();
+	_standby->chunkMgr.loader().unsubscribeAll();
+	_standby->chunkMgr.shutDownGL();
+	_standby.reset();
+}
+
+// Keep one small, fully meshed world around the closest exit. Its loader
+// receives edits through the same ordered connection as the active world.
+void StoneEngine::prepareExit()
+{
+	if (!_world->link || _crossing) return;
+	const auto &view = _views[0];
+	if (!view.width) {
+		if (_standby && glfwGetTime()-_lastWindow > 4.) discardStandby();
+		return;
+	}
+	_lastWindow = glfwGetTime();
+	const auto eye = view.destination + glm::dvec3(0,EYE_HEIGHT,0);
+	if (!_standby) {
+		_standby = std::make_unique<World>(_world->seed, _pool, chronoHelper);
+		auto &next = *_standby;
+		next.dimension = _world->inNether() ? Dimension::Overworld : Dimension::Nether;
+		connectChunks(next);
+		next.chunkMgr.setRenderDistance(5);
+		next.chunkMgr.setLodDistance(0);
+		next.chunkMgr.setRiseAnimation(false);
+		next.chunkMgr.loader().setLeafDistance(_settings.leafDistance);
+		next.chunkMgr.setSimulationDistance(_settings.simulationDistance);
+		next.chunkMgr.initGLBuffer();
+		next.camera.setPos(-eye);
+		next.start(false,true);
+	} else if (glm::length(_standby->camera.getWorldPosition()-eye) > 1.) {
+		_standby->camera.setPos(-eye);
+	}
+	bool urgent = false;
+	if (_standby->chunkMgr.firstPassPublished() && _standby->chunkMgr.hasStagedData(urgent))
+		_standby->chunkMgr.preload();
+}
+
+void StoneEngine::swapRealms(glm::dvec3 feet, int turn, float yaw)
+{
+	auto &next = *_standby;
+	carrySession(next);
+	next.player.inheritMotion(_world->player,feet,turn);
+	const auto angles = _world->camera.getAngles();
+	next.camera.rotate(yaw-next.camera.getAngles().x,angles.y-next.camera.getAngles().y,1.);
+	next.entities.resize(1);
+	next.entities[0] = _world->entities[0];
+	auto &e = next.entities[0];
+	e.position = feet + portal::rotate(e.position - _world->player.position(),turn);
+	e.headYaw = yaw;
+	e.bodyYaw -= turn*90.f;
+	next.shown = true;
+	next.coverStart = next.fadeStart = -1.;
+	next.stateSent = {};
+	next.flowersDirty = true;
+	next.shadowCache = {};
+	next.uploadedLavaGrid.reset();
+	next.lavaLightChunks = _settings.lavaLightDistance;
+	next.breakStages.clear();
+	next.remotes = {};
+	next.drops.clear();
+	next.fallingBlocks.clear();
+	next.chunkMgr.setRenderDistance(next.inNether() ? std::min(9,_settings.renderDistance) : _settings.renderDistance);
+	next.chunkMgr.setRiseAnimation(_settings.riseAnimation);
+	next.chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
+	next.chunkMgr.setSimulationDistance(_settings.simulationDistance);
+	next.chunkMgr.loader().setLeafDistance(_settings.leafDistance);
+	next.passRequested = true;
+	// Keep the source around for reversal. No thread joins, glFinish or
+	// synchronous terrain generation on the crossing frame.
+	_world->chunkMgr.setRenderDistance(5);
+	_world->chunkMgr.setRiseAnimation(false);
+	_world->passRequested = true;
+	_world.swap(_standby);
+	_views = {};
+	_lastWindow = glfwGetTime();
+	_lavaLightMask = 0;
+	_cloudShadowValid = false;
+	_audio.stopEntities();
+	_breakingBlocks = false;
+	_breakTarget.reset();
+	toolbarChanged();
+}
+
+void StoneEngine::checkCrossing(glm::dvec3 before)
+{
+	auto &player = _world->player;
+	auto after = player.position();
+	if (before.x == after.x && before.z == after.z) return;
+	if (std::abs(after.y)>1e6 || glm::length(after-before)>8.) return;
+	const double height = player.height();
+	// If we reach a newly lit frame before the destination meshes arrive,
+	// hold only the normal component. Looking around and backing out work.
+	auto hold = [&](char axis) {
+		int n = axis == PORTAL_X ? 2 : 0;
+		after[n] = before[n];
+		player.setPosition(after);
+	};
+	for (const auto &view : _views) {
+		if (!view.width) continue;
+		auto from = portal::centered(view.entrance,view.axis,view.width,view.height);
+		if (!portal::crosses(from,before,after,height)) continue;
+		auto to = portal::centered(view.destination,view.exitAxis,view.exitWidth,view.exitHeight);
+		auto feet = portal::through(from,to,after,height);
+		if (_crossing || !_standby || !_standby->chunkMgr.firstPassPublished())
+			return hold(from.axis);
+		auto &mgr = _standby->chunkMgr;
+		// The view can arrive before the full-resolution subscription, or
+		// outlive a broken portal until the next registry update.
+		auto matches = [](ChunkManager &chunks, const portal::Frame &gate) {
+			bool valid = true;
+			gate.each([&](ivec3 p,char b) {
+				if (valid && chunks.getBlock(LeafDecay::column(p),p) != b) valid = false;
+			});
+			return valid;
+		};
+		if (!matches(_world->chunkMgr,from)) continue;
+		if (!matches(mgr,to)) return hold(from.axis);
+		PlayerFootprint bounds(feet);
+		for (int x=bounds.x0;x<=bounds.x1;++x) for (int z=bounds.z0;z<=bounds.z1;++z)
+			for (int y=int(std::floor(feet.y+EPS)); y<feet.y+height-.0001; ++y) {
+				ivec3 p{x,y,z};
+				if (!mgr.loader().fullyLoaded(LeafDecay::column(p))) return hold(from.axis);
+				auto b = mgr.getBlock(LeafDecay::column(p),p);
+				if (!playerPassable(b) || isLava(b)) return hold(from.axis);
+			}
+		const int turn = portal::turn(from.axis,to.axis);
+		const float yaw = _world->camera.getAngles().x;
+		_world->link->send(net::encode(net::CrossPortal{uint8_t(_world->dimension),
+			view.entrance,view.destination,before,after,yaw}));
+		_crossing = true;
+		swapRealms(feet,turn,yaw-90.f*turn);
+		return;
+	}
+	// A portal can be present in the block stream before its view arrives.
+	for (int n : {0,2}) {
+		double delta = after[n]-before[n];
+		if (!delta) continue;
+		for (double plane=std::floor(std::min(before[n],after[n])+.5)+.5;
+			plane<=std::max(before[n],after[n]); ++plane) {
+			auto p = glm::mix(before,after,(plane-before[n])/delta);
+			ivec3 cell(glm::floor(p+glm::dvec3(0,.5,0)));
+			char axis = n==0 ? PORTAL_Z : PORTAL_X;
+			if (_world->chunkMgr.getBlock(LeafDecay::column(cell),cell)==axis) return hold(axis);
+		}
+	}
+}
+
+void StoneEngine::carrySession(World &next)
+{
+	next.server = std::move(_world->server);
+	next.link = std::move(_world->link);
+	next.linkFramer = std::move(_world->linkFramer);
+	next.inventory = _world->inventory;
+	next.clickSequence = _world->clickSequence;
+	next.playerId = _world->playerId;
+	next.air = _world->air;
+	next.isOp = _world->isOp;
+	next.gamemode = _world->gamemode;
+	next.chat = std::move(_world->chat);
+	next.players = std::move(_world->players);
+	next.weatherClock = _world->weatherClock;
+	next.timeValue = _world->timeValue.load();
+	next.tickRate = _world->tickRate;
+	next.pauseTime = _world->pauseTime;
+	next.generationEnabled = _world->generationEnabled.load();
+	next.tickPrev = _world->tickPrev;
+	next.tickAcc = _world->tickAcc;
 }
 
 void StoneEngine::switchDimension(const net::Travel &travel)
@@ -386,23 +561,8 @@ void StoneEngine::switchDimension(const net::Travel &travel)
 	_world->stop(); // joins generation, remeshing and all outgoing subscriptions
 	next->dimension = Dimension(travel.dimension);
 	next->waitingForTerrain = true;
-	next->leavingPortal = true;
-	next->server = std::move(_world->server);
-	next->link = std::move(_world->link);
-	next->linkFramer = std::move(_world->linkFramer);
-	next->inventory = _world->inventory;
-	next->clickSequence = _world->clickSequence;
-	next->playerId = _world->playerId;
-	next->air = _world->air;
-	next->isOp = _world->isOp;
-	next->gamemode = _world->gamemode;
-	next->chat = std::move(_world->chat);
-	next->players = std::move(_world->players);
-	next->weatherClock = _world->weatherClock;
-	next->timeValue = _world->timeValue.load();
-	next->tickRate = _world->tickRate;
-	next->pauseTime = _world->pauseTime;
-	next->generationEnabled = _world->generationEnabled.load();
+	discardStandby();
+	carrySession(*next);
 	bool falling = _world->player.hasGravity();
 	next->player.setGravity(falling);
 	next->camera.setPos(-(travel.position+glm::dvec3(0,EYE_HEIGHT,0)));
@@ -410,7 +570,7 @@ void StoneEngine::switchDimension(const net::Travel &travel)
 	destroyWorld();
 	_world = std::move(next);
 	configureChunks();
-	connectChunks();
+	connectChunks(*_world);
 	_audio.stopEntities();
 	_inventoryOpen = _breakingBlocks = false;
 	_tableOpen.reset();
@@ -665,8 +825,16 @@ void StoneEngine::pollServer()
 		net::Travel travel;
 		net::TerrainReady ready;
 		net::PortalView view;
-		if (type==net::Msg::Travel && net::decode(payload,travel) && travel.dimension<=1)
-			switchDimension(travel);
+		if (type==net::Msg::Travel && net::decode(payload,travel) && travel.dimension<=1) {
+			if (!_crossing) switchDimension(travel);
+			else {
+				if (travel.dimension != uint8_t(_world->dimension))
+					swapRealms(travel.position, 0, travel.yaw);
+				_crossing = false;
+				_world->link->send(net::encode(travel));
+				_world->stateSent = {};
+			}
+		}
 		else if (type == net::Msg::PortalView && net::decode(payload,view))
 			uploadPortal(view);
 		else if (type==net::Msg::TerrainReady && net::decode(payload,ready) && ready.dimension==uint8_t(_world->dimension))
@@ -730,8 +898,16 @@ void StoneEngine::pollServer()
 			for (const auto &b : falling.instances)
 				if (affectedByGravity(BlockType(b.block))) _world->fallingBlocks.push_back(b);
 		}
-		else if (type == net::Msg::Edits && net::decode(payload, edits) && edits.dimension==uint8_t(_world->dimension))
+		else if (type == net::Msg::Edits && net::decode(payload, edits))
 		{
+			if (edits.dimension != uint8_t(_world->dimension)) {
+				if (_standby && edits.dimension == uint8_t(_standby->dimension))
+					for (auto &cell : edits.cells)
+						if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
+							_standby->chunkMgr.applyServerEdit({edits.x,edits.z},
+								{edits.x*CHUNK_SIZE+cell.x,cell.y,edits.z*CHUNK_SIZE+cell.z}, BlockType(cell.block));
+				continue;
+			}
 			for (const net::Edits::Cell &cell : edits.cells)
 				if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
 				{
@@ -815,7 +991,7 @@ void StoneEngine::pollServer()
 			_world->weatherClock.force = time.weather < uint8_t(weather::Force::COUNT) ? weather::Force(time.weather) : weather::Force::AUTO;
 			_world->weatherClock.forceUntil = time.weatherUntil;
 		}
-		else if (type == net::Msg::EntityState && net::decode(payload, state))
+		else if (!_crossing && type == net::Msg::EntityState && net::decode(payload, state))
 		{
 			if (state.id == _world->playerId) {
 				// A teleport or correction is not a frame of movement.
@@ -941,6 +1117,8 @@ void StoneEngine::destroyWorld()
 {
 	if (!_world)
 		return;
+	discardStandby();
+	_crossing = false;
 	_views = {};
 	if (_portalVolume) glDeleteTextures(1, &_portalVolume);
 	_portalVolume = 0;
@@ -3892,6 +4070,10 @@ void StoneEngine::uploadPortal(net::PortalView &view)
 	std::vector<uint8_t> cells;
 	if (view.dimension != uint8_t(_world->dimension) || !view.unpack(cells)) return;
 	int slot = view.slot;
+	if (!cells.empty() && (!isPortal(view.axis) || !isPortal(view.exitAxis) ||
+		view.width<2 || view.height<3 || view.exitWidth<2 || view.exitWidth>21 ||
+		view.exitHeight<3 || view.exitHeight>21 ||
+		glm::length(view.entrance)>1.e7 || glm::length(view.destination)>1.e7)) return;
 	if (cells.empty()) {
 		_views[slot] = {};
 		return;
@@ -4126,7 +4308,6 @@ void StoneEngine::display()
 
 	const auto env = settingsFor(_world->dimension);
 	glProgramUniform2f(fogProgram,glGetUniformLocation(fogProgram,"netherFog"),env.fogStart,env.fogEnd);
-	glProgramUniform2f(fogProgram,glGetUniformLocation(fogProgram,"portal"),_world->portalEffect,leafTime);
 	if (env.sky) renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
@@ -6615,12 +6796,10 @@ void StoneEngine::updateAudio()
 				touching |= placement::playerOccupies(p,feet,_world->player.height());
 			} else if (b==FIRE || isLava(b)) { heat=p; hot=b; }
 		}
-		if (!touching) _world->leavingPortal=false;
-		_world->portalEffect=touching && !_world->leavingPortal ? std::min(1.f,_world->portalEffect+.05f) : 0.f;
 		if (gate) {
 			auto at=glm::vec3(*gate)+.5f;
 			if (now>=_world->nextHum) {
-				_audio.ambience("nether/portal",at,.19f+.58f*_world->portalEffect);
+				_audio.ambience("nether/portal",at,touching ? .36f : .19f);
 				_world->nextHum=now+.87;
 			}
 			_world->strikeParticles.push_back({at,{std::sin(float(now)*8),.6f,std::cos(float(now)*8)},0,1.2f,false,true});
@@ -6722,6 +6901,7 @@ void StoneEngine::update()
 	}
 	if (_timeAccelerating && _world->link) _world->link->send(net::encode(net::Time{_world->timeValue.load()}));
 	pollServer();
+	prepareExit();
 
 	_world->player.findMoveRotationSpeed();
 	// Get current time
@@ -6761,6 +6941,7 @@ void StoneEngine::update()
 
 	// Gravity runs in updatePlayerStates. After a teleport, wait for the ground
 	// at the destination before applying either gravity or walking collisions.
+	const auto beforeMove = _world->player.position();
 	const bool canMove = _world->shown && (!_world->player.hasGravity()
 		|| _world->chunkMgr.loader().fullyLoaded(_world->camera.getChunkPosition(CHUNK_SIZE)));
 	_world->entities[0].landing = canMove ? _world->player.updatePlayerStates() : std::nullopt;
@@ -6780,7 +6961,10 @@ void StoneEngine::update()
 	_world->player.setFlyForward(!_world->player.hasGravity() && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
 		&& controlHeld(controls::Sprint));
 	perf::mark("placing");
-	if (canMove) _world->player.updateMovement();
+	if (canMove) {
+		_world->player.updateMovement();
+		if (_world->link) checkCrossing(beforeMove);
+	}
 	updateZoom();
 	updateViewPosition(float(delta.count()) / 1000.0f);
 	updatePlayerEntity(float(delta.count()) / 1000.0f);
