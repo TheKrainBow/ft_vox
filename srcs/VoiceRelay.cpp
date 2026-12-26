@@ -75,7 +75,7 @@ void VoiceRelay::handle(const uint8_t *data, size_t size, const net::Endpoint &f
 		if (listener.token == token) continue;
 		const auto it = _addresses.find(listener.token);
 		if (it == _addresses.end() || !it->second.known) continue;
-		const bool inRange = speaker->hasPosition && listener.hasPosition
+		const bool inRange = speaker->dimension == listener.dimension && speaker->hasPosition && listener.hasPosition
 			&& glm::distance(speaker->position, listener.position) <= _distance;
 		if (speaker->broadcast || inRange) _socket->sendTo(it->second.endpoint, out, sizeof out);
 	}

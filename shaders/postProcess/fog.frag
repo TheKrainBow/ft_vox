@@ -78,8 +78,13 @@ float linearizeDepth(float depth)
 	return (2.0 * nearPlane * farPlane) / (farPlane + nearPlane - z * (farPlane - nearPlane));
 }
 
+uniform vec2 netherFog;
+uniform vec2 portal;
 void main() {
-	vec3 sceneSRGB = texture(screenTexture, texCoords).rgb;
+	vec2 uv=texCoords;
+	if (portal.x>0.) uv+=.006*portal.x*sin(uv.yx*24.+portal.y*3.);
+	vec3 sceneSRGB = texture(screenTexture, uv).rgb;
+	if (portal.x>0.) sceneSRGB=mix(sceneSRGB,vec3(.6,.12,.88),portal.x*.23);
 	float currentDepth = min(texture(depthTexture, texCoords).r, texture(liquidDepth, texCoords).r);
 	vec3 finalColor = sceneSRGB;
 
@@ -94,6 +99,12 @@ void main() {
 		float fog=1.0-0.08*exp(-1.2*min(linearDepth,30.0));
 		vec3 lavaTint=vec3(0.62,0.07,0.008);
 		FragColor=vec4(mix(sceneSRGB*vec3(0.8,0.18,0.025),lavaTint,fog),1.0);
+		return;
+	}
+	if (netherFog.y>0.) {
+		vec4 v=inverseProjection*vec4(texCoords*2.-1.,currentDepth*2.-1.,1.);
+		float fog=smoothstep(netherFog.x,netherFog.y,length(v.xyz/v.w));
+		FragColor=vec4(mix(sceneSRGB,vec3(51.,8.,8.)/255.,fog),1.);
 		return;
 	}
 	if (isUnderwater == 1) {

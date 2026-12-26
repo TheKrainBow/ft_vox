@@ -33,6 +33,7 @@ static inline bool isPlantPlaceable(BlockType b) {
 
 static inline bool flowerPlaceCondition(BlockType support, BlockType placing)
 {
+	if (placing==FIRE) return support!=AIR && !isLiquid(support) && !isFlower(support);
 	if (placing == SNOW_BUSH) return support == SNOW;
 	return (
 		// Flowers and grass on grass block and dirt

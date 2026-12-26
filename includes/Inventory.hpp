@@ -368,11 +368,15 @@ inline BlockRule ruleOf(BlockType block)
 	if (isFurnace(block)) return {3.5f, PICKAXE, 0};
 	if (oceanSolid(block)) return {0.7f, block==CLAY ? SHOVEL : PICKAXE, -1};
 	if (isFlower(block)) return {0.0f, NO_TOOL, -1};
+	if (block==QUARTZ_ORE) return {3.0f,PICKAXE,0};
 	if (isOre(block)) return {3.0f, PICKAXE, block == COAL_ORE ? 0 : block == IRON_ORE ? 1 : 2};
 	switch (block) {
 	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return {0.2f, SWORD, -1};
 	case CACTUS: return {0.4f, NO_TOOL, -1};
-	case GRAVEL: return {0.6f, SHOVEL, -1};
+	case NETHERRACK: return {0.4f, PICKAXE, 0};
+	case NETHER_BRICKS: case QUARTZ_BLOCK: return {2.f, PICKAXE, 0};
+	case GLOWSTONE: return {0.3f, NO_TOOL, -1};
+	case SOUL_SAND: case GRAVEL: return {0.6f, SHOVEL, -1};
 	case DIRT: case SAND: return {0.5f, SHOVEL, -1};
 	case GRASS: return {0.6f, SHOVEL, -1};
 	case SNOW: return {0.2f, SHOVEL, 0};
@@ -426,6 +430,9 @@ inline uint8_t dropOf(BlockType block)
 	case VINE: case VINE+1: case VINE+2: case VINE+3: return uint8_t(VINE);
 	case GRASS: return uint8_t(DIRT);
 	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return uint8_t(AIR);
+	case FIRE: case PORTAL_X: case PORTAL_Z: return AIR;
+	case QUARTZ_ORE: return items::QUARTZ;
+	case GLOWSTONE: return items::DUST;
 	case COAL_ORE: return items::COAL;
 	case DIAMOND_ORE: return items::DIAMOND;
 	default: return uint8_t(block);

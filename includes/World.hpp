@@ -62,6 +62,11 @@ public:
 	bool isRunning();
 
 	const int seed;
+	Dimension dimension = Dimension::Overworld;
+	bool inNether() const { return dimension==Dimension::Nether; }
+	bool waitingForTerrain = false, leavingPortal = false;
+	float portalEffect = 0;
+	double nextAmbience = 0, nextRumble = 0, nextHum = 0;
 
 private:
 	std::mutex _runningMutex;

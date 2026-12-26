@@ -40,6 +40,7 @@ std::vector<Edits::Cell> toCells(ivec2 c, const std::vector<std::pair<ivec3, Blo
 bool placeable(BlockType b)
 {
 	switch (b) {
+	case NETHERRACK: case QUARTZ_ORE: case QUARTZ_BLOCK: case NETHER_BRICKS: case SOUL_SAND: case GLOWSTONE:
 	case GLASS: case FURNACE: case STONE: case SANDSTONE: case COBBLE: case OBSIDIAN: case DIRT: case GRASS: case SAND: case GRAVEL: case WATER: case LAVA:
 	case SNOW: case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:
 	case JUNGLE_LOG: case JUNGLE_PLANKS: case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: case CACTUS: case OAK_PLANKS: case SPRUCE_PLANKS: case CRAFTING_TABLE: return true;
@@ -48,14 +49,19 @@ bool placeable(BlockType b)
 }
 }
 
-ServerCore::ServerCore(const ServerConfig &config, ServerWorld *world) : _config(config), _world(world)
+ServerCore::ServerCore(const ServerConfig &config, ServerWorld *world) : _config(config)
 {
+	_realm->_world = world;
+	_ownPool = std::make_unique<ThreadPool>(std::max(2u, std::thread::hardware_concurrency()/2));
 	_time = _config.time;
-	if (!_world) {
-		_ownPool = std::make_unique<ThreadPool>(std::max(2u, std::thread::hardware_concurrency()));
+	if (!_realm->_world) {
 		_ownWorld = std::make_unique<ServerChunks>(uint64_t(_config.seed), *_ownPool, _config.simulationDistance);
-		_world = _ownWorld.get();
+		_realm->_world = _ownWorld.get();
 	}
+	_nether = std::make_unique<ServerChunks>(uint64_t(config.seed), *_ownPool, std::min(config.simulationDistance,4),
+		OreGenerationConfig{}, Dimension::Nether);
+	_realms[1].id = Dimension::Nether;
+	_realms[1]._world = _nether.get();
 	load();
 	loadOps();
 	_thread = std::thread([this] { run(); });
@@ -72,17 +78,39 @@ ServerCore::~ServerCore()
 void ServerCore::load()
 {
 	if (_config.saveDir.empty()) return;
-	_drops.load(_config.saveDir);
-	std::ifstream gravity(_config.saveDir + "/falling-blocks.txt");
-	_blockGravity.load(gravity);
+	_realms[0].dir = _config.saveDir;
+	_realms[1].dir = _config.saveDir + "/nether";
+	for (auto &realm : _realms) {
+		_realm = &realm;
+		loadRealm();
+	}
+	_realm = &_realms[0];
+}
+
+void ServerCore::loadRealm()
+{
+	if (_realm->dir.empty()) return;
+	std::ifstream portals(_realm->dir+"/portals.txt");
+	portal::Frame f;
+	int axis;
+	while (portals >> f.origin.x >> f.origin.y >> f.origin.z >> axis >> f.width >> f.height) {
+		if ((axis!=PORTAL_X && axis!=PORTAL_Z) || f.width<2 || f.width>21 || f.height<3 || f.height>21
+			|| f.origin.y<1 || f.origin.y+int64_t(f.height)>=settingsFor(_realm->id).height
+			|| std::abs(double(f.origin.x))>worldPosition::LIMIT+32 || std::abs(double(f.origin.z))>worldPosition::LIMIT+32) continue;
+		f.axis=char(axis);
+		_realm->portals.push_back(f);
+	}
+	_realm->_drops.load(_realm->dir);
+	std::ifstream gravity(_realm->dir + "/falling-blocks.txt");
+	_realm->_blockGravity.load(gravity);
 	// Only restore inventories at furnace positions present in the region edits.
-	std::ifstream saved(_config.saveDir + "/furnaces.txt");
-	std::unordered_map<ivec3, Furnace, ivec3_hash> states;
+	std::ifstream saved(_realm->dir + "/furnaces.txt");
+	std::unordered_map<ivec3, Realm::Furnace, ivec3_hash> states;
 	std::string line;
 	while (std::getline(saved, line)) {
 		std::istringstream row(line);
 		ivec3 p;
-		Furnace f;
+		Realm::Furnace f;
 		if (!(row >> p.x >> p.y >> p.z >> f.remainingMs >> f.durationMs >> f.progressMs)
 			|| f.remainingMs > f.durationMs || f.durationMs > furnace::COAL_BLOCK || f.progressMs >= furnace::SMELT_MS) continue;
 		bool valid = true;
@@ -97,23 +125,24 @@ void ServerCore::load()
 		if (valid && (!f.slots[0].count || furnace::result(f.slots[0].block))
 			&& (!f.slots[1].count || furnace::fuelMs(f.slots[1].block))) states[p] = f;
 	}
-	for (const Edits &e : save::readRegions(_config.saveDir)) {
+	for (const Edits &e : save::readRegions(_realm->dir)) {
 		std::vector<std::pair<ivec3, BlockType>> edits;
 		for (const Edits::Cell &cell : e.cells)
 			if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
 				edits.push_back({{e.x * CHUNK_SIZE + cell.x, cell.y, e.z * CHUNK_SIZE + cell.z}, BlockType(cell.block)});
 		for (auto &[p, block] : edits) {
+			if (block==FIRE) _realm->fires[p]=40;
 			if (!isFurnace(block)) continue;
-			auto &f = _furnaces[p];
+			auto &f = _realm->_furnaces[p];
 			if (auto it = states.find(p); it != states.end()) f = it->second;
 			f.facing = furnaceFace(block);
 			const char value = furnaceBlock(f.facing, f.remainingMs > 0);
-			if (block != value) _unsaved.insert({e.x, e.z});
+			if (block != value) _realm->_unsaved.insert({e.x, e.z});
 			block = value;
 			if (f.remainingMs || (furnace::processableResult(f) && f.slots[1].count))
-				_activeFurnaces.insert(p);
+				_realm->_activeFurnaces.insert(p);
 		}
-		_world->restore({e.x, e.z}, e.version, edits);
+		_realm->_world->restore({e.x, e.z}, e.version, edits);
 	}
 }
 
@@ -122,40 +151,58 @@ void ServerCore::load()
 void ServerCore::save()
 {
 	if (_config.saveDir.empty()) return;
-	_drops.save(_config.saveDir);
 	save::writeWorld(_config.saveDir, {_config.seed, GENERATOR_VERSION, _config.rules, _config.time,
 		_config.weatherTicks, _config.weather, _config.weatherUntil, _config.skippedTime, _config.defaultGameMode});
+	for (auto &realm : _realms) {
+		_realm = &realm;
+		saveRealm();
+	}
+	_realm = &_realms[0];
+	for (auto &client : _clients) savePlayer(*client);
+}
+
+void ServerCore::saveRealm()
+{
+	std::error_code ec;
+	std::filesystem::create_directories(_realm->dir, ec);
+	std::ostringstream portals;
+	for (auto &f : _realm->portals)
+		portals << f.origin.x << ' ' << f.origin.y << ' ' << f.origin.z << ' ' << int(f.axis)
+			<< ' ' << f.width << ' ' << f.height << '\n';
+	save::writeFile(_realm->dir+"/portals.txt", portals.str());
+	_realm->_drops.save(_realm->dir);
 	std::unordered_set<ivec2, ivec2_hash> regions;
-	for (ivec2 c : _unsaved) regions.insert({regionOf(c.x), regionOf(c.y)});
-	_unsaved.clear();
+	for (ivec2 c : _realm->_unsaved) regions.insert({regionOf(c.x), regionOf(c.y)});
+	_realm->_unsaved.clear();
 	if (!regions.empty()) {
 		std::unordered_map<ivec2, std::vector<Edits>, ivec2_hash> byRegion;
-		for (ivec2 c : _world->editedColumns()) {
+		for (ivec2 c : _realm->_world->editedColumns()) {
 			const ivec2 r{regionOf(c.x), regionOf(c.y)};
-			if (regions.count(r)) byRegion[r].push_back({c.x, c.y, _world->version(c), toCells(c, _world->edits(c))});
+			if (regions.count(r)) byRegion[r].push_back({c.x, c.y, _realm->_world->version(c), toCells(c, _realm->_world->edits(c))});
 		}
-		for (ivec2 r : regions) save::writeRegion(_config.saveDir, r.x, r.y, byRegion[r]);
+		for (ivec2 r : regions) save::writeRegion(_realm->dir, r.x, r.y, byRegion[r]);
 	}
 	std::ostringstream furnaces;
-	for (const auto &[p, f] : _furnaces) {
+	for (const auto &[p, f] : _realm->_furnaces) {
 		furnaces << p.x << ' ' << p.y << ' ' << p.z << ' ' << f.remainingMs << ' ' << f.durationMs << ' ' << f.progressMs;
 		for (const Slot &s : f.slots) furnaces << ' ' << int(s.block) << ' ' << int(s.count);
 		furnaces << '\n';
 	}
-	save::writeFile(_config.saveDir + "/furnaces.txt", furnaces.str());
+	save::writeFile(_realm->dir + "/furnaces.txt", furnaces.str());
 	std::ostringstream gravity;
-	_blockGravity.save(gravity, _tick);
-	save::writeFile(_config.saveDir + "/falling-blocks.txt", gravity.str());
-	for (auto &client : _clients) savePlayer(*client);
+	_realm->_blockGravity.save(gravity, _tick);
+	save::writeFile(_realm->dir + "/falling-blocks.txt", gravity.str());
 }
 
 void ServerCore::savePlayer(const Client &client)
 {
 	if (_config.saveDir.empty() || !client.joined || !client.hasState) return;
 	save::PlayerSave p;
-	p.position = client.state.position;
-	p.yaw = client.state.headYaw;
-	p.pitch = client.state.headPitch;
+	const auto &state = client.departure ? client.departure->state : client.state;
+	p.dimension = uint8_t(client.departure ? client.departure->dimension : client.dimension);
+	p.position = state.position;
+	p.yaw = state.headYaw;
+	p.pitch = state.headPitch;
 	p.gamemode = uint8_t(client.gamemode);
 	p.inventory = client.inventory;
 	inventory::close(p.inventory); // what the open screen holds is saved in the slots
@@ -249,8 +296,6 @@ void ServerCore::run()
 		++_tick;
 		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - furnaceTime);
 		furnaceTime += elapsed;
-		stepFurnaces(elapsed.count());
-		_drops.step(*_world, 1.0 / std::max<int>(1, _config.rules.tickRate));
 		{
 			std::lock_guard<std::mutex> lock(_pendingMutex);
 			for (auto &client : _pending) _clients.push_back(std::move(client));
@@ -307,6 +352,7 @@ void ServerCore::run()
 		}
 		for (const std::string &line : commands) runCommand(line, nullptr);
 		for (auto &client : _clients) {
+			_realm = &_realms[int(client->dimension)];
 			if (!client->deferred.empty()) retryDeferred(*client);
 			receive(*client);
 			if (!client->joined && Clock::now() - client->connected > HANDSHAKE_TIMEOUT) {
@@ -324,33 +370,43 @@ void ServerCore::run()
 		_clients.erase(std::remove_if(_clients.begin(), _clients.end(),
 			[](const std::unique_ptr<Client> &c) { return c->conn->closed(); }), _clients.end());
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
-		updateCenters();
-		auto changed = _world->stepLiquids();
-		// The host already sees the final block, and a new flow can cool before
-		// clients ever see lava. Send the effect from the committed tick.
-		for (auto &[p, block] : changed) {
-			if (block != STONE && block != COBBLE && block != OBSIDIAN) continue;
-			for (auto &client : _clients) {
-				if (!client->joined || !client->hasState) continue;
-				const glm::dvec3 d = playerEye(client->state) - (glm::dvec3(p) + 0.5);
-				if (glm::dot(d, d) < 32 * 32)
-					client->conn->send(encode(Extinguish{p.x, p.y, p.z}));
+		for (auto &client : _clients)
+			if (client->joined && client->hasState && !client->awaitingAck) stepTravel(*client);
+		for (auto &realm : _realms) {
+			_realm = &realm;
+			updateCenters();
+			if (realm._centers.empty() && realm._outbox.empty()) continue;
+			stepFire();
+			stepFurnaces(elapsed.count());
+			_realm->_drops.step(*_realm->_world, 1.0 / std::max<int>(1, _config.rules.tickRate));
+			auto changed = _realm->_world->stepLiquids();
+			// The host already sees the final block, and a new flow can cool before
+			// clients ever see lava. Send the effect from the committed tick.
+			for (auto &[p, block] : changed) {
+				if (block != STONE && block != COBBLE && block != OBSIDIAN) continue;
+				for (auto &client : _clients) {
+					if (client->dimension!=realm.id || !client->joined || !client->hasState) continue;
+					const glm::dvec3 d = playerEye(client->state) - (glm::dvec3(p) + 0.5);
+					if (glm::dot(d, d) < 32 * 32)
+						client->conn->send(encode(Extinguish{p.x, p.y, p.z}));
+				}
 			}
+			_realm->_world->stepLeaves(changed);
+			for (auto &[p, block] : changed) recordChange(p, block);
+			stepBreaks();
+			BlockGravity::Snapshot falling;
+			for (auto &[p, block] : _realm->_blockGravity.step(*_realm->_world, _tick, falling)) recordChange(p, block);
+			if (realm.id==Dimension::Overworld) stepLightning();
+			flushEdits();
+			for (auto &client : _clients) {
+				if (client->dimension!=realm.id || !client->table || !isFurnace(openStation(*client))) continue;
+				const ivec3 p = *client->table;
+				client->conn->send(encode(FurnaceSync{p.x, p.y, p.z, _realm->_furnaces[p], client->clickSequence}));
+			}
+			sendFallingBlocks(falling);
+			syncDrops();
 		}
-		_world->stepLeaves(changed);
-		for (auto &[p, block] : changed) recordChange(p, block);
-		stepBreaks();
-		BlockGravity::Snapshot falling;
-		for (auto &[p, block] : _blockGravity.step(*_world, _tick, falling)) recordChange(p, block);
-		stepLightning();
-		flushEdits();
-		for (auto &client : _clients) {
-			if (!client->table || !isFurnace(openStation(*client))) continue;
-			const ivec3 p = *client->table;
-			client->conn->send(encode(FurnaceSync{p.x, p.y, p.z, _furnaces[p], client->clickSequence}));
-		}
-		sendFallingBlocks(falling);
-		syncDrops();
+		_realm = &_realms[0];
 		updateVoice();
 		if (Clock::now() >= nextSave) {
 			save();
@@ -423,6 +479,19 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		Hello hello;
 		return type == Msg::Hello && decode(payload, hello) && join(client, hello);
 	}
+	_realm = &_realms[int(client.dimension)];
+	// TCP and the local pipe are ordered. Discard old input until the old
+	// loader has joined and the replacement has acknowledged the switch.
+	if (type==Msg::Travel) {
+		Travel m;
+		if (!decode(payload,m) || m.dimension!=uint8_t(client.dimension)) return false;
+		if (!client.awaitingAck) return false;
+		client.awaitingAck=false;
+		client.departure.reset();
+		savePlayer(client);
+		return true;
+	}
+	if (client.awaitingAck) return true;
 	switch (type) {
 	case Msg::EntityState: {
 		EntityState state;
@@ -452,16 +521,18 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::Subscribe: {
 		Subscribe m;
 		if (!decode(payload, m)) return false;
+		if (m.dimension!=uint8_t(client.dimension)) return true;
 		const ivec2 c{m.x, m.z};
 		if (!client.subscribed.insert(c).second) return true;
 		if (client.subscribed.size() > MAX_SUBSCRIPTIONS) return false;
-		const std::vector<Edits::Cell> cells = toCells(c, _world->edits(c));
+		const std::vector<Edits::Cell> cells = toCells(c, _realm->_world->edits(c));
 		if (!cells.empty()) sendEdits(client, c, cells);
 		return true;
 	}
 	case Msg::Unsubscribe: {
 		Unsubscribe m;
 		if (!decode(payload, m)) return false;
+		if (m.dimension!=uint8_t(client.dimension)) return true;
 		client.subscribed.erase({m.x, m.z});
 		return true;
 	}
@@ -489,16 +560,16 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 		InventoryClick m;
 		if (!decode(payload, m)) return false;
 		const auto station = openStation(client);
-		auto *oven = isFurnace(station) ? &_furnaces[*client.table] : nullptr;
+		auto *oven = isFurnace(station) ? &_realm->_furnaces[*client.table] : nullptr;
 		inventory::Screen screen{client.inventory, client.gamemode == GameMode::CREATIVE, station == CRAFTING_TABLE, oven};
 		Slot dropped;
 		const bool dropping = m.action == inventory::DROP_ONE || m.action == inventory::DROP_STACK;
 		if ((!dropping || (client.hasState && std::abs(client.state.position.y) < 1e7)) && screen.apply(m, dropped)) {
-			if (oven) _activeFurnaces.insert(*client.table);
+			if (oven) _realm->_activeFurnaces.insert(*client.table);
 			if (dropped.count) {
 				const double yaw = glm::radians(double(client.state.headYaw)), pitch = glm::radians(double(client.state.headPitch));
 				const glm::dvec3 dir(-std::cos(pitch) * std::sin(yaw), std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
-				_drops.toss(playerEye(client.state), dir, dropped);
+				_realm->_drops.toss(playerEye(client.state), dir, dropped);
 				client.throwPending = true;
 			}
 		}
@@ -539,6 +610,7 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::EditRequest: {
 		EditRequest m;
 		if (!decode(payload, m)) return false;
+		if (m.dimension!=uint8_t(client.dimension)) return true;
 		onEdit(client, m);
 		return true;
 	}
@@ -578,6 +650,9 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	if (!_config.saveDir.empty())
 		if (auto saved = save::readPlayer(_config.saveDir, client.name)) {
 			welcome.saved = true;
+			welcome.dimension = saved->dimension;
+			client.dimension = Dimension(saved->dimension);
+			client.mustLeave = true;
 			welcome.position = worldPosition::bounded(saved->position);
 			welcome.yaw = saved->yaw;
 			welcome.pitch = saved->pitch;
@@ -604,25 +679,25 @@ bool ServerCore::join(Client &client, const Hello &hello)
 
 BlockType ServerCore::openStation(const Client &client) const
 {
-	if (!client.table || !client.hasState || !_world->isReady(columnOf(*client.table))) return AIR;
+	if (!client.table || !client.hasState || !_realm->_world->isReady(columnOf(*client.table))) return AIR;
 	if (glm::length(glm::dvec3(*client.table) + 0.5 - playerEye(client.state)) > REACH) return AIR;
-	return _world->getBlock(*client.table);
+	return _realm->_world->getBlock(*client.table);
 }
 
 void ServerCore::stepFurnaces(uint64_t elapsedMs)
 {
-	for (auto it = _activeFurnaces.begin(); it != _activeFurnaces.end();) {
+	for (auto it = _realm->_activeFurnaces.begin(); it != _realm->_activeFurnaces.end();) {
 		const ivec3 p = *it;
-		auto &f = _furnaces.at(p);
+		auto &f = _realm->_furnaces.at(p);
 		const bool lit = f.remainingMs > 0;
 		furnace::advance(f, elapsedMs);
 		if (lit != (f.remainingMs > 0)) {
 			const char block = furnaceBlock(f.facing, f.remainingMs > 0);
-			_world->setBlock(p, block);
+			_realm->_world->setBlock(p, block);
 			publishBlock(p, block);
 		}
 		if (f.remainingMs || !elapsedMs) ++it;
-		else it = _activeFurnaces.erase(it);
+		else it = _realm->_activeFurnaces.erase(it);
 	}
 }
 
@@ -656,7 +731,7 @@ void ServerCore::onState(Client &client, EntityState state)
 	client.stateTime = now;
 	const std::vector<uint8_t> bytes = encode(state);
 	for (auto &other : _clients)
-		if (other.get() != &client && other->joined && other->hasState
+		if (other->dimension==client.dimension && other.get() != &client && other->joined && other->hasState
 			&& glm::length(other->state.position - state.position) <= _config.playerDistance)
 			other->conn->send(bytes);
 }
@@ -674,7 +749,7 @@ void ServerCore::retryDeferred(Client &client)
 	size_t done = 0;
 	for (; done < client.deferred.size(); ++done) {
 		const auto &[m, until] = client.deferred[done];
-		if (!_world->isReady(columnOf({m.x, m.y, m.z}))) {
+		if (!_realm->_world->isReady(columnOf({m.x, m.y, m.z}))) {
 			if (now < until) break;
 			continue;
 		}
@@ -705,13 +780,14 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		if (--held.count == 0) held = {};
 		syncInventory(client);
 	};
-	const bool occupied = block != AIR && (_blockGravity.occupies(p) ||
+	const bool occupied = block != AIR && (_realm->_blockGravity.occupies(p) ||
 		std::any_of(_clients.begin(), _clients.end(), [&](const auto &other) {
-			return other->joined && other->hasState && placement::playerOccupies(p, other->state.position,
+			return other->dimension==client.dimension && other->joined && other->hasState && placement::playerOccupies(p, other->state.position,
 				(other->state.flags & EntityState::FLAG_SNEAKING) ? SNEAK_HEIGHT : PLAYER_HEIGHT);
 		}));
-	if (client.host) {
-		// The host sends placements before writing to its shared voxel grid.
+	if (client.host && client.dimension==Dimension::Overworld && block!=FIRE && !isPortal(block)
+		&& (!_ownWorld || client.subscribed.empty())) {
+		// Legacy local hosts without subscriptions report edits directly.
 		if (block != AIR && (occupied || !client.hasState)) {
 			if (!creative) syncInventory(client);
 			return;
@@ -722,19 +798,26 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		return;
 	}
 	// Not generated here yet (a player edits right after joining): checked once it is.
-	if (!_world->isReady(c)) {
+	if (!_realm->_world->isReady(c)) {
 		if (client.deferred.size() < MAX_DEFERRED) client.deferred.push_back({m, Clock::now() + DEFER_TIMEOUT});
 		return;
 	}
-	const BlockType current = _world->getBlock(p);
+	const BlockType current = _realm->_world->getBlock(p);
 	const glm::dvec3 eye = playerEye(client.state);
-	bool ok = owned && client.hasState && p.y > 0 && glm::length(glm::dvec3(p) + 0.5 - eye) <= REACH;
+	bool reachable = client.hasState && p.y>0 && p.y<settingsFor(client.dimension).height
+		&& (client.dimension==Dimension::Overworld || current!=BEDROCK) && glm::length(glm::dvec3(p)+0.5-eye)<=REACH;
+	if (reachable && block==FIRE && inventory::usable(held)==items::FLINT_STEEL && ignite(client,p)) return;
+	if (reachable && isWater(block) && settingsFor(client.dimension).evaporate) {
+		sendToColumn(c,encode(Extinguish{p.x,p.y,p.z}));
+		reachable=false;
+	}
+	bool ok = owned && reachable && block!=FIRE && !isPortal(block);
 	if (block == AIR)
 		ok = ok && current != AIR && (!isLiquid(current) || waterlogged(current));
 	else {
 		bool touches = false;
 		for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
-			touches = touches || _world->getBlock(p + d) != AIR;
+			touches = touches || _realm->_world->getBlock(p + d) != AIR;
 		ok = ok && !occupied && (placeable(block) || block == BEDROCK) && touches && (current == AIR || isLiquid(current) || isFlower(current));
 	}
 	if (!ok) {
@@ -754,27 +837,27 @@ void ServerCore::stepBreaks()
 {
 	std::unordered_map<ivec3, std::vector<Client *>, ivec3_hash> hitters;
 	for (auto &client : _clients) {
-		if (!client->breaking) continue;
+		if (client->dimension!=_realm->id || !client->breaking) continue;
 		const ivec3 p = *client->breaking;
 		const glm::dvec3 eye = playerEye(client->state);
 		if (!client->joined || client->gamemode != GameMode::SURVIVAL || !client->hasState
-			|| !_world->isReady(columnOf(p)) || glm::length(glm::dvec3(p) + 0.5 - eye) > REACH
-			|| inventory::breakSeconds(_world->getBlock(p)) < 0.0f)
+			|| !_realm->_world->isReady(columnOf(p)) || glm::length(glm::dvec3(p) + 0.5 - eye) > REACH
+			|| inventory::breakSeconds(_realm->_world->getBlock(p)) < 0.0f)
 			continue; // kept: it may come in reach or load
 		hitters[p].push_back(client.get());
 	}
 	auto progress = [this](ivec3 p, uint8_t stage) {
 		sendToColumn(columnOf(p), encode(BreakProgress{p.x, p.y, p.z, stage}));
 	};
-	for (auto it = _breaks.begin(); it != _breaks.end();)
+	for (auto it = _realm->_breaks.begin(); it != _realm->_breaks.end();)
 		if (!hitters.count(it->first)) {
 			progress(it->first, BreakProgress::NONE);
-			it = _breaks.erase(it);
+			it = _realm->_breaks.erase(it);
 		} else
 			++it;
 	for (auto &[p, who] : hitters) {
-		const BlockType block = _world->getBlock(p);
-		Break &b = _breaks[p];
+		const BlockType block = _realm->_world->getBlock(p);
+		Realm::Break &b = _realm->_breaks[p];
 		if (b.block != block && !(isFurnace(b.block) && isFurnace(block))) b = {block, 0.0f, BreakProgress::NONE};
 		// Each hitter adds what its own tool gives.
 		for (const Client *c : who) {
@@ -787,11 +870,11 @@ void ServerCore::stepBreaks()
 			continue;
 		}
 		FurnaceState contents;
-		if (isFurnace(block)) contents = _furnaces[p];
+		if (isFurnace(block)) contents = _realm->_furnaces[p];
 		edit(p, AIR);
 		dropUnsupported(p, true);
 		progress(p, BreakProgress::NONE);
-		_breaks.erase(p);
+		_realm->_breaks.erase(p);
 		Client *first = *std::min_element(who.begin(), who.end(),
 			[](const Client *a, const Client *b) { return a->breakingSince < b->breakingSince; });
 		for (Client *c : who) c->breaking.reset(); // each starts the next block itself
@@ -799,12 +882,13 @@ void ServerCore::stepBreaks()
 		int belt;
 		Slot &tool = inventory::toolFor(first->inventory, block, belt);
 		const uint8_t id = inventory::usable(tool);
-		const uint8_t drop = inventory::canHarvest(block, id) ? inventory::dropOf(block) : uint8_t(AIR);
+		uint8_t drop = inventory::canHarvest(block, id) ? inventory::dropOf(block) : uint8_t(AIR);
 		const int uses = inventory::wearOf(block, id);
 		inventory::wear(tool, uses, belt >= 0);
-		if (drop != uint8_t(AIR)) _drops.mined(p, inventory::item(drop));
+		if (block==GRAVEL && _lightningRandom()%10==0) drop=items::FLINT;
+		if (drop != AIR) _realm->_drops.mined(p, inventory::item(drop, block==GLOWSTONE ? 2+_lightningRandom()%3 : 1));
 		for (const Slot &s : contents.slots)
-			if (!inventory::empty(s)) _drops.mined(p, s);
+			if (!inventory::empty(s)) _realm->_drops.mined(p, s);
 		if (uses) syncInventory(*first);
 	}
 }
@@ -826,7 +910,7 @@ void ServerCore::setGameMode(Client &who, GameMode mode)
 void ServerCore::sendToColumn(ivec2 c, const std::vector<uint8_t> &bytes)
 {
 	for (auto &client : _clients)
-		if (client->joined && (client->host || client->subscribed.count(c))) client->conn->send(bytes);
+		if (client->dimension==_realm->id && client->joined && (client->host || client->subscribed.count(c))) client->conn->send(bytes);
 }
 
 // Side effects of a break: a cactus column or a plant above it loses its support
@@ -834,13 +918,13 @@ void ServerCore::sendToColumn(ivec2 c, const std::vector<uint8_t> &bytes)
 void ServerCore::dropUnsupported(ivec3 broken, bool survival)
 {
 	ivec3 q = broken + ivec3(0, 1, 0);
-	const BlockType above = _world->getBlock(q);
+	const BlockType above = _realm->_world->getBlock(q);
 	auto remove = [&] {
 		edit(q, AIR);
-		if (survival) _drops.mined(q, inventory::item(inventory::dropOf(above)));
+		if (survival && inventory::dropOf(above)) _realm->_drops.mined(q, inventory::item(inventory::dropOf(above)));
 	};
 	if (above == CACTUS)
-		for (; _world->getBlock(q) == CACTUS; ++q.y) remove();
+		for (; _realm->_world->getBlock(q) == CACTUS; ++q.y) remove();
 	else if (isFlower(above) && !isVine(above) && !oceanDecoration(above))
 		remove();
 }
@@ -848,43 +932,61 @@ void ServerCore::dropUnsupported(ivec3 broken, bool survival)
 void ServerCore::edit(ivec3 p, BlockType block)
 {
 	if (block == AIR || block == WATER || oceanDecoration(block))
-		block = ocean::placed(block, _world->getBlock(p));
+		block = ocean::placed(block, _realm->_world->getBlock(p));
 	if (block == TALL_BASE) {
 		const ivec3 top = p + ivec3(0, 1, 0);
-		if (_world->getBlock(top) != WATER) return;
-		_world->setBlock(p, block);
-		_world->setBlock(top, TALL_TOP);
+		if (_realm->_world->getBlock(top) != WATER) return;
+		_realm->_world->setBlock(p, block);
+		_realm->_world->setBlock(top, TALL_TOP);
 		recordChange(top, TALL_TOP);
 	} else
-		_world->setBlock(p, block);
+		_realm->_world->setBlock(p, block);
 	recordChange(p, block);
 }
 
 void ServerCore::publishBlock(ivec3 p, BlockType block)
 {
 	const ivec2 col = columnOf(p);
-	_unsaved.insert(col);
-	_outbox[col].push_back({uint8_t(p.x - col.x * CHUNK_SIZE), uint8_t(p.z - col.y * CHUNK_SIZE), p.y, uint8_t(block)});
+	_realm->_unsaved.insert(col);
+	_realm->_outbox[col].push_back({uint8_t(p.x - col.x * CHUNK_SIZE), uint8_t(p.z - col.y * CHUNK_SIZE), p.y, uint8_t(block)});
 }
 
 void ServerCore::recordChange(ivec3 p, BlockType block)
 {
-	if (isFurnace(block)) _furnaces[p].facing = furnaceFace(block);
-	else if (_furnaces.erase(p)) _activeFurnaces.erase(p);
-	if (_spawnFeetY && p.y >= *_spawnFeetY - 1 && p.x >= -1 && p.x <= 0 && p.z >= -1 && p.z <= 0)
-		_spawnFeetY.reset();
-	_blockGravity.notify(p, _tick);
+	// Only frame sides and interior cells participate. Erase before clearing
+	// the interior so a replacement (including flowing water) survives.
+	if (!_realm->portals.empty()) {
+		for (auto it=_realm->portals.begin(); it!=_realm->portals.end(); ++it) {
+			if (!it->contains(p,true) || block==(it->contains(p) ? it->axis : OBSIDIAN)) continue;
+			auto frame=*it;
+			_realm->portals.erase(it);
+			frame.each([&](ivec3 q, char value) {
+				if (q==p || value==OBSIDIAN) return;
+				_realm->_world->setBlock(q,AIR);
+				publishBlock(q,AIR);
+			});
+			break;
+		}
+	}
+	if (block==FIRE && _realm->_world->getBlock(p-ivec3(0,1,0))!=NETHERRACK)
+		_realm->fires[p]=_tick+40+_tick%60;
+	else _realm->fires.erase(p);
+	if (isFurnace(block)) _realm->_furnaces[p].facing = furnaceFace(block);
+	else if (_realm->_furnaces.erase(p)) _realm->_activeFurnaces.erase(p);
+	if (_realm->_spawnFeetY && p.y >= *_realm->_spawnFeetY - 1 && p.x >= -1 && p.x <= 0 && p.z >= -1 && p.z <= 0)
+		_realm->_spawnFeetY.reset();
+	_realm->_blockGravity.notify(p, _tick);
 	const ivec2 c = columnOf(p);
 	publishBlock(p, block);
 	ocean::update(
 		p,
 		[&](ivec3 q) -> char {
-			if (columnOf(q) != c && !_world->isReady(columnOf(q))) return WATER_UNKNOWN;
-			return _world->getBlock(q);
+			if (columnOf(q) != c && !_realm->_world->isReady(columnOf(q))) return WATER_UNKNOWN;
+			return _realm->_world->getBlock(q);
 		},
 		[&](ivec3 q, char value) {
-			_world->setBlock(q, value);
-			_blockGravity.notify(q, _tick);
+			_realm->_world->setBlock(q, value);
+			_realm->_blockGravity.notify(q, _tick);
 			publishBlock(q, value);
 		});
 }
@@ -893,9 +995,9 @@ void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cel
 {
 	// A column can hold more edits than one message carries.
 	constexpr size_t PER_MESSAGE = 100000;
-	const uint32_t version = _world->version(c);
+	const uint32_t version = _realm->_world->version(c);
 	for (size_t i = 0; i < cells.size(); i += PER_MESSAGE) {
-		Edits m{c.x, c.y, version, {}};
+		Edits m{c.x, c.y, version, {}, uint8_t(client.dimension)};
 		m.cells.assign(cells.begin() + i, cells.begin() + std::min(cells.size(), i + PER_MESSAGE));
 		client.conn->send(encode(m));
 	}
@@ -904,10 +1006,10 @@ void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cel
 void ServerCore::syncDrops()
 {
 	for (auto &c : _clients)
-		if (c->joined && c->hasState && _drops.collect(c->state.position, c->inventory)) syncInventory(*c);
+		if (c->dimension==_realm->id && c->joined && c->hasState && _realm->_drops.collect(c->state.position, c->inventory)) syncInventory(*c);
 	for (auto &c : _clients) {
-		if (!c->joined || !c->hasState) continue;
-		auto visible = _drops.visible(c->state.position);
+		if (c->dimension!=_realm->id || !c->joined || !c->hasState) continue;
+		auto visible = _realm->_drops.visible(c->state.position);
 		if (visible == c->lastDrops) continue; // settled piles need no traffic
 		c->lastDrops = std::move(visible);
 		ItemDrops batch;
@@ -925,11 +1027,11 @@ void ServerCore::syncDrops()
 void ServerCore::sendFallingBlocks(const BlockGravity::Snapshot &snapshot)
 {
 	for (auto &client : _clients) {
-		if (!client->joined) continue;
+		if (client->dimension!=_realm->id || !client->joined) continue;
 		FallingBlocks batch;
 		constexpr size_t batchSize = 4096;
 		for (const auto &[column, instances] : snapshot) {
-			if (!client->host && !client->subscribed.count(column)) continue;
+			if ((!client->host || _ownWorld) && !client->subscribed.count(column)) continue;
 			for (const auto &instance : instances) {
 				batch.instances.push_back(instance);
 				if (batch.instances.size() == batchSize) {
@@ -948,10 +1050,10 @@ void ServerCore::sendFallingBlocks(const BlockGravity::Snapshot &snapshot)
 
 void ServerCore::flushEdits()
 {
-	for (auto &[c, cells] : _outbox)
+	for (auto &[c, cells] : _realm->_outbox)
 		for (auto &client : _clients)
-			if (client->joined && client->subscribed.count(c)) sendEdits(*client, c, cells);
-	_outbox.clear();
+			if (client->dimension==_realm->id && client->joined && client->subscribed.count(c)) sendEdits(*client, c, cells);
+	_realm->_outbox.clear();
 }
 
 // The server generates (and flows liquids) around every player.
@@ -978,9 +1080,23 @@ void ServerCore::updateCenters()
 	bool loadingSpawn = false;
 	for (const auto &c : _clients) {
 		if (!c->joined) continue;
+		if (c->dimension!=_realm->id) {
+			if (c->journey) {
+				auto p = ivec3(glm::floor(c->journey->ideal));
+				for (int dx : {-20,0,20}) for (int dz : {-20,0,20})
+					centers.push_back(columnOf(p+ivec3(dx,0,dz)));
+				for (auto &f : _realm->portals) {
+					auto delta = f.nearest(c->journey->ideal)-c->journey->ideal;
+					if (glm::length(glm::dvec2(delta.x,delta.z)) > (_realm->id==Dimension::Nether ? 16 : 128)) continue;
+					centers.push_back(columnOf(f.cell(-1,0)));
+					centers.push_back(columnOf(f.cell(f.width,0)));
+				}
+			}
+			continue;
+		}
 		if (c->awaitingSpawn && !loadingSpawn) {
-			if (!_spawnFeetY) _spawnFeetY = spawnFeetY(*_world);
-			if (_spawnFeetY) doTeleport({c->name, "", {0, *_spawnFeetY, 0}}, c.get());
+			if (!_realm->_spawnFeetY) _realm->_spawnFeetY = spawnFeetY(*_realm->_world);
+			if (_realm->_spawnFeetY) doTeleport({c->name, "", {0, *_realm->_spawnFeetY, 0}}, c.get());
 			else loadingSpawn = true;
 		}
 		if (c->hasState)
@@ -993,9 +1109,9 @@ void ServerCore::updateCenters()
 		else
 			centers.push_back({0, 0});
 	}
-	if (centers == _centers) return;
-	_centers = centers;
-	_world->setCenters(centers);
+	if (centers == _realm->_centers) return;
+	_realm->_centers = centers;
+	_realm->_world->setCenters(centers);
 }
 
 PlayerList ServerCore::playerList() const
@@ -1085,6 +1201,13 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 			return used == text.size() && std::isfinite(out) && std::abs(out) < 1e7f;
 		} catch (const std::exception &) { return false; }
 	};
+	if (cmd=="lightning" && from && from->dimension==Dimension::Nether)
+		return reply(from,"There are no storms here.");
+	if (cmd=="dimension" && from && from->hasState && std::abs(from->state.position.y)<1e6) {
+		from->journey = Client::Journey{portal::convert(from->state.position, from->dimension==Dimension::Overworld),
+			0, Clock::now()+std::chrono::seconds(30)};
+		return;
+	}
 	if (cmd == "list") {
 		reply(from, std::to_string(_playerCount) + "/" + std::to_string(_config.maxPlayers) + " players");
 		for (const auto &c : _clients)
@@ -1182,7 +1305,7 @@ void ServerCore::runCommand(const std::string &line, Client *from)
 			if (!from) return reply(from, "Usage: lightning <name>  or  lightning <x> <y> <z>");
 			const float yaw = glm::radians(from->state.headYaw), pitch = glm::radians(from->state.headPitch);
 			const glm::vec3 dir(-std::cos(pitch) * std::sin(yaw), std::sin(pitch), -std::cos(pitch) * std::cos(yaw)); // Camera::getDirection
-			if (!lightning::aimedBlock([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
+			if (!lightning::aimedBlock([&](int bx, int by, int bz) { return int(_realm->_world->getBlock({bx, by, bz})); },
 					playerEye(from->state), dir, lightning::AIM_DISTANCE, block))
 				return reply(from, "No block in sight");
 			where = "the block " + from->name + " aims at";
@@ -1241,6 +1364,7 @@ void ServerCore::doTeleport(const Teleport &t, Client *from)
 	const Client *target = t.toName.empty() ? nullptr : findPlayer(t.toName);
 	if (!who) return reply(from, "tp: no player named " + t.name);
 	if (!t.toName.empty() && (!target || !target->hasState)) return reply(from, "tp: no player named " + t.toName + " in game");
+	if (target && target->dimension!=who->dimension) return reply(from,"That player is in another dimension.");
 	const glm::dvec3 to = worldPosition::bounded(target ? target->state.position : t.to);
 	who->awaitingSpawn = false;
 	who->state.id = who->id;
@@ -1324,7 +1448,7 @@ void ServerCore::stepLightning()
 		std::set<std::pair<int64_t, int64_t>> seen;
 		const weather::Clock clock{_config.weatherTicks, weather::Force(_config.weather), _config.weatherUntil};
 		for (const auto &c : _clients) {
-			if (!c->joined || c->conn->closed()) continue;
+			if (c->dimension!=Dimension::Overworld || !c->joined || c->conn->closed()) continue;
 			const int64_t px = weather::regionOf(c->state.position.x), pz = weather::regionOf(c->state.position.z);
 			for (int64_t rz = pz - lightning::STORM_RADIUS; rz <= pz + lightning::STORM_RADIUS; ++rz)
 				for (int64_t rx = px - lightning::STORM_RADIUS; rx <= px + lightning::STORM_RADIUS; ++rx) {
@@ -1337,7 +1461,7 @@ void ServerCore::stepLightning()
 	}
 	std::vector<glm::vec2> players;
 	for (const auto &c : _clients)
-		if (c->joined && !c->conn->closed())
+		if (c->dimension==Dimension::Overworld && c->joined && !c->conn->closed())
 			players.push_back({float(c->state.position.x), float(c->state.position.z)});
 	if (_storms.empty() || players.empty())
 		return;
@@ -1400,7 +1524,7 @@ void ServerCore::flash(const Storm &storm, bool ground, float x, float z, std::o
 	l.seed = uint32_t(_lightningRandom());
 	if (ground) {
 		const int from = int(std::floor(storm.base));
-		l.y = block ? *block : lightning::strikeHeight([&](int bx, int by, int bz) { return int(_world->getBlock({bx, by, bz})); },
+		l.y = block ? *block : lightning::strikeHeight([&](int bx, int by, int bz) { return int(_realm->_world->getBlock({bx, by, bz})); },
 			l.x, l.z, from, int(std::lround(storm.ground)));
 		l.leadMs = leadMs ? leadMs : uint16_t(2000.0f + 1000.0f * unit(_lightningRandom)); // time to see it coming and run
 	} else {
@@ -1409,7 +1533,7 @@ void ServerCore::flash(const Storm &storm, bool ground, float x, float z, std::o
 	}
 	const std::vector<uint8_t> bytes = encode(l);
 	for (auto &client : _clients) {
-		if (!client->joined) continue;
+		if (!client->joined || client->dimension!=Dimension::Overworld) continue;
 		const glm::vec2 d(client->state.position.x - x, client->state.position.z - z);
 		if (glm::length(d) < lightning::SEND_DISTANCE) client->conn->send(bytes);
 	}
@@ -1433,6 +1557,229 @@ void ServerCore::updateVoice()
 	std::vector<VoiceRelay::Peer> peers;
 	for (const auto &client : _clients)
 		if (client->joined && !client->conn->closed())
-			peers.push_back({client->id, client->voiceToken, client->state.position, client->hasState, client->broadcasting});
+			peers.push_back({client->id, client->voiceToken, client->state.position, client->hasState, client->broadcasting, uint8_t(client->dimension)});
 	_voice->setPeers(peers, _config.voiceDistance);
+}
+
+void ServerCore::activate(const portal::Frame &frame)
+{
+	frame.each([&](ivec3 p, char b) {
+		if (_realm->_world->getBlock(p) != b) edit(p, b);
+	});
+	_realm->portals.push_back(frame);
+}
+
+bool ServerCore::ignite(Client &client, ivec3 p)
+{
+	auto read = [&](ivec3 q) { return _realm->_world->getBlock(q); };
+	if (read(p) != AIR) return false;
+	char support = read(p - ivec3(0, 1, 0));
+	if (support == AIR || isFlower(support) || isLiquid(support)) return false;
+	if (auto frame = portal::detect(p, read))
+		activate(*frame);
+	else
+		edit(p, FIRE);
+	if (client.gamemode != GameMode::CREATIVE) {
+		inventory::wear(client.inventory.slots[client.inventory.selected], 1, false);
+		syncInventory(client);
+	}
+	return true;
+}
+
+void ServerCore::stepFire()
+{
+	if (_tick % 10) return;
+	std::vector<ivec3> expired;
+	for (auto it = _realm->fires.begin(); it != _realm->fires.end();) {
+		auto p = it->first;
+		if (it->second > _tick || !_realm->_world->isReady(columnOf(p))) {
+			++it;
+			continue;
+		}
+		if (_realm->_world->getBlock(p) == FIRE && _realm->_world->getBlock(p - ivec3(0, 1, 0)) != NETHERRACK)
+			expired.push_back(p);
+		it = _realm->fires.erase(it);
+	}
+	for (auto p : expired)
+		edit(p, AIR);
+}
+
+void ServerCore::stepTravel(Client &c)
+{
+	_realm = &_realms[int(c.dimension)];
+	const double dt = 1. / std::max<int>(1, _config.rules.tickRate);
+	c.cooldown = std::max(0., c.cooldown - dt);
+	char axis = 0;
+	auto feet = c.state.position;
+	if (std::abs(feet.y) > 1e6) return;
+	if (!c.journey && _realm->portals.empty()) {
+		c.contact = 0;
+		c.mustLeave = false;
+		return;
+	}
+	if (c.mustLeave && !_realm->_world->isReady(columnOf(ivec3(glm::floor(feet))))) return;
+	const float height = c.state.flags & EntityState::FLAG_SNEAKING ? SNEAK_HEIGHT : PLAYER_HEIGHT;
+	for (int x = int(std::floor(feet.x - .3)); x <= int(std::floor(feet.x + .3)) && !axis; ++x)
+		for (int z = int(std::floor(feet.z - .3)); z <= int(std::floor(feet.z + .3)) && !axis; ++z)
+			for (int y = int(std::floor(feet.y)); y < feet.y + height; ++y) {
+				ivec3 p{x, y, z};
+				char b = _realm->_world->getBlock(p);
+				if (isPortal(b) && placement::playerOccupies(p, feet, height) &&
+					std::any_of(_realm->portals.begin(), _realm->portals.end(),
+								[&](const auto &f) { return f.contains(p); })) {
+					axis = b;
+					break;
+				}
+			}
+	if (!axis) {
+		c.contact = 0;
+		c.mustLeave = false;
+		if (c.journey && c.journey->axis) c.journey.reset();
+	} else if (!c.mustLeave && !c.cooldown && !c.journey) {
+		c.contact += dt;
+		if (c.gamemode == GameMode::CREATIVE || c.contact >= 4. - 1e-6)
+			c.journey = Client::Journey{portal::convert(feet, c.dimension == Dimension::Overworld), axis,
+										Clock::now() + std::chrono::seconds(30)};
+	}
+	if (!c.journey) return;
+	if (Clock::now() > c.journey->deadline) {
+		c.journey.reset();
+		c.mustLeave = true;
+		reply(&c, "No safe destination was ready. Leave the portal and try again.");
+		return;
+	}
+	_realm = &_realms[c.dimension == Dimension::Overworld ? 1 : 0];
+	arrive(c);
+}
+
+void ServerCore::arrive(Client &c)
+{
+	const auto &trip = *c.journey;
+	const auto ideal = trip.ideal;
+	auto &world = *_realm->_world;
+	const int limit = settingsFor(_realm->id).height;
+	const int radius = _realm->id == Dimension::Nether ? 16 : 128;
+	std::optional<portal::Frame> best;
+	double distance = 1e30;
+	for (const auto &f : _realm->portals) {
+		auto delta = f.nearest(ideal) - ideal;
+		if (delta.x * delta.x + delta.z * delta.z > radius * radius || glm::dot(delta, delta) >= distance) continue;
+		if (!world.isReady(columnOf(f.cell(-1, 0))) || !world.isReady(columnOf(f.cell(f.width, 0)))) return;
+		bool valid = true;
+		f.each([&](ivec3 p, char b) {
+			if (world.getBlock(p) != b) valid = false;
+		});
+		if (valid && worldPosition::bounded(f.nearest(ideal)) == f.nearest(ideal)) {
+			best = f;
+			distance = glm::dot(delta, delta);
+		}
+	}
+	if (!best) {
+		// Generation runs on the destination worker. Keep the player in the
+		// source until every column that the search can touch is resident.
+		auto center = ivec3(glm::floor(ideal));
+		center.y = std::clamp(center.y, 6, limit - 10);
+		center.x = std::clamp(center.x, -4999996, 4999996);
+		center.z = std::clamp(center.z, -4999996, 4999996);
+		for (int x : {-20, 0, 20})
+			for (int z : {-20, 0, 20})
+				if (!world.isReady(columnOf(center + ivec3(x, 0, z)))) return;
+		const bool eastWest = std::abs(std::sin(glm::radians(c.state.headYaw))) > .707f;
+		portal::Frame f{center, trip.axis ? trip.axis : (eastWest ? PORTAL_Z : PORTAL_X)};
+		auto clear = [&](bool fallback) {
+			for (int i = -1; i <= 2; ++i)
+				for (int k = -1; k <= 1; ++k)
+					for (int j = -1; j <= 3; ++j) {
+						char b = world.getBlock(f.cell(i, j, k));
+						if (b == BEDROCK || isPortal(b) || isFurnace(b) || b == OBSIDIAN || isLiquid(b) || b == FIRE)
+							return false;
+						if (!fallback && (j < 0 ? b == AIR || isFlower(b) || affectedByGravity(b) : b != AIR))
+							return false;
+					}
+			// Don't open a pocket into a spring or remove the floor under a
+			// gravel deposit. A platform can bridge air outside the doorway.
+			for (int i = -1; i <= 2; ++i)
+				for (int k = -1; k <= 1; ++k) {
+					auto above = world.getBlock(f.cell(i, 4, k));
+					if (isLiquid(above) || affectedByGravity(above)) return false;
+					for (int j = 0; j <= 3; ++j) {
+						if (k && isLiquid(world.getBlock(f.cell(i, j, 2 * k)))) return false;
+						if ((i == -1 || i == 2) && isLiquid(world.getBlock(f.cell(i == -1 ? -2 : 3, j, k))))
+							return false;
+					}
+				}
+			return true;
+		};
+		// Prefer a walkable cavern floor even when the converted Y is in
+		// the roof. Test a single floor/air pair before the whole volume.
+		const int range = _realm->id == Dimension::Nether ? limit : 96;
+		for (int r = 0; r <= 16 && !best; ++r)
+			for (int dx = -r; dx <= r && !best; ++dx)
+				for (int dz = -r; dz <= r && !best; ++dz) {
+					if (std::max(std::abs(dx), std::abs(dz)) != r || dx * dx + dz * dz > 256) continue;
+					for (int step = 0; step <= range * 2; ++step) {
+						f.origin = center + ivec3(dx, (step % 2 ? -1 : 1) * ((step + 1) / 2), dz);
+						if (f.origin.y < 2 || f.origin.y >= limit - 4 || std::abs(f.origin.x) > 4999996 ||
+							std::abs(f.origin.z) > 4999996)
+							continue;
+						if (world.getBlock(f.origin) != AIR || world.getBlock(f.cell(0, -1)) == AIR) continue;
+						if (clear(false)) {
+							best = f;
+							break;
+						}
+					}
+				}
+		if (!best) {
+			// Try open air before excavating. Keep the whole edit bounded.
+			const int low = settingsFor(_realm->id).sea + 4;
+			center.y = std::clamp(center.y, low, limit - 10);
+			for (bool excavate : {false, true}) {
+				for (int step = 0; step <= 2 * range && !best; ++step) {
+					f.origin = center + ivec3(0, (step % 2 ? -1 : 1) * ((step + 1) / 2), 0);
+					if (f.origin.y < low || f.origin.y >= limit - 5) continue;
+					if (!excavate && world.getBlock(f.origin) != AIR) continue;
+					if (clear(true)) best = f;
+				}
+			}
+			if (!best) return;
+			for (int i = -1; i <= 2; ++i)
+				for (int k = -1; k <= 1; ++k)
+					for (int j = -1; j <= 3; ++j) {
+						auto p = best->cell(i, j, k);
+						if (j < 0)
+							edit(p, OBSIDIAN);
+						else if (world.getBlock(p) != AIR)
+							edit(p, AIR);
+					}
+		}
+		activate(*best);
+	}
+	c.departure = Client::Departure{c.dimension, c.state};
+	auto exit = best->nearest(ideal);
+	exit.y = best->origin.y;
+	if (trip.axis && trip.axis != best->axis) c.state.headYaw += best->axis == PORTAL_X ? 90.f : -90.f;
+	c.state.position = exit;
+	c.state.velocity = glm::vec3(0);
+	c.stateTime = Clock::now();
+	c.dimension = _realm->id;
+	c.subscribed.clear();
+	c.deferred.clear();
+	c.lastDrops.clear();
+	c.breaking.reset();
+	c.table.reset();
+	c.journey.reset();
+	c.awaitingAck = c.mustLeave = true;
+	c.cooldown = 1.5;
+	c.contact = 0;
+	c.conn->send(encode(Travel{uint8_t(c.dimension), exit, c.state.headYaw}));
+	// Send collision edits before the first movement frame, including a
+	// generated platform that may not be present in the procedural terrain.
+	auto col = columnOf(ivec3(glm::floor(exit)));
+	for (int z = -1; z <= 1; ++z)
+		for (int x = -1; x <= 1; ++x) {
+			auto q = col + ivec2(x, z);
+			sendEdits(c, q, toCells(q, world.edits(q)));
+		}
+	c.conn->send(encode(TerrainReady{uint8_t(c.dimension)}));
+	if (!_config.saveDir.empty()) save();
 }

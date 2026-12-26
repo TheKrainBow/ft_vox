@@ -5,6 +5,7 @@
 // entity states to players in range. Runs inside ft_vox (single-player, through a
 // memory pipe, or TCP once opened to others) and in ft_vox_server. GL-free.
 #include "Commands.hpp"
+#include "Portal.hpp"
 #include "Connection.hpp"
 #include "Net.hpp"
 #include "Protocol.hpp"
@@ -104,6 +105,19 @@ private:
 		net::Framer framer;
 		bool host = false, op = false, joined = false, hasState = false;
 		bool awaitingSpawn = false;
+		Dimension dimension = Dimension::Overworld;
+		bool awaitingAck = false, mustLeave = false;
+		// Commit the new saved position only when the old loader has been
+		// drained and the client acknowledges its replacement.
+		struct Departure { Dimension dimension; net::EntityState state; };
+		std::optional<Departure> departure;
+		double contact = 0, cooldown = 0;
+		struct Journey {
+			glm::dvec3 ideal;
+			char axis;
+			Clock::time_point deadline;
+		};
+		std::optional<Journey> journey;
 		bool sawFallingBlocks = false;
 		bool throwPending = false;
 		std::vector<net::ItemDrops::Instance> lastDrops;
@@ -136,17 +150,38 @@ private:
 	ServerConfig _config;
 	std::unique_ptr<ThreadPool> _ownPool;
 	std::unique_ptr<ServerChunks> _ownWorld;
-	ServerWorld *_world; // server thread only, after construction
-	std::optional<int> _spawnFeetY;
-	std::vector<ivec2> _centers;
-	// Edits of this tick by column, sent to its subscribers at the end of the tick.
-	std::unordered_map<ivec2, std::vector<net::Edits::Cell>, ivec2_hash> _outbox;
-	std::unordered_set<ivec2, ivec2_hash> _unsaved; // columns edited since the last save
-	struct Break { BlockType block = AIR; float progress = 0.0f; uint8_t stage = net::BreakProgress::NONE; };
-	std::unordered_map<ivec3, Break, ivec3_hash> _breaks; // blocks players are hitting
+	std::unique_ptr<ServerChunks> _nether;
 	uint64_t _tick = 0;
-	BlockGravity _blockGravity;
-	DroppedItems _drops;
+	// The outer key of every column, update and simulation queue is its dimension.
+	struct Realm {
+		Dimension id = Dimension::Overworld;
+		std::string dir;
+		std::vector<portal::Frame> portals;
+		std::unordered_map<ivec3,uint64_t,ivec3_hash> fires;
+		ServerWorld *_world = nullptr; // server thread only, after construction
+		std::optional<int> _spawnFeetY;
+		std::vector<ivec2> _centers;
+		// Edits of this tick by column, sent to its subscribers at the end of the tick.
+		std::unordered_map<ivec2, std::vector<net::Edits::Cell>, ivec2_hash> _outbox;
+		std::unordered_set<ivec2, ivec2_hash> _unsaved; // columns edited since the last save
+		struct Break { BlockType block = AIR; float progress = 0.0f; uint8_t stage = net::BreakProgress::NONE; };
+		std::unordered_map<ivec3, Break, ivec3_hash> _breaks; // blocks players are hitting
+		BlockGravity _blockGravity;
+		DroppedItems _drops;
+		struct Furnace : net::FurnaceState {
+			FurnaceFace facing = FurnaceFace::West; // also needed when the column is unloaded
+		};
+		std::unordered_map<ivec3, Furnace, ivec3_hash> _furnaces;
+		std::unordered_set<ivec3, ivec3_hash> _activeFurnaces;
+	} _realms[2];
+	Realm *_realm = &_realms[0]; // selected on the tick thread only
+	void loadRealm();
+	void saveRealm();
+	void stepTravel(Client &client);
+	void arrive(Client &client);
+	void activate(const portal::Frame &frame);
+	void stepFire();
+	bool ignite(Client &client, ivec3 p);
 	void syncDrops();
 	void recordChange(ivec3 pos, BlockType block);
 	void sendFallingBlocks(const BlockGravity::Snapshot &snapshot);
@@ -180,11 +215,6 @@ private:
 	bool join(Client &client, const net::Hello &hello);
 	void onState(Client &client, net::EntityState state);
 	BlockType openStation(const Client &client) const;
-	struct Furnace : net::FurnaceState {
-		FurnaceFace facing = FurnaceFace::West; // also needed when the column is unloaded
-	};
-	std::unordered_map<ivec3, Furnace, ivec3_hash> _furnaces;
-	std::unordered_set<ivec3, ivec3_hash> _activeFurnaces;
 	void stepFurnaces(uint64_t elapsedMs);
 	void publishBlock(ivec3 p, BlockType block);
 	void onChat(Client &client, std::string text);

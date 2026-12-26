@@ -604,6 +604,9 @@ class StoneEngine {
 		void changeRules(const net::Rules &rules);
 		void applyRules(const net::Rules &rules);
 		void pollServer();
+		void configureChunks();
+		void connectChunks();
+		void switchDimension(const net::Travel &travel);
 		void drawPlayerList();
 		void drawNameTags();
 		void drawSettingsButtons();

@@ -92,6 +92,9 @@ constexpr int LAVA_LIGHT_CHUNKS = 4;
 # define AIR 0
 # define STONE 'S'
 # define COBBLE 'C'
+constexpr char NETHERRACK = 94, QUARTZ_ORE = 95, QUARTZ_BLOCK = 96, NETHER_BRICKS = 101,
+	GLOWSTONE = 114, SOUL_SAND = 116, FIRE = 117, PORTAL_X = 121, PORTAL_Z = 127;
+constexpr bool isPortal(char b) { return b == PORTAL_X || b == PORTAL_Z; }
 constexpr char OBSIDIAN = 'R';
 # define BEDROCK 'B'
 # define DIRT 'D'
@@ -140,11 +143,14 @@ constexpr FurnaceFace furnaceFace(char b) {
 }
 constexpr bool isLitFurnace(char b) { return isFurnace(b) && (byteId(b) & 1); }
 constexpr bool isPlank(char b) { return b == OAK_PLANKS || b == SPRUCE_PLANKS || b == ACACIA_PLANKS || b == JUNGLE_PLANKS; }
-constexpr int blockEmission(char b) { return isLitFurnace(b) ? 13 : pickleLight(b); }
+constexpr int blockEmission(char b) {
+	if (b==LAVA || (b>=LAVA_FLOW_FIRST && b<=LAVA_FLOW_LAST) || b==FIRE || b==GLOWSTONE) return 15;
+	return isPortal(b) ? 11 : isLitFurnace(b) ? 13 : pickleLight(b);
+}
 constexpr char COAL_ORE = 'o', IRON_ORE = 'I', GOLD_ORE = 'Y', DIAMOND_ORE = 'd';
 
 constexpr bool isOre(char block) {
-	return block == COAL_ORE || block == IRON_ORE || block == GOLD_ORE || block == DIAMOND_ORE;
+	return block == QUARTZ_ORE || block == COAL_ORE || block == IRON_ORE || block == GOLD_ORE || block == DIAMOND_ORE;
 }
 
 // Decorative plant blocks (non-solid, cutout-rendered)
@@ -158,7 +164,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 42
+#define NB_BLOCKS 48
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -191,7 +197,8 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		oak_log,
 		spruce_planks,
 		savannah_log,
-		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern, acacia_planks, obsidian, furnace_block, glass_block
+		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern, acacia_planks, obsidian, furnace_block, glass_block,
+		netherrack, quartz_ore, quartz_block, nether_bricks, glowstone, soul_sand
 };
 struct block_correspondance
 {
@@ -235,6 +242,7 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{sandstone, SANDSTONE},
 	{jungle_log, JUNGLE_LOG}, {jungle_leaf, JUNGLE_LEAF},
 	{jungle_planks, JUNGLE_PLANKS}, {vine, VINE}, {fern, FERN}, {acacia_planks, ACACIA_PLANKS}, {obsidian, OBSIDIAN},
-	{furnace_block, FURNACE}, {glass_block, GLASS}
+	{furnace_block, FURNACE}, {glass_block, GLASS},
+	{netherrack, NETHERRACK}, {quartz_ore, QUARTZ_ORE}, {quartz_block, QUARTZ_BLOCK}, {nether_bricks, NETHER_BRICKS}, {glowstone, GLOWSTONE}, {soul_sand, SOUL_SAND}
 };
 // AND blockNames in srcs/StoneEngine.cpp

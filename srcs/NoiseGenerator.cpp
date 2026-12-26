@@ -450,6 +450,7 @@ void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution
 
 	int oldResolution = map->resolution;
 	map->resolution = newResolution;
+	if (dimension == Dimension::Nether) return;
 	for (int x = 0; x < map->size; x += newResolution)
 	{
 		for (int z = 0; z < map->size; z += newResolution)
@@ -462,7 +463,6 @@ void NoiseGenerator::updatePerlinMapResolution(PerlinMap *map, int newResolution
 		}
 	}
 
-	map->resolution = newResolution;
 	_perlinMaps[map->position] = map;
 	// Rebuild downsampled plant maps for this resolution
 	buildTreeMap(map, newResolution);
@@ -512,6 +512,7 @@ PerlinMap *NoiseGenerator::adoptPerlinMap(const PerlinMap &finer)
 	map->gaps = finer.gaps;
 	map->broadleafSites = finer.broadleafSites;
 	map->spruces = finer.spruces;
+	map->dimension = finer.dimension;
 	map->position = finer.position;
 	map->sea = finer.sea;
 	map->size = finer.size;
@@ -536,6 +537,14 @@ PerlinMap *NoiseGenerator::buildPerlinMap(ivec2 pos, int size, int resolution)
 	map->biomeMap = new Biome[size * size];
 	map->resolution = resolution;
 	map->position = pos;
+	map->dimension = dimension;
+	if (dimension == Dimension::Nether) {
+		map->heighest = nether.height - 1;
+		map->lowest = 0;
+		std::fill_n(map->heightMap, size * size, map->heighest);
+		std::fill_n(map->biomeMap, size * size, Biome(0));
+		return map;
+	}
 	map->heighest = 0;
 	map->lowest = 2048;
 

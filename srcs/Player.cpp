@@ -45,8 +45,11 @@ bool Player::boxFits(const glm::dvec3 &feet, float boxHeight)
 	{
 		const ivec2 chunkPos(chunkOf(x), chunkOf(z));
 		for (int y = y0; y <= y1; ++y)
-			if (!playerPassable(_chunkMgr.getBlock(chunkPos, {x, y, z})))
-				return false;
+			{
+				const char b = _chunkMgr.getBlock(chunkPos, {x,y,z});
+				if (b==SOUL_SAND && feet.y+EPS>=y+.875) continue;
+				if (!playerPassable(b)) return false;
+			}
 	}
 	return true;
 }
@@ -62,7 +65,7 @@ TopBlock Player::groundUnder(const glm::dvec3 &feet)
 	for (int z = bounds.z0; z <= bounds.z1; ++z)
 	{
 		const TopBlock t = _chunkMgr.findBlockUnderPlayer({chunkOf(x), chunkOf(z)}, {x, y, z});
-		if (!found || t.height > best.height) { best = t; found = true; }
+		if (!found || t.height > best.height || (t.height==best.height && best.type==SOUL_SAND && t.type!=AIR)) { best = t; found = true; }
 	}
 	return best;
 }
@@ -135,7 +138,9 @@ std::optional<glm::dvec3> Player::updatePlayerStates()
 	}
 
 	int footCell = static_cast<int>(std::floor(_position.y + EPS));
-	const int groundBlock = groundUnder(_position).height;
+	const TopBlock floor = groundUnder(_position);
+	const float groundBlock = floor.height - (floor.type==SOUL_SAND ? .125f : 0.f);
+	_onSoulSand = floor.type==SOUL_SAND && _position.y <= groundBlock+1+EPS;
 
 	// Keep the original surface pulses, lowering their exit height in shallow flow.
 	bool inWater = false;
@@ -179,13 +184,16 @@ std::optional<glm::dvec3> Player::updatePlayerStates()
 bool Player::hasSupport(const glm::dvec3 &feet)
 {
 	constexpr float drop = 0.6f;
-	const int y = int(std::floor(feet.y)) - 1;
+	const int y = int(std::floor(feet.y+.125)) - 1;
 	if (feet.y > y + 1 + drop) return false;
 	const PlayerFootprint bounds(feet);
 	for (int x = bounds.x0; x <= bounds.x1; ++x)
 	for (int z = bounds.z0; z <= bounds.z1; ++z)
-		if (!playerPassable(_chunkMgr.getBlock({chunkOf(x), chunkOf(z)}, {x, y, z})))
-			return true;
+	{
+		const auto b = _chunkMgr.getBlock({chunkOf(x), chunkOf(z)}, {x,y,z});
+		const float top = y + (b==SOUL_SAND ? .875f : 1.f);
+		if (!playerPassable(b) && top<=feet.y+EPS && feet.y<=top+drop) return true;
+	}
 	return false;
 }
 
@@ -266,6 +274,14 @@ bool Player::tryMoveStepwise(const glm::vec3 &moveVec, float stepSize)
 		const glm::vec3 allowed = offset.y == 0.0f ? clampToEdge(move) : move;
 		if (!boxFits(_position + glm::dvec3(allowed)))
 		{
+			if (offset.y==0 && _onSoulSand && !_falling) {
+				auto up = _position + glm::dvec3(0,.125,0);
+				if (boxFits(up) && boxFits(up+glm::dvec3(allowed))) {
+					setPosition(up+glm::dvec3(allowed));
+					moved += step;
+					continue;
+				}
+			}
 			// A step can be wider than a vine. Finish the approach flush
 			// against its support so the next frame can register contact.
 			const int face = move.x != 0 ? (move.x < 0 ? 0 : 2) : (move.z < 0 ? 1 : 3);
@@ -401,7 +417,7 @@ bool Player::updateClimbing(float ground, float fallingY)
 	return true;
 }
 
-bool Player::updateFalling(int blockHeight)
+bool Player::updateFalling(float blockHeight)
 {
 	const float ground = blockHeight + 1.0f;
 	if (_position.y > ground + EPS) _falling = true;
@@ -460,6 +476,7 @@ movedir Player::horizontalInput() const
 	input.forward = float(keyStates[GLFW_KEY_W] - keyStates[GLFW_KEY_S]);
 	input.strafe = float(keyStates[GLFW_KEY_A] - keyStates[GLFW_KEY_D]);
 	float speed = _moveSpeed * (_sneaking ? 0.3f : 1.0f);
+	if (_gravity && _onSoulSand) speed *= .58f;
 	if (input.forward && input.strafe) speed *= float(M_SQRT1_2);
 	input.forward *= speed;
 	input.strafe *= speed;

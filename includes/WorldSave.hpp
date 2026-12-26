@@ -40,6 +40,7 @@ struct PlayerSave {
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
 	uint8_t gamemode = uint8_t(net::GameMode::CREATIVE); // saves older than the inventory: all creative
 	net::Inventory inventory{}; // includes crafting and cursor overflow; as read: sanitize it (Inventory.hpp) before use
+	uint8_t dimension = 0;
 	bool hasInventory = false; // saves older than the inventory have none
 };
 

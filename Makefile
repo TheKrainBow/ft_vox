@@ -916,3 +916,9 @@ test-dropped-items: $(OBJ_PATH)DroppedItems.o $(OBJ_PATH)WorldSave.o | deps
 	/tmp/ft_vox-dropped-items-test
 
 test: test-dropped-items
+
+.PHONY: test-dimensions
+test-dimensions: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
+	$(CC) $(CFLAGS) $(INCLUDES) tests/dimensions.cpp $^ -o /tmp/ft_vox-dimensions-test -pthread
+	timeout 60s /tmp/ft_vox-dimensions-test
+test: test-dimensions

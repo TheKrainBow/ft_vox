@@ -31,6 +31,7 @@ float calculatePlayerLight(vec3 worldPos) {
 }
 
 uniform sampler2DArray flowerTex;
+uniform float time;
 uniform int shortGrassLayer; // layer index for short_grass (greyscale), -1 if not present
 uniform vec3  cameraPos;
 uniform int   timeValue;
@@ -120,6 +121,7 @@ int lavaEmitterAt(ivec3 p) {
 	}
 	return -1;
 }
+uniform float netherAmbient;
 uniform vec3 renderOrigin;
 vec3 lavaRadiance(vec3 worldPos) {
 	if (lavaLightMask<=0) return vec3(0.0);
@@ -130,7 +132,8 @@ vec3 lavaRadiance(vec3 worldPos) {
 		if (emitter<0) continue;
 		float d=distance(worldPos,lavaFaces[emitter].xyz - renderOrigin);
 		float level=lavaFaces[emitter].w;
-		vec3 color=level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
+		vec3 color=level==-11.0 ? vec3(.45,.08,.72) :
+			level<0.0 ? vec3(1.,.53,.14) : level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
 		light=max(light,color*0.85*(1.0-smoothstep(0.0,4.0,d)));
 	}
 	return light;
@@ -139,6 +142,25 @@ vec3 lavaRadiance(vec3 worldPos) {
 void main() {
 	const int dryGrass = 256;
 	int layer = vType & 255;
+	if (layer==40) {
+		vec2 uv=floor(vUV*16.)/16.;
+		float t=floor(time*12.)/12.+dot(floor(vWorldPos.xz),vec2(1.7,2.4));
+		float tongue=.29*sin(uv.x*17.+t*6.)+.17*sin(uv.x*31.-t*9.+uv.y*5.);
+		float heat=uv.y*1.35+ tongue - .4*abs(uv.x-.5);
+		if (heat<.21) discard;
+		FragColor=vec4(1.,clamp(heat*.83,.13,.98),max(0.,heat-.91),1.);
+		return;
+	}
+	if (layer==41 || layer==42) {
+		vec2 p=floor(vec2(layer==41?vWorldPos.x:vWorldPos.z,vWorldPos.y)*16.)/16.;
+		p=mod(p,4.)-2.;
+		float t=time*1.7;
+		float swirl=sin(8.*length(p)-t+sin(atan(p.y,p.x+.001)*3.+t));
+		float vein=sin(p.x*11.+sin(p.y*8.+t)*2.-t);
+		float k=.5+.3*swirl+.2*vein;
+		FragColor=vec4(mix(vec3(.23,.015,.43),vec3(.87,.41,1.),k*k),.62+.2*k);
+		return;
+	}
 	vec4 col = texture(flowerTex, vec3(vUV, float(layer)));
 	// Harden alpha cutout a bit to eliminate fringe pixels from semi-transparent sources
 	if (col.a < 0.6) discard;
@@ -150,6 +172,10 @@ void main() {
 		col.rgb = grass * g;
 	}
 
+	if (netherAmbient>0.) {
+		FragColor=vec4(col.rgb*(vec3(netherAmbient+calculatePlayerLight(vWorldPos))+lavaRadiance(vWorldPos)),1.);
+		return;
+	}
 	// Upward facing diffuse to mimic ground-lit plants
 	vec3 lightDir = normalize(sunDir.y >= 0.0 ? sunDir : -sunDir);
 	float ambient = calculateAmbientLight(float(timeValue));
@@ -178,5 +204,5 @@ void main() {
 	vec3 rgb = col.rgb * ao * (lightColor * total + (fullBright ? 0.0 : visibility) * auroraLight + lavaRadiance(vWorldPos)
 		+ (fullBright ? vec3(0.0) : lightningLight(vWorldPos, vec3(0.0, 1.0, 0.0))));
 	// Blending is off. Zero alpha excludes cutouts from terrain crack repair.
-	FragColor = vec4(rgb, 0.0);
+	FragColor = vec4(rgb, 1.0);
 }

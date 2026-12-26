@@ -30,7 +30,7 @@ constexpr uint32_t fuelMs(uint8_t id) { return material(id); }
 
 struct Recipe { uint8_t input, output; };
 inline constexpr Recipe recipes[] = {
-	{SAND, GLASS}, {LOG, items::CHARCOAL}, {IRON_ORE, items::IRON_INGOT}, {GOLD_ORE, items::GOLD_INGOT}
+	{NETHERRACK, items::NETHER_BRICK}, {SAND, GLASS}, {LOG, items::CHARCOAL}, {IRON_ORE, items::IRON_INGOT}, {GOLD_ORE, items::GOLD_INGOT}
 };
 
 constexpr uint8_t result(uint8_t id)

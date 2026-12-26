@@ -8,10 +8,11 @@ int floorMod(int a, int b) { return a - floorDiv(a, b) * b; }
 ivec2 columnOf(ivec3 p) { return {floorDiv(p.x, CHUNK_SIZE), floorDiv(p.z, CHUNK_SIZE)}; }
 }
 
-ServerChunks::ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance, OreGenerationConfig oreConfig)
+ServerChunks::ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance, OreGenerationConfig oreConfig, Dimension dimension)
 	: _pool(pool), _distance(simulationDistance), _noise(seed), _caves(seed), _water(seed), _lava(seed),
 	_ores(seed, std::move(oreConfig))
 {
+	_noise.dimension = dimension;
 	_worker = std::thread([this] { run(); });
 }
 
@@ -158,7 +159,7 @@ void ServerChunks::setBlockLocked(ivec3 p, BlockType block)
 void ServerChunks::scheduleLiquid(ivec3 p)
 {
 	const char b = blockAt(p);
-	if (isLiquid(b)) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer(p));
+	if (isLiquid(b)) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? settingsFor(_noise.dimension).lavaTicks : WATER_TICK_DELAY, nearPlayer(p));
 }
 
 // After generation: the liquids that may move (as ChunkLoader::waterChunkLoaded).
@@ -183,7 +184,7 @@ void ServerChunks::scanLiquids(ivec2 c, Chunk &chunk)
 				const char n = blockAt(p + d);
 				active = liquidNeedsTick(b, n);
 			}
-			if (active) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? LAVA_TICK_DELAY : WATER_TICK_DELAY, nearPlayer(p));
+			if (active) _liquids.schedule({p.x, p.y, p.z}, isLava(b) ? settingsFor(_noise.dimension).lavaTicks : WATER_TICK_DELAY, nearPlayer(p));
 		}
 	}
 	if (auto it = _liquidsWaiting.find(c); it != _liquidsWaiting.end()) {

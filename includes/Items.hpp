@@ -12,6 +12,8 @@ namespace items {
 constexpr uint8_t FIRST = 128;
 constexpr uint8_t STICK = 128, COAL = 129, IRON_INGOT = 130, GOLD_INGOT = 131, DIAMOND = 132, CHARCOAL = 133;
 
+constexpr uint8_t QUARTZ = 134, NETHER_BRICK = 135, DUST = 136, FLINT = 137, FLINT_STEEL = 138;
+
 // Tools: TOOLS + tier * 4 + kind. Armour: ARMOR + material * 4 + piece.
 enum Tier : uint8_t { WOOD, STONE_TIER, IRON, GOLD, DIAMOND_TIER, TIERS };
 enum ToolKind : uint8_t { PICKAXE, AXE, SHOVEL, SWORD, NO_TOOL = 255 };
@@ -37,6 +39,8 @@ struct Info {
 
 // Every item, in creative grid order.
 inline constexpr Info TABLE[] = {
+	{QUARTZ, "Nether Quartz", "quartz"}, {NETHER_BRICK, "Nether Brick", "nether_brick"},
+	{DUST, "Glowstone Dust", "glowstone_dust"}, {FLINT, "Flint", "flint"}, {FLINT_STEEL, "Flint and Steel", "flint_steel"},
 	{STICK, "Stick", "stick"}, {COAL, "Coal", "coal"}, {IRON_INGOT, "Iron Ingot", "iron_ingot"},
 	{GOLD_INGOT, "Gold Ingot", "gold_ingot"}, {DIAMOND, "Diamond", "diamond"}, {CHARCOAL, "Charcoal", "charcoal"},
 	{tool(WOOD, PICKAXE), "Wooden Pickaxe", "wooden_pickaxe"}, {tool(WOOD, AXE), "Wooden Axe", "wooden_axe"},
@@ -73,11 +77,12 @@ constexpr uint16_t ARMOR_FACTOR[ARMOR_MATERIALS] = {15, 7, 33}; // iron, gold, d
 // Uses before it breaks; 0: it does not wear.
 constexpr uint16_t maxDamage(uint8_t id)
 {
+	if (id == FLINT_STEEL) return 64;
 	if (isTool(id)) return TOOL_USES[toolTier(id)];
 	if (isArmor(id)) return uint16_t(ARMOR_BASE[armorPiece(id)] * ARMOR_FACTOR[(id - ARMOR) / 4]);
 	return 0;
 }
 
-constexpr int maxStack(uint8_t id) { return isTool(id) || isArmor(id) ? 1 : 64; }
+constexpr int maxStack(uint8_t id) { return maxDamage(id) ? 1 : 64; }
 
 }

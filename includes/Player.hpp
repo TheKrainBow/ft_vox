@@ -130,7 +130,8 @@ private:
 	// Udate player states
 	movedir horizontalInput() const;
 	bool updateClimbing(float ground, float fallingY);
-	bool updateFalling(int blockHeight);
+	bool _onSoulSand = false;
+	bool updateFalling(float blockHeight);
 	void updateSwimming(BlockType block);
 	void updateJumping();
 

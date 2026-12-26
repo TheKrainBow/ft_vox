@@ -23,6 +23,7 @@ public:
 		glm::vec3 position{0.0f};
 		bool hasPosition = false; // no state yet: hears and is heard only through broadcast
 		bool broadcast = false;   // heard by everyone
+		uint8_t dimension = 0;
 	};
 	// Frames a player may send in a burst, then 50 a second (one per 20 ms).
 	static constexpr float FRAME_BURST = 10.0f, FRAMES_PER_SECOND = 50.0f;

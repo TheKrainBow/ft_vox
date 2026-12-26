@@ -633,6 +633,36 @@ void SubChunk::sendFacesToDisplay()
 					case GLASS:
 						addBlock(block, {x,y,z}, T_GLASS, T_GLASS, T_GLASS, T_GLASS, T_GLASS, T_GLASS);
 						break;
+					case NETHERRACK: {
+						constexpr auto t = T_NETHERRACK;
+						addBlock(block, {x,y,z}, t,t,t,t,t,t);
+						break;
+					}
+					case QUARTZ_ORE: {
+						constexpr auto t = T_QUARTZ_ORE;
+						addBlock(block, {x,y,z}, t,t,t,t,t,t);
+						break;
+					}
+					case QUARTZ_BLOCK: {
+						constexpr auto t = T_QUARTZ_BLOCK;
+						addBlock(block, {x,y,z}, t,t,t,t,t,t);
+						break;
+					}
+					case NETHER_BRICKS: {
+						constexpr auto t = T_NETHER_BRICKS;
+						addBlock(block, {x,y,z}, t,t,t,t,t,t);
+						break;
+					}
+					case GLOWSTONE: {
+						constexpr auto t = T_GLOWSTONE;
+						addBlock(block, {x,y,z}, t,t,t,t,t,t);
+						break;
+					}
+					case SOUL_SAND: {
+						constexpr auto t = T_SOUL_SAND;
+						addBlock(block, {x,y,z}, t,t,t,t,t,t);
+						break;
+					}
 					case OBSIDIAN:
 						addBlock(OBSIDIAN, ivec3(x, y, z), T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN, T_OBSIDIAN);
 						break;

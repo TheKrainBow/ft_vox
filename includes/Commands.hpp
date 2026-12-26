@@ -7,6 +7,7 @@ namespace commands {
 inline constexpr const char *usage[] = {
 	"broadcast (your voice to everyone)",
 	"deop <name>",
+	"dimension (switch between Overworld and Nether)",
 	"fly <name>",
 	"gamemode survival|creative [name]",
 	"kick <name>",

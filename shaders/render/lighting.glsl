@@ -117,6 +117,7 @@ int lavaEmitterAt(ivec3 p) {
 	}
 	return -1;
 }
+uniform float netherAmbient;
 uniform vec3 renderOrigin;
 vec3 lavaRadiance(vec3 worldPos) {
 	if (lavaLightMask<=0) return vec3(0.0);
@@ -127,7 +128,8 @@ vec3 lavaRadiance(vec3 worldPos) {
 		if (emitter<0) continue;
 		float d=distance(worldPos,lavaFaces[emitter].xyz - renderOrigin);
 		float level=lavaFaces[emitter].w;
-		vec3 color=level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
+		vec3 color=level==-11.0 ? vec3(.45,.08,.72) :
+			level<0.0 ? vec3(1.,.53,.14) : level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
 		light=max(light,color*0.85*(1.0-smoothstep(0.0,4.0,d)));
 	}
 	return light;
@@ -135,6 +137,10 @@ vec3 lavaRadiance(vec3 worldPos) {
 
 // Light reaching a surface at fragPos with normal norm: multiply the albedo by it.
 vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStrength) {
+	if (netherAmbient>0.) {
+		float face=.84+.16*norm.y+.06*abs(norm.x);
+		return vec3(netherAmbient*face+calculatePlayerLight(fragPos)) + lavaRadiance(fragPos);
+	}
 	vec3 lightDir = normalize(sunDir.y >= 0.0 ? sunDir : -sunDir);
 
 	float ambient  = calculateAmbientLight(timeValue);

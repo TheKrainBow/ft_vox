@@ -1,4 +1,5 @@
 #pragma once
+#include "Dimension.hpp"
 
 #include "Core.hpp"
 #include "define.hpp"
@@ -130,6 +131,7 @@ struct TreeSite {
 class NoiseGenerator {
 	public:
 		struct PerlinMap {
+			Dimension dimension = Dimension::Overworld;
 			std::vector<TreeSite> broadleafSites;
 			struct SpruceSite { ivec3 ground; woodland::Spruce tree; };
 			std::vector<SpruceSite> spruces;
@@ -178,6 +180,7 @@ class NoiseGenerator {
 			};
 		};
 	public:
+		Dimension dimension = Dimension::Overworld;
 		NoiseGenerator(size_t seed);
 		~NoiseGenerator();
 		double noise(double x, double y) const;

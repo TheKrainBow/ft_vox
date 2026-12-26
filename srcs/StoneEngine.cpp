@@ -1,4 +1,5 @@
 #include "StoneEngine.hpp"
+#include "Placement.hpp"
 #include "WorldPosition.hpp"
 #include "Lava.hpp"
 #include "WorldSave.hpp"
@@ -253,13 +254,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 {
 	destroyWorld();
 	_world = std::make_unique<World>(seed, _pool, chronoHelper);
-	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
-	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
-	_world->chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
-	_world->chunkMgr.loader().setLeafDistance(_settings.leafDistance);
-	_world->chunkMgr.setSimulationDistance(_settings.simulationDistance);
-	_world->lavaLightChunks = _settings.lavaLightDistance;
-	_world->chunkMgr.initGLBuffer();
+	configureChunks();
 	_menuWorld = menuBackground;
 	_audio.stopEntities();
 	_voiceChat.stop(_audio);
@@ -305,15 +300,7 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 			*_world->camera.getAnglesPtr() = {_joinWelcome.yaw, _joinWelcome.pitch};
 			placeOnGround = false;
 		}
-		Connection *link = _world->link.get();
-		ChunkLoader::ServerLink serverLink;
-		serverLink.mode = ChunkLoader::ServerLink::REMOTE;
-		serverLink.edit = [link](ivec3 p, BlockType b) { link->send(net::encode(net::EditRequest{p.x, p.y, p.z, uint8_t(b)})); };
-		serverLink.column = [link](ivec2 c, bool loaded) {
-			if (loaded) link->send(net::encode(net::Subscribe{c.x, c.y}));
-			else link->send(net::encode(net::Unsubscribe{c.x, c.y}));
-		};
-		_world->chunkMgr.setServerLink(std::move(serverLink));
+		_world->dimension = Dimension(_joinWelcome.dimension);
 	}
 	else if (!menuBackground)
 	{
@@ -341,32 +328,100 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 			}
 			if (auto player = save::readPlayer(config.saveDir, _settings.username))
 			{
+				_world->dimension = Dimension(player->dimension);
 				const glm::dvec3 eye = worldPosition::bounded(player->position) + glm::dvec3(0.0f, EYE_HEIGHT, 0.0f);
 				_world->camera.setPos(-eye);
 				*_world->camera.getAnglesPtr() = {player->yaw, player->pitch};
 				placeOnGround = false;
 			}
 		}
-		// The server shares this client's blocks: the world is generated and kept once.
-		_world->hostWorld = std::make_unique<HostWorld>(_world->chunkMgr.loader(), config.simulationDistance);
-		_world->server = std::make_unique<ServerCore>(config, _world->hostWorld.get());
+		// A hosted server outlives each client dimension, just like a dedicated one.
+		_world->server = std::make_unique<ServerCore>(config);
 		auto [serverEnd, clientEnd] = memoryPipe();
 		_world->server->addConnection(std::move(serverEnd), /*host=*/true);
 		_world->link = std::move(clientEnd);
-		// The loader's threads stop (World::stop) before the link is destroyed.
-		Connection *link = _world->link.get();
-		HostWorld *host = _world->hostWorld.get();
-		ChunkLoader::ServerLink serverLink;
-		serverLink.mode = ChunkLoader::ServerLink::HOST;
-		serverLink.edit = [link](ivec3 p, BlockType b) { link->send(net::encode(net::EditRequest{p.x, p.y, p.z, uint8_t(b)})); };
-		serverLink.editsOf = [host](ivec2 c) { return host->edits(c); };
-		_world->chunkMgr.setServerLink(std::move(serverLink));
 		net::Hello hello;
 		hello.username = _settings.username;
 		hello.patch = uint16_t(version::patch());
 		_world->link->send(net::encode(hello));
 	}
+	if (!menuBackground) connectChunks();
 	_world->start(placeOnGround);
+}
+
+void StoneEngine::configureChunks()
+{
+	_world->chunkMgr.setRenderDistance(_settings.renderDistance);
+	_world->chunkMgr.setRiseAnimation(_settings.riseAnimation);
+	_world->chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
+	_world->chunkMgr.loader().setLeafDistance(_settings.leafDistance);
+	_world->chunkMgr.setSimulationDistance(_settings.simulationDistance);
+	_world->lavaLightChunks = _settings.lavaLightDistance;
+	_world->chunkMgr.initGLBuffer();
+}
+
+void StoneEngine::connectChunks()
+{
+	auto *link = _world->link.get();
+	const uint8_t id = uint8_t(_world->dimension);
+	// Beyond the fully opaque fog, keep a ring for neighbour meshes.
+	if (_world->inNether()) _world->chunkMgr.setRenderDistance(std::min(9,_settings.renderDistance));
+	_world->chunkMgr.loader().getNoiseGenerator().dimension = _world->dimension;
+	_world->noise.dimension = _world->dimension;
+	ChunkLoader::ServerLink callbacks;
+	callbacks.mode = ChunkLoader::ServerLink::REMOTE;
+	callbacks.edit = [link,id](ivec3 p, BlockType b) {
+		link->send(net::encode(net::EditRequest{p.x,p.y,p.z,uint8_t(b),id}));
+	};
+	callbacks.column = [link,id](ivec2 c, bool loaded) {
+		if (loaded) link->send(net::encode(net::Subscribe{c.x,c.y,id}));
+		else link->send(net::encode(net::Unsubscribe{c.x,c.y,id}));
+	};
+	_world->chunkMgr.setServerLink(std::move(callbacks));
+}
+
+void StoneEngine::switchDimension(const net::Travel &travel)
+{
+	auto next = std::make_unique<World>(_world->seed, _pool, chronoHelper);
+	_world->stop(); // joins generation, remeshing and all outgoing subscriptions
+	next->dimension = Dimension(travel.dimension);
+	next->waitingForTerrain = true;
+	next->leavingPortal = true;
+	next->server = std::move(_world->server);
+	next->link = std::move(_world->link);
+	next->linkFramer = std::move(_world->linkFramer);
+	next->inventory = _world->inventory;
+	next->clickSequence = _world->clickSequence;
+	next->playerId = _world->playerId;
+	next->air = _world->air;
+	next->isOp = _world->isOp;
+	next->gamemode = _world->gamemode;
+	next->chat = std::move(_world->chat);
+	next->players = std::move(_world->players);
+	next->weatherClock = _world->weatherClock;
+	next->timeValue = _world->timeValue.load();
+	next->tickRate = _world->tickRate;
+	next->pauseTime = _world->pauseTime;
+	next->generationEnabled = _world->generationEnabled.load();
+	bool falling = _world->player.hasGravity();
+	next->player.setGravity(falling);
+	next->camera.setPos(-(travel.position+glm::dvec3(0,EYE_HEIGHT,0)));
+	*next->camera.getAnglesPtr() = {travel.yaw,_world->camera.getAngles().y};
+	destroyWorld();
+	_world = std::move(next);
+	configureChunks();
+	connectChunks();
+	_audio.stopEntities();
+	_inventoryOpen = _breakingBlocks = false;
+	_tableOpen.reset();
+	_furnace.reset();
+	_breakTarget.reset();
+	_drag = {};
+	_lavaLightMask = 0;
+	_cloudShadowValid = false;
+	toolbarChanged();
+	_world->link->send(net::encode(travel));
+	_world->start(false);
 }
 
 void StoneEngine::openWorlds()
@@ -607,7 +662,13 @@ void StoneEngine::pollServer()
 		net::BreakProgress progress;
 		net::VoiceSetup voice;
 		net::Lightning flash;
-		if (type == net::Msg::VoiceSetup && net::decode(payload, voice))
+		net::Travel travel;
+		net::TerrainReady ready;
+		if (type==net::Msg::Travel && net::decode(payload,travel) && travel.dimension<=1)
+			switchDimension(travel);
+		else if (type==net::Msg::TerrainReady && net::decode(payload,ready) && ready.dimension==uint8_t(_world->dimension))
+			_world->waitingForTerrain=false;
+		else if (type == net::Msg::VoiceSetup && net::decode(payload, voice))
 			_voiceChat.start(_audio, _world->link->peerAddress(), voice, _settings.microphone, _settings.micEnabled, glfwGetTime());
 		else if (type == net::Msg::Op && net::decode(payload, op))
 		{
@@ -641,7 +702,13 @@ void StoneEngine::pollServer()
 		else if (type == net::Msg::Ping && net::decode(payload, ping))
 			_world->link->send(net::encode(ping)); // the server measures the round trip
 		else if (type == net::Msg::Extinguish && net::decode(payload, hiss))
-			_audio.extinguish(vec3(hiss.x, hiss.y, hiss.z) + 0.5f);
+		{
+			const glm::vec3 at = vec3(hiss.x,hiss.y,hiss.z)+.5f;
+			_audio.extinguish(at);
+			if (_world->inNether() && _world->strikeParticles.size()<lightning::MAX_PARTICLES)
+				for (int i=-1; i<=1; ++i)
+					_world->strikeParticles.push_back({at,{.5f*i,1.5f,-.2f*i},0,.65f,true});
+		}
 		else if (type == net::Msg::ItemDrops && net::decode(payload, drops))
 		{
 			if (drops.first) {
@@ -660,7 +727,7 @@ void StoneEngine::pollServer()
 			for (const auto &b : falling.instances)
 				if (affectedByGravity(BlockType(b.block))) _world->fallingBlocks.push_back(b);
 		}
-		else if (type == net::Msg::Edits && net::decode(payload, edits))
+		else if (type == net::Msg::Edits && net::decode(payload, edits) && edits.dimension==uint8_t(_world->dimension))
 		{
 			for (const net::Edits::Cell &cell : edits.cells)
 				if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
@@ -673,6 +740,7 @@ void StoneEngine::pollServer()
 					{
 						if ((isLava(before) && (block == OBSIDIAN || block == COBBLE)) || (isWater(before) && block == STONE))
 							continue; // live reactions have their own sound
+						if (isPortal(block) || isPortal(before) || block==FIRE) continue;
 						if (block == AIR) _audio.blockBroken(p, before);
 						else _audio.blockPlaced(p, block);
 					}
@@ -1178,6 +1246,12 @@ void StoneEngine::initTextures()
 		{T_FURNACE_TOP, "textures/furnace_top.png"},
 		{T_FURNACE_BOTTOM, "textures/furnace_bottom.png"},
 		{T_OBSIDIAN, "textures/obsidian.ppm"},
+		{T_NETHERRACK, "textures/netherrack.png"},
+		{T_QUARTZ_ORE, "textures/quartz_ore.png"},
+		{T_QUARTZ_BLOCK, "textures/quartz_block.png"},
+		{T_NETHER_BRICKS, "textures/nether_bricks.png"},
+		{T_GLOWSTONE, "textures/glowstone.png"},
+		{T_SOUL_SAND, "textures/soul_sand.png"},
 		{T_COBBLE, "textures/cobble.ppm"},
 		{T_STONE, "textures/stone.ppm"},
 		{T_GRASS_SIDE, "textures/grass_block_side.ppm"},
@@ -1762,7 +1836,8 @@ static const char *const blockNames[NB_BLOCKS] = {
 	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
 	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Acacia log", "Acacia leaves", "Gravel", "Sandstone",
-	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks", "Obsidian", "Furnace", "Glass"};
+	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks", "Obsidian", "Furnace", "Glass",
+	"Netherrack", "Quartz Ore", "Quartz Block", "Nether Bricks", "Glowstone", "Soul Sand"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -1863,7 +1938,7 @@ std::vector<std::string> StoneEngine::debugLines()
 		"yangle: " + std::to_string(camAngle.y),
 		"time: " + std::to_string(_world->timeValue.load()),
 		std::string("Facing: ") + directionNames[std::clamp(int(*cam.getDirectionPtr()), 0, 7)],
-		std::string("Biome: ") + biomeNames[std::clamp(_biome, 0, NB_BIOMES - 1)],
+		_world->inNether() ? std::string("Nether") : std::string("Biome: ") + biomeNames[std::clamp(_biome, 0, NB_BIOMES - 1)],
 		weatherDebugLine(false),
 		weatherDebugLine(true),
 		"Temperature: " + fixed1(_temperature),
@@ -2606,7 +2681,7 @@ void StoneEngine::applySettings(const ClientSettings &next)
 	const bool lodChanged = next.lod != old.lod || (next.lod && next.lodDistance != old.lodDistance);
 	if ((next.renderDistance != old.renderDistance || lodChanged) && _world)
 	{
-		_world->chunkMgr.setRenderDistance(next.renderDistance);
+		_world->chunkMgr.setRenderDistance(_world->inNether() ? std::min(9,next.renderDistance) : next.renderDistance);
 		_world->chunkMgr.setLodDistance(next.lod ? next.lodDistance : 0);
 		_world->passRequested = true;
 	}
@@ -2759,7 +2834,8 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform3fv(glGetUniformLocation(program, "playerLightPos"), 1, glm::value_ptr(position));
 	glUniform1f(glGetUniformLocation(program, "playerLightRadius"), 10.0f);
 	glUniform1i(glGetUniformLocation(program, "playerLightEnabled"), playerLightEnabled ? 1 : 0);
-	glUniform1i(glGetUniformLocation(program, "shadowsEnabled"), _settings.shadows);
+	glUniform1f(glGetUniformLocation(program, "netherAmbient"), settingsFor(_world->dimension).ambient);
+	glUniform1i(glGetUniformLocation(program, "shadowsEnabled"), _settings.shadows && !_world->inNether());
 	glUniform1i(glGetUniformLocation(program, "fullBright"), fullBright ? 1 : 0);
 	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lavaLightMask);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,13,_lavaLightCellsBuffer);
@@ -2814,7 +2890,7 @@ size_t StoneEngine::renderOres()
 		for (const SubChunk::Ore &o : _ores)
 		{
 			const TextureType texture = o.block == COAL_ORE ? T_COAL_ORE : o.block == IRON_ORE ? T_IRON_ORE
-				: o.block == GOLD_ORE ? T_GOLD_ORE : T_DIAMOND_ORE;
+				: o.block == GOLD_ORE ? T_GOLD_ORE : o.block == QUARTZ_ORE ? T_QUARTZ_ORE : T_DIAMOND_ORE;
 			instances.push_back({o.position, blockTextureLayer(texture) | (o.size << 8)});
 		}
 		glBindBuffer(GL_ARRAY_BUFFER, _oreVBO);
@@ -3583,6 +3659,8 @@ void StoneEngine::initFlowerResources()
 }
 int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 {
+	if (block==FIRE) return 40;
+	if (isPortal(block)) return block==PORTAL_X ? 41 : 42;
 	if (block >= SEAGRASS && block <= KELP_TIP) return 10 + block - SEAGRASS;
 	if (pickle(block) || dryPickle(block)) return 15 + oceanItem(block) - PICKLE;
 	if (wetCoral(block) || dryCoral(block)) {
@@ -3782,8 +3860,9 @@ void StoneEngine::renderFlowers()
 	glUniform1i(glGetUniformLocation(flowerProgram, "timeValue"), _world->timeValue);
 	glUniform3f(glGetUniformLocation(flowerProgram, "lightColor"), 1.0f, 0.95f, 0.95f);
 
-	// State: cutout alpha, no blending, depth test/write on, culling off
-	glDisable(GL_BLEND);
+	// Cutouts output full opacity, portals blend against the opaque terrain.
+	glEnable(GL_BLEND);
+	glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ZERO);
 	glEnable(GL_DEPTH_TEST);
 	glDepthMask(GL_TRUE);
 	glDisable(GL_CULL_FACE);
@@ -3793,6 +3872,8 @@ void StoneEngine::renderFlowers()
 	// resolve to mixed sky/plant colour but plant depth before underwater fog.
 	glDisable(GL_MULTISAMPLE);
 	glDrawArraysInstanced(GL_TRIANGLES, 0, 12, flowerInstanceCount);
+	glDisable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
 	glEnable(GL_MULTISAMPLE);
 	glBindVertexArray(0);
 	glEnable(GL_CULL_FACE);
@@ -3848,7 +3929,7 @@ void StoneEngine::display()
 		if (!_world->shown && _world->coverStart < 0.0)
 		{
 			const auto now = std::chrono::steady_clock::now();
-			bool ready = _world->chunkMgr.hasRenderableChunks();
+			bool ready = !_world->waitingForTerrain && _world->chunkMgr.hasRenderableChunks();
 			// A played world waits until its first loading pass is fully meshed and
 			// published; the menu shows its world generating.
 			if (!_menuWorld)
@@ -3901,8 +3982,9 @@ void StoneEngine::display()
 		glProgramUniform1i(program, glGetUniformLocation(program, "foliageSway"), _settings.foliageSway);
 	}
 	// Pass 0: shadow map
-	renderShadowMap();
-	if (_settings.shadows)
+	if (!_world->inNether()) renderShadowMap();
+	else _world->chunkMgr.updateDrawData();
+	if (!_world->inNether() && _settings.shadows)
 	{
 		static const std::vector<Entity> none;
 		_entityRenderer.renderShadows(_menuWorld ? none : _world->entities,
@@ -3921,12 +4003,15 @@ void StoneEngine::display()
 	const GLuint fogProgram = postProcessShaders[FOG].program;
 	glProgramUniform1i(fogProgram, glGetUniformLocation(fogProgram, "distanceFog"), _settings.fog);
 
-	renderSkyView();
+	const auto env = settingsFor(_world->dimension);
+	glProgramUniform2f(fogProgram,glGetUniformLocation(fogProgram,"netherFog"),env.fogStart,env.fogEnd);
+	glProgramUniform2f(fogProgram,glGetUniformLocation(fogProgram,"portal"),_world->portalEffect,leafTime);
+	if (env.sky) renderSkyView();
 	prepareRenderPipeline();
 	glm::mat4 skyView(1.0f);
 	skyView = glm::rotate(skyView,glm::radians(viewAngles().y),glm::vec3(-1,0,0));
 	skyView = glm::rotate(skyView,glm::radians(viewAngles().x),glm::vec3(0,-1,0));
-	if (!showTriangleMesh) drawSkyGradient(skyView);
+	if (env.sky && !showTriangleMesh) drawSkyGradient(skyView);
 
 	renderSolidObjects(); // -> msaaFBO
 	perf::mark("solid");
@@ -3938,7 +4023,7 @@ void StoneEngine::display()
 
 	// Water samples the planar reflection and MSAA depth directly. Resolve only
 	// after transparent geometry, when the post-processing passes need the scene.
-	renderPlanarReflection();
+	if (env.sky) renderPlanarReflection();
 	perf::mark("reflection");
 
 	// TRANSPARENT
@@ -3966,7 +4051,7 @@ void StoneEngine::display()
 	// readFBO holds the current image. Swap only after a pass produces a new one.
 	if (!showTriangleMesh)
 	{
-		if (_settings.godRays)
+		if (env.sky && _settings.godRays)
 		{
 			postProcessGodRays();
 			// Greedy fix needs the new colour but the original scene depth.
@@ -3982,18 +4067,18 @@ void StoneEngine::display()
 		glBlitNamedFramebuffer(readFBO.fbo, writeFBO.fbo, 0, 0, windowWidth, windowHeight,
 			0, 0, windowWidth, windowHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 		postProcessFog();
-		displayCelestialBodies(writeFBO);
+		if (env.sky) displayCelestialBodies(writeFBO);
 		std::swap(readFBO, writeFBO);
 	}
 	perf::mark("fog");
 
-	_cloudsDrawn = _settings.clouds && !showTriangleMesh && !_viewImmersion.immersed()
+	_cloudsDrawn = env.sky && _settings.clouds && !showTriangleMesh && !_viewImmersion.immersed()
 		&& renderClouds();
 	if (_cloudsDrawn)
 		std::swap(readFBO, writeFBO);
 	perf::mark("cloud-render");
 	if (!showTriangleMesh && !_menuWorld) renderWorldBorder();
-	if (_settings.precipitation && !showTriangleMesh && !_menuWorld)
+	if (env.sky && _settings.precipitation && !showTriangleMesh && !_menuWorld)
 		renderPrecipitation();
 	if ((!_world->bolts.empty() || !_world->strikeParticles.empty() || !_world->scorchMarks.empty()) && !showTriangleMesh)
 	{
@@ -4004,7 +4089,7 @@ void StoneEngine::display()
 			std::swap(readFBO, writeFBO);
 		}
 	}
-	if (!showTriangleMesh && !_viewImmersion.immersed())
+	if (env.sky && !showTriangleMesh && !_viewImmersion.immersed())
 		postProcessGlare();
 	perf::mark("weather+glare");
 
@@ -4164,7 +4249,8 @@ void StoneEngine::renderAimHighlight()
 	glm::vec3 bboxScale = glm::vec3(1.0f, 1.0f, 1.0f);
 	glm::vec4 topHeights(1.0f);
 
-	if (hitBlock == SNOW_LAYER)
+	if (hitBlock == SOUL_SAND) bboxScale.y=.875f;
+	else if (hitBlock == SNOW_LAYER)
 		bboxScale.y = SNOW_LAYER_HEIGHT;
 	else if (isLiquid(hitBlock) && !waterlogged(hitBlock))
 	{
@@ -4189,6 +4275,12 @@ void StoneEngine::renderAimHighlight()
 	}
 	// Decorative plants (flowers/short grass) render as X-cross quads of width ~0.70m.
 	// Adapt the aim highlight to their smaller footprint so the wireframe hugs the plant.
+	else if (isPortal(hitBlock))
+	{
+		const int axis = hitBlock==PORTAL_X ? 2 : 0;
+		bboxScale[axis]=.08f;
+		bboxOffset[axis]+=.46f;
+	}
 	else if (isFlower(hitBlock))
 	{
 		// Base mesh half-width W = 0.35 (see initFlowerResources), so baseline total ~0.70.
@@ -4530,7 +4622,8 @@ void StoneEngine::renderPlanarReflection()
 	}
 
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
-	glClearColor(sky[0],sky[1],sky[2],1.0f);
+	if (_world->inNether()) glClearColor(.2f,.0314f,.0314f,1);
+	else glClearColor(sky[0],sky[1],sky[2],1.0f);
 	glBindFramebuffer(GL_FRAMEBUFFER, tmpFBO.fbo);
 	glViewport(0, 0, reflectionWidth(), reflectionHeight());
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -5537,8 +5630,12 @@ void StoneEngine::renderLightning()
 	}
 	for (const lightning::Particle &p : _world->strikeParticles)
 	{
-		if (p.smoke)
+		if (p.smoke) continue;
+		if (p.portal) {
+			quad(p.position-_viewPos,right*.045f,up*.045f,
+				glm::vec4(.55f,.09f,.95f,0)*(1-p.age/p.life),false);
 			continue;
+		}
 		// A streak along its motion, white-hot to orange as it cools.
 		const glm::vec3 a = p.position - _viewPos, c = a - p.velocity * 0.02f;
 		const glm::vec3 side = glm::cross(c - a, a);
@@ -5686,7 +5783,8 @@ void StoneEngine::drawSkyTuning()
 void StoneEngine::prepareRenderPipeline()
 {
 	const auto sky = dayNightCycle(_world->timeValue).skyColor;
-	glClearColor(sky[0],sky[1],sky[2],1.0f);
+	if (_world->inNether()) glClearColor(.2f,.0314f,.0314f,1);
+	else glClearColor(sky[0],sky[1],sky[2],1.0f);
 	// Default to filled geometry; wireframe overlay handled in renderSolidObjects()
 	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 	if (showTriangleMesh)
@@ -6237,7 +6335,7 @@ void StoneEngine::drawLoadingCover()
 		const World::ShadowCache &shadow = _world->shadowCache;
 		if (_world->coverRevision == UINT64_MAX)
 			_world->coverRevision = _world->chunkMgr.drawnRevealRevision();
-		const bool shadowsDone = !_settings.shadows
+		const bool shadowsDone = _world->inNether() || !_settings.shadows
 			|| (shadow.inited && shadow.shadowedReveal >= _world->coverRevision);
 		if (now - _world->coverStart >= LOADING_HOLD_S && shadowsDone)
 		{
@@ -6385,6 +6483,43 @@ void StoneEngine::updateAudio()
 		_audio.setRain(0.0f);
 		return;
 	}
+	// Sample only the player's immediate surroundings, at five Hz. These
+	// are local effects and never enter the simulation or saved block data.
+	if (now>=_world->nextAmbience) {
+		_world->nextAmbience=now+.2;
+		auto feet=_world->player.position();
+		ivec3 center(glm::floor(feet));
+		bool touching=false;
+		std::optional<ivec3> gate, heat;
+		char hot=AIR;
+		for (int z=-3; z<=3; ++z) for (int x=-3; x<=3; ++x) for (int y=-2; y<=3; ++y) {
+			auto p=center+ivec3(x,y,z);
+			auto b=_world->chunkMgr.getBlock(LeafDecay::column(p),p);
+			if (isPortal(b)) {
+				gate=p;
+				touching |= placement::playerOccupies(p,feet,_world->player.height());
+			} else if (b==FIRE || isLava(b)) { heat=p; hot=b; }
+		}
+		if (!touching) _world->leavingPortal=false;
+		_world->portalEffect=touching && !_world->leavingPortal ? std::min(1.f,_world->portalEffect+.05f) : 0.f;
+		if (gate) {
+			auto at=glm::vec3(*gate)+.5f;
+			if (now>=_world->nextHum) {
+				_audio.ambience("nether/portal",at,.19f+.58f*_world->portalEffect);
+				_world->nextHum=now+.87;
+			}
+			_world->strikeParticles.push_back({at,{std::sin(float(now)*8),.6f,std::cos(float(now)*8)},0,1.2f,false,true});
+		}
+		if (heat && _rng()%4==0) {
+			auto at=glm::vec3(*heat)+glm::vec3(.5f,1.f,.5f);
+			_audio.ambience(hot==FIRE ? "nether/crackle" : "nether/bubbles",at,.25f);
+			_world->strikeParticles.push_back({at,{.3f,4.5f,-.2f},0,.43f,false});
+		}
+		if (_world->inNether() && now>=_world->nextRumble) {
+			_audio.ambience("nether/rumble",_viewPos-glm::vec3(6,5,4),.45f);
+			_world->nextRumble=now+9+_rng()%15;
+		}
+	}
 	// Rain (not snow) at the player, quieter under a roof.
 	const weather::Region *here = weatherAt(_viewPos);
 	float rain = here ? std::clamp(here->precipitation, 0.0f, 1.0f) : 0.0f;
@@ -6396,7 +6531,7 @@ void StoneEngine::updateAudio()
 			rain *= 0.35f;
 	}
 	_audio.setRain(rain);
-	_audio.setMusic(_biome == JUNGLE ? Audio::JUNGLE_TRACK : (_biome == RIVER || ocean::biome(_biome)) ? OCEAN : isSnowForest(_biome) ? SNOWY : (isPlains(_biome) || _biome == SAVANNAH) ? PLAINS : _biome, now);
+	_audio.setMusic(_world->inNether() ? -1 : _biome == JUNGLE ? Audio::JUNGLE_TRACK : (_biome == RIVER || ocean::biome(_biome)) ? OCEAN : isSnowForest(_biome) ? SNOWY : (isPlains(_biome) || _biome == SAVANNAH) ? PLAINS : _biome, now);
 	VoiceChat::Input talk;
 	talk.micEnabled = _settings.micEnabled;
 	talk.pushToTalk = _settings.pushToTalk;
@@ -6511,8 +6646,8 @@ void StoneEngine::update()
 
 	// Gravity runs in updatePlayerStates. After a teleport, wait for the ground
 	// at the destination before applying either gravity or walking collisions.
-	const bool canMove = !_world->player.hasGravity()
-		|| _world->chunkMgr.loader().fullyLoaded(_world->camera.getChunkPosition(CHUNK_SIZE));
+	const bool canMove = _world->shown && (!_world->player.hasGravity()
+		|| _world->chunkMgr.loader().fullyLoaded(_world->camera.getChunkPosition(CHUNK_SIZE)));
 	_world->entities[0].landing = canMove ? _world->player.updatePlayerStates() : std::nullopt;
 	perf::mark("player-states");
 
@@ -6544,8 +6679,7 @@ void StoneEngine::update()
 	sendPlayerState();
 	sendDebugLogs();
 	perf::mark("movement");
-	updateBiomeData();
-	updateWeather();
+	if (!_world->inNether()) { updateBiomeData(); updateWeather(); }
 	updateLightning();
 	perf::mark("biome");
 	updateBlockBreaking();
@@ -6716,6 +6850,11 @@ void StoneEngine::blockAction(controls::Action control, int action)
 	{
 		startSwing(_world->entities[0]);
 		openTable(tableHit, isFurnace(station)); // shift + right click places against it instead
+	}
+	else if (control==controls::Use && action==GLFW_PRESS && inv.slots[inv.selected].block==items::FLINT_STEEL)
+	{
+		if (_world->chunkMgr.raycastPlaceOne(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.f, FIRE))
+			startSwing(_world->entities[0]);
 	}
 	else if (control == controls::Use && action == GLFW_PRESS && piece != items::NO_PIECE)
 	{
@@ -7442,6 +7581,12 @@ static std::string iconPath(uint8_t id)
 	static const std::pair<BlockType, const char *> files[] = {
 		{GLASS, "textures/glass.png"}, {FURNACE, "textures/furnace.png"},
 		{OBSIDIAN, "textures/obsidian.ppm"},
+		{NETHERRACK, "textures/netherrack.png"},
+		{QUARTZ_ORE, "textures/quartz_ore.png"},
+		{QUARTZ_BLOCK, "textures/quartz_block.png"},
+		{NETHER_BRICKS, "textures/nether_bricks.png"},
+		{GLOWSTONE, "textures/glowstone.png"},
+		{SOUL_SAND, "textures/soul_sand.png"},
 		{STONE, "textures/stone.ppm"}, {COBBLE, "textures/cobble.ppm"}, {BEDROCK, "textures/bedrock.ppm"},
 		{DIRT, "textures/dirt.ppm"}, {GRASS, "textures/grass_block_side.ppm"}, {SAND, "textures/sand.ppm"}, {GRAVEL, "textures/gravel.ppm"},
 		{SANDSTONE, "textures/sandstone.ppm"},

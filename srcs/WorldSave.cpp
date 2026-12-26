@@ -208,6 +208,8 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 		if (v >= 0 && v <= 255) value = uint8_t(v);
 	};
 	byte("gamemode", p.gamemode);
+	byte("dimension", p.dimension);
+	if (p.dimension > 1) p.dimension = 0;
 	p.hasInventory = keys.count("slot0");
 	for (int i = 0; i < net::INVENTORY_SLOTS; ++i) { // saves of the creative toolbar have 9
 		byte("slot" + std::to_string(i), p.inventory.slots[i].block);
@@ -248,7 +250,7 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 	std::ostringstream out;
 	out.precision(17);
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
-		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\n";
+		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\ndimension=" << int(p.dimension) << "\n";
 	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
 		out << "slot" << i << "=" << int(p.inventory.slots[i].block) << "\ncount" << i << "=" << int(p.inventory.slots[i].count)
 			<< "\ndamage" << i << "=" << p.inventory.slots[i].damage << "\n";

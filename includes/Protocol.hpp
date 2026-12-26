@@ -16,17 +16,17 @@ namespace net {
 constexpr uint16_t PROTOCOL_VERSION = 13;
 // Bump when generation output changes (with the golden hash of test-determinism):
 // clients of another generator would see a different world.
-constexpr uint16_t GENERATOR_VERSION = 52;
+constexpr uint16_t GENERATOR_VERSION = 53;
 // A generation change is a protocol change (Version.hpp): bump GENERATOR_VERSION each time,
 // PROTOCOL_VERSION only once per release (+1 over the last published one: CLAUDE.md, Versioning).
-static_assert(PROTOCOL_VERSION == 13 && GENERATOR_VERSION == 52, "generator changed: bump PROTOCOL_VERSION too");
+static_assert(PROTOCOL_VERSION == 13 && GENERATOR_VERSION == 53, "generator changed: bump PROTOCOL_VERSION too");
 constexpr uint32_t MAX_MESSAGE = 4u << 20;
 constexpr size_t MAX_STRING = 1024;
 
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
 	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
-	OpenTable, Lightning, FallingBlocks, Extinguish, FurnaceSync, ItemDrops,
+	OpenTable, Lightning, FallingBlocks, Extinguish, FurnaceSync, ItemDrops, Travel, TerrainReady,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -69,7 +69,18 @@ struct Hello {
 	uint16_t patch = 0xFFFF; // the client's 1.<protocol>.<patch>, 0xFFFF: dev (protocol 4 clients sent the generator here)
 	std::string username;
 };
-// Server -> client: accepted. Rules, Time and PlayerList follow.
+// Begin a new ordered stream. The client echoes Travel after draining its
+// old workers. TerrainReady follows the destination collision edits.
+struct TerrainReady {
+	static constexpr Msg TYPE = Msg::TerrainReady;
+	uint8_t dimension = 0;
+};
+struct Travel {
+	static constexpr Msg TYPE = Msg::Travel;
+	uint8_t dimension = 0;
+	glm::dvec3 position{};
+	float yaw = 0;
+};
 struct Welcome {
 	static constexpr Msg TYPE = Msg::Welcome;
 	int64_t seed = 0;
@@ -79,6 +90,7 @@ struct Welcome {
 	float yaw = 0.0f, pitch = 0.0f; // camera angles
 	uint8_t gamemode = uint8_t(GameMode::SURVIVAL);
 	Inventory inventory; // saved, or a new player's
+	uint8_t dimension = 0;
 };
 // Server -> client: refused, then closed.
 struct Refuse {
@@ -151,17 +163,20 @@ struct PlayerList {
 struct Subscribe {
 	static constexpr Msg TYPE = Msg::Subscribe;
 	int32_t x = 0, z = 0;
+	uint8_t dimension = 0;
 };
 // Client -> server when it evicts that column.
 struct Unsubscribe {
 	static constexpr Msg TYPE = Msg::Unsubscribe;
 	int32_t x = 0, z = 0;
+	uint8_t dimension = 0;
 };
 // Client -> server: the player broke (block 0, AIR) or placed a block, already applied.
 struct EditRequest {
 	static constexpr Msg TYPE = Msg::EditRequest;
 	int32_t x = 0, y = 0, z = 0;
 	uint8_t block = 0;
+	uint8_t dimension = 0;
 };
 // Server -> client, blocks of one column (x, z in columns): all its edits on Subscribe,
 // new ones live (the sender's own too, as confirmation), the real block on a refusal.
@@ -175,6 +190,7 @@ struct Edits {
 	int32_t x = 0, z = 0;
 	uint32_t version = 0;
 	std::vector<Cell> cells;
+	uint8_t dimension = 0;
 };
 
 // Live reactions only. Saved edits do not replay the effect on subscribe.
@@ -338,8 +354,10 @@ template <class IO> void io(IO &x, Inventory &m) {
 	for (Slot &s : m.belt) io(x, s);
 	io(x, m.cursor); x(m.selected);
 }
+template <class IO> void io(IO &x, TerrainReady &m) { x(m.dimension); }
+template <class IO> void io(IO &x, Travel &m) { x(m.dimension); x(m.position); x(m.yaw); }
 template <class IO> void io(IO &x, Welcome &m) {
-	x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); x(m.gamemode); io(x, m.inventory);
+	x(m.seed); x(m.playerId); x(m.saved); x(m.position); x(m.yaw); x(m.pitch); x(m.gamemode); io(x, m.inventory); x(m.dimension);
 }
 template <class IO> void io(IO &x, Refuse &m) { x(m.reason); }
 template <class IO> void io(IO &x, EntityState &m) {
@@ -352,9 +370,9 @@ template <class IO> void io(IO &x, Time &m) { x(m.value); x(m.weatherTicks); x(m
 template <class IO> void io(IO &x, Rules &m) { x(m.pauseTime); x(m.gravity); x(m.generation); x(m.tickRate); }
 template <class IO> void io(IO &x, PlayerList::Entry &m) { x(m.id); x(m.name); x(m.pingMs); x(m.position); }
 template <class IO> void io(IO &x, PlayerList &m) { x(m.players); }
-template <class IO> void io(IO &x, Subscribe &m) { x(m.x); x(m.z); }
-template <class IO> void io(IO &x, Unsubscribe &m) { x(m.x); x(m.z); }
-template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m.block); }
+template <class IO> void io(IO &x, Subscribe &m) { x(m.x); x(m.z); x(m.dimension); }
+template <class IO> void io(IO &x, Unsubscribe &m) { x(m.x); x(m.z); x(m.dimension); }
+template <class IO> void io(IO &x, EditRequest &m) { x(m.x); x(m.y); x(m.z); x(m.block); x(m.dimension); }
 template <class IO> void io(IO &x, Extinguish &m) { x(m.x); x(m.y); x(m.z); }
 template <class IO> void io(IO &x, ItemDrops::Instance &m) { x(m.position); x(m.displacement); x(m.block); }
 template <class IO> void io(IO &x, ItemDrops &m) { x(m.first); x(m.instances); }
@@ -453,12 +471,17 @@ struct Reader {
 	}
 };
 
+// Only framed network edits need the outer dimension key. Region vectors
+// retain their historical wire layout and are namespaced by directory.
+template<class IO, class T> void message(IO &x, T &m) { io(x,m); }
+template<class IO> void message(IO &x, Edits &m) { io(x,m); x(m.dimension); }
+
 // A whole framed message, ready to send.
 template <class T> std::vector<uint8_t> encode(T m) {
 	Writer w;
 	w.raw(0, 4);
 	w(uint8_t(T::TYPE));
-	io(w, m);
+	message(w, m);
 	const uint32_t length = uint32_t(w.bytes.size() - 4);
 	for (int i = 0; i < 4; ++i) w.bytes[i] = uint8_t(length >> (8 * i));
 	return w.bytes;
@@ -467,7 +490,7 @@ template <class T> std::vector<uint8_t> encode(T m) {
 // False on a malformed payload (short, trailing bytes, bad value).
 template <class T> bool decode(const std::vector<uint8_t> &payload, T &out) {
 	Reader r{payload.data(), payload.data() + payload.size()};
-	io(r, out);
+	message(r, out);
 	return r.ok && r.p == r.end;
 }
 

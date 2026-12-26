@@ -101,6 +101,7 @@ void main() {
 	}
 
 	// Snow carpets are opaque, with the same footprint and height in both passes.
+	if (textureID == 66) basePos.y *= 0.875; // soul sand
 	if (textureID == 40) basePos.y *= 0.125; // T_SNOW_LAYER
 
 	vec3 worldPosition = ssboValue.xyz + basePos + instancePos;

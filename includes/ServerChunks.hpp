@@ -31,7 +31,7 @@ class Chunk;
 // distance so every column inside it gets ready.
 class ServerChunks final : public GenerationHost, public ServerWorld {
 public:
-	ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance, OreGenerationConfig oreConfig = {});
+	ServerChunks(uint64_t seed, ThreadPool &pool, int simulationDistance, OreGenerationConfig oreConfig = {}, Dimension dimension = Dimension::Overworld);
 	~ServerChunks();
 
 	// Column coordinates of the players. Columns no center needs are evicted.

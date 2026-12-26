@@ -1,4 +1,5 @@
 #include "Lava.hpp"
+#include "NetherTerrain.hpp"
 #include "DetMath.hpp"
 #include "Jungle.hpp"
 #include "Woodland.hpp"
@@ -44,6 +45,11 @@ void SubChunk::loadHeight(int prevResolution)
 		// One lock protects both initial generation and rebuilding a live LOD.
 		// These writes are already local; avoid world routing and a lock per voxel.
 		std::lock_guard<std::mutex> lock(_dataMutex);
+		auto &noise = _host.getNoiseGenerator();
+		if (noise.dimension == Dimension::Nether) {
+			infernal::generate(noise.getSeed(), _position*CHUNK_SIZE, _resolution, _blocks.get());
+			return;
+		}
 		const size_t plane = size_t(_chunkSize)*_chunkSize;
 		// Caves of the whole layer at once: their noise lattice is shared by its columns.
 		static thread_local auto& caves = *new std::vector<CaveKind>; // never freed: see TLS_NO_DTOR in Core.hpp
@@ -431,6 +437,10 @@ void SubChunk::loadSavannahPool(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& pool)
 void SubChunk::loadBiome(int prevResolution)
 {
 	(void)prevResolution;
+	if (_host.getNoiseGenerator().dimension == Dimension::Nether) {
+		_isFullyLoaded = true;
+		return;
+	}
 	std::array<bool, CHUNK_SIZE * CHUNK_SIZE> shade{};
 	loadBroadleafTrees(shade);
 	loadSpruces();

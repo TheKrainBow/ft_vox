@@ -26,6 +26,10 @@ inline const std::vector<Recipe> &all()
 	using namespace items;
 	static const std::vector<Recipe> list = [] {
 		std::vector<Recipe> r = {
+			{{"QQ", "QQ"}, {{'Q', QUARTZ}}, QUARTZ_BLOCK, 1},
+			{{"BB", "BB"}, {{'B', NETHER_BRICK}}, NETHER_BRICKS, 1},
+			{{"DD", "DD"}, {{'D', DUST}}, GLOWSTONE, 1},
+			{{"FI"}, {{'F', FLINT}, {'I', IRON_INGOT}}, FLINT_STEEL, 1, true},
 			{{"L"}, {{'L', uint8_t(SPRUCE_LOG)}}, uint8_t(SPRUCE_PLANKS), 4, true},
 			{{"L"}, {{'L', uint8_t(JUNGLE_LOG)}}, uint8_t(JUNGLE_PLANKS), 4, true},
 			{{"L"}, {{'L', uint8_t(OAK_LOG)}}, uint8_t(OAK_PLANKS), 4, true},

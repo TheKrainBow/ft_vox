@@ -181,6 +181,7 @@ bool ChunkLoader::setBlockOrQueue(ivec2 chunkPos, ivec3 worldPos, BlockType valu
 bool ChunkLoader::playerSetBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value) {
 	if (_server.edit) {
 		_server.edit(worldPos, value);
+		if (value==FIRE || (_perlinGenerator.dimension==Dimension::Nether && isWater(value))) return true;
 		// On a shared grid the server must still see what was submerged when
 		// the break arrived. Predicting WATER here would turn its break into AIR.
 		if (_server.mode == ServerLink::HOST && (value != AIR || waterlogged(getBlock(chunkPos, worldPos))))
@@ -586,6 +587,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 				built.push_back(_threadPool.enqueue([this, pos, resolution, seed, &slot] {
 					if (!getIsRunning()) return;
 					NoiseGenerator noise(seed);
+					noise.dimension = _perlinGenerator.dimension;
 					slot.reset(noise.buildPerlinMap(pos, CHUNK_SIZE, resolution));
 				}));
 				continue;
@@ -593,6 +595,7 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 			built.push_back(_threadPool.enqueue([this, pos, resolution, seed] {
 				if (!getIsRunning()) return; // world torn down: drop queued work
 				NoiseGenerator noise(seed);
+				noise.dimension = _perlinGenerator.dimension;
 				_perlinGenerator.insertPerlinMap(noise.buildPerlinMap(pos, CHUNK_SIZE, resolution));
 			}));
 		}
@@ -653,7 +656,11 @@ void ChunkLoader::loadChunks(ivec2 chunkPos) {
 				// closer): its finer layers queue like new ones, by the same priority;
 				// the coarse column stays shown until they are all in.
 				auto& slot = finerMaps[pos];
-				if (!slot) slot.reset(NoiseGenerator(seed).buildPerlinMap(pos, CHUNK_SIZE, resolution));
+				if (!slot) {
+					NoiseGenerator noise(seed);
+						noise.dimension = _perlinGenerator.dimension;
+					slot.reset(noise.buildPerlinMap(pos, CHUNK_SIZE, resolution));
+				}
 				auto* map = slot.get();
 				chunk->beginUpgrade(map);
 				const int top = Chunk::maxGenerationLayer(map);
@@ -2170,6 +2177,10 @@ std::vector<LavaEmitter> ChunkLoader::lavaEmitters(glm::ivec2 center, int radius
         // Far lava is skipped before any block read: the scan holds the edit lock.
         if (std::max(std::abs(floor_div(p[0],CHUNK_SIZE)-center.x),std::abs(floor_div(p[2],CHUNK_SIZE)-center.y))>radius) continue;
         char block=read(p);
+		if (isPortal(block) || block==GLOWSTONE || block==FIRE) {
+			emitters.push_back({p[0]+.5f,p[1]+.5f,p[2]+.5f,-float(blockEmission(block))});
+			continue;
+		}
 		if (isLitFurnace(block)) {
 			emitters.push_back({p[0] + .5f, p[1] + .5f, p[2] + .5f, 0}); // warm fire light
 			continue;

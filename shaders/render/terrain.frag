@@ -25,6 +25,7 @@ void main() {
 		texColor = vec4(texColor.rgb + fill * (1.0 - texColor.a), 1.0);
 	}
 	FragColor = vec4(blockLight(FragPos, normalize(Normal), TextureID) * texColor.rgb, texColor.a);
+	if (TextureID == 65) FragColor.rgb = texColor.rgb; // glowstone
 	if (TextureID == 57 && texColor.r > texColor.b * 1.5)
 		FragColor.rgb = max(FragColor.rgb, texColor.rgb);
 }

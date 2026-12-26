@@ -1,5 +1,11 @@
 [next]
 
+Nether
+• Build a vertical obsidian frame with an opening at least two blocks wide and three tall. Light it with flint and steel. Stand inside for four seconds in Survival or cross instantly in Creative. Step out before returning.
+• Travel eight Overworld blocks for every block you cross in the Nether. Nearby portals reconnect as you build or break them.
+• Explore dark caverns, lava seas and glowstone clusters. Soul sand slows you down, water evaporates and fire keeps burning on netherrack.
+• Mine gravel for flint and combine it with an iron ingot. Mine Nether quartz, craft quartz and glowstone blocks, or smelt netherrack into bricks.
+
 Inventory
 • Your player opens their mouth when tossing items. Other players can see it too.
 • In Survival, mined items land in the world. Walk near them to pick them up after half a second. They float in water, stack together and disappear after five minutes in loaded chunks.

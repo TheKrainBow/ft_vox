@@ -26,6 +26,7 @@ int Chunk::maxGenerationLayer() const {
 }
 
 int Chunk::maxGenerationLayer(const PerlinMap *map) {
+	if (map->dimension==Dimension::Nether) return (nether.height-1)/CHUNK_SIZE;
 	return std::max(int(map->heighest), OCEAN_HEIGHT) / CHUNK_SIZE + 1;
 }
 

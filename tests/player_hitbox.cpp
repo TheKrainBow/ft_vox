@@ -18,6 +18,26 @@ struct PlayerHitboxTest {
 			for (int y = 31; y <= 35; ++y) assert(loader.setBlock({-1, -1}, {x, y, z}, AIR, true));
 		}
 	}
+	static void soulSand(ChunkManager &world, Camera &camera) {
+		room(world._chunkLoader);
+		auto &loader = world._chunkLoader;
+		assert(loader.setBlock({-1,-1},{-5,30,-5},SOUL_SAND,true));
+		Player p(camera,world);
+		bool gravity = true;
+		p.setGravity(gravity);
+		p.setPosition({-4.5,31,-4.5});
+		p._deltaTime=1.f/60;
+		p._moveSpeed=1;
+		p.keyStates[GLFW_KEY_W]=true;
+		for (int i=0; i<30; ++i) p.updatePlayerStates();
+		assert(p.position().y==30.875 && p.boxFits(p.position()) && p.hasSupport(p.position()));
+		assert(!p.boxFits({-4.5,30.75,-4.5}));
+		assert(std::abs(p.horizontalInput().forward-.58f)<.001f);
+		p.setPosition({-3.5,31,-4.5});
+		p.updatePlayerStates();
+		assert(p.horizontalInput().forward==1.f);
+	}
+
 	// Holding Space at sprint speed starts the next jump in the landing frame.
 	static void sprintJumps(ChunkManager &world, Camera &camera) {
 		room(world._chunkLoader);
@@ -485,6 +505,7 @@ int main() {
 	std::atomic_bool running(true);
 	ChunkManager world(42, &running, camera, chrono, pool);
 	PlayerHitboxTest::run(world, camera);
+	PlayerHitboxTest::soulSand(world, camera);
 	PlayerHitboxTest::sprintJumps(world, camera);
 	PlayerHitboxTest::walking(world, camera);
 	PlayerHitboxTest::sneaking(world, camera);

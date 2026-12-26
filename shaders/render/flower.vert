@@ -104,6 +104,13 @@ void main() {
 		}
 	}
 
+	if (layer==41 || layer==42) {
+		worldP=base;
+		if (gl_VertexID<6) {
+			worldP.y+=aUV.y;
+			worldP.xz+=(layer==41 ? vec2(1,0) : vec2(0,1))*(aUV.x-.5);
+		}
+	}
 	// Camera-relative to match terrain path
 	vec3 relP = worldP - cameraPos;
 	vec2 rise = revealRise(iReveal);
