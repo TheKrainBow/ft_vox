@@ -109,8 +109,10 @@ int main() {
     }
     assert(buildLavaLightGrid({}).mask==0);
     auto step=[](int x,int y,int) { return y==0 || (x==1 && y==1) ? char(LAVA) : char(AIR); };
-    for (int corner:lavaSurfaceCorners(step)) assert(corner==13);
-    assert(std::abs(lavaColumnSurface(step,0.9f,0.5f)-13.0f/15.0f)<0.0001f);
+    // A lake rises to meet a column only along their shared edge.
+    assert((lavaSurfaceCorners(step)==std::array<int,4>{13,15,13,15}));
+    assert(std::abs(lavaColumnSurface(step,0.9f,0.5f)-14.8f/15.0f)<0.0001f);
+    assert(lavaColumnSurface(step,1.f,0.5f)==1.f);
 
     auto stream=[](int x,int y,int) {
         if (y!=0) return char(AIR);

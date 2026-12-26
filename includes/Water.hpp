@@ -85,11 +85,11 @@ std::array<float, 3> waterCurrent(Read read) {
 // The mesher and swimming probes must use identical corner samples and rounding.
 // read(x,y,z) reads a cell relative to the water block being sampled.
 template<class Read>
-std::array<int, 4> waterSurfaceCorners(Read read) {
+std::array<int, 4> waterSurfaceCorners(Read read, bool anchorSources = false) {
     std::array<int, 4> heights{};
     for (int z = 0; z <= 1; ++z) for (int x = 0; x <= 1; ++x) {
         int total = 0, count = 0;
-        bool full = false;
+        bool full = false, anchored = false;
         for (int dz = -1; dz <= 0; ++dz) for (int dx = -1; dx <= 0; ++dx) {
             char b = read(x + dx, 0, z + dz);
             if (!isWater(b)) continue;
@@ -97,10 +97,14 @@ std::array<int, 4> waterSurfaceCorners(Read read) {
                 char above = read(x + dx, 1, z + dz);
                 full = isWater(above) || above == ICE || above == PACKED_ICE || above == BLUE_ICE;
             }
+            if (anchorSources && b == WATER) anchored = true;
             total += waterHeight(b);
             ++count;
         }
-        heights[x + 2 * z] = full ? 15 : (count ? (total + count / 2) / count : waterHeight(WATER));
+        // The bottom of a fall is at the block boundary, even where an
+        // otherwise flat source meets a sloping flow.
+        int surface = anchored || !count ? waterHeight(WATER) : (total + count / 2) / count;
+        heights[x + 2 * z] = full ? 15 : surface;
     }
     return heights;
 }

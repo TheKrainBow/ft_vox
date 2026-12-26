@@ -172,6 +172,33 @@ int main() {
         assert(water->getTranspDirCounts()[UP]==0);
     }
 
+    // A fall starts exactly one block above the pool. Check all eight
+    // adjacent top quads, including the diagonals and the Y=31/32 seam.
+    for (bool lava : {false,true}) for (int y : {8,CHUNK_SIZE-1}) {
+        fill(*water,AIR);
+        auto* upper=center.getSubChunk(2);
+        fill(*upper,AIR);
+        for (int z=7;z<=9;++z) for (int x=7;x<=9;++x)
+            water->setBlockLocal(x,y,z,lava ? LAVA : WATER);
+        (y==CHUNK_SIZE-1 ? upper : water)->setBlockLocal(8,(y+1)%CHUNK_SIZE,8,
+            lava ? LAVA_FALLING : WATER_FALLING);
+        water->sendFacesToDisplay();
+        const int count=water->getTranspDirCounts()[UP];
+        assert(count==(y==CHUNK_SIZE-1 ? 8 : 9));
+        assert(water->getLavaShapedCounts()[UP]==(lava ? 8 : 0));
+        for (int i=0;i<count;++i) {
+            uint32_t face=water->getTransparentVertices()[i];
+            if (int((face>>5)&31u)!=y) continue;
+            assert(face&0x80000000u);
+            int x=face&31, z=(face>>10)&31;
+            for (int k=0;k<4;++k) {
+                int cx=x+(k&1), cz=z+(k>>1);
+                bool touches=cx>=8 && cx<=9 && cz>=8 && cz<=9;
+                assert(((face>>(15+4*k))&15u)==(touches ? 15u : 13u));
+            }
+        }
+    }
+
     // Flat pools and the full-height body of a lava fall remain greedy meshes.
     fill(*water,LAVA);
     fill(*center.getSubChunk(2),AIR);

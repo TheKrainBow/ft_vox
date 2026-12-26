@@ -386,10 +386,15 @@ void SubChunk::addFace(ivec3 position, Direction dir, TextureType texture, bool 
 // Every cell sharing a corner samples the same four world cells, including
 // across chunk boundaries. Flat source surfaces retain greedy meshing.
 uint32_t SubChunk::waterCorners(ivec3 position, bool lava) {
+    // Match addUpFace at the top layer. All samples directly above
+    // this column share one lookup, including while the chunk is loading.
+    auto* upper = position.y == CHUNK_SIZE-1 ? _chunk.getSubChunk(_position.y+1) : nullptr;
     auto read = [&](ivec3 local) -> char {
-        if (local.x >= 0 && local.x < CHUNK_SIZE && local.y >= 0 &&
-            local.y < CHUNK_SIZE && local.z >= 0 && local.z < CHUNK_SIZE)
-            return getBlock(local);
+        if (local.x >= 0 && local.x < CHUNK_SIZE && local.z >= 0 && local.z < CHUNK_SIZE) {
+            if (local.y == CHUNK_SIZE)
+                return upper ? upper->getBlock({local.x,0,local.z}) : char(AIR);
+            return meshRead(local);
+        }
         ivec3 world = _position * CHUNK_SIZE + local;
         return static_cast<ChunkLoader&>(_host).getBlock({(int)std::floor(double(world.x) / CHUNK_SIZE),
             (int)std::floor(double(world.z) / CHUNK_SIZE)}, world);
