@@ -142,6 +142,18 @@ int main()
 			for (auto b : e.cells)
 				lit |= b.block == PORTAL_X;
 		assert(lit);
+		PortalView window;
+		assert(peer.wait(window, 12000));
+		assert(window.dimension == 0 && window.entrance == frame.center() && window.exitAxis == PORTAL_X);
+		std::vector<uint8_t> volume;
+		assert(window.unpack(volume) && volume.size() == PortalView::COUNT);
+		auto block = [&](int x, int y) {
+			auto q = ivec3(glm::floor(window.exit)) + ivec3(x,y,0);
+			return volume[(q.y * PortalView::SIDE + q.z) * PortalView::SIDE + q.x];
+		};
+		assert(block(-1,0) == PORTAL_X && block(0,2) == PORTAL_X && block(0,-1) == OBSIDIAN);
+		window.runs.push_back({256});
+		assert(!window.unpack(volume));
 		server.command("gamemode survival traveller");
 		GameModeSet mode;
 		assert(peer.wait(mode));
@@ -171,6 +183,12 @@ int main()
 		Welcome w;
 		assert(peer.wait(w) && w.dimension == 1 && w.inventory.slots[1] == player.inventory.slots[1]);
 		peer.move(w.position + glm::dvec3(0, 0, 2));
+		PortalView window;
+		assert(peer.wait(window, 12000) && window.dimension == 1 && window.axis == PORTAL_X);
+		std::vector<uint8_t> volume;
+		assert(window.unpack(volume) && volume.size() == PortalView::COUNT);
+		auto q = ivec3(glm::floor(window.exit));
+		assert(volume[(q.y * PortalView::SIDE + q.z) * PortalView::SIDE + q.x] == PORTAL_X);
 		std::this_thread::sleep_for(500ms);
 		peer.move(w.position);
 		assert(peer.wait(trip, 12000) && trip.dimension == 0);

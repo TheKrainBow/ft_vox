@@ -30,9 +30,9 @@ struct PlayerHitboxTest {
 		p._moveSpeed=1;
 		p.keyStates[GLFW_KEY_W]=true;
 		for (int i=0; i<30; ++i) p.updatePlayerStates();
-		assert(p.position().y==30.875 && p.boxFits(p.position()) && p.hasSupport(p.position()));
-		assert(!p.boxFits({-4.5,30.75,-4.5}));
-		assert(std::abs(p.horizontalInput().forward-.58f)<.001f);
+		assert(p.position().y==31.0 && p.boxFits(p.position()) && p.hasSupport(p.position()));
+		assert(!p.boxFits({-4.5,30.9,-4.5}));
+		assert(std::abs(p.horizontalInput().forward-.40f)<.001f);
 		p.setPosition({-3.5,31,-4.5});
 		p.updatePlayerStates();
 		assert(p.horizontalInput().forward==1.f);

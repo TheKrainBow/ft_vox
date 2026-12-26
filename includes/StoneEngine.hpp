@@ -117,6 +117,10 @@ class StoneEngine {
 		GLuint flowerVAO = 0;
 		GLuint flowerVBO = 0;    // base X-quad mesh
 		GLuint flowerInstanceVBO = 0;  // per-instance data
+		GLuint _portalVolume = 0;
+		std::array<net::PortalView, net::PortalView::SLOTS> _views{};
+		void uploadPortal(net::PortalView &view);
+		void bindPortalViews();
 		GLuint flowerTexture = 0;      // 2D array of flower sprites
 		GLsizei flowerInstanceCount = 0;
 		int flowerLayerCount = 0;

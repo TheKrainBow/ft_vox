@@ -35,6 +35,8 @@ public:
 	~ServerChunks();
 
 	// Column coordinates of the players. Columns no center needs are evicted.
+	void setPreviewCenters(const std::vector<ivec2> &centers) override;
+	bool copyPreview(ivec3 corner, std::vector<uint8_t> &blocks) override;
 	void setCenters(const std::vector<ivec2> &centers) override;
 	std::optional<int> surfaceY(ivec2 xz) override;
 	bool isReady(ivec2 column) override;
@@ -81,7 +83,7 @@ private:
 
 	std::mutex _mutex;
 	std::condition_variable _wake;
-	std::vector<ivec2> _centers;
+	std::vector<ivec2> _centers, _previews;
 	std::unordered_map<ivec2, Column, ivec2_hash> _columns;
 	std::unordered_map<ivec2, std::unordered_map<ivec3, BlockType, ivec3_hash>, ivec2_hash> _spills;
 	std::atomic_bool _running{true};

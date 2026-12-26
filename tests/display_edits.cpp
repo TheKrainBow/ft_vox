@@ -38,6 +38,16 @@ struct WaterIntegrationTest {
         loader.loadChunk(-1,-1,0,{0,0},1);
         std::lock_guard<std::mutex> buildLock(loader._displayBuildMutex);
         loader.flushDirtyChunks();
+        // The frame spans x=0 above all natural layers. The first mesh job
+        // for its western column can target only a terrain layer.
+        auto west = loader.getChunk({-1,0});
+        assert(loader.setBlock({-1,0},{-2,1280,0},OBSIDIAN,true));
+        assert(loader.setBlock({-1,0},{-1,1280,0},PORTAL_X,true));
+        assert(loader.setBlock({0,0},{0,1280,0},PORTAL_X,true));
+        std::set<int> terrain{0};
+        west->sendFacesToDisplay(&terrain);
+        assert(!west->getSubChunk(1280/CHUNK_SIZE)->getVertices().empty());
+        loader.flushDirtyChunks();
         assert(loader.setBlock({0,0},{8,1024,8},STONE,true));
         loader.flushDirtyChunks();
         loader.markChunkDirty({0,0}); // Keep a full generation rebuild pending too.

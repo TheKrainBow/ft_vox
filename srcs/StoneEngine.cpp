@@ -664,8 +664,11 @@ void StoneEngine::pollServer()
 		net::Lightning flash;
 		net::Travel travel;
 		net::TerrainReady ready;
+		net::PortalView view;
 		if (type==net::Msg::Travel && net::decode(payload,travel) && travel.dimension<=1)
 			switchDimension(travel);
+		else if (type == net::Msg::PortalView && net::decode(payload,view))
+			uploadPortal(view);
 		else if (type==net::Msg::TerrainReady && net::decode(payload,ready) && ready.dimension==uint8_t(_world->dimension))
 			_world->waitingForTerrain=false;
 		else if (type == net::Msg::VoiceSetup && net::decode(payload, voice))
@@ -938,6 +941,9 @@ void StoneEngine::destroyWorld()
 {
 	if (!_world)
 		return;
+	_views = {};
+	if (_portalVolume) glDeleteTextures(1, &_portalVolume);
+	_portalVolume = 0;
 	quitStep("world: stopping the chunk thread");
 	// Stop world reads before destroying the chunk manager.
 	_world->stop();
@@ -3827,6 +3833,120 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 	glBufferData(GL_ARRAY_BUFFER, buffer.size() * sizeof(Packed), buffer.data(), GL_DYNAMIC_DRAW);
 }
 
+// Index zero is empty. Solid materials share the terrain atlas, with
+// separate codes for animated emissive cells.
+static uint8_t portalMaterial(char b)
+{
+	if (b == FIRE) return 242;
+	if (isLava(b)) return 240;
+	if (isWater(b)) return 241;
+	if (b == AIR || isFlower(b) || isPortal(b)) return 0;
+	if (isAcaciaLog(b)) return blockTextureLayer(T_SAVANNAH_SIDE)+1;
+	if (isFurnace(b)) return blockTextureLayer(isLitFurnace(b) ? T_LIT_FURNACE : T_FURNACE)+1;
+	switch (b) {
+#define MATERIAL(id, tex) case id: return blockTextureLayer(T_##tex)+1
+		MATERIAL(NETHERRACK,NETHERRACK);
+		MATERIAL(QUARTZ_ORE,QUARTZ_ORE);
+		MATERIAL(QUARTZ_BLOCK,QUARTZ_BLOCK);
+		MATERIAL(NETHER_BRICKS,NETHER_BRICKS);
+		MATERIAL(GLOWSTONE,GLOWSTONE);
+		MATERIAL(SOUL_SAND,SOUL_SAND);
+		MATERIAL(OBSIDIAN,OBSIDIAN);
+		MATERIAL(DIRT,DIRT);
+		MATERIAL(GRASS,GRASS_SIDE);
+		MATERIAL(SAND,SAND);
+		MATERIAL(GRAVEL,GRAVEL);
+		MATERIAL(SANDSTONE,SANDSTONE);
+		MATERIAL(COBBLE,COBBLE);
+		MATERIAL(BEDROCK,BEDROCK);
+		MATERIAL(SNOW,SNOW);
+		MATERIAL(ICE,ICE);
+		MATERIAL(PACKED_ICE,PACKED_ICE);
+		MATERIAL(BLUE_ICE,BLUE_ICE);
+		MATERIAL(CLAY,CLAY);
+		MATERIAL(GLASS,GLASS);
+		MATERIAL(SPRUCE_LOG,LOG_SIDE);
+		MATERIAL(OAK_LOG,OAK_LOG_SIDE);
+		MATERIAL(JUNGLE_LOG,JUNGLE_SIDE);
+		MATERIAL(LEAF,LEAF);
+		MATERIAL(JUNGLE_LEAF,JUNGLE_LEAF);
+		MATERIAL(SAVANNAH_LEAF,SAVANNAH_LEAF);
+		MATERIAL(CACTUS,CACTUS_SIDE);
+		MATERIAL(PLANKS,PLANKS);
+		MATERIAL(SPRUCE_PLANKS,SPRUCE_PLANKS);
+		MATERIAL(JUNGLE_PLANKS,JUNGLE_PLANKS);
+		MATERIAL(ACACIA_PLANKS,ACACIA_PLANKS);
+		MATERIAL(CRAFTING_TABLE,CRAFTING_SIDE);
+		MATERIAL(COAL_ORE,COAL_ORE);
+		MATERIAL(IRON_ORE,IRON_ORE);
+		MATERIAL(GOLD_ORE,GOLD_ORE);
+		MATERIAL(DIAMOND_ORE,DIAMOND_ORE);
+#undef MATERIAL
+		default: return blockTextureLayer(T_STONE)+1;
+	}
+}
+
+void StoneEngine::uploadPortal(net::PortalView &view)
+{
+	using View = net::PortalView;
+	std::vector<uint8_t> cells;
+	if (view.dimension != uint8_t(_world->dimension) || !view.unpack(cells)) return;
+	int slot = view.slot;
+	if (cells.empty()) {
+		_views[slot] = {};
+		return;
+	}
+	constexpr int n = View::SIDE;
+	if (!_portalVolume) {
+		glGenTextures(1, &_portalVolume);
+		glBindTexture(GL_TEXTURE_3D, _portalVolume);
+		glTexStorage3D(GL_TEXTURE_3D, 4, GL_RGBA8, n, n, n * View::SLOTS);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+		glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	}
+	// The mip levels provide a small filtered light field around emitters.
+	std::array<glm::u8vec4,256> palette;
+	for (int i = 0; i < 256; ++i) {
+		char b = char(i);
+		palette[i] = {portalMaterial(b), blockEmission(b) == 15 ? 255 : 0, isPortal(b) ? 255 : 0, 0};
+	}
+	std::vector<glm::u8vec4> volume(cells.size());
+	for (int i = View::COUNT-1; i >= 0; --i) {
+		auto &v = volume[i];
+		v = palette[cells[i]];
+		if (!v.r && (i >= View::COUNT-n*n || volume[i+n*n].a)) v.a = 255;
+	}
+	glBindTexture(GL_TEXTURE_3D, _portalVolume);
+	glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, slot*n, n, n, n, GL_RGBA, GL_UNSIGNED_BYTE, volume.data());
+	glGenerateMipmap(GL_TEXTURE_3D);
+	glBindTexture(GL_TEXTURE_3D, 0);
+	view.runs.clear();
+	_views[slot] = view;
+}
+
+void StoneEngine::bindPortalViews()
+{
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D_ARRAY, _textureManager.getTextureArray());
+	glActiveTexture(GL_TEXTURE10);
+	glBindTexture(GL_TEXTURE_3D, _portalVolume);
+	auto uniform = [&](const char *name) { return glGetUniformLocation(flowerProgram, name); };
+	glUniform1i(uniform("portalVolume"), 10);
+	glUniform1i(uniform("portalAtlas"), 0);
+	static_assert(net::PortalView::SLOTS == 3 && net::PortalView::SIDE == 96);
+	glm::vec4 entrances[3], exits[3];
+	glm::vec2 sizes[3];
+	for (int i = 0; i < 3; ++i) {
+		auto &v = _views[i];
+		entrances[i] = glm::vec4(glm::vec3(v.entrance - glm::dvec3(_renderOrigin)), v.axis == PORTAL_X ? 41 : 42);
+		exits[i] = glm::vec4(glm::vec3(v.exit), v.axis == v.exitAxis ? 0 : v.axis == PORTAL_X ? 1 : -1);
+		sizes[i] = {v.width * .5f, float(v.height)};
+	}
+	glUniform4fv(uniform("entrances"),3,glm::value_ptr(entrances[0]));
+	glUniform4fv(uniform("exits"),3,glm::value_ptr(exits[0]));
+	glUniform2fv(uniform("sizes"),3,glm::value_ptr(sizes[0]));
+}
+
 void StoneEngine::renderFlowers()
 {
 	if (showTriangleMesh)
@@ -3839,6 +3959,7 @@ void StoneEngine::renderFlowers()
 
 	glUseProgram(flowerProgram);
 	setLightingUniforms(flowerProgram);
+	bindPortalViews();
 
 	// Build rotation-only view (same convention as terrain/water)
 	float radY = viewAngles().y * (M_PI / 180.0f);
@@ -3860,7 +3981,7 @@ void StoneEngine::renderFlowers()
 	glUniform1i(glGetUniformLocation(flowerProgram, "timeValue"), _world->timeValue);
 	glUniform3f(glGetUniformLocation(flowerProgram, "lightColor"), 1.0f, 0.95f, 0.95f);
 
-	// Cutouts output full opacity, portals blend against the opaque terrain.
+	// Only the pending link effect blends against the terrain.
 	glEnable(GL_BLEND);
 	glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ZERO);
 	glEnable(GL_DEPTH_TEST);
@@ -4243,14 +4364,14 @@ void StoneEngine::renderAimHighlight()
 		return _world->chunkMgr.getBlock(chunkPos, cell);
 	};
 	const BlockType hitBlock = read(0, 0, 0);
+	if (isPortal(hitBlock)) return; // Keep the window clear of per-cell outlines.
 
 	// Default: full block
 	glm::vec3 bboxOffset = glm::vec3(hit);
 	glm::vec3 bboxScale = glm::vec3(1.0f, 1.0f, 1.0f);
 	glm::vec4 topHeights(1.0f);
 
-	if (hitBlock == SOUL_SAND) bboxScale.y=.875f;
-	else if (hitBlock == SNOW_LAYER)
+	if (hitBlock == SNOW_LAYER)
 		bboxScale.y = SNOW_LAYER_HEIGHT;
 	else if (isLiquid(hitBlock) && !waterlogged(hitBlock))
 	{
@@ -4275,12 +4396,6 @@ void StoneEngine::renderAimHighlight()
 	}
 	// Decorative plants (flowers/short grass) render as X-cross quads of width ~0.70m.
 	// Adapt the aim highlight to their smaller footprint so the wireframe hugs the plant.
-	else if (isPortal(hitBlock))
-	{
-		const int axis = hitBlock==PORTAL_X ? 2 : 0;
-		bboxScale[axis]=.08f;
-		bboxOffset[axis]+=.46f;
-	}
 	else if (isFlower(hitBlock))
 	{
 		// Base mesh half-width W = 0.35 (see initFlowerResources), so baseline total ~0.70.

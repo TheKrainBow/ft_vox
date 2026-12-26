@@ -13,6 +13,9 @@ struct Frame {
 	{
 		return origin + (axis == PORTAL_X ? ivec3(i, j, side) : ivec3(side, j, i));
 	}
+	glm::dvec3 center() const {
+		return glm::dvec3(origin) + (axis == PORTAL_X ? glm::dvec3(width * .5, 0, .5) : glm::dvec3(.5, 0, width * .5));
+	}
 	bool contains(ivec3 p, bool border = false) const
 	{
 		auto d = p - origin;

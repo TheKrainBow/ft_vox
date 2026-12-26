@@ -372,6 +372,7 @@ void ServerCore::run()
 		_playerCount = std::count_if(_clients.begin(), _clients.end(), [](const auto &c) { return c->joined; });
 		for (auto &client : _clients)
 			if (client->joined && client->hasState && !client->awaitingAck) stepTravel(*client);
+		stepViews();
 		for (auto &realm : _realms) {
 			_realm = &realm;
 			updateCenters();
@@ -1652,10 +1653,96 @@ void ServerCore::stepTravel(Client &c)
 	arrive(c);
 }
 
-void ServerCore::arrive(Client &c)
+// Preload nearby exits even before first contact. The registry and safe-site
+// search are shared with travel. Only changed exit volumes go over the wire.
+void ServerCore::stepViews()
 {
-	const auto &trip = *c.journey;
-	const auto ideal = trip.ideal;
+	if (_tick % std::max(1, int(_config.rules.tickRate) / 3)) return;
+	static_assert(PortalView::SIDE == CHUNK_SIZE * 3);
+	std::vector<ivec2> centers[2];
+	for (auto &client : _clients) {
+		auto &c = *client;
+		if (!c.joined || !c.hasState || c.awaitingAck) continue;
+		auto &source = _realms[int(c.dimension)];
+		const int target = 1 - int(c.dimension);
+		_realm = &_realms[target];
+		auto &world = *_realm->_world;
+		std::vector<std::pair<double, size_t>> nearby;
+		for (size_t i = 0; i < source.portals.size(); ++i) {
+			auto &f = source.portals[i];
+			double d = glm::length(f.nearest(c.state.position) - c.state.position);
+			if (d <= 48.) nearby.emplace_back(d, i);
+		}
+		std::sort(nearby.begin(), nearby.end());
+		for (int slot = 0; slot < PortalView::SLOTS; ++slot) {
+			auto &cache = c.views[slot];
+			PortalView msg;
+			msg.slot = slot;
+			msg.dimension = uint8_t(c.dimension);
+			auto release = [&] {
+				if (cache) c.conn->send(encode(msg));
+				cache.reset();
+			};
+			if (size_t(slot) >= nearby.size()) {
+				release();
+				continue;
+			}
+			auto &f = source.portals[nearby[slot].second];
+			const auto ideal = portal::convert(f.center(), target == 1);
+			auto keep = [&](ivec3 p) {
+				auto col = columnOf(p);
+				auto &list = centers[target];
+				if (std::find(list.begin(), list.end(), col) == list.end()) list.push_back(col);
+			};
+			bool candidate = false;
+			for (auto &other : _realm->portals) {
+				auto delta = other.nearest(ideal) - ideal;
+				if (glm::length(glm::dvec2(delta.x,delta.z)) > (target ? 16 : 128)) continue;
+				candidate = true;
+				keep(other.cell(-1,0));
+				keep(other.cell(other.width,0));
+			}
+			if (!candidate) {
+				ivec3 p(glm::floor(ideal));
+				for (int dx : {-20,0,20}) for (int dz : {-20,0,20}) keep(p + ivec3(dx,0,dz));
+			}
+			auto dest = destination(ideal, f.axis, c.state.headYaw);
+			if (!dest) {
+				release();
+				continue;
+			}
+			keep(ivec3(glm::floor(dest->center())));
+			ivec3 corner = (ivec3(glm::floor(dest->center() / double(CHUNK_SIZE))) - 1) * CHUNK_SIZE;
+			Client::View key{f.center(), dest->center(), f.axis, dest->axis, f.width, f.height, {}};
+			for (int i = 0; i < 9; ++i)
+				key.versions[i] = world.version(columnOf(corner) + ivec2(i%3, i/3));
+			if (cache && cache->same(key)) continue;
+			std::vector<uint8_t> blocks;
+			if (!world.copyPreview(corner, blocks)) {
+				release();
+				continue;
+			}
+			msg.entrance = f.center();
+			msg.exit = dest->center() - glm::dvec3(corner);
+			msg.axis = f.axis;
+			msg.exitAxis = dest->axis;
+			msg.width = f.width;
+			msg.height = f.height;
+			for (size_t i = 0; i < blocks.size();) {
+				size_t j = i + 1;
+				while (j < blocks.size() && blocks[j] == blocks[i]) ++j;
+				msg.runs.push_back({uint32_t((j - i) << 8) | blocks[i]});
+				i = j;
+			}
+			c.conn->send(encode(std::move(msg)));
+			cache = key;
+		}
+	}
+	for (int i = 0; i < 2; ++i) _realms[i]._world->setPreviewCenters(centers[i]);
+}
+
+std::optional<portal::Frame> ServerCore::destination(glm::dvec3 ideal, char axis, float yaw)
+{
 	auto &world = *_realm->_world;
 	const int limit = settingsFor(_realm->id).height;
 	const int radius = _realm->id == Dimension::Nether ? 16 : 128;
@@ -1664,7 +1751,7 @@ void ServerCore::arrive(Client &c)
 	for (const auto &f : _realm->portals) {
 		auto delta = f.nearest(ideal) - ideal;
 		if (delta.x * delta.x + delta.z * delta.z > radius * radius || glm::dot(delta, delta) >= distance) continue;
-		if (!world.isReady(columnOf(f.cell(-1, 0))) || !world.isReady(columnOf(f.cell(f.width, 0)))) return;
+		if (!world.isReady(columnOf(f.cell(-1, 0))) || !world.isReady(columnOf(f.cell(f.width, 0)))) return {};
 		bool valid = true;
 		f.each([&](ivec3 p, char b) {
 			if (world.getBlock(p) != b) valid = false;
@@ -1683,9 +1770,9 @@ void ServerCore::arrive(Client &c)
 		center.z = std::clamp(center.z, -4999996, 4999996);
 		for (int x : {-20, 0, 20})
 			for (int z : {-20, 0, 20})
-				if (!world.isReady(columnOf(center + ivec3(x, 0, z)))) return;
-		const bool eastWest = std::abs(std::sin(glm::radians(c.state.headYaw))) > .707f;
-		portal::Frame f{center, trip.axis ? trip.axis : (eastWest ? PORTAL_Z : PORTAL_X)};
+				if (!world.isReady(columnOf(center + ivec3(x, 0, z)))) return {};
+		const bool eastWest = std::abs(std::sin(glm::radians(yaw))) > .707f;
+		portal::Frame f{center, axis ? axis : (eastWest ? PORTAL_Z : PORTAL_X)};
 		auto clear = [&](bool fallback) {
 			for (int i = -1; i <= 2; ++i)
 				for (int k = -1; k <= 1; ++k)
@@ -1741,7 +1828,7 @@ void ServerCore::arrive(Client &c)
 					if (clear(true)) best = f;
 				}
 			}
-			if (!best) return;
+			if (!best) return {};
 			for (int i = -1; i <= 2; ++i)
 				for (int k = -1; k <= 1; ++k)
 					for (int j = -1; j <= 3; ++j) {
@@ -1754,6 +1841,17 @@ void ServerCore::arrive(Client &c)
 		}
 		activate(*best);
 	}
+	return best;
+}
+
+void ServerCore::arrive(Client &c)
+{
+	const auto &trip = *c.journey;
+	const auto ideal = trip.ideal;
+	auto best = destination(ideal, trip.axis, c.state.headYaw);
+	if (!best) return;
+	auto &world = *_realm->_world;
+	c.views = {};
 	c.departure = Client::Departure{c.dimension, c.state};
 	auto exit = best->nearest(ideal);
 	exit.y = best->origin.y;

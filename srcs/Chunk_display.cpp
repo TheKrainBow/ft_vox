@@ -52,9 +52,11 @@ void Chunk::sendFacesToDisplay(const std::set<int>* layers)
 	// Layer meshes change only under this lock: snapshotDisplayData reads them coherently.
 	std::lock_guard<std::mutex> lkSend(_sendFacesMutex);
 	for (SubChunk* sc : subs) {
-		// Explicit layers mesh only those, even the first time: a layer waiting for its
-		// neighbors stays unmeshed (empty) until its own dirty mark is flushed.
-		if (!layers || layers->count(sc->getPosition().y))
+		// Terrain layers can still be waiting for neighbours. Above the
+		// generation range no install will follow a queued server edit, so
+		// include those layers in the first available mesh (e.g. a high portal).
+		const int layer = sc->getPosition().y;
+		if (!layers || layers->count(layer) || (!sc->hasMesh() && layer > maxGenerationLayer()))
 			sc->sendFacesToDisplay();
 		// Discover and record any flower cells in this subchunk for the renderer
 		if (_resolution == 1)

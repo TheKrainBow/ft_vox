@@ -18,6 +18,8 @@ public:
 	virtual bool withGravityColumn(ivec2 column, const ColumnStep &step) = 0;
 	virtual ~ServerWorld() = default;
 	// Column coordinates of the players: the columns to keep at full resolution.
+	virtual void setPreviewCenters(const std::vector<ivec2> &) {}
+	virtual bool copyPreview(ivec3, std::vector<uint8_t> &) { return false; }
 	virtual void setCenters(const std::vector<ivec2> &centers) = 0;
 	// The column and its blocks are there: edits in it can be checked.
 	virtual bool isReady(ivec2 column) = 0;

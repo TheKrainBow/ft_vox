@@ -94,6 +94,8 @@ class SubChunk
 		void loadSpruces();
 		void loadBroadleafTrees(std::array<bool, CHUNK_SIZE * CHUNK_SIZE>& shade);
 		ivec3 getPosition(void);
+		// Copy full resolution rows into a larger X,Z,Y volume.
+		void copyRows(uint8_t *dst, int stride);
 		char getBlock(ivec3 position);
 		// Local cells of plants every `step` blocks, read under one lock.
 		void findFlowers(int step, std::vector<std::pair<ivec3, BlockType>>& out);

@@ -139,6 +139,8 @@ vec3 lavaRadiance(vec3 worldPos) {
 	return light;
 }
 
+#include "portal.glsl"
+
 void main() {
 	const int dryGrass = 256;
 	int layer = vType & 255;
@@ -152,6 +154,11 @@ void main() {
 		return;
 	}
 	if (layer==41 || layer==42) {
+		vec3 destination;
+		if (portalWindow(layer, destination)) {
+			FragColor = vec4(destination,1.);
+			return;
+		}
 		vec2 p=floor(vec2(layer==41?vWorldPos.x:vWorldPos.z,vWorldPos.y)*16.)/16.;
 		p=mod(p,4.)-2.;
 		float t=time*1.7;

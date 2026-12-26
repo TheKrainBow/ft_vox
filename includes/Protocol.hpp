@@ -26,7 +26,7 @@ constexpr size_t MAX_STRING = 1024;
 enum class Msg : uint8_t { Hello = 1, Welcome, Refuse, EntityState, Time, Rules, PlayerList,
 	Subscribe, Unsubscribe, EditRequest, Edits, Ping, Op, Chat, Fly, DebugLog, DebugInfo, SelectSlot,
 	InventoryClick, InventorySync, GameModeSet, BreakStart, BreakStop, BreakProgress, VoiceSetup,
-	OpenTable, Lightning, FallingBlocks, Extinguish, FurnaceSync, ItemDrops, Travel, TerrainReady,
+	OpenTable, Lightning, FallingBlocks, Extinguish, FurnaceSync, ItemDrops, Travel, TerrainReady, PortalView,
 	Status = 200, StatusReply = 201 };
 
 // 1 to 16 letters, digits or _ (also a file name in a world's players/ folder).
@@ -68,6 +68,24 @@ struct Hello {
 	uint16_t protocol = PROTOCOL_VERSION;
 	uint16_t patch = 0xFFFF; // the client's 1.<protocol>.<patch>, 0xFFFF: dev (protocol 4 clients sent the generator here)
 	std::string username;
+};
+struct PortalView {
+	static constexpr Msg TYPE = Msg::PortalView;
+	static constexpr int SIDE = 96, COUNT = SIDE * SIDE * SIDE, SLOTS = 3;
+	uint8_t dimension = 0, slot = 0, axis = 0, exitAxis = 0, width = 0, height = 0;
+	glm::dvec3 entrance{}, exit{}; // bottom centres, exit relative to snapshot
+	struct Run { uint32_t packed; }; // high 24 bits length, low byte block id
+	std::vector<Run> runs; // empty releases this slot
+	bool unpack(std::vector<uint8_t> &cells) const {
+		if (slot >= SLOTS || width > 21 || height > 21 || runs.size() > COUNT) return false;
+		cells.clear();
+		for (auto r : runs) {
+			size_t n = r.packed >> 8;
+			if (!n || n > COUNT - cells.size()) return false;
+			cells.insert(cells.end(), n, uint8_t(r.packed));
+		}
+		return cells.empty() || cells.size() == COUNT;
+	}
 };
 // Begin a new ordered stream. The client echoes Travel after draining its
 // old workers. TerrainReady follows the destination collision edits.
@@ -353,6 +371,11 @@ template <class IO> void io(IO &x, Inventory &m) {
 	for (Slot &s : m.armor) io(x, s);
 	for (Slot &s : m.belt) io(x, s);
 	io(x, m.cursor); x(m.selected);
+}
+template <class IO> void io(IO &x, PortalView::Run &m) { x(m.packed); }
+template <class IO> void io(IO &x, PortalView &m) {
+	x(m.dimension); x(m.slot); x(m.axis); x(m.exitAxis); x(m.width); x(m.height);
+	x(m.entrance); x(m.exit); x(m.runs);
 }
 template <class IO> void io(IO &x, TerrainReady &m) { x(m.dimension); }
 template <class IO> void io(IO &x, Travel &m) { x(m.dimension); x(m.position); x(m.yaw); }

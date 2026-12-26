@@ -35,8 +35,36 @@ void ServerChunks::setCenters(const std::vector<ivec2> &centers)
 	_wake.notify_all();
 }
 
+// Portal windows keep only a bounded set of columns, independent of simulation distance.
+void ServerChunks::setPreviewCenters(const std::vector<ivec2> &centers)
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	if (_previews == centers) return;
+	_previews = centers;
+	_wake.notify_all();
+}
+
+bool ServerChunks::copyPreview(ivec3 corner, std::vector<uint8_t> &blocks)
+{
+	constexpr int side = 3 * CHUNK_SIZE;
+	blocks.assign(side * side * side, AIR);
+	std::lock_guard<std::mutex> lock(_mutex);
+	auto column = columnOf(corner);
+	for (int z = 0; z < 3; ++z)
+		for (int x = 0; x < 3; ++x) {
+			auto it = _columns.find(column + ivec2(x, z));
+			if (it == _columns.end() || !it->second.chunk) return false;
+			for (int y = 0; y < 3; ++y)
+				if (auto layer = it->second.chunk->getSubChunk(corner.y / CHUNK_SIZE + y))
+					layer->copyRows(blocks.data() + CHUNK_SIZE * ((y * side + z) * side + x), side);
+		}
+	return true;
+}
+
 bool ServerChunks::wanted(ivec2 c) const
 {
+	for (auto center : _previews)
+		if (std::max(std::abs(c.x - center.x), std::abs(c.y - center.y)) <= 1) return true;
 	for (const ivec2 &center : _centers)
 		if (std::max(std::abs(c.x - center.x), std::abs(c.y - center.y)) <= _distance + 1)
 			return true;
@@ -339,6 +367,16 @@ void ServerChunks::run()
 					}
 				if (found) break;
 			}
+		if (!found) {
+			for (auto center : _previews) {
+				for (int z = -1; z <= 1 && !found; ++z)
+					for (int x = -1; x <= 1 && !found; ++x) {
+						next = center + ivec2(x,z);
+						found = !generated(next);
+					}
+				if (found) break;
+			}
+		}
 		if (!found) {
 			_wake.wait(lock);
 			continue;

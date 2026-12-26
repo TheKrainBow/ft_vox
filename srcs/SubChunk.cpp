@@ -738,6 +738,18 @@ void SubChunk::setMeshSnapshot(bool on)
 	if (_resolution == 1 && t_meshSize == CHUNK_SIZE) _meshSnapshot = t_meshBlocks.data();
 }
 
+void SubChunk::copyRows(uint8_t *dst, int stride)
+{
+	std::lock_guard<std::mutex> lock(_dataMutex);
+	if (_chunkSize != CHUNK_SIZE) return;
+	for (int y = 0; y < CHUNK_SIZE; ++y)
+		for (int z = 0; z < CHUNK_SIZE; ++z) {
+			auto out = dst + (y * stride + z) * stride;
+			if (_blocks) std::copy_n(_blocks.get() + (y * CHUNK_SIZE + z) * CHUNK_SIZE, CHUNK_SIZE, out);
+			else std::fill_n(out, CHUNK_SIZE, _uniformBlock);
+		}
+}
+
 char SubChunk::getBlock(ivec3 position)
 {
 	if (t_meshing == this)

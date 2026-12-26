@@ -118,6 +118,17 @@ private:
 			Clock::time_point deadline;
 		};
 		std::optional<Journey> journey;
+		struct View {
+			glm::dvec3 entrance, exit;
+			char axis, exitAxis;
+			int width, height;
+			std::array<uint32_t,9> versions;
+			bool same(const View &v) const {
+				return entrance == v.entrance && exit == v.exit && axis == v.axis && exitAxis == v.exitAxis &&
+					width == v.width && height == v.height && versions == v.versions;
+			}
+		};
+		std::array<std::optional<View>, net::PortalView::SLOTS> views;
 		bool sawFallingBlocks = false;
 		bool throwPending = false;
 		std::vector<net::ItemDrops::Instance> lastDrops;
@@ -179,6 +190,8 @@ private:
 	void saveRealm();
 	void stepTravel(Client &client);
 	void arrive(Client &client);
+	void stepViews();
+	std::optional<portal::Frame> destination(glm::dvec3 ideal, char axis, float yaw);
 	void activate(const portal::Frame &frame);
 	void stepFire();
 	bool ignite(Client &client, ivec3 p);
