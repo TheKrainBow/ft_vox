@@ -209,6 +209,31 @@ struct WaterIntegrationTest {
         settle(loader); // queued world coordinate remains safe after destruction
         load(loader, {2,0});
         settle(loader);
+
+        // The fall is in the next column AND the next vertical layer.
+        // The pool at x=-1 must still reach its base, including diagonally.
+        constexpr int y = 40 * CHUNK_SIZE - 1;
+        for (bool lava : {false,true}) {
+            for (int x : {-1,0}) for (int z : {15,16})
+                set(x,y,z,lava ? LAVA : WATER);
+            set(0,y+1,16,lava ? LAVA_FALLING : WATER_FALLING);
+            auto* pool = loader.getChunk({-1,0})->getSubChunk(y/CHUNK_SIZE);
+            pool->sendFacesToDisplay();
+            assert(pool->getTranspDirCounts()[UP] == 2);
+            assert(pool->getLavaShapedCounts()[UP] == (lava ? 2 : 0));
+            for (int i=0; i<2; ++i) {
+                uint32_t face = pool->getTransparentVertices()[i];
+                assert(face & 0x80000000u);
+                int z = (face>>10)&31;
+                assert(((face>>15)&0xffffu) == (z==16 ? 0xfdfdu : 0xfdddu));
+            }
+
+            // Removing the fall restores a single greedy rectangle.
+            set(0,y+1,16,AIR);
+            pool->sendFacesToDisplay();
+            assert(pool->getTranspDirCounts()[UP] == 1);
+            assert(!(uint32_t(pool->getTransparentVertices().front()) & 0x80000000u));
+        }
     }
 };
 
