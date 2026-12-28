@@ -171,12 +171,12 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStren
 	float surfaceFill = 0.0;
 	if (mapWeight > 0.0 && visibility < 0.999 && sunAmt > 0.0) {
 		float openSky = 1.0 - computeShadow(fragPos + vec3(0,12,0),vec3(0,1,0),lightDir);
-		surfaceFill = 0.075 * openSky * mapWeight * sunAmt * (1.0-visibility) * weatherSkyLight();
+		surfaceFill = 0.075 * openSky * mapWeight * sunAmt * weatherSkyLight();
 	}
 	// The player blocks direct light but some diffuse sky light remains.
 	directVisibility = min(visibility, entityVisibility);
 	float skyVisibility = mix(visibility, directVisibility, 0.6);
-	float totalLight = clamp(ambientFloor(norm, visibility) + surfaceFill + skyVisibility * skyFill +
+	float totalLight = clamp(ambientFloor(fragPos, norm, visibility, skyFill, surfaceFill) + skyVisibility * skyFill +
 		directVisibility * (diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
 
 	return totalLight * lightColor + skyVisibility * auroraLight + lavaRadiance(fragPos) + lightningLight(fragPos, norm);

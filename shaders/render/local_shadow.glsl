@@ -4,12 +4,17 @@ layout(binding = 14) uniform usampler3D localBlocks; // X,Z,Y, see updateLocalSh
 uniform vec3 localShadowCorner;
 uniform bool localShadows;
 
-// Give unlit faces a stable minimum, independent of cavities above them.
-// Exposed surfaces already receive ambient light from the sky.
-float ambientFloor(vec3 normal, float visibility)
+// Outdoor shade cannot receive more ambient light than the open sky.
+// Keep the readable cave minimum well below the terrain height map,
+// independently of where a tree or a moving shadow falls.
+float ambientFloor(vec3 pos, vec3 normal, float visibility, float skyFill, float scatter)
 {
 	float face = 0.105 + 0.015 * normal.y + 0.008 * abs(normal.x);
-	return mix(face, 0.015, visibility);
+	float shade = face + scatter;
+	float ceiling = 0.015 + 0.72 * skyFill;
+	if (visibility < 1.0 && shade > ceiling)
+		shade = mix(face, ceiling, lightningOpen(pos + vec3(0,8,0)));
+	return mix(shade, 0.015, visibility);
 }
 
 // Return the weight of the distant sky probe. A nearby roof blocks that

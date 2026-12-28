@@ -517,8 +517,8 @@ test-lightning:
 test: test-lightning
 
 .PHONY: test-cloud-bounds
-test-cloud-bounds:
-	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes -Iglm tests/cloud_bounds.cpp -o /tmp/ft_vox-cloud-bounds-test
+test-cloud-bounds: $(addprefix $(OBJ_PATH),Ocean.o NoiseGenerator.o SurfaceTerrain.o Noise3DGenerator.o SplineInterpolator.o)
+	$(CC) $(CFLAGS) $(INCLUDES) tests/cloud_bounds.cpp $^ -o /tmp/ft_vox-cloud-bounds-test
 	/tmp/ft_vox-cloud-bounds-test
 
 test: test-cloud-bounds

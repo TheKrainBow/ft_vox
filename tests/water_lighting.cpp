@@ -214,7 +214,8 @@ void main() {
 	GLuint maps[3];
 	glGenTextures(3,maps);
 	auto rainPixel = [&](float height, float biome, float rain, float history, float ease) {
-		const float values[][4] = {{height,biome,0,0},{0,rain,100,0},{0,0,0,history}};
+		const float values[][4] = {{height,biome,0,0},{rain,rain>0 ? 100.f : -8.f,history,100},
+			{.12f,.18f,.24f,1}};
 		for (int i=0; i<3; ++i) {
 			glActiveTexture(GL_TEXTURE0+(i==0 ? 1 : i==1 ? 3 : 9));
 			glBindTexture(GL_TEXTURE_2D,maps[i]);
@@ -234,6 +235,7 @@ void main() {
 		for (float rain : {0.f,1.f}) {
 			float exposed = rainPixel(0,1,rain,0,1);
 			float covered = render(terrain,true,false,false);
+			require(covered<exposed,"Tree shadow brightened exposed terrain");
 			glUniform1i(loc("entityShadowsEnabled"),1);
 			require(render(terrain,false,false,false)<exposed,
 				"Player shadow brightened exposed terrain");
@@ -243,6 +245,27 @@ void main() {
 		}
 	}
 	glUniform1f(loc("weatherDimming"),0);
+	// At midnight the fallback sky is nearly black. A puddle should
+	// still pick up the sky-view texture and respond to moon phase.
+	glUniform1i(loc("timeValue"),21000);
+	glUniform3f(loc("sunDir"),0,-1,0);
+	glUniform3f(loc("skyColor"),.009f,.014f,.036f);
+	glUniform3f(loc("cameraPos"),0,1,6);
+	float newMoon = rainPixel(0,1,1,0,1);
+	glUniform1f(loc("moonLightStrength"),moonLightForPhase(.5f));
+	float fullMoon = render(terrain,false,false,false);
+	require(fullMoon>newMoon,"Moon phase did not affect wet terrain");
+	glUniform1i(loc("physicalSky"),1);
+	float reflectedSky = render(terrain,false,false,false);
+	require(reflectedSky>fullMoon+.003f,"Night puddle lost the reflected atmosphere");
+	require(rainPixel(0,1,0,1,0)==reflectedSky && rainPixel(0,1,-1,1,0)==reflectedSky,
+		"Fog or snow instantly erased the previous rain film");
+	glUniform1i(loc("physicalSky"),0);
+	glUniform1f(loc("moonLightStrength"),.06f);
+	glUniform1i(loc("timeValue"),64200);
+	glUniform3f(loc("sunDir"),0,1,0);
+	glUniform3f(loc("skyColor"),.53f,.81f,.92f);
+	glUniform3f(loc("cameraPos"),0,1,2);
 	float stone = rainPixel(0,1,1,0,1);
 	require(stone<dryStone*.94f && stone>dryStone*.7f,"Exposed stone should darken subtly");
 	require(rainPixel(2,1,1,0,1)==dryStone && rainPixel(0,0,1,0,1)==dryStone,"Shelter and desert must stay dry");

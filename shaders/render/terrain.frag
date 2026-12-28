@@ -7,6 +7,7 @@
 
 uniform mat4 view;
 uniform sampler2DArray textureArray;
+#include "../postProcess/skyview.glsl"
 #include "rain_film.glsl"
 
 in vec2 TexCoord;

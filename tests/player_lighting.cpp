@@ -211,6 +211,15 @@ void main() {
 	glUniform3f(loc("localShadowCorner"), -11.5f, -7.5f, -3.5f);
 	require(render(0,false,false) == sun, "Open column lost sunlight");
 	require(render(0,false,true,0.40f) == surfaceShade, "Open column lost sky fill");
+	// Ground height distinguishes deep caves from outdoor night shadows.
+	GLuint ground;
+	glGenTextures(1,&ground);
+	glActiveTexture(GL_TEXTURE11);
+	glBindTexture(GL_TEXTURE_2D,ground);
+	float terrainHeight = 32.f;
+	glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,1,1,0,GL_RED,GL_FLOAT,&terrainHeight);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+	glUniform1f(loc("lightningGroundExtent"),1.f);
 	// A deep ceiling also covers the raised probe, unlike the thin roof.
 	glUniform3f(loc("localShadowCorner"), -5.5f, -8.499f, -3.5f);
 	glUniform1i(loc("timeValue"), 0);
@@ -262,8 +271,10 @@ void main() {
 		"The opposite moon must illuminate terrain much less strongly than the sun");
 	require(std::abs(render(12,false,true)-dark)<0.0001f,
 		"Moonlight must not illuminate caves through their roofs");
-	require(std::abs(render(12,false,true,0.40f)-dark)<0.0001f,
-		"Surface shadow fill must disappear at night");
+	glUniform1f(loc("lightningGroundExtent"),0.f);
+	require(render(12,false,true,0.40f)<moonlit,
+		"Outdoor shadows must stay darker than moonlit ground");
+	glUniform1f(loc("lightningGroundExtent"),1.f);
 	require(night < sun*0.1f, "Surface terrain at night must be substantially darker than daylight");
 	glUniform1i(loc("fullBright"),true);
 	for (bool shadowed : {false,true})
@@ -464,6 +475,7 @@ void main() {
 	glDeleteVertexArrays(1, &vao);
 	glDeleteFramebuffers(1, &fbo);
 	glDeleteTextures(1, &output);
+	glDeleteTextures(1, &ground);
 	glDeleteTextures(1, &shadowMap);
 	glDeleteTextures(1, &atlas);
 	glDeleteProgram(program);

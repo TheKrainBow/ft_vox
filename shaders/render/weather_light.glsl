@@ -39,7 +39,7 @@ float lightningOpen(vec3 p)
 	vec2 uv = (p.xz - lightningGroundCorner) / lightningGroundExtent;
 	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
 		return 1.0;
-	return smoothstep(-8.0, -2.0, p.y - texture(lightningGround, uv).r);
+	return smoothstep(-8.0, -2.0, p.y - textureLod(lightningGround, uv, 0.0).r);
 }
 
 // Light from lightning at p (normal n), added to the scene's light: the whole sky

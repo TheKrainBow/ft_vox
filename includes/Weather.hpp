@@ -274,6 +274,10 @@ private:
 	static void applyForce(const Clock &clock, CloudType &type, double &cover, double &base,
 		double &thickness, double &density, double &precipitation, double ground) {
 		const double low = ground + 60.0;
+		// A forced rain layer replaces ground-level stratus. Its base must
+		// not inherit the fog's position below the regional ground.
+		if ((clock.force == Force::RAIN || clock.force == Force::STORM) && type == CloudType::STRATUS)
+			base = low;
 		switch (clock.force) {
 		case Force::CLEAR:
 			type = CloudType::CIRRUS, cover = std::min(cover, 0.05), precipitation = 0.0;

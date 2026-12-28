@@ -6,6 +6,13 @@
 int main()
 {
 	using namespace weather;
+	// At midnight this region has ground fog. Forcing rain or a storm
+	// must move the precipitation source above the ground.
+	RegionMap regions(42);
+	for (auto force : {Force::RAIN, Force::STORM}) {
+		auto r = regions.at(-31,-9,{43200,force});
+		assert(r.precip==Precip::RAINS && r.base>r.ground);
+	}
 	Region clear; // what a clear region holds: a cirrus layer with no cover
 	clear.type = CloudType::CIRRUS, clear.base = 2464, clear.top = 2494;
 	std::vector<Region> map(MAP_SIZE * MAP_SIZE, clear);

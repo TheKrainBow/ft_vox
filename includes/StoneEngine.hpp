@@ -280,7 +280,7 @@ class StoneEngine {
 		// [0] cover, density, base y, top y; [1] cloud type, precipitation (< 0 snow), wind x, wind z.
 		// [2] fog, fog depth, mean ground; per region over its 3x3 neighbours, the heights that
 		// may hold matter (clouds_density.glsl emptyRun): [3] low clouds and fog, [4] altocumulus and cirrus.
-		GLuint _weatherTex[5] = {0, 0, 0, 0, 0};
+		GLuint _weatherTex[6]{};
 		static constexpr GLenum CLOUD_BOUNDS_UNIT = 10, CLOUD_BOUNDS2_UNIT = 12, CLOUD_LIGHT_UNIT = 13;
 		// Fog: the terrain's height (noise only, no edits) around the camera, made on a
 		// worker thread (updateTerrainHeights) whenever the camera leaves its middle.

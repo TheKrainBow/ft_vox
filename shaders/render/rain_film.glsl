@@ -1,9 +1,10 @@
-// The same wrapped columns and signed precipitation as precipitation.vert.
-// Weather C's spare channel carries the film at the last map update.
+// The roof cache is shared with precipitation.vert. One weather texel
+// stores current rain and cloud base, previous film and last rain base.
 layout(binding=1) uniform sampler2D rainRoof;
 layout(binding=2) uniform sampler2D rainNormal;
 layout(binding=3) uniform sampler2D rainWeather;
-layout(binding=9) uniform sampler2D rainHistory;
+layout(binding=9) uniform sampler2D rainSky;
+uniform bool physicalSky;
 uniform bool rainEnabled;
 uniform vec3 rainGrid; // map origin relative to renderOrigin, blocks per region
 uniform vec2 rainEase; // fraction of wetting / drying completed since snapshot
@@ -37,9 +38,10 @@ float dropWave(vec2 pos, float rain) {
 // Never extend a storm into a region with no rain history.
 float regionFilm(ivec2 region, float height, out float rain) {
 	vec4 weather = texelFetch(rainWeather,region,0);
-	rain = weather.y;
-	if (rain<0. || height>=weather.z) return 0.;
-	float history = texelFetch(rainHistory,region,0).a;
+	rain = height<weather.y ? max(weather.x,0.) : 0.;
+	// A lowering fog bank or a change to snow stops new drops. Only
+	// surfaces below the last rain layer have any water left to dry.
+	float history = height<weather.w ? weather.z : 0.;
 	return mix(history,rain,rain>0. ? rainEase.x : rainEase.y);
 }
 
@@ -212,7 +214,12 @@ vec3 rainFilm(vec3 albedo, vec3 light, vec3 pos, int layer, float directVisibili
 	float cosine = clamp(dot(n,v),0.,1.);
 	float fresnel = fresnelSchlick(cosine,.02);
 	vec3 reflected = reflect(-v,n);
-	float glint = pow(max(0.,dot(reflected,sunDir)),mix(32.,180.,film))*max(sunDir.y,0.);
+	// Match the sun/moon direction used by the shadow map. Soften the
+	// moon highlight and let it follow the phase and cloud cover.
+	vec3 source = sunDir.y>=0. ? sunDir : -sunDir;
+	float moon = moonLightStrength*smoothstep(0.,.15,-sunDir.y);
+	float glint = pow(max(0.,dot(reflected,source)),mix(32.,180.,film))*
+		(max(sunDir.y,0.)+moon*weatherSkyLight());
 	float ring = 0.;
 	if (rain>0. && dist<11.) ring = dropWave(p,rain)*(1.-smoothstep(6.,11.,dist));
 
@@ -220,6 +227,16 @@ vec3 rainFilm(vec3 albedo, vec3 light, vec3 pos, int layer, float directVisibili
 	// direct sun. Preserve its day/night luminance when desaturating it.
 	float brightness = dot(skyColor,vec3(.2126,.7152,.0722));
 	vec3 sky = mix(skyColor,brightness*vec3(.95,.99,1.02),min(1.,weatherDimming*1.6));
+	// The daytime gradient alone falls nearly to black at midnight.
+	// Use the rendered atmosphere and a cool, phase-dependent horizon
+	// for the legacy sky or when the moon is behind cloud.
+	float night = smoothstep(0.,.22,-sunDir.y);
+	if (night>0.) {
+		vec3 moonSky = vec3(.54,.68,.94)*(.05+.27*moon)*weatherSkyLight();
+		if (physicalSky)
+			moonSky = max(moonSky,textureLod(rainSky,skyViewUV(reflected),0.).rgb);
+		sky = mix(sky,max(sky,moonSky),night);
+	}
 	vec3 reflection = sky;
 	if (rainSceneValid && film>.08 && dist<16. && cosine<.99) {
 		float detail = smoothstep(.08,.22,film)*(1.-smoothstep(10.,16.,dist))*(1.-smoothstep(.85,.99,cosine));

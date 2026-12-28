@@ -1275,6 +1275,7 @@ StoneEngine::~StoneEngine()
 		glDeleteVertexArrays(1, &sunVAO);
 	if (sunVBO)
 		glDeleteBuffers(1, &sunVBO);
+	glDeleteTextures(std::size(_weatherTex), _weatherTex);
 	if (_roofTex) glDeleteTextures(1, &_roofTex);
 	if (waterNormalMap)
 		glDeleteTextures(1, &waterNormalMap);
@@ -3126,8 +3127,9 @@ void StoneEngine::setLightingUniforms(GLuint program)
 		if (rain) {
 			glBindTextureUnit(1, _roofTex);
 			glBindTextureUnit(2, waterNormalMap);
-			glBindTextureUnit(3, _weatherTex[1]);
-			glBindTextureUnit(9, _weatherTex[2]);
+			glBindTextureUnit(3, _weatherTex[5]);
+			glBindTextureUnit(SKY_VIEW_UNIT, _skyViewTex);
+			glUniform1i(glGetUniformLocation(program, "physicalSky"), _settings.physicalSky);
 			glUniform2fv(glGetUniformLocation(program, "rainEase"), 1, glm::value_ptr(_rainEase));
 			glUniform1f(glGetUniformLocation(program, "rainTime"), float(glfwGetTime()));
 			glUniform3f(glGetUniformLocation(program, "rainGrid"),
@@ -5508,14 +5510,16 @@ void StoneEngine::updateWeather()
 	if (rebuild)
 	{
 		constexpr int n = weather::MAP_SIZE;
-		std::vector<float> history(n*n);
+		std::vector<glm::vec2> history(n*n, glm::vec2(0));
 		for (int i = 0; i < int(w.rainHistory.size()); ++i) {
 			const int x = i%n + int(w.weatherOriginX - ox);
 			const int z = i/n + int(w.weatherOriginZ - oz);
 			if (x < 0 || z < 0 || x >= n || z >= n) continue;
 			const auto &old = w.weatherRegions[i];
 			const float rain = old.precip == weather::Precip::RAINS ? old.precipitation : 0.f;
-			history[z*n+x] = glm::mix(w.rainHistory[i], rain, rain > 0 ? _rainEase.x : _rainEase.y);
+			const auto previous = w.rainHistory[i];
+			history[z*n+x] = {glm::mix(previous.x, rain, rain > 0 ? _rainEase.x : _rainEase.y),
+				rain > 0 ? old.base : previous.y};
 		}
 		w.rainHistory.swap(history);
 		w.rainEpoch = now;
@@ -5548,7 +5552,7 @@ void StoneEngine::updateWeather()
 	_nearRain = false;
 	for (int z = -1; z <= 1; ++z) for (int x = -1; x <= 1; ++x) {
 		const int i = (weather::MAP_SIZE/2 + z)*weather::MAP_SIZE + weather::MAP_SIZE/2 + x;
-		if (w.weatherRegions[i].precip == weather::Precip::RAINS || w.rainHistory[i] >= .002f)
+		if (w.weatherRegions[i].precip == weather::Precip::RAINS || w.rainHistory[i].x >= .002f)
 			_nearRain = true;
 	}
 	_cloudLayerMin = _fogLayerMin = 1e9f, _cloudLayerMax = _fogLayerMax = -1e9f;
@@ -5560,7 +5564,7 @@ void StoneEngine::updateWeather()
 			_fogLayerMin = std::min(_fogLayerMin, r.ground - 80.0f), _fogLayerMax = std::max(_fogLayerMax, r.ground + r.fogDepth);
 	}
 
-	std::vector<glm::vec4> a, b, c;
+	std::vector<glm::vec4> a, b, c, film;
 	for (const weather::Region &r : w.weatherRegions)
 	{
 		a.push_back({r.cover, r.density, r.base, r.top});
@@ -5568,7 +5572,9 @@ void StoneEngine::updateWeather()
 		// still supplies interpolated heights for detail erosion.
 		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation,
 			r.base, 1.0f / std::max(r.top - r.base, 1.0f)});
-		c.push_back({r.fog, r.fogDepth, r.ground, w.rainHistory[c.size()]});
+		c.push_back({r.fog, r.fogDepth, r.ground, 0.f});
+		// Keep both heights so a new fog bank cannot erase old puddles.
+		film.emplace_back(std::max(b.back().y, 0.f), r.base, w.rainHistory[film.size()]);
 	}
 	std::vector<glm::vec4> d, e;
 	for (const weather::HeightBounds &h : weather::heightBounds(w.weatherRegions))
@@ -5576,8 +5582,9 @@ void StoneEngine::updateWeather()
 		d.push_back({h.lowMin, h.lowMax, h.fogMin, h.fogMax});
 		e.push_back({h.midMin, h.midMax, h.highMin, h.highMax});
 	}
-	const std::vector<glm::vec4> *data[5] = {&a, &b, &c, &d, &e};
-	for (int i = 0; i < 5; ++i)
+	const std::vector<glm::vec4> *data[] = {&a, &b, &c, &d, &e, &film};
+	static_assert(std::size(data) == std::size(_weatherTex));
+	for (size_t i = 0; i < std::size(data); ++i)
 	{
 		if (!_weatherTex[i])
 		{
