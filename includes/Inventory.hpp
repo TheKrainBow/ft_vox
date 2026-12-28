@@ -64,7 +64,7 @@ inline bool isItem(uint8_t id)
 }
 
 // A block that can be placed (items cannot).
-inline bool isBlock(uint8_t id) { return id < items::FIRST && id != uint8_t(AIR); }
+inline bool isBlock(uint8_t id) { return id == uint8_t(TORCH) || (id < items::FIRST && id != uint8_t(AIR)); }
 
 inline net::Slot item(uint8_t id, int count = 1) { return {id, uint8_t(count), 0}; }
 // A tool or armour piece with no uses left: kept (on the belt), but used as nothing.
@@ -422,6 +422,7 @@ inline float breakSeconds(BlockType block, uint8_t held = 0)
 // What breaking `block` gives when it drops (AIR: nothing); canHarvest says if it does.
 inline uint8_t dropOf(BlockType block)
 {
+	if (isTorch(block)) return uint8_t(TORCH);
 	if (isFurnace(block)) return FURNACE;
 	if (oceanDecoration(block)) return uint8_t(oceanItem(block));
 	switch (block) {

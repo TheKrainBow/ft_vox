@@ -160,6 +160,11 @@ int main() {
 
 		// Creative: bedrock can be placed and broken (above y 0).
 		const ivec3 bedrock = placed + ivec3(0, 1, 0);
+		alice.send(request(bedrock, TORCH));
+		assert(bob.gets(bedrock, TORCH));
+		alice.send(request(bedrock, AIR));
+		assert(bob.gets(bedrock, AIR));
+		bob.got.clear();
 		alice.send(request(bedrock, BEDROCK));
 		assert(alice.gets(bedrock, BEDROCK) && bob.gets(bedrock, BEDROCK));
 		alice.send(request(bedrock, AIR));
@@ -193,6 +198,15 @@ int main() {
 		const ivec3 shelf = ground + ivec3(0,1,0), sand = shelf + ivec3(0,1,0);
 		alice.send(request(ground, STONE));
 		assert(bob.gets(ground, STONE));
+		// Mount on the west face of the placed cobble, then remove its support.
+		const char wall = char(byteId(TORCH)+3);
+		alice.send(request(shelf,wall));
+		assert(bob.gets(shelf,wall));
+		alice.send(request(placed,AIR));
+		assert(bob.gets(shelf,AIR));
+		bob.got.clear();
+		alice.send(request(placed,COBBLE));
+		assert(bob.gets(placed,COBBLE));
 		alice.send(request(shelf, COBBLE));
 		assert(bob.gets(shelf, COBBLE));
 		alice.send(request(sand, SAND));

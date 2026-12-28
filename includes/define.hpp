@@ -95,6 +95,10 @@ constexpr int LAVA_LIGHT_CHUNKS = 4;
 constexpr char NETHERRACK = 94, QUARTZ_ORE = 95, QUARTZ_BLOCK = 96, NETHER_BRICKS = 101,
 	GLOWSTONE = 114, SOUL_SAND = 116, FIRE = 117, PORTAL_X = 121, PORTAL_Z = 127;
 constexpr bool isPortal(char b) { return b == PORTAL_X || b == PORTAL_Z; }
+// The low block IDs are full. Only the standing torch enters inventory.
+constexpr char TORCH = char(250);
+constexpr bool isTorch(char b) { return byteId(b)>=250 && byteId(b)<=254; }
+constexpr int torchFace(char b) { return byteId(b)-byteId(TORCH); } // floor, +X, +Z, -X, -Z
 constexpr char OBSIDIAN = 'R';
 # define BEDROCK 'B'
 # define DIRT 'D'
@@ -145,7 +149,7 @@ constexpr bool isLitFurnace(char b) { return isFurnace(b) && (byteId(b) & 1); }
 constexpr bool isPlank(char b) { return b == OAK_PLANKS || b == SPRUCE_PLANKS || b == ACACIA_PLANKS || b == JUNGLE_PLANKS; }
 constexpr int blockEmission(char b) {
 	if (b==LAVA || (b>=LAVA_FLOW_FIRST && b<=LAVA_FLOW_LAST) || b==FIRE || b==GLOWSTONE) return 15;
-	return isPortal(b) ? 11 : isLitFurnace(b) ? 13 : pickleLight(b);
+	return isTorch(b) ? 14 : isPortal(b) ? 11 : isLitFurnace(b) ? 13 : pickleLight(b);
 }
 constexpr char COAL_ORE = 'o', IRON_ORE = 'I', GOLD_ORE = 'Y', DIAMOND_ORE = 'd';
 
@@ -164,7 +168,7 @@ constexpr bool isOre(char block) {
 constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 
 // Update this number when adding new blocks (debug textbox importance)
-#define NB_BLOCKS 48
+#define NB_BLOCKS 49
 // AND the enum list (pls)
 	enum block_types {
 		air,
@@ -198,7 +202,7 @@ constexpr char RED_MUSHROOM = 'm', BROWN_MUSHROOM = 'n', SNOW_BUSH = 'q';
 		spruce_planks,
 		savannah_log,
 		savannah_leaf, gravel, sandstone, jungle_log, jungle_leaf, jungle_planks, vine, fern, acacia_planks, obsidian, furnace_block, glass_block,
-		netherrack, quartz_ore, quartz_block, nether_bricks, glowstone, soul_sand
+		netherrack, quartz_ore, quartz_block, nether_bricks, glowstone, soul_sand, torch_block
 };
 struct block_correspondance
 {
@@ -243,6 +247,6 @@ const block_correspondance blockDebugTab[NB_BLOCKS] = {
 	{jungle_log, JUNGLE_LOG}, {jungle_leaf, JUNGLE_LEAF},
 	{jungle_planks, JUNGLE_PLANKS}, {vine, VINE}, {fern, FERN}, {acacia_planks, ACACIA_PLANKS}, {obsidian, OBSIDIAN},
 	{furnace_block, FURNACE}, {glass_block, GLASS},
-	{netherrack, NETHERRACK}, {quartz_ore, QUARTZ_ORE}, {quartz_block, QUARTZ_BLOCK}, {nether_bricks, NETHER_BRICKS}, {glowstone, GLOWSTONE}, {soul_sand, SOUL_SAND}
+	{netherrack, NETHERRACK}, {quartz_ore, QUARTZ_ORE}, {quartz_block, QUARTZ_BLOCK}, {nether_bricks, NETHER_BRICKS}, {glowstone, GLOWSTONE}, {soul_sand, SOUL_SAND}, {torch_block, TORCH}
 };
 // AND blockNames in srcs/StoneEngine.cpp

@@ -22,6 +22,15 @@ static Inventory grid(const char *rows, uint8_t x, uint8_t s = STICK)
 
 int main()
 {
+	assert(isBlock(uint8_t(TORCH)) && isItem(uint8_t(TORCH)));
+	for (auto fuel : {COAL,CHARCOAL}) {
+		assert(craftResult(grid("X  S     ",fuel)) == item(uint8_t(TORCH),4));
+		assert(empty(craftResult(grid("S  X     ",fuel))));
+	}
+	for (int face=0; face<5; ++face) {
+		char b = char(byteId(TORCH)+face);
+		assert(dropOf(b)==uint8_t(TORCH) && breakSeconds(b)==0 && blockEmission(b)==14);
+	}
 	// Every item has a name and an icon, and the ids do not clash with blocks.
 	for (const Info &i : TABLE) {
 		assert(i.id >= FIRST && info(i.id) == &i && !isBlock(i.id));

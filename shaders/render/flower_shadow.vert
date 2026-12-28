@@ -13,6 +13,8 @@ uniform mat4 lightSpaceMatrix;  // cascade light view-proj
 out vec2 vUV;
 flat out int vType;
 
+#include "torch.glsl"
+
 void main()
 {
 	float scale = iScaleHeights.x;
@@ -43,6 +45,8 @@ void main()
 			}
 		}
 	}
+	vec2 torchUV;
+	if (layer==49) worldP=iPosRot.xyz+torchVertex(iType,aUV,torchUV);
 	int face = (iType >> 9) & 7;
 	if (face != 0) {
 		// Collapse the second quad. Adjacent segments share their exact edges.
@@ -56,7 +60,7 @@ void main()
 		}
 	}
 	gl_Position = lightSpaceMatrix * vec4(worldP, 1.0);
-	vUV = vec2(aUV.x, 1.0 - aUV.y);
+	vUV = layer==49 ? torchUV : vec2(aUV.x, 1.0 - aUV.y);
 	vType = iType & 255; // Strip the grass tint flag.
 }
 

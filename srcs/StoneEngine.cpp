@@ -2108,7 +2108,7 @@ static const char *const blockNames[NB_BLOCKS] = {
 	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
 	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Acacia log", "Acacia leaves", "Gravel", "Sandstone",
 	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks", "Obsidian", "Furnace", "Glass",
-	"Netherrack", "Quartz Ore", "Quartz Block", "Nether Bricks", "Glowstone", "Soul Sand"};
+	"Netherrack", "Quartz Ore", "Quartz Block", "Nether Bricks", "Glowstone", "Soul Sand", "Torch"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -2119,6 +2119,7 @@ static const char *itemName(uint8_t block)
 #include "OceanRegistry.inc"
 #undef OCEAN_BLOCK
 	}
+	if (isTorch(block)) return "Torch";
 	if (isVine(block)) block = VINE;
 	if (isFurnace(block)) return isLitFurnace(block) ? "Burning Furnace" : "Furnace";
 	if (isAcaciaLog(block)) block = SAVANNAH_LOG;
@@ -3827,6 +3828,7 @@ void StoneEngine::initFlowerResources()
 	for (auto name : {"sprig", "fan", "wall"})
 		for (int i = 0; i < 10; ++i)
 			fileList.push_back(std::string("textures/ocean/") + name + std::to_string(i) + ".png");
+	fileList.push_back("textures/items/torch.png");
 	// The shader and plantLayer share the order of the array.
 	std::vector<std::string> files;
 	for (const auto &f : fileList)
@@ -3948,6 +3950,7 @@ void StoneEngine::initFlowerResources()
 }
 int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 {
+	if (isTorch(block)) return 49 | (torchFace(block)<<16);
 	if (block==FIRE) return 40;
 	if (isPortal(block)) return block==PORTAL_X ? 41 : 42;
 	if (block >= SEAGRASS && block <= KELP_TIP) return 10 + block - SEAGRASS;
@@ -4091,7 +4094,11 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 				for (const auto &f : flowers) {
 					// Expand a colony only for visible layers. Each stalk has its own
 					// crossed quads, with a stable arrangement after a reload.
-					if (f.typeId >= 15 && f.typeId <= 18) {
+					if ((f.typeId & 255)==49) {
+						// Three pairs of faces reuse the two-quad plant mesh.
+						for (int pair=0; pair<3; ++pair)
+							buffer.push_back({{f.pos.x,f.pos.y,f.pos.z,0,1,1},f.typeId | (pair<<20),reveal});
+					} else if (f.typeId >= 15 && f.typeId <= 18) {
 						const int count = f.typeId - 14;
 						const unsigned hash =
 							uint32_t(int(f.pos.x)) * 73856093u ^ uint32_t(int(f.pos.z)) * 19349663u;
@@ -4815,6 +4822,11 @@ void StoneEngine::renderAimHighlight()
 		bboxOffset.z += inset;
 		bboxScale.x = 1.0f - 2.0f * inset;
 		bboxScale.z = 1.0f - 2.0f * inset;
+	}
+	else if (isTorch(hitBlock)) {
+		glm::vec3 offset;
+		placement::torchBounds(hitBlock,offset,bboxScale);
+		bboxOffset += offset;
 	}
 	else if (isVine(hitBlock))
 	{
@@ -7539,7 +7551,7 @@ void StoneEngine::breakTargetedBlock()
 			removeFlowerAtCell(peek);
 		}
 		if ((toDelete == DIRT || toDelete == GRASS || toDelete == SAND || toDelete == SNOW)
-			&& isFlower(aboveBefore) && !isVine(aboveBefore))
+			&& isFlower(aboveBefore) && !isTorch(aboveBefore) && !isVine(aboveBefore))
 		{
 			removeFlowerAtCell(abovePeek);
 		}
@@ -7611,7 +7623,7 @@ void StoneEngine::blockAction(controls::Action control, int action)
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
 			if (!_world->hostWorld && !isFlower(selectedBlock))
 				removeFlowerAtCell(placedAt);
-			const BlockType placedBlock = (isVine(selectedBlock) || oceanDecoration(selectedBlock)) ? _world->chunkMgr.getBlock(
+			const BlockType placedBlock = (isTorch(selectedBlock) || isVine(selectedBlock) || oceanDecoration(selectedBlock)) ? _world->chunkMgr.getBlock(
 				ivec2(glm::floor(glm::dvec2(placedAt.x, placedAt.z) / double(CHUNK_SIZE))), placedAt) : selectedBlock;
 			int typeId = plantLayer(placedBlock, placedAt);
 			if (!_world->hostWorld && typeId >= 0)
@@ -7643,6 +7655,7 @@ void StoneEngine::blockAction(controls::Action control, int action)
 
 		blockFound = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, hit, true);
 
+		if (isTorch(blockFound)) blockFound = TORCH;
 		if (isVine(blockFound)) blockFound = VINE;
 		if (isFurnace(blockFound)) blockFound = FURNACE;
 		if (isAcaciaLog(blockFound)) blockFound = SAVANNAH_LOG;
@@ -8311,6 +8324,7 @@ static std::string iconPath(uint8_t id)
 #include "OceanRegistry.inc"
 #undef OCEAN_BLOCK
 	}
+	if (isTorch(char(id))) return "textures/items/torch.png";
 	if (isVine(id)) return "textures/flowers/vine.png";
 	static const std::pair<BlockType, const char *> files[] = {
 		{GLASS, "textures/glass.png"}, {FURNACE, "textures/furnace.png"},

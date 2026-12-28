@@ -487,8 +487,10 @@ test-player-light:
 	$(call expand_glsl,shaders/render/terrain_shadow.vert,/tmp/ft_vox-shadow.vert)
 	glslangValidator -l /tmp/ft_vox-shadow.vert shaders/render/terrain_shadow.frag
 	$(call expand_glsl,shaders/render/flower.frag,/tmp/ft_vox-flower.frag)
-	glslangValidator -l shaders/render/flower.vert /tmp/ft_vox-flower.frag
-	glslangValidator -l shaders/render/flower_shadow.vert shaders/render/flower_shadow.frag
+	$(call expand_glsl,shaders/render/flower.vert,/tmp/ft_vox-flower.vert)
+	glslangValidator -l /tmp/ft_vox-flower.vert /tmp/ft_vox-flower.frag
+	$(call expand_glsl,shaders/render/flower_shadow.vert,/tmp/ft_vox-flower-shadow.vert)
+	glslangValidator -l /tmp/ft_vox-flower-shadow.vert shaders/render/flower_shadow.frag
 	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
 	glslangValidator -l shaders/render/water.vert /tmp/ft_vox-$@.frag
 

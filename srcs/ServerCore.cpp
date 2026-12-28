@@ -785,7 +785,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 	const bool creative = client.gamemode == GameMode::CREATIVE;
 	Slot &held = client.inventory.slots[client.inventory.selected];
 	// Survival places what the selected slot holds and breaks only by hitting (BreakStart).
-	const uint8_t item = uint8_t(oceanItem(block));
+	const uint8_t item = uint8_t(isTorch(block) ? TORCH : oceanItem(block));
 	const bool owned = (creative || (block != AIR &&
 									 held.block == (isVine(block)		 ? VINE
 													: isAcaciaLog(block) ? SAVANNAH_LOG
@@ -802,7 +802,7 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 			return other->dimension==client.dimension && other->joined && other->hasState && placement::playerOccupies(p, other->state.position,
 				(other->state.flags & EntityState::FLAG_SNEAKING) ? SNEAK_HEIGHT : PLAYER_HEIGHT);
 		}));
-	if (client.host && client.dimension==Dimension::Overworld && block!=FIRE && !isPortal(block)
+	if (client.host && client.dimension==Dimension::Overworld && block!=FIRE && !isPortal(block) && !isTorch(block)
 		&& (!_ownWorld || client.subscribed.empty())) {
 		// Legacy local hosts without subscriptions report edits directly.
 		if (block != AIR && (occupied || !client.hasState)) {
@@ -835,6 +835,10 @@ void ServerCore::onEdit(Client &client, const EditRequest &m)
 		bool touches = false;
 		for (ivec3 d : {ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)})
 			touches = touches || _realm->_world->getBlock(p + d) != AIR;
+		if (isTorch(block)) {
+			const auto support = p-placement::torchNormals[torchFace(block)];
+			ok = ok && current==AIR && ocean::substrate(_realm->_world->getBlock(support));
+		}
 		ok = ok && !occupied && (placeable(block) || block == BEDROCK) && touches && (current == AIR || isLiquid(current) || isFlower(current));
 	}
 	if (!ok) {
@@ -942,7 +946,7 @@ void ServerCore::dropUnsupported(ivec3 broken, bool survival)
 	};
 	if (above == CACTUS)
 		for (; _realm->_world->getBlock(q) == CACTUS; ++q.y) remove();
-	else if (isFlower(above) && !isVine(above) && !oceanDecoration(above))
+	else if (isFlower(above) && !isTorch(above) && !isVine(above) && !oceanDecoration(above))
 		remove();
 }
 
@@ -1002,6 +1006,8 @@ void ServerCore::recordChange(ivec3 p, BlockType block)
 			return _realm->_world->getBlock(q);
 		},
 		[&](ivec3 q, char value) {
+			if (isTorch(_realm->_world->getBlock(q)))
+				_realm->_drops.mined(q, inventory::item(uint8_t(TORCH)));
 			_realm->_world->setBlock(q, value);
 			_realm->_blockGravity.notify(q, _tick);
 			publishBlock(q, value);

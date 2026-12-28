@@ -1,5 +1,6 @@
 #pragma once
 #include "Core.hpp"
+#include "Placement.hpp"
 
 namespace ocean {
 inline constexpr ivec3 directions[] = {{1, 0, 0}, {0, 0, 1}, {-1, 0, 0}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}};
@@ -17,6 +18,10 @@ template <class Read> char updated(ivec3 p, Read read) {
 			if (n == WATER_UNKNOWN || isWater(n)) return b;
 		}
 		return char(b + 5);
+	}
+	if (isTorch(b)) {
+		char support = read(p - placement::torchNormals[torchFace(b)]);
+		return support == WATER_UNKNOWN || substrate(support) ? b : AIR;
 	}
 	if (!oceanDecoration(b)) return b;
 	const char support = read(p - directions[wallFan(b) ? wallDirection(b) : 4]);
@@ -40,7 +45,7 @@ template <class Read, class Write> void update(ivec3 pos, Read read, Write write
 		changes.pop_back();
 		auto check = [&](ivec3 q) {
 			char old = read(q);
-			if (!oceanDecoration(old) && !coralCube(old)) return;
+			if (!isTorch(old) && !oceanDecoration(old) && !coralCube(old)) return;
 			char next = updated(q, read);
 			if (next != old) {
 				write(q, next);

@@ -39,6 +39,8 @@ uniform vec4 entrances[3];
 uniform vec2 sizes[3];
 uniform int liveViews;
 
+#include "torch.glsl"
+
 void main() {
 	if (windowIndex>0) {
 		int i=windowIndex-1;
@@ -100,6 +102,8 @@ void main() {
 			}
 		}
 	}
+	vec2 torchUV;
+	if (layer==49) worldP=base+torchVertex(iType,aUV,torchUV);
 	int face = (iType >> 9) & 7;
 	if (face != 0) {
 		// Collapse the second quad. Adjacent segments share their exact edges.
@@ -148,7 +152,7 @@ void main() {
 	// Ordinary cutouts retain the terrain near plane.
 	if (layer==41 || layer==42) gl_Position.z=max(gl_Position.z,-gl_Position.w);
 	// Flip V to match texture orientation (image origin at top-left)
-	vUV = vec2(aUV.x, 1.0 - aUV.y);
+	vUV = layer==49 ? torchUV : vec2(aUV.x, 1.0 - aUV.y);
 	vType = iType;
 	vHeightMask = clamp(p.y / max(0.0001, hscale), 0.0, 1.0);
 	vWorldPos = worldP;

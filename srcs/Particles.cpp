@@ -1,6 +1,7 @@
 #include "Particles.hpp"
 #include "BlockMaterial.hpp"
 #include "PlayerFootprint.hpp"
+#include "Placement.hpp"
 
 namespace particles {
 namespace {
@@ -281,7 +282,9 @@ void Manager::torch(dvec3 tip, float scale) {
 void Manager::source(ivec3 cell, char b, bool nether) {
 	dvec3 c = dvec3(cell)+.5;
 	dvec3 jitter = dvec3(spread())*dvec3(.39,0,.39);
-	if (isPortal(b)) {
+	if (isTorch(b)) {
+		torch(dvec3(cell)+dvec3(placement::torchTip(b)),.94f);
+	} else if (isPortal(b)) {
 		if (random()<.35f) {
 			// Start clear of the depth-writing gate and stay on that side.
 			int axis = b == PORTAL_X ? 2 : 0;

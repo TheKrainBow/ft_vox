@@ -2179,7 +2179,7 @@ std::vector<LavaEmitter> ChunkLoader::lavaEmitters(glm::ivec2 center, int radius
         // Far lava is skipped before any block read: the scan holds the edit lock.
         if (std::max(std::abs(floor_div(p[0],CHUNK_SIZE)-center.x),std::abs(floor_div(p[2],CHUNK_SIZE)-center.y))>radius) continue;
         char block=read(p);
-		if (isPortal(block) || block==GLOWSTONE || block==FIRE) {
+		if (isTorch(block) || isPortal(block) || block==GLOWSTONE || block==FIRE) {
 			emitters.push_back({p[0]+.5f,p[1]+.5f,p[2]+.5f,-float(blockEmission(block))});
 			continue;
 		}

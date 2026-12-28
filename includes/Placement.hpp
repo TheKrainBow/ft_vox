@@ -4,6 +4,18 @@
 #include <glm/glm.hpp>
 
 namespace placement {
+inline constexpr glm::ivec3 torchNormals[] = {{0,1,0},{1,0,0},{0,0,1},{-1,0,0},{0,0,-1}};
+inline glm::vec3 torchTip(char b) {
+	if (b==TORCH) return {.5f,.76f,.5f};
+	return glm::vec3(.5f,.93f,.5f) - glm::vec3(torchNormals[torchFace(b)])*.15f;
+}
+inline void torchBounds(char b, glm::vec3 &offset, glm::vec3 &size) {
+	const glm::vec3 n = torchNormals[torchFace(b)];
+	size = glm::vec3(.24f,.82f,.24f) + glm::abs(n)*glm::vec3(.24f,0,.24f);
+	offset = (.5f - size*.5f) - n*.26f;
+	offset.y = b==TORCH ? 0.f : .16f;
+}
+
 // The front is the horizontal face nearest the player at placement.
 inline FurnaceFace furnaceFacing(glm::ivec3 cell, glm::dvec3 player)
 {

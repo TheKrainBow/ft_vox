@@ -19,7 +19,7 @@ float bayer4x4(int x, int y)
 
 void main()
 {
-	if (vType>=40) discard;
+	if (vType>=40 && vType!=49) discard;
 	float a = texture(flowerTex, vec3(vUV, float(vType))).a;
 	// Ordered dithering of alpha to approximate fractional coverage in shadow map
 	float threshold = bayer4x4(int(gl_FragCoord.x), int(gl_FragCoord.y));

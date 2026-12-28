@@ -1,5 +1,9 @@
 [next]
 
+Torches
+• Craft four torches with coal or charcoal above a stick, or find them in Creative.
+• Place torches on solid ground or walls for warm light, flickering flames and wisps of smoke. Break the support to drop the torch.
+
 Graphics
 • Mining and breaking blocks scatter textured fragments. Sprinting kicks up dust, and falling sand and gravel leave trails.
 • Faster landings send up more dust, water droplets or lava sparks, up to a limit.

@@ -603,6 +603,7 @@ Audio::Family Audio::familyOf(BlockType block)
 {
 	if (block == SNOW_LAYER) return SAND_F;
 	if (isWater(block)) return WATER_F;
+	if (isTorch(block)) return WOOD_F;
 	if (isFlower(block)) return LEAVES_F;
 	switch (block) {
 	case SPRUCE_LOG: case OAK_LOG: case SAVANNAH_LOG: case SAVANNAH_LOG_X: case SAVANNAH_LOG_Z: case ACACIA_PLANKS:

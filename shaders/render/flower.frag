@@ -186,6 +186,13 @@ void main() {
 	// Harden alpha cutout a bit to eliminate fringe pixels from semi-transparent sources
 	if (col.a < 0.6) discard;
 
+	if (layer==49) {
+		// The coal and flame stay luminous in caves, even with particles reduced.
+		float glow = 1.-smoothstep(.39,.5,vUV.y);
+		float pulse = .96+.04*sin(time*11.+dot(floor(vWorldPos.xz),vec2(2.,5.)));
+		FragColor = vec4(col.rgb*mix(vec3(.92,.76,.62),vec3(1.13,pulse,1.),glow),1.);
+		return;
+	}
 	if (shortGrassLayer >= 0 && layer == shortGrassLayer) {
 		// Use the red channel as intensity (greyscale source)
 		float g = col.r;

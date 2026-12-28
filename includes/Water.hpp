@@ -23,7 +23,7 @@ constexpr bool isWater(char b) {
     return sourceWater(b) || (b >= WATER_FLOW_1 && b <= WATER_FLOW_7);
 }
 constexpr bool isFlower(char b) {
-    return isPortal(b) || b == FIRE || oceanDecoration(b) || b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH
+    return isTorch(b) || isPortal(b) || b == FIRE || oceanDecoration(b) || b == FLOWER_POPPY || b == FLOWER_DANDELION || b == FLOWER_CYAN || b == FLOWER_SHORT_GRASS || b == FLOWER_DEAD_BUSH
         || b == RED_MUSHROOM || b == BROWN_MUSHROOM || b == SNOW_BUSH || b == FERN || isVine(b);
 }
 constexpr bool waterReplaceable(char b) {

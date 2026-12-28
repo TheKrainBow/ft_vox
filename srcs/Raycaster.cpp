@@ -16,6 +16,23 @@ static inline bool isSolidDeletable(BlockType b) {
 static bool hitsShape(BlockType block, const ivec3& cell, const dvec3& origin, const vec3& dir,
 	float entry, const vec3& next, float reach)
 {
+	if (isTorch(block)) {
+		vec3 low, size;
+		placement::torchBounds(block,low,size);
+		float exit = std::min({next.x,next.y,next.z,reach});
+		for (int axis=0; axis<3; ++axis) {
+			float a = float(cell[axis]-origin[axis])+low[axis], b = a+size[axis];
+			if (dir[axis]==0) {
+				if (a>0 || b<0) return false;
+				continue;
+			}
+			a /= dir[axis];
+			b /= dir[axis];
+			entry = std::max(entry,std::min(a,b));
+			exit = std::min(exit,std::max(a,b));
+		}
+		return entry<=exit;
+	}
 	if (block != SNOW_LAYER && !isVine(block)) return true;
 	const int axis = block == SNOW_LAYER ? 1 : ((block - VINE) % 2) * 2;
 	const bool high = isVine(block) && block >= VINE + 2;
@@ -243,7 +260,7 @@ bool Raycaster::raycastDeleteOne(const glm::dvec3& originWorld,
 			// Coalesce display update once
 			_chunkLoader.scheduleDisplayUpdate();
 		}
-		else if (isFlower(aboveType) && !isVine(aboveType) && !oceanDecoration(aboveType))
+		else if (isFlower(aboveType) && !isTorch(aboveType) && !isVine(aboveType) && !oceanDecoration(aboveType))
 		{
 			// Remove a single billboard plant above when breaking its support
 			_chunkLoader.setBlockOrQueue(aboveChunk, above, AIR, /*byPlayer=*/true);
@@ -378,6 +395,10 @@ bool Raycaster::raycastPlaceOne(const glm::dvec3& originWorld,
 					if (waterlogged(block) && !wetCoral(block) && !pickle(block) && current != WATER)
 						return false;
 				}
+			} else if (isTorch(block)) {
+				const ivec3 d = target - voxel;
+				if (current != AIR || !ocean::substrate(b) || d.y<0) return false;
+				block = char(byteId(TORCH) + (d.y ? 0 : d.x>0 ? 1 : d.z>0 ? 2 : d.x<0 ? 3 : 4));
 			} else if (isVine(block)) {
 				const ivec3 d = target - voxel;
 				if (current != AIR || d.y || isFlower(b)) return false;

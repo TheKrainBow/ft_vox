@@ -1,8 +1,8 @@
 #pragma once
 
 // Items that are not blocks: materials, tools and armour (GL-free, client and server).
-// They share a slot's id byte with the blocks: blocks are their char code (< 128),
-// items 128 and up, so they can never be placed. Names, icons, stack sizes and
+// They share a slot's id byte with the blocks: blocks use their byte code,
+// items use a separate range starting at 128, so they can never be placed. Names, icons, stack sizes and
 // durability are in the table below; recipes are in Recipes.hpp.
 #include "define.hpp"
 #include <cstdint>

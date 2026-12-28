@@ -1,5 +1,6 @@
 #include "ChunkLoader.hpp"
 #include "Raycaster.hpp"
+#include "Placement.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -58,6 +59,25 @@ int main() {
         origin[axis] += toward[axis] * .48f;
         assert(raycaster.raycastHit(origin, {0,-1,0}, .6f, hit));
     }
+    // Place on each supported face, aim past the shaft, then remove its support.
+    const ivec3 cell(10,8,10);
+    for (int face=0;face<5;++face) {
+        ivec3 n=placement::torchNormals[face];
+        assert(loader.setBlock({0,0},cell,AIR,false));
+        assert(loader.setBlock({0,0},cell+n,AIR,false));
+        assert(loader.setBlock({0,0},cell-n,STONE,false));
+        dvec3 eye=dvec3(cell+n)+.5;
+        assert(raycaster.raycastPlaceOne(eye,-vec3(n),4,TORCH,hit) && hit==cell);
+        char b=loader.getBlock({0,0},cell);
+        assert(isTorch(b) && torchFace(b)==face);
+        assert(raycaster.raycastHitFetch(eye,-vec3(n),4,hit)==b);
+        eye[n.x ? 2 : 0]+=.42;
+        assert(raycaster.raycastHitFetch(eye,-vec3(n),4,hit)==STONE);
+        assert(loader.playerSetBlock({0,0},cell-n,AIR));
+        assert(loader.getBlock({0,0},cell)==AIR);
+    }
+    assert(loader.setBlock({0,0},cell+ivec3(0,1,0),STONE,false));
+    assert(!raycaster.raycastPlaceOne(dvec3(cell)+.5,{0,1,0},4,TORCH,hit));
     // Empty space above the generated terrain remains a miss too.
     assert(!raycaster.raycastHit({1.5f, 10000.5f, 2.5f}, {1, 0, 0}, 5.0f, hit));
     std::cout << "Below-bedrock block lookup and raycast checks passed\n";
