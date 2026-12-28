@@ -52,6 +52,7 @@ struct ClientSettings {
 	bool shadows = true;
 	bool godRays = true;
 	bool fog = true;
+	bool ssao = true;
 	bool waterEffects = true;
 	bool foliageSway = true;
 	bool riseAnimation = true;
@@ -77,7 +78,7 @@ struct ClientSettings {
 			&& masterVolume == o.masterVolume && musicVolume == o.musicVolume && effectsVolume == o.effectsVolume
 			&& voiceVolume == o.voiceVolume && micEnabled == o.micEnabled && pushToTalk == o.pushToTalk
 			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
-			&& godRays == o.godRays && fog == o.fog && waterEffects == o.waterEffects
+			&& godRays == o.godRays && fog == o.fog && ssao == o.ssao && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
 			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && precipitation == o.precipitation && cloudSimulation == o.cloudSimulation && cloudDistance == o.cloudDistance;
 	}
@@ -128,6 +129,7 @@ struct ClientSettings {
 			else if (key == "shadows") readBool(value, shadows);
 			else if (key == "godRays") readBool(value, godRays);
 			else if (key == "fog") readBool(value, fog);
+			else if (key == "ssao") readBool(value, ssao);
 			else if (key == "waterEffects") readBool(value, waterEffects);
 			else if (key == "foliageSway") readBool(value, foliageSway);
 			else if (key == "riseAnimation") readBool(value, riseAnimation);
@@ -179,6 +181,7 @@ struct ClientSettings {
 			<< "shadows=" << shadows << "\n"
 			<< "godRays=" << godRays << "\n"
 			<< "fog=" << fog << "\n"
+			<< "ssao=" << ssao << "\n"
 			<< "waterEffects=" << waterEffects << "\n"
 			<< "foliageSway=" << foliageSway << "\n"
 			<< "riseAnimation=" << riseAnimation << "\n"

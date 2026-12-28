@@ -1,5 +1,8 @@
 [next]
 
+Graphics
+• Nearby corners and crevices now have soft shadows. Toggle Ambient occlusion (SSAO) in Settings > Shaders.
+
 [v1.13.0]
 
 Nether

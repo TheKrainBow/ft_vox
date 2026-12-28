@@ -78,6 +78,54 @@ float linearizeDepth(float depth)
 	return (2.0 * nearPlane * farPlane) / (farPlane + nearPlane - z * (farPlane - nearPlane));
 }
 
+uniform bool ssaoEnabled;
+
+// Reconstruct view-space offsets from the corrected opaque depth. Use the
+// nearer neighbour on each axis so silhouettes don't tilt the surface normal.
+vec3 viewOffset(ivec2 pixel, ivec2 offset, vec2 ray, vec2 stepXY, float z)
+{
+	float other = linearizeDepth(texelFetch(depthTexture, pixel + offset, 0).r);
+	return vec3(ray * (other - z) + vec2(offset) * stepXY * other, z - other);
+}
+
+float ambientVisibility(float z)
+{
+	if (z >= 64.0) return 1.0;
+	ivec2 size = textureSize(depthTexture, 0);
+	ivec2 pixel = ivec2(texCoords * vec2(size));
+	if (any(lessThan(pixel, ivec2(1))) || any(greaterThanEqual(pixel, size - 1))) return 1.0;
+
+	vec2 scale = vec2(inverseProjection[0][0], inverseProjection[1][1]);
+	vec2 ray = (texCoords * 2.0 - 1.0) * scale;
+	vec2 stepXY = 2.0 * scale / vec2(size);
+	vec3 left = viewOffset(pixel, ivec2(-1, 0), ray, stepXY, z);
+	vec3 right = viewOffset(pixel, ivec2(1, 0), ray, stepXY, z);
+	vec3 down = viewOffset(pixel, ivec2(0, -1), ray, stepXY, z);
+	vec3 up = viewOffset(pixel, ivec2(0, 1), ray, stepXY, z);
+	vec3 normal = normalize(cross(abs(left.z) < abs(right.z) ? -left : right,
+	                              abs(down.z) < abs(up.z) ? -down : up));
+
+	// A golden-angle spiral, rotated per pixel to break up bands. Limit the
+	// search near the eye and reject distant surfaces across depth jumps.
+	const int taps = 16;
+	const float radius = 1.2;
+	float pixels = min(radius / (z * stepXY.y), 128.0);
+	float angle = 6.2831853 * fract(52.982 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))));
+	vec2 dir = vec2(cos(angle), sin(angle));
+	float occlusion = 0.0;
+	for (int i = 0; i < taps; ++i) {
+		ivec2 offset = ivec2(round(dir * (pixels * (float(i) + 0.5) / float(taps))));
+		dir = mat2(-0.73737, 0.67549, -0.67549, -0.73737) * dir;
+		ivec2 samplePixel = pixel + offset;
+		if (any(lessThan(samplePixel, ivec2(0))) || any(greaterThanEqual(samplePixel, size))) continue;
+		vec3 delta = viewOffset(pixel, offset, ray, stepXY, z);
+		float d2 = dot(delta, delta);
+		float cosine = dot(normal, delta) * inversesqrt(max(d2, 0.0001));
+		occlusion += max(cosine - 0.06, 0.0) * max(1.0 - d2 / (radius * radius), 0.0);
+	}
+	return 1.0 - (0.85 / float(taps)) * occlusion * (1.0 - smoothstep(40.0, 64.0, z));
+}
+
 uniform vec2 netherFog;
 uniform int liveViews;
 uniform vec4 frames[3];
@@ -85,14 +133,8 @@ uniform vec2 spans[3];
 void main() {
 	vec2 uv=texCoords;
 	vec3 sceneSRGB = texture(screenTexture, uv).rgb;
-	float currentDepth = min(texture(depthTexture, texCoords).r, texture(liquidDepth, texCoords).r);
-	vec3 finalColor = sceneSRGB;
-
-	// gamma -> linear
-	vec3 sceneLin = pow(sceneSRGB, vec3(2.2));
-	vec3 fogLin   = pow(fogColor,  vec3(2.2));
-
-	// Use uniforms for linearization
+	float opaqueDepth = texture(depthTexture, uv).r;
+	float currentDepth = min(opaqueDepth, texture(liquidDepth, uv).r);
 	float linearDepth = linearizeDepth(currentDepth);
 
 	if (isInLava) {
@@ -114,6 +156,10 @@ void main() {
 			}
 		}
 	}
+	// Portal interiors already include SSAO. Leave the sky and liquid surfaces alone.
+	if (ssaoEnabled && !fullBright && opaqueDepth < 1.0 && opaqueDepth == currentDepth)
+		sceneSRGB *= ambientVisibility(linearDepth);
+	vec3 finalColor = sceneSRGB;
 	if (netherFog.y>0.) {
 		vec4 v=inverseProjection*vec4(texCoords*2.-1.,currentDepth*2.-1.,1.);
 		float fog=smoothstep(netherFog.x,netherFog.y,length(v.xyz/v.w));
@@ -174,6 +220,7 @@ void main() {
 		// Never let it get fully opaque
 		fog = min(fog, mix(0.78, 0.95, weatherFog));
 
+		vec3 fogLin = pow(fogColor, vec3(2.2));
 		if (physicalSky)
 			fogLin = pow(sampleSkyView(skyView, invViewRot * (viewPosition.xyz / viewPosition.w)), vec3(2.2));
 		// The sky (depth still cleared) is not fogged: the physical sky already is the fog's
@@ -184,6 +231,7 @@ void main() {
 			fog = physicalSky ? 0.0 : min(fog, SKY_FOG_CAP);
 
 		// Blend
+		vec3 sceneLin = pow(sceneSRGB, vec3(2.2));
 		vec3 mixedLin  = mix(sceneLin, fogLin, fog);
 		vec3 mixedSRGB = pow(mixedLin, vec3(1.0/2.2));
 		finalColor = mixedSRGB;

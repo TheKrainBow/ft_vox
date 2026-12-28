@@ -254,6 +254,36 @@ void main() {
 		"Moonlight must illuminate exposed water at night");
 	glUseProgram(water);
 	glUniform1f(glGetUniformLocation(water,"moonLightStrength"),0.06f);
+	// Sample the centre of a flat wall, then bring its right side closer.
+	// Unit 3 is white (no liquid). Unit 0 supplies a nearer liquid depth.
+	active = fog;
+	glUseProgram(fog);
+	glUniform1i(loc("distanceFog"),0);
+	glUniform1i(loc("liquidDepth"),3);
+	glUniform1i(loc("ssaoEnabled"),1);
+	glUniformMatrix4fv(loc("inverseProjection"),1,GL_FALSE,identity);
+	constexpr int width = 65;
+	float wall[width][width];
+	auto wallPixel = [&](float rightDepth) {
+		for (auto &row : wall)
+			for (int x = 0; x < width; ++x) {
+				float z = x > width / 2 + 1 ? rightDepth : 4.0f;
+				row[x] = (9600.0f - 0.1f*9600.0f/z) / (9600.0f-0.1f);
+			}
+		glActiveTexture(GL_TEXTURE1);
+		glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,width,width,0,GL_DEPTH_COMPONENT,GL_FLOAT,wall);
+		return render(fog,true,false,false);
+	};
+	require(std::abs(wallPixel(4)-0.2f)<0.001f,"SSAO must leave a flat wall unchanged");
+	require(std::abs(wallPixel(1)-0.2f)<0.001f,"SSAO must reject distant foreground objects");
+	require(wallPixel(3.6f)<0.19f,"SSAO must darken a nearby corner");
+	glUniform1i(loc("liquidDepth"),0);
+	require(std::abs(wallPixel(3.6f)-0.2f)<0.001f,"SSAO must skip liquid surfaces");
+	glUniform1i(loc("ssaoEnabled"),0);
+	glUniform1i(loc("liquidDepth"),3);
+	require(std::abs(wallPixel(3.6f)-0.2f)<0.001f,"Disabled SSAO must leave corners unchanged");
+	glUniform1f(loc("loadedDistance"),100);
+	glUniform1i(loc("distanceFog"),1);
 	// A nearby cave wall: fog must work even with less than one block of immersion.
 	glActiveTexture(GL_TEXTURE1);
 	float distance = 4;

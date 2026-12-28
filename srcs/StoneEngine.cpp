@@ -2736,8 +2736,9 @@ void StoneEngine::drawSettings()
 			{"settings.water", "Water waves & reflection", p.waterEffects},
 			{"settings.sway", "Foliage sway", p.foliageSway},
 			{"settings.rise", "Chunk rise animation", p.riseAnimation},
+			{"settings.ssao", "Ambient occlusion (SSAO)", p.ssao},
 		};
-		for (int i = 0; i < 6; ++i)
+		for (int i = 0; i < int(std::size(toggles)); ++i)
 			if (_ui.button(toggles[i].id, std::string(toggles[i].name) + ": " + onoff(toggles[i].value),
 				i % 2 ? right : left, row(i / 2), colW, rowH))
 				toggles[i].value = !toggles[i].value;
@@ -2754,7 +2755,7 @@ void StoneEngine::drawSettings()
 		for (int i = 0; i < int(samples.size()); ++i)
 			if (samples[i] <= p.msaa)
 				selected = i;
-		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, cx, row(3), colW * 2 + colGap, rowH))
+		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, right, row(3), colW, rowH))
 			p.msaa = samples[selected];
 	}
 	else if (_settingsTab == TAB_SKY)
@@ -5033,6 +5034,7 @@ void StoneEngine::postProcessFog()
 	glUniform1i(glGetUniformLocation(shader.program, "depthTexture"), 1);
 	glBindTextureUnit(2, liquidLayers[0].depth);
 	glUniform1i(glGetUniformLocation(shader.program, "liquidDepth"), 2);
+	glUniform1i(glGetUniformLocation(shader.program, "ssaoEnabled"), _settings.ssao);
 
 	glUniform1f(glGetUniformLocation(shader.program, "nearPlane"), NEAR_PLANE);
 	glUniform1f(glGetUniformLocation(shader.program, "farPlane"), FAR_PLANE);
