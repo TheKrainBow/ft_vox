@@ -1,6 +1,7 @@
 [next]
 
 Fixes
+• Softened daytime shadows and fixed streaks of sunlight leaking through corners where walls meet roofs.
 • Wall coral fans no longer appear as fire or Nether portals underwater.
 
 Torches

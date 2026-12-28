@@ -1,5 +1,6 @@
 #version 430 core
 #include "weather_light.glsl"
+#include "local_shadow.glsl"
 #include "lighting.glsl"
 flat out vec3 light;
 layout(location=0) in vec4 centerSize;

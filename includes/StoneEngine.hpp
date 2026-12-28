@@ -581,6 +581,11 @@ class StoneEngine {
 		void renderCloudShadow();
 		float cloudDistanceBlocks() const;
 		void updateRoofMap();
+		// Full-resolution blocks around the eye, for shadows thinner than a map texel.
+		GLuint _localShadowTex = 0;
+		glm::ivec3 _localShadowCorner{0};
+		bool _localShadowDirty = true;
+		void updateLocalShadows();
 		void renderPrecipitation();
 		void renderWorldBorder();
 		void updateLightning();

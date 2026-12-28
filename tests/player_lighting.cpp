@@ -172,6 +172,54 @@ void main() {
 	const float surfaceShade = render(0,false,true,0.40f);
 	require(surfaceShade > dark+0.02f && surfaceShade < sun,
 		"Surface shadows must receive gentle sky fill while caves remain dark");
+	// One-block wall at x=4 and roof at y=9, with air at their shared
+	// diagonal. Force the coarse map to miss both, even at the exact seam.
+	GLuint blocks;
+	glGenTextures(1, &blocks);
+	glActiveTexture(GL_TEXTURE14);
+	glBindTexture(GL_TEXTURE_3D, blocks);
+	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	std::array<unsigned char, 16*16*32> cells;
+	cells.fill(32);
+	for (int y = 0; y <= 9; ++y) {
+		if (y < 9) cells[(y*16+3)*16+4] = 0;
+		for (int x = 5; x <= 10; ++x) cells[(y*16+3)*16+x] = 9-y;
+	}
+	glTexImage3D(GL_TEXTURE_3D, 0, GL_R8UI, 16, 16, 32, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, cells.data());
+	glUniform1i(loc("localShadows"), 1);
+	glUniform3f(loc("sunDir"), -1, 1, 0);
+	glUniform3f(loc("localShadowCorner"), -5.5f, -8.499f, -3.5f);
+	const float covered = render(0,false,true);
+	require(covered > sun*0.2f && covered < surfaceShade, "Covered blocks need soft indirect daylight");
+	for (int row = 0; row < 3; ++row)
+	for (float offset : {-0.1f, 0.f, 0.1f}) {
+		glUniform3f(loc("localShadowCorner"), -5.5f-row-offset, -8.499f+row, -3.5f);
+		require(render(0,false,false) == covered, "Sun leaked through the wall/roof seam");
+		require(render(0,false,true,0.40f) == covered, "Raised sky probe leaked through a thin roof");
+	}
+	require(std::abs(render(0,true,false) - covered - 0.1f) < 0.0001f, "Roof suppressed player light");
+	glUniform1i(loc("shadowsEnabled"), 0);
+	require(render(0,false,false) > dark+0.02f, "Local shadows stayed on with shadows disabled");
+	glUniform1i(loc("shadowsEnabled"), 1);
+	glUniform3f(loc("sunDir"), 1, 1, 0);
+	glUniform3f(loc("localShadowCorner"), -10.5f, -7.5f, -3.5f);
+	require(render(0,false,false) > covered+0.02f, "Roof blocked sunlight through an open side");
+	glUniform3f(loc("sunDir"), 0, 1, 0);
+	glUniform3f(loc("localShadowCorner"), -11.5f, -7.5f, -3.5f);
+	require(render(0,false,false) == sun, "Open column lost sunlight");
+	require(render(0,false,true,0.40f) == surfaceShade, "Open column lost sky fill");
+	// A deep ceiling also covers the raised probe, unlike the thin roof.
+	glUniform3f(loc("localShadowCorner"), -5.5f, -8.499f, -3.5f);
+	glUniform1i(loc("timeValue"), 0);
+	require(render(0,false,true) == dark, "Covered blocks retained daylight at night");
+	glUniform1i(loc("timeValue"), 64200);
+	glActiveTexture(GL_TEXTURE14);
+	std::fill(cells.begin()+9*16*16, cells.end(), 0);
+	glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, 16, 16, 32, GL_RED_INTEGER, GL_UNSIGNED_BYTE, cells.data());
+	require(render(0,false,true) == dark, "Deep cave received surface daylight");
+	glUniform1i(loc("localShadows"), 0);
+	glDeleteTextures(1, &blocks);
 	const float peak = render(0, true, true);
 	require(std::abs((peak - dark) - 0.1f) < 0.0001f,
 		"Peak player intensity must be half a unit of texture brightness");

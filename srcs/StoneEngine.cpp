@@ -1284,6 +1284,7 @@ StoneEngine::~StoneEngine()
 	glDeleteVertexArrays(1, &_breakVAO);
 	glDeleteBuffers(1, &_breakVBO);
 	glDeleteFramebuffers(1, &_previewFbo);
+	glDeleteTextures(1, &_localShadowTex);
 	glDeleteTextures(1, &_previewTex);
 	glDeleteRenderbuffers(1, &_previewDepth);
 
@@ -3118,6 +3119,10 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glUniform1i(glGetUniformLocation(program, "playerLightEnabled"), playerLightEnabled ? 1 : 0);
 	glUniform1f(glGetUniformLocation(program, "netherAmbient"), settingsFor(_world->dimension).ambient);
 	glUniform1i(glGetUniformLocation(program, "shadowsEnabled"), _settings.shadows && !_world->inNether());
+	const glm::vec3 corner = glm::vec3(_localShadowCorner) - _renderOrigin;
+	glUniform3fv(glGetUniformLocation(program, "localShadowCorner"), 1, glm::value_ptr(corner));
+	glUniform1i(glGetUniformLocation(program, "localShadows"), !_drawingExit && _localShadowTex != 0);
+	glBindTextureUnit(14, _localShadowTex);
 	glUniform1i(glGetUniformLocation(program, "fullBright"), fullBright ? 1 : 0);
 	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lights.mask);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,13,_lights.cells);
@@ -3233,6 +3238,39 @@ void StoneEngine::activateRenderShader()
 	glFrontFace(GL_CCW);
 }
 
+// Keep at least half a chunk on each side of the eye. Reuse the snapshot
+// until the nearest chunk corner changes or nearby shadow casters change.
+void StoneEngine::updateLocalShadows()
+{
+	constexpr int n = 2 * CHUNK_SIZE;
+	const glm::ivec3 first = glm::ivec3(glm::floor(_world->camera.getWorldPosition() / double(CHUNK_SIZE) + 0.5)) - 1;
+	if (!_localShadowDirty && _localShadowCorner == first * CHUNK_SIZE) return;
+	_localShadowDirty = false;
+	_localShadowCorner = first * CHUNK_SIZE;
+	std::vector<uint8_t> cells(n * n * n, AIR);
+	for (int y = 0; y < 2; ++y)
+	for (int z = 0; z < 2; ++z)
+	for (int x = 0; x < 2; ++x) {
+		glm::ivec3 pos = first + glm::ivec3(x, y, z);
+		if (SubChunk *layer = _world->chunkMgr.loader().getSubChunk(pos))
+			layer->copyRows(cells.data() + CHUNK_SIZE * ((y * n + z) * n + x), n);
+	}
+	// In X,Z,Y order, store zero for a full blocker and the distance to
+	// the next one above otherwise. The sky fill probes twelve blocks up.
+	for (int i = n*n*n - 1; i >= 0; --i) {
+		const char block = cells[i];
+		const int above = i < n*n*(n-1) ? cells[i+n*n] : n;
+		cells[i] = isTransparent(block) || block == SNOW_LAYER ? above + 1 : 0;
+	}
+	if (!_localShadowTex) {
+		glCreateTextures(GL_TEXTURE_3D, 1, &_localShadowTex);
+		glTextureStorage3D(_localShadowTex, 1, GL_R8UI, n, n, n);
+		glTextureParameteri(_localShadowTex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTextureParameteri(_localShadowTex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	}
+	glTextureSubImage3D(_localShadowTex, 0, 0, 0, 0, n, n, n, GL_RED_INTEGER, GL_UNSIGNED_BYTE, cells.data());
+}
+
 void StoneEngine::renderShadowMap(World &world, glm::vec3 origin)
 {
 	// New world meshes are swapped in only here, so the shadow map and the frame
@@ -3335,6 +3373,15 @@ void StoneEngine::renderShadowMap(World &world, glm::vec3 origin)
 		lastRevealShadowMs = nowMs;
 	}
 	world.chunkMgr.takeShadowDirty(dirtyColumns, dirtyAll);
+	if (!inited || dirtyAll) _localShadowDirty = true;
+	const glm::ivec2 firstColumn = glm::ivec2(_localShadowCorner.x, _localShadowCorner.z) / CHUNK_SIZE;
+	for (const glm::ivec2 &column : dirtyColumns) {
+		const glm::ivec2 offset = column - firstColumn;
+		if (offset.x >= 0 && offset.x < 2 && offset.y >= 0 && offset.y < 2) {
+			_localShadowDirty = true;
+			break;
+		}
+	}
 
 	// The displayed map and the one being built can straddle a render origin change.
 	// Keep each relative to its own center, even during partial redraws.
@@ -4546,6 +4593,7 @@ void StoneEngine::display()
 	else _world->chunkMgr.updateDrawData();
 	if (!_world->inNether() && _settings.shadows)
 	{
+		updateLocalShadows();
 		static const std::vector<Entity> none;
 		_entityRenderer.renderShadows(_menuWorld ? none : _world->entities,
 			_renderEye, _renderOrigin, computeSunDirection(_world->timeValue));

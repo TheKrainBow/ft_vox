@@ -1,6 +1,7 @@
 #version 430 core
 
 #include "weather_light.glsl"
+#include "local_shadow.glsl"
 #include "lighting.glsl"
 
 uniform mat4 view;
