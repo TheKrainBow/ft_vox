@@ -327,6 +327,11 @@ class StoneEngine {
 		// the roof map: the top solid or liquid block + 1 of each column, wrapped every
 		// ROOF_SIZE blocks, rescanned ROOF_ROWS_PER_FRAME rows a frame.
 		static constexpr int ROOF_SIZE = 64, ROOF_ROWS_PER_FRAME = 4;
+		float _loadedDistance = 0;
+		GLuint _particleProgram = 0, _particleVao = 0, _particleBuffer = 0;
+		particles::Material particleMaterial(char block, glm::ivec3 cell);
+		void updateParticles(float dt);
+		void renderParticles();
 		GLuint _precipProgram = 0, _emptyVao = 0, _roofTex = 0;
 		GLuint _borderProgram = 0;
 		GLuint _moonProgram = 0; // moon.frag on sun.vert's billboard: phases, maria

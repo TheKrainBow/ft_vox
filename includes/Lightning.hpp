@@ -281,7 +281,6 @@ struct Particle {
 	glm::vec3 position, velocity;
 	float age = 0.0f, life = 1.0f;
 	bool smoke = false;
-	bool portal = false;
 };
 
 struct Mark {
@@ -313,7 +312,7 @@ inline void stepParticles(std::vector<Particle> &particles, float dt)
 {
 	for (Particle &p : particles) {
 		p.age += dt;
-		if (p.smoke || p.portal)
+		if (p.smoke)
 			p.velocity *= std::exp(-dt / 2.0f);
 		else
 			p.velocity.y -= 20.0f * dt;

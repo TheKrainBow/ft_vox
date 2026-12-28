@@ -2,6 +2,7 @@
 
 #include "Weather.hpp"
 #include "Lightning.hpp"
+#include "Particles.hpp"
 
 #include "Camera.hpp"
 #include "Entity.hpp"
@@ -81,6 +82,7 @@ public:
 	// Drawn entities. [0] is the local player, copied from the camera each frame
 	// (StoneEngine::updatePlayerEntity); remote players and mobs come after it.
 	std::vector<Entity> entities{Entity{}};
+	particles::Manager particles;
 	std::vector<net::FallingBlocks::Instance> fallingBlocks;
 	std::vector<net::ItemDrops::Instance> drops;
 	double dropSnapshotTime = 0;

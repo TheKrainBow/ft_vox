@@ -62,6 +62,7 @@ struct ClientSettings {
 	int clouds = 2; // 0 off, 1 low (flat layer), 2 fast, 3 fancy, 4 ultra
 	bool volumetricFog = true; // ground and valley fog in the cloud raymarch
 	bool cloudShadows = true;
+	int particles = 0; // Full, Reduced, Minimal
 	bool precipitation = true; // rain and snow particles
 	bool cloudSimulation = true; // fog flowing downhill
 	static constexpr int MAX_CLOUD_DISTANCE = 64; // chunks: the weather map's half width (2048 blocks)
@@ -80,7 +81,7 @@ struct ClientSettings {
 			&& micThreshold == o.micThreshold && microphone == o.microphone && shadows == o.shadows
 			&& godRays == o.godRays && fog == o.fog && ssao == o.ssao && waterEffects == o.waterEffects
 			&& foliageSway == o.foliageSway && riseAnimation == o.riseAnimation && msaa == o.msaa
-			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && precipitation == o.precipitation && cloudSimulation == o.cloudSimulation && cloudDistance == o.cloudDistance;
+			&& sendDebugLogs == o.sendDebugLogs && physicalSky == o.physicalSky && clouds == o.clouds && volumetricFog == o.volumetricFog && cloudShadows == o.cloudShadows && particles == o.particles && precipitation == o.precipitation && cloudSimulation == o.cloudSimulation && cloudDistance == o.cloudDistance;
 	}
 	bool operator!=(const ClientSettings &o) const { return !(*this == o); }
 
@@ -138,6 +139,7 @@ struct ClientSettings {
 			else if (key == "clouds") readInt(value, clouds, 0, 4);
 			else if (key == "volumetricFog") readBool(value, volumetricFog);
 			else if (key == "cloudShadows") readBool(value, cloudShadows);
+			else if (key == "particles") readInt(value, particles, 0, 2);
 			else if (key == "precipitation") readBool(value, precipitation);
 			else if (key == "cloudSimulation") readBool(value, cloudSimulation);
 			else if (key == "cloudDistance") readInt(value, cloudDistance, 0, MAX_CLOUD_DISTANCE);
@@ -191,6 +193,7 @@ struct ClientSettings {
 			<< "clouds=" << clouds << "\n"
 			<< "volumetricFog=" << volumetricFog << "\n"
 			<< "cloudShadows=" << cloudShadows << "\n"
+			<< "particles=" << particles << "\n"
 			<< "precipitation=" << precipitation << "\n"
 			<< "cloudSimulation=" << cloudSimulation << "\n"
 			<< "cloudDistance=" << cloudDistance << "\n"

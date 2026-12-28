@@ -155,6 +155,7 @@ void Player::updateStance()
 
 std::optional<glm::dvec3> Player::updatePlayerStates()
 {
+	_descentSpeed = 0;
 	updateStance();
 	dvec3 worldPos = eyePosition();
 	updateWaterImmersion();
@@ -471,6 +472,7 @@ bool Player::updateFalling(float blockHeight)
 		_fallSpeed = 0.0f;
 		return false;
 	}
+	_descentSpeed = std::max(0.f,-_fallSpeed * LEGACY_MOVE_SCALE * scale);
 	const bool landed = _falling && next.y <= ground + EPS && _fallSpeed <= 0.0f;
 	if (landed) {
 		next.y = ground;

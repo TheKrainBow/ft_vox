@@ -55,6 +55,7 @@ int main()
 	testControls();
 	// Round trip keeps every value.
 	ClientSettings a;
+	a.particles = 2;
 	a.fovEffects = 0.5f; a.sneakFov = 0.98f;
 	a.renderDistance = 41; a.fov = 95.5f; a.fullscreen = false; a.vsync = true;
 	a.lod = false; a.lodDistance = 8; a.mouseSensitivity = 0.25f; a.shadows = false; a.godRays = false; a.fog = false; a.ssao = false;

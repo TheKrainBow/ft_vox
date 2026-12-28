@@ -122,6 +122,7 @@ struct PlayerHitboxTest {
 				const auto contact = steps.update(e, double(i) / fps, blockAt);
 				if (e.landing) {
 					assert(e.landing->y == 31 && e.position.y > 31 + EPS);
+					assert(p.descentSpeed()>5.f); // still available after the next jump
 					assert(contact.surface == STONE && contact.drop > 0.5f);
 					++landings;
 					camera.rotate(180, 0, 1.0); // keep sprinting inside the test room

@@ -44,6 +44,7 @@ private:
 	float _moveSpeed;
 	float _rotationSpeed;
 	float _fallSpeed = 0.0f;
+	float _descentSpeed = 0.0f; // blocks/s before the landing clamp, for visual effects
 	glm::vec3 _waterCurrent{0.0f};
 	glm::vec3 _currentVelocity{0.0f};
 	float _deltaTime = 0.0f;
@@ -92,6 +93,8 @@ public:
 	void keyAction(int key, int scancode, int action, int mods);
 	bool tryMoveStepwise(const glm::vec3 &moveVec, float stepSize);
 	bool isSprinting() const;
+	float descentSpeed() const { return _descentSpeed; }
+	bool grounded() const { return _gravity && !_falling && !_jumping && !_swimming && !_climbing; }
 	movedir movementDirection() const { return _playerDir; }
 	bool hasGravity() const { return _gravity; }
 	bool isSwimming() const { return _gravity && _swimming; }

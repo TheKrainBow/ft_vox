@@ -1,6 +1,12 @@
 [next]
 
 Graphics
+• Mining and breaking blocks scatter textured fragments. Sprinting kicks up dust, and falling sand and gravel leave trails.
+• Faster landings send up more dust, water droplets or lava sparks, up to a limit.
+• Wisps of wind streak past you during sprint flight.
+• Look for bubbles, splashes, dripping water, sparks and gently fading smoke and steam. Purple motes drift out from both sides of Nether portals.
+• Fixed smoke and portal particles blinking in and out, even with the camera still. Purple motes now drift around the portal frame without passing through it.
+• Choose Full, Reduced or Minimal particles in Settings > Shaders.
 • Nearby corners and crevices now have soft shadows. Toggle Ambient occlusion (SSAO) in Settings > Shaders.
 
 [v1.13.0]

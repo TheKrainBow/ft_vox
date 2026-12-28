@@ -49,6 +49,7 @@ GLEW_LIB		=	lib64/libGLEW.a
 SRC_NAME	=	stb_truetype.cpp		\
 				main.cpp				\
 				StoneEngine.cpp			\
+				Particles.cpp			\
 				World.cpp				\
 				MouseCapture.cpp			\
 				Camera.cpp				\
@@ -476,6 +477,8 @@ bench-generation: $(filter-out $(OBJ_PATH)main.o,$(OBJ))
 test-player-light:
 	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes tests/player_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-player-light-test
 	/tmp/ft_vox-player-light-test
+	$(call expand_glsl,shaders/render/particles.vert,/tmp/ft_vox-particles.vert)
+	glslangValidator -l /tmp/ft_vox-particles.vert shaders/render/particles.frag
 	$(call expand_glsl,shaders/render/terrain.frag,/tmp/ft_vox-terrain.frag)
 	glslangValidator -l shaders/render/terrain.vert /tmp/ft_vox-terrain.frag
 	$(call expand_glsl,shaders/render/alpha.frag,/tmp/ft_vox-alpha.frag)
@@ -922,3 +925,10 @@ test-dimensions: $(filter-out $(OBJ_PATH)server_main.o, $(SERVER_OBJ))
 	$(CC) $(CFLAGS) $(INCLUDES) tests/dimensions.cpp $^ -o /tmp/ft_vox-dimensions-test -pthread
 	timeout 60s /tmp/ft_vox-dimensions-test
 test: test-dimensions
+
+.PHONY: test-particles
+test-particles: $(OBJ_PATH)Particles.o
+	$(CC) $(CFLAGS) $(INCLUDES) tests/particles.cpp $^ -o /tmp/ft_vox-particles-test
+	/tmp/ft_vox-particles-test
+
+test: test-particles

@@ -1,3 +1,4 @@
+#include "BlockMaterial.hpp"
 #include "StoneEngine.hpp"
 #include "Placement.hpp"
 #include "PlayerFootprint.hpp"
@@ -489,6 +490,7 @@ void StoneEngine::swapRealms(glm::dvec3 feet, int turn, float yaw)
 	next.remotes = {};
 	next.drops.clear();
 	next.fallingBlocks.clear();
+	next.particles.reset();
 	next.chunkMgr.setRiseAnimation(_settings.riseAnimation);
 	next.chunkMgr.setLodDistance(_settings.lod ? _settings.lodDistance : 0);
 	next.chunkMgr.setSimulationDistance(_settings.simulationDistance);
@@ -927,9 +929,7 @@ void StoneEngine::pollServer()
 		{
 			const glm::vec3 at = vec3(hiss.x,hiss.y,hiss.z)+.5f;
 			_audio.extinguish(at);
-			if (_world->inNether() && _world->strikeParticles.size()<lightning::MAX_PARTICLES)
-				for (int i=-1; i<=1; ++i)
-					_world->strikeParticles.push_back({at,{.5f*i,1.5f,-.2f*i},0,.65f,true});
+			_world->particles.steam({hiss.x,hiss.y,hiss.z});
 		}
 		else if (type == net::Msg::ItemDrops && net::decode(payload, drops))
 		{
@@ -943,6 +943,13 @@ void StoneEngine::pollServer()
 		else if (type == net::Msg::FallingBlocks && net::decode(payload, falling))
 		{
 			if (falling.first) {
+				// The last clipped segment ends exactly at the landing voxel.
+				for (auto &b : _world->fallingBlocks) {
+					if (b.y != std::floor(b.y)) continue;
+					ivec3 p(b.x,int(b.y),b.z);
+					if (_world->chunkMgr.getBlock(LeafDecay::column(p),p)==char(b.block))
+						_world->particles.falling(dvec3(p)+dvec3(.5,0,.5),char(b.block),true);
+				}
 				_world->fallingBlocks.clear();
 				_world->fallingSnapshotTime = glfwGetTime();
 			}
@@ -965,6 +972,19 @@ void StoneEngine::pollServer()
 					const ivec3 p{edits.x * CHUNK_SIZE + cell.x, cell.y, edits.z * CHUNK_SIZE + cell.z};
 					const BlockType block = BlockType(cell.block), before = _world->chunkMgr.getBlock({edits.x, edits.z}, p);
 					_world->chunkMgr.applyServerEdit({edits.x, edits.z}, p, block);
+					if (before != block && (block==AIR || (isFlower(before) && isWater(block))) &&
+						distance(dvec3(p),_world->camera.getWorldPosition())<33) {
+						const ivec3 below = p-ivec3(0,1,0);
+						if (affectedByGravity(before) && playerPassable(_world->chunkMgr.getBlock({edits.x, edits.z},below)))
+							_world->particles.falling(dvec3(p)+dvec3(.5,0,.5),before,false);
+						else _world->particles.destroy(p,particleMaterial(before,p));
+						if (block==AIR && !playerPassable(before)) {
+							ivec3 above = p+ivec3(0,1,0);
+							char loose = _world->chunkMgr.getBlock({edits.x, edits.z},above);
+							if (affectedByGravity(loose))
+								_world->particles.falling(dvec3(above)+dvec3(.5,0,.5),loose,false);
+						}
+					}
 					// Others' breaks and places (ours already changed the block); liquids flowing make no sound.
 					if (before != block && !(isFurnace(before) && isFurnace(block)) && !isLiquid(block) && !(block == AIR && isLiquid(before)))
 					{
@@ -1228,6 +1248,9 @@ StoneEngine::~StoneEngine()
 	glDeleteProgram(sunShaderProgram);
 	if (shadowShaderProgram) glDeleteProgram(shadowShaderProgram);
 	glDeleteProgram(flowerProgram);
+	glDeleteProgram(_particleProgram);
+	glDeleteVertexArrays(1,&_particleVao);
+	glDeleteBuffers(1,&_particleBuffer);
 	glDeleteProgram(_oreProgram);
 	glDeleteProgram(_borderProgram);
 	glDeleteVertexArrays(1, &_emptyVao);
@@ -2039,6 +2062,16 @@ void StoneEngine::initFboShaders()
 	initCloudNoise();
 	initCloudTarget();
 	_borderProgram = createShaderProgram("shaders/render/border.vert", "shaders/render/border.frag");
+	_particleProgram = createShaderProgram("shaders/render/particles.vert","shaders/render/particles.frag");
+	glCreateBuffers(1,&_particleBuffer);
+	glCreateVertexArrays(1,&_particleVao);
+	glVertexArrayVertexBuffer(_particleVao,0,_particleBuffer,0,sizeof(particles::Instance));
+	for (GLuint i=0; i<3; ++i) {
+		glEnableVertexArrayAttrib(_particleVao,i);
+		glVertexArrayAttribFormat(_particleVao,i,4,GL_FLOAT,GL_FALSE,i*sizeof(vec4));
+		glVertexArrayAttribBinding(_particleVao,i,0);
+	}
+	glVertexArrayBindingDivisor(_particleVao,0,1);
 	_precipProgram = createShaderProgram("shaders/render/precipitation.vert", "shaders/render/precipitation.frag");
 	_moonProgram = createShaderProgram("shaders/render/sun.vert", "shaders/render/moon.frag");
 	_boltProgram = createShaderProgram("shaders/render/lightning.vert", "shaders/render/lightning.frag");
@@ -2757,6 +2790,8 @@ void StoneEngine::drawSettings()
 				selected = i;
 		if (_ui.dropdown("settings.msaa", "MSAA", selected, names, right, row(3), colW, rowH))
 			p.msaa = samples[selected];
+		static const std::vector<std::string> levels{"Full","Reduced","Minimal"};
+		_ui.dropdown("settings.particles","Particles",p.particles,levels,left,row(4),colW,rowH);
 	}
 	else if (_settingsTab == TAB_SKY)
 	{
@@ -4081,59 +4116,6 @@ void StoneEngine::rebuildVisibleFlowersVBO()
 	glBufferData(GL_ARRAY_BUFFER, buffer.size() * sizeof(Packed), buffer.data(), GL_DYNAMIC_DRAW);
 }
 
-// Index zero is empty. Solid materials share the terrain atlas, with
-// separate codes for animated emissive cells.
-static uint8_t portalMaterial(char b)
-{
-	if (b == FIRE) return 242;
-	if (isLava(b)) return 240;
-	if (isWater(b)) return 241;
-	if (b == AIR || isFlower(b) || isPortal(b)) return 0;
-	if (isAcaciaLog(b)) return blockTextureLayer(T_SAVANNAH_SIDE)+1;
-	if (isFurnace(b)) return blockTextureLayer(isLitFurnace(b) ? T_LIT_FURNACE : T_FURNACE)+1;
-	switch (b) {
-#define MATERIAL(id, tex) case id: return blockTextureLayer(T_##tex)+1
-		MATERIAL(NETHERRACK,NETHERRACK);
-		MATERIAL(QUARTZ_ORE,QUARTZ_ORE);
-		MATERIAL(QUARTZ_BLOCK,QUARTZ_BLOCK);
-		MATERIAL(NETHER_BRICKS,NETHER_BRICKS);
-		MATERIAL(GLOWSTONE,GLOWSTONE);
-		MATERIAL(SOUL_SAND,SOUL_SAND);
-		MATERIAL(OBSIDIAN,OBSIDIAN);
-		MATERIAL(DIRT,DIRT);
-		MATERIAL(GRASS,GRASS_SIDE);
-		MATERIAL(SAND,SAND);
-		MATERIAL(GRAVEL,GRAVEL);
-		MATERIAL(SANDSTONE,SANDSTONE);
-		MATERIAL(COBBLE,COBBLE);
-		MATERIAL(BEDROCK,BEDROCK);
-		MATERIAL(SNOW,SNOW);
-		MATERIAL(ICE,ICE);
-		MATERIAL(PACKED_ICE,PACKED_ICE);
-		MATERIAL(BLUE_ICE,BLUE_ICE);
-		MATERIAL(CLAY,CLAY);
-		MATERIAL(GLASS,GLASS);
-		MATERIAL(SPRUCE_LOG,LOG_SIDE);
-		MATERIAL(OAK_LOG,OAK_LOG_SIDE);
-		MATERIAL(JUNGLE_LOG,JUNGLE_SIDE);
-		MATERIAL(LEAF,LEAF);
-		MATERIAL(JUNGLE_LEAF,JUNGLE_LEAF);
-		MATERIAL(SAVANNAH_LEAF,SAVANNAH_LEAF);
-		MATERIAL(CACTUS,CACTUS_SIDE);
-		MATERIAL(PLANKS,PLANKS);
-		MATERIAL(SPRUCE_PLANKS,SPRUCE_PLANKS);
-		MATERIAL(JUNGLE_PLANKS,JUNGLE_PLANKS);
-		MATERIAL(ACACIA_PLANKS,ACACIA_PLANKS);
-		MATERIAL(CRAFTING_TABLE,CRAFTING_SIDE);
-		MATERIAL(COAL_ORE,COAL_ORE);
-		MATERIAL(IRON_ORE,IRON_ORE);
-		MATERIAL(GOLD_ORE,GOLD_ORE);
-		MATERIAL(DIAMOND_ORE,DIAMOND_ORE);
-#undef MATERIAL
-		default: return blockTextureLayer(T_STONE)+1;
-	}
-}
-
 void StoneEngine::uploadPortal(net::PortalView &view)
 {
 	using View = net::PortalView;
@@ -4645,6 +4627,8 @@ void StoneEngine::display()
 	if (!showTriangleMesh && !_menuWorld) renderWorldBorder();
 	if (env.sky && _settings.precipitation && !showTriangleMesh && !_menuWorld)
 		renderPrecipitation();
+	if (!showTriangleMesh && !_menuWorld) renderParticles();
+	perf::mark("particles");
 	if ((!_world->bolts.empty() || !_world->strikeParticles.empty() || !_world->scorchMarks.empty()) && !showTriangleMesh)
 	{
 		renderLightning();
@@ -5050,8 +5034,8 @@ void StoneEngine::postProcessFog()
 	setLightingUniforms(shader.program);
 
 
-	glUniform1f(glGetUniformLocation(shader.program, "loadedDistance"),
-		_world->chunkMgr.furthestLoadedDistance(_viewPos));
+	_loadedDistance = _world->chunkMgr.furthestLoadedDistance(_viewPos);
+	glUniform1f(glGetUniformLocation(shader.program, "loadedDistance"),_loadedDistance);
 	const glm::mat4 inverseProjection = glm::inverse(projectionMatrix);
 	glUniformMatrix4fv(glGetUniformLocation(shader.program, "inverseProjection"),
 		1, GL_FALSE, glm::value_ptr(inverseProjection));
@@ -5982,6 +5966,171 @@ void StoneEngine::renderWorldBorder()
 	glDepthMask(GL_TRUE);
 }
 
+particles::Material StoneEngine::particleMaterial(char b, ivec3 cell)
+{
+	particles::Material mat{b};
+	if (b == GRASS) {
+		const ivec2 column(cell.x, cell.z);
+		auto biome = _world->noise.getBiome(column, _world->noise.getHeight(column));
+		mat.dry = biome == SAVANNAH;
+		mat.jungle = biome == JUNGLE;
+	} else if (isFlower(b)) {
+		int layer = plantLayer(b,cell);
+		if (layer >= 0) mat.plant = layer & 511;
+	}
+	return mat;
+}
+
+static char particleBlock(void *world, ivec3 p)
+{
+	return static_cast<World *>(world)->chunkMgr.getBlock(LeafDecay::column(p),p);
+}
+
+void StoneEngine::updateParticles(float dt)
+{
+	auto &world = *_world;
+	auto &fx = world.particles;
+	const dvec3 eye = dvec3(_renderOrigin)+dvec3(_renderEye);
+	fx.configure(eye,_settings.particles);
+	dt = std::min(dt,.1f);
+	fx.step(dt,&world,particleBlock);
+	auto block = [&](ivec3 cell) { return particleBlock(&world,cell); };
+	auto &player = world.player;
+	auto landing = world.entities[0].landing;
+	const dvec3 feet = player.position();
+	particles::Material ground{AIR};
+	if (landing || (player.grounded() && player.isSprinting())) {
+		const dvec3 at = landing.value_or(feet);
+		const PlayerFootprint bounds(at);
+		const int y = int(std::floor(at.y-.01));
+		for (int x=bounds.x0; x<=bounds.x1 && !ground.block; ++x)
+			for (int z=bounds.z0; z<=bounds.z1 && !ground.block; ++z) {
+				ivec3 p(x,y,z);
+				char b = block(p);
+				if (!playerPassable(b)) ground = particleMaterial(b,p);
+			}
+	}
+	// Sample the surface only on entry. The swim threshold is deeper than
+	// first contact, and the player may have crossed a cell during this step.
+	char liquid = block(ivec3(floor(feet)));
+	float depth = 0;
+	if (!isLiquid(liquid)) liquid = AIR;
+	else if (!fx.inLiquid()) {
+		auto contact = player.immersionAt(feet);
+		if (!contact.immersed()) liquid = AIR;
+		else depth = float(contact.surfaceHeight-feet.y);
+	}
+	fx.move(dt,{feet,landing,player.hasGravity(),player.grounded(),player.isSprinting(),player.isSwimming(),
+		depth,player.isSprintFlying() && !_viewImmersion.immersed(),player.descentSpeed()},ground,liquid);
+	fx.mine(dt,_breakTarget,_breakTarget ? particleMaterial(_breakTargetBlock,*_breakTarget) : particles::Material{AIR},
+		world.camera.getWorldPosition(),world.camera.getDirection());
+	if (!fx.ambientTick(dt)) return;
+
+	// The lighting worker already indexes exposed surfaces. Keep separate
+	// reservoirs for lava and fixtures, bounding block reads even near large lakes.
+	if (world.uploadedLavaGrid) {
+		struct Samples {
+			std::array<ivec3,48> cells;
+			int seen = 0;
+			void add(ivec3 cell, particles::Manager &fx) {
+				int i = seen < int(cells.size()) ? seen : int(fx.random()*(seen+1));
+				++seen;
+				if (i<int(cells.size())) cells[i] = cell;
+			}
+			int count() const { return std::min(seen,int(cells.size())); }
+		} lava, fixtures;
+		for (const auto &e : world.uploadedLavaGrid->emitters) {
+			dvec3 pos(e[0],e[1],e[2]);
+			dvec3 delta = pos-eye;
+			if (e[3]>0 || dot(delta,delta)>28*28 || fract(pos.x)!=.5 || fract(pos.z)!=.5) continue;
+			// Centered lights are fire, portals, glowstone or furnace openings.
+			// Upward liquid faces lie just above the source voxel's base.
+			if (e[3]<0 || fract(pos.y)==.5) fixtures.add(ivec3(floor(pos)),fx);
+			else lava.add(ivec3(floor(pos-dvec3(0,.01,0))),fx);
+		}
+		for (int i=0; i<fixtures.count(); ++i) {
+			const auto cell = fixtures.cells[i];
+			fx.source(cell,block(cell),world.inNether());
+		}
+		for (int i=0; i<lava.count(); ++i) {
+			const auto cell = lava.cells[i];
+			char b = block(cell);
+			if (isLava(b) && block(cell+ivec3(0,1,0))==AIR) fx.source(cell,b,world.inNether());
+		}
+	}
+	const float fraction = world.fallingFraction(glfwGetTime());
+	for (const auto &b : world.fallingBlocks) {
+		dvec3 bottom(b.x+.5,mix(b.previousY,b.y,fraction),b.z+.5);
+		if (distance(bottom,eye)<28 && fx.random()<.66f) fx.falling(bottom,char(b.block),false);
+	}
+	if (world.inNether()) return;
+	// Stochastic ceiling probes, independent of render distance and frame rate.
+	for (int i=0; i<10; ++i) {
+		dvec3 p = eye + dvec3((fx.random()-.5)*14,fx.random()*6,(fx.random()-.5)*14);
+		ivec3 cell(floor(p));
+		if (isWater(block(cell+ivec3(0,1,0))) && !playerPassable(block(cell)) && block(cell-ivec3(0,1,0))==AIR)
+			fx.drip({p.x,cell.y-.04,p.z});
+	}
+	if (!_settings.precipitation || _roofHeights.empty()) return;
+	for (int i=0; i<16; ++i) {
+		dvec3 p = eye + dvec3((fx.random()-.5)*21,0,(fx.random()-.5)*21);
+		auto *r = weatherAt(vec3(p));
+		if (!r || r->precip==weather::Precip::SNOWS || fx.random()>=r->precipitation) continue;
+		auto wrap = [](double x) { return (int(std::floor(x))%ROOF_SIZE+ROOF_SIZE)%ROOF_SIZE; };
+		p.y = _roofHeights[wrap(p.z)*ROOF_SIZE+wrap(p.x)];
+		if (std::abs(p.y-eye.y)>14) continue;
+		char surface = block(ivec3(floor(p))-ivec3(0,1,0));
+		if (!surface || isLava(surface)) continue;
+		if (isWater(surface)) p.y += waterHeight(surface)/15.-1.;
+		fx.rain(p);
+	}
+}
+
+void StoneEngine::renderParticles()
+{
+	auto &fx = _world->particles;
+	if (!fx.size() || _viewImmersion.inLava) return;
+	const auto view = viewRotation();
+	auto &batch = fx.visible(view,projectionMatrix,windowHeight);
+	if (batch.empty()) return;
+	GLuint program = _particleProgram;
+	glBindFramebuffer(GL_FRAMEBUFFER,readFBO.fbo);
+	glViewport(0,0,windowWidth,windowHeight);
+	glUseProgram(program);
+	setLightingUniforms(program);
+	auto uniform = [&](const char *name) { return glGetUniformLocation(program,name); };
+	glUniform3fv(uniform("cameraPos"),1,value_ptr(_renderEye));
+	glUniform3f(uniform("lightColor"),1,.95f,.95f);
+	glUniformMatrix4fv(uniform("view"),1,GL_FALSE,value_ptr(view));
+	glUniformMatrix4fv(uniform("projection"),1,GL_FALSE,value_ptr(projectionMatrix));
+	glUniform1i(uniform("grassLayer"),flowerShortGrassLayer);
+	glUniform2f(uniform("viewportSize"),float(windowWidth),float(windowHeight));
+	const auto env = settingsFor(_world->dimension);
+	float far = _settings.fog ? _loadedDistance*(1-.7f*_weatherFog) : 0;
+	glUniform2f(uniform("fogRange"),env.sky ? far*.25f : env.fogStart,env.sky ? far : env.fogEnd);
+	glUniform1f(uniform("waterDensity"),_viewImmersion.underwater ? .035f : 0.f);
+	glBindTextureUnit(0,_textureManager.getTextureArray());
+	glBindTextureUnit(1,flowerTexture);
+	glBindTextureUnit(2,liquidLayers[0].depth);
+	glBindTextureUnit(3,liquidLayers[0].texture);
+	// Stream the sorted records as instanced vertex inputs. With the orphaned
+	// SSBO, queued draws on NVIDIA could see a later frame's records with
+	// their original instance count, dropping the nearest sprites in the batch.
+	glNamedBufferData(_particleBuffer,batch.size()*sizeof(particles::Instance),batch.data(),GL_STREAM_DRAW);
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_LESS);
+	glDepthMask(GL_FALSE);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+	glDisable(GL_CULL_FACE);
+	glBindVertexArray(_particleVao);
+	glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,GLsizei(batch.size()));
+	glBindVertexArray(0);
+	glDisable(GL_BLEND);
+	glDepthMask(GL_TRUE);
+	glCleanupTextureState();
+}
+
 // Rain and snow over the frame (readFBO, depth-tested against the scene).
 void StoneEngine::renderPrecipitation()
 {
@@ -6205,11 +6354,6 @@ void StoneEngine::renderLightning()
 	for (const lightning::Particle &p : _world->strikeParticles)
 	{
 		if (p.smoke) continue;
-		if (p.portal) {
-			quad(p.position-_viewPos,right*.045f,up*.045f,
-				glm::vec4(.55f,.09f,.95f,0)*(1-p.age/p.life),false);
-			continue;
-		}
 		// A streak along its motion, white-hot to orange as it cools.
 		const glm::vec3 a = p.position - _viewPos, c = a - p.velocity * 0.02f;
 		const glm::vec3 side = glm::cross(c - a, a);
@@ -7089,12 +7233,10 @@ void StoneEngine::updateAudio()
 				_audio.ambience("nether/portal",at,touching ? .36f : .19f);
 				_world->nextHum=now+.87;
 			}
-			_world->strikeParticles.push_back({at,{std::sin(float(now)*8),.6f,std::cos(float(now)*8)},0,1.2f,false,true});
 		}
 		if (heat && _rng()%4==0) {
 			auto at=glm::vec3(*heat)+glm::vec3(.5f,1.f,.5f);
 			_audio.ambience(hot==FIRE ? "nether/crackle" : "nether/bubbles",at,.25f);
-			_world->strikeParticles.push_back({at,{.3f,4.5f,-.2f},0,.43f,false});
 		}
 		if (_world->inNether() && now>=_world->nextRumble) {
 			_audio.ambience("nether/rumble",_viewPos-glm::vec3(6,5,4),.45f);
@@ -7196,6 +7338,7 @@ void StoneEngine::update()
 	// Get current time
 	end = std::chrono::steady_clock::now();
 	now = end;
+	const float particleDt = std::chrono::duration<float>(end-start).count();
 	delta = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 	start = end; // Reset start time for next frame
 	// The menu's background camera turns once every 2 minutes.
@@ -7276,6 +7419,8 @@ void StoneEngine::update()
 	perf::mark("biome");
 	updateBlockBreaking();
 	perf::mark("breaking");
+	if (!_menuWorld && _world->shown) updateParticles(particleDt);
+	perf::mark("particle-step");
 	display();
 }
 
@@ -7378,26 +7523,23 @@ void StoneEngine::breakTargetedBlock()
 	// Pre-fetch the block about to be deleted
 	glm::ivec3 peek;
 	BlockType toDelete = _world->chunkMgr.raycastHitFetch(origin, dir, 5.0f, peek);
-	// Remember the plant above its support for immediate sprite cleanup.
-	glm::ivec3 abovePeek = {peek.x, peek.y + 1, peek.z};
-	BlockType aboveBefore = AIR;
-	if (toDelete == DIRT || toDelete == GRASS || toDelete == SAND || toDelete == SNOW)
-	{
-		glm::ivec2 aboveChunkPos(
-			(int)std::floor((float)abovePeek.x / (float)CHUNK_SIZE),
-			(int)std::floor((float)abovePeek.z / (float)CHUNK_SIZE));
-		aboveBefore = _world->chunkMgr.getBlock(aboveChunkPos, abovePeek);
-	}
+	if (toDelete == AIR) return;
+	// Remember loose material and supported plants before the edit.
+	const glm::ivec3 abovePeek = peek + ivec3(0,1,0);
+	const BlockType aboveBefore = _world->chunkMgr.getBlock(LeafDecay::column(abovePeek), abovePeek);
 	// Delete the first solid block within 5 blocks of reach
 	bool deleted = _world->chunkMgr.raycastDeleteOne(origin, dir, 5.0f);
 	if (deleted)
 	{
 		_audio.blockBroken(peek, toDelete);
+		_world->particles.destroy(peek,particleMaterial(toDelete,peek));
+		if (affectedByGravity(aboveBefore)) _world->particles.falling(dvec3(abovePeek)+dvec3(.5,0,.5),aboveBefore,false);
 		if (isFlower(toDelete))
 		{
 			removeFlowerAtCell(peek);
 		}
-		if (isFlower(aboveBefore) && !isVine(aboveBefore))
+		if ((toDelete == DIRT || toDelete == GRASS || toDelete == SAND || toDelete == SNOW)
+			&& isFlower(aboveBefore) && !isVine(aboveBefore))
 		{
 			removeFlowerAtCell(abovePeek);
 		}

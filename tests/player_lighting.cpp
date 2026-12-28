@@ -3,6 +3,8 @@
 #include <GL/glcorearb.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include "LavaLighting.hpp"
 #include "TextureType.hpp"
@@ -239,8 +241,169 @@ void main() {
 	require(render(12,false,true) == 0.75f, "Transparent glass pixels must leave the background visible");
 	glUniform1i(loc("layer"), blockTextureLayer(T_LIT_FURNACE));
 	require(render(12,false,true) >= 1.0f, "Furnace flames stay bright inside a dark cave");
+	// Exercise the instanced attributes, cutout alpha, illumination and animated sprite masks.
+	std::string vert, frag;
+	require(loadShaderSource("shaders/render/particles.vert",vert) &&
+		loadShaderSource("shaders/render/particles.frag",frag), "Particle shaders missing");
+	GLuint particleProgram = glCreateProgram();
+	for (auto shader : {compile(GL_VERTEX_SHADER,vert),compile(GL_FRAGMENT_SHADER,frag)}) {
+		glAttachShader(particleProgram,shader);
+		glDeleteShader(shader);
+	}
+	glLinkProgram(particleProgram);
+	glGetProgramiv(particleProgram, GL_LINK_STATUS, &linked);
+	require(linked,"Particle link failed");
+	glUseProgram(particleProgram);
+	auto particleLoc = [&](const char *name) { return glGetUniformLocation(particleProgram,name); };
+	const float unit[] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+	glUniformMatrix4fv(particleLoc("projection"),1,GL_FALSE,unit);
+	glUniformMatrix4fv(particleLoc("view"),1,GL_FALSE,unit);
+	glUniform1i(particleLoc("shadowMap"),5);
+	glUniform2f(particleLoc("viewportSize"),64,64);
+	glUniform1i(particleLoc("fullBright"),1);
+	GLuint liquid[2];
+	glGenTextures(2,liquid);
+	for (int i=0; i<2; ++i) {
+		glActiveTexture(GL_TEXTURE2+i);
+		glBindTexture(GL_TEXTURE_2D,liquid[i]);
+		glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,1,1,0,GL_RGBA,GL_FLOAT,clear);
+		glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+	}
+	GLuint batch;
+	glGenBuffers(1,&batch);
+	glBindBuffer(GL_ARRAY_BUFFER,batch);
+	glBindVertexBuffer(0,batch,0,12*sizeof(float));
+	for (GLuint i=0; i<3; ++i) {
+		glEnableVertexAttribArray(i);
+		glVertexAttribFormat(i,4,GL_FLOAT,GL_FALSE,i*4*sizeof(float));
+		glVertexAttribBinding(i,0);
+	}
+	glVertexBindingDivisor(0,1);
+	auto particle = [&](int kind,int layer) {
+		const float data[] = {0,0,-.5f,1, float(kind),float(layer),0,0, .1f,1,float(kind==5),.5f};
+		glBufferData(GL_ARRAY_BUFFER,sizeof(data),data,GL_STREAM_DRAW);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,1);
+		glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,lastPixel);
+		require(glGetError()==GL_NO_ERROR,"Particle draw failed");
+		return lastPixel[0];
+	};
+	require(particle(0,0)==texel[0],"Fragment must sample its atlas layer");
+	require(particle(0,blockTextureLayer(T_GLASS))==.75f,"Transparent fragments must discard");
+	require(particle(2,0)==.75f,"Bubble centers must be clear");
+	glUniform1i(particleLoc("fullBright"),0);
+	glUniform1f(particleLoc("netherAmbient"),.1f);
+	glUniform2f(particleLoc("fogRange"),10,96);
+	require(particle(0,0)<.04f,"Fragments must receive Nether lighting");
+	require(particle(5,0)==1.f && lastPixel[1]>.8f,"Flame core must be golden");
+	glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1,1,GL_RGBA,GL_FLOAT,texel);
+	particle(5,0);
+	require(lastPixel[3]==0.f,"Opaque liquid must hide particles behind it");
+	glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1,1,GL_RGBA,GL_FLOAT,clear);
+	// Keep the quad still to isolate frame changes from motion. After fading
+	// begins no texel should become more opaque, including on animated masks.
+	glUniform1f(particleLoc("netherAmbient"),0);
+	constexpr int width = 64;
+	std::vector<float> prior(width*width,0), rgba(width*width*4);
+	for (int i=0; i<2; ++i) {
+		glActiveTexture(GL_TEXTURE2+i);
+		glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,width,width,0,GL_RGBA,GL_FLOAT,rgba.data());
+	}
+	glActiveTexture(GL_TEXTURE4);
+	glBindTexture(GL_TEXTURE_2D,output);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,width,width,0,GL_RGBA,GL_FLOAT,nullptr);
+	glViewport(0,0,width,width);
+	glClearColor(0,0,0,0);
+	// Keep many draws in flight. The last visible record moves to a different
+	// tile in each draw while the number of earlier, hidden records changes.
+	// Reading after every draw would hide reuse of a later batch's storage.
+	glClear(GL_COLOR_BUFFER_BIT);
+	glEnable(GL_SCISSOR_TEST);
+	std::array<float,12*64> records{};
+	for (int frame=0; frame<64; ++frame) {
+		int x = frame%8*8, y = frame/8*8;
+		glScissor(x,y,8,8);
+		int last = (frame/3*17)%64;
+		records.fill(0);
+		for (int i=0; i<last; ++i) records[i*12] = 3; // outside the view
+		const float marker[] = {(x+4)*2.f/width-1,(y+4)*2.f/width-1,-.5f,12.f/width,
+			frame%2 ? 11.f : 6.f,0,0,.2f, .4f,1,1,.5f};
+		std::copy_n(marker,12,records.data()+12*last);
+		glBufferData(GL_ARRAY_BUFFER,(last+1)*sizeof(marker),records.data(),GL_STREAM_DRAW);
+		glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,last+1);
+	}
+	glDisable(GL_SCISSOR_TEST);
+	glReadPixels(0,0,width,width,GL_RGBA,GL_FLOAT,rgba.data());
+	require(glGetError()==GL_NO_ERROR,"Queued particle draws failed");
+	for (int frame=0; frame<64; ++frame) {
+		int center = (frame/8*8+4)*width + frame%8*8+4;
+		float alpha = rgba[4*center+3];
+		require(alpha>.4f && (alpha>.7f)==bool(frame%2),"Particle batch lost or replaced in flight");
+	}
+	for (int kind=0; kind<=12; ++kind) {
+		for (int frame=0; frame<=20; ++frame) {
+			float age = .58f+.42f*frame/20;
+			const float data[] = {0,0,-.5f,1.5f,float(kind),float(kind==12),0,0,
+				age,1.f-frame/20.f,1,.5f};
+			glBufferData(GL_ARRAY_BUFFER,sizeof(data),data,GL_STREAM_DRAW);
+			glClear(GL_COLOR_BUFFER_BIT);
+			glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,1);
+			glReadPixels(0,0,width,width,GL_RGBA,GL_FLOAT,rgba.data());
+			require(glGetError()==GL_NO_ERROR,"Particle fade draw failed");
+			float coverage = 0;
+			for (size_t i=0; i<prior.size(); ++i) {
+				float a = rgba[4*i+3];
+				require(!frame || a<=prior[i]+.0001f,"Particle flashed during fade");
+				prior[i] = a;
+				coverage += a;
+			}
+			require(frame || coverage>0,"Missing particle sprite");
+			require(frame!=20 || coverage==0,"Particle failed to fade out");
+		}
+	}
+
+	// Pan tiny sprites over fractional pixel offsets. A static fade test
+	// cannot detect a sprite falling between sample centres every other frame.
+	for (int kind : {6,10,11}) for (float span : {.75f,1.5f,2.4f,3.8f}) {
+		float low=100, high=0;
+		for (int i=0; i<32; ++i) {
+			float pixel = 2.f/width;
+			const float data[] = {pixel*i/32, pixel*((i*7)%32)/32, -.5f, pixel*span,
+				float(kind),0,1,.05f*i, .65f,1,1,.5f};
+			glBufferData(GL_ARRAY_BUFFER,sizeof(data),data,GL_STREAM_DRAW);
+			glClear(GL_COLOR_BUFFER_BIT);
+			glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,1);
+			glReadPixels(width/2-4,width/2-4,8,8,GL_RGBA,GL_FLOAT,rgba.data());
+			float alpha=0;
+			for (int p=0; p<64; ++p) alpha += rgba[p*4+3];
+			low = std::min(low,alpha);
+			high = std::max(high,alpha);
+		}
+		require(low>0 && low>.97f*high,"Subpixel motion changed particle coverage");
+	}
+	// Slide a rotated sprite through all four clipping planes. Its visible
+	// area should only decrease, even after its centre has left the viewport.
+	for (int kind : {6,11}) for (int edge=0; edge<4; ++edge) {
+		float last = 1e5f;
+		for (int i=-16; i<=16; ++i) {
+			float data[] = {0,0,-.5f,.5f,float(kind),0,1,.47f,.6f,1,1,.5f};
+			data[edge/2] = (edge%2 ? 1.f : -1.f)*(1.f+float(i)/width);
+			glBufferData(GL_ARRAY_BUFFER,sizeof(data),data,GL_STREAM_DRAW);
+			glClear(GL_COLOR_BUFFER_BIT);
+			glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,1);
+			glReadPixels(0,0,width,width,GL_RGBA,GL_FLOAT,rgba.data());
+			float alpha=0;
+			for (int p=0; p<width*width; ++p) alpha += rgba[p*4+3];
+			require(i>1 || alpha>0,"Particle disappeared at the screen edge");
+			require(alpha<=last+1.f,"Particle flashed at the screen edge");
+			last=alpha;
+		}
+	}
+	glDeleteTextures(2,liquid);
+	glDeleteBuffers(1,&batch);
+	glDeleteProgram(particleProgram);
 	glDeleteBuffers(2,lavaBuffers);
-	std::cout << "Player/sun/moon lighting and four-block lava emission GPU regressions passed\n";
+	std::cout << "Player/sun/moon lighting, lava emission and particle GPU regressions passed\n";
 	glDeleteVertexArrays(1, &vao);
 	glDeleteFramebuffers(1, &fbo);
 	glDeleteTextures(1, &output);
