@@ -1,6 +1,7 @@
 [next]
 
 Nether
+• Players standing on the Nether roof no longer sink into the bedrock.
 • Lavafalls meet the lake surface without gaps that show the rock underneath.
 • Portal views stay in place as you turn at the threshold or step through backwards.
 • Look farther through portals with the destination’s terrain textures, moving lava, flames, lighting and fog. Nearby portals keep lighting and terrain ready for quicker return trips.

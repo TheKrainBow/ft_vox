@@ -170,6 +170,17 @@ std::optional<glm::dvec3> Player::updatePlayerStates()
 	int footCell = static_cast<int>(std::floor(_position.y + EPS));
 	const TopBlock floor = groundUnder(_position);
 	const float groundBlock = floor.height;
+	// Older saves can leave the feet inside the roof with no fall in progress.
+	// Only lift out of the occupied cell if the entire hitbox fits above it.
+	if (floor.type == BEDROCK && _position.y < groundBlock + 1) {
+		auto standing = _position;
+		standing.y = groundBlock + 1;
+		if (boxFits(standing)) {
+			setPosition(standing);
+			footCell = floor.height + 1;
+			worldPos = eyePosition();
+		}
+	}
 	_onSoulSand = floor.type==SOUL_SAND && _position.y <= groundBlock+1+EPS;
 
 	// Keep the original surface pulses, lowering their exit height in shallow flow.

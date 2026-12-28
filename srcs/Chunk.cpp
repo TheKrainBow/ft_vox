@@ -198,13 +198,10 @@ TopBlock Chunk::getFirstSolidBelow(int localX, int startLocalY, int localZ, int 
 		if (kv.first > highest) highest = kv.first;
 
 	if (highest < 0)               return {0, 0, {0.0, 0.0}};
-	if (startSubY > highest) {
-		startSubY   = highest;
-		startLocalY = CHUNK_SIZE - 1;
-	}
 	if (startSubY < 0)             return {0, 0, {0.0, 0.0}};
 
-	// strictly search below the starting voxel
+	// Exclude the starting voxel before clamping to loaded terrain.
+	// Otherwise a search from above skips the roof's top block.
 	if (startLocalY > 0) {
 		--startLocalY;
 	} else {
@@ -212,7 +209,7 @@ TopBlock Chunk::getFirstSolidBelow(int localX, int startLocalY, int localZ, int 
 		startLocalY = CHUNK_SIZE - 1;
 	}
 
-	for (int subY = startSubY; subY >= 0; --subY) {
+	for (int subY = std::min(startSubY, highest); subY >= 0; --subY) {
 		auto it = _subChunks.find(subY);
 		if (it == _subChunks.end() || !it->second) continue;
 

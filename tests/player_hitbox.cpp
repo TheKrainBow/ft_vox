@@ -12,6 +12,44 @@
 bool isWSL() { return false; }
 
 struct PlayerHitboxTest {
+	static void netherRoof(ChunkManager &world, Camera &camera) {
+		auto &loader = world._chunkLoader;
+		loader.getNoiseGenerator().dimension = Dimension::Nether;
+		loader.loadChunk(0, 0, 0, {-1, -1}, 1);
+		const int roof = nether.height - 1;
+		assert(loader.getBlock({-1,-1},{-5,roof,-5}) == BEDROCK);
+		Player p(camera,world);
+		bool gravity = true;
+		p.setGravity(gravity);
+		p.setPosition({-4.5,nether.height+3.,-4.5});
+		assert(p.groundUnder(p.position()).height == roof);
+		for (int fps : {25,60,144}) {
+			p._deltaTime = 1.f/fps;
+			p.setPosition({-4.5,nether.height+3.,-4.5});
+			for (int i=0; i<fps*2; ++i) {
+				p.updatePlayerStates();
+				assert(p.position().y >= nether.height && p.boxFits(p.position()));
+			}
+			assert(p.position().y == nether.height && !p._falling);
+		}
+		// A player saved half a block into the roof can stand up again.
+		p.setPosition({-4.5,roof+.5,-4.5});
+		p.updatePlayerStates();
+		assert(p.position().y == nether.height && p.boxFits(p.position()));
+
+		// A jumping player below the same roof must stay underneath it.
+		for (int y=roof-3; y<roof; ++y)
+			assert(loader.setBlock({-1,-1},{-5,y,-5},AIR,true));
+		assert(loader.setBlock({-1,-1},{-5,roof-4,-5},BEDROCK,true));
+		p.setPosition({-4.5,roof-3.,-4.5});
+		p._fallSpeed = 1.2f;
+		for (int i=0; i<144; ++i) {
+			p.updatePlayerStates();
+			assert(p.position().y + p.height() <= roof + .0001 && p.boxFits(p.position()));
+		}
+		assert(p.position().y == roof-3);
+	}
+
 	static void room(ChunkLoader &loader) {
 		for (int z = -12; z <= -1; ++z) for (int x = -12; x <= -1; ++x) {
 			for (int y = 27; y <= 36; ++y) assert(loader.setBlock({-1, -1}, {x, y, z}, STONE, true));
@@ -519,6 +557,10 @@ int main() {
 	Chrono chrono;
 	std::atomic_bool running(true);
 	ChunkManager world(42, &running, camera, chrono, pool);
+	{
+		ChunkManager netherWorld(42, &running, camera, chrono, pool);
+		PlayerHitboxTest::netherRoof(netherWorld, camera);
+	}
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::soulSand(world, camera);
 	PlayerHitboxTest::portalMotion(world, camera);
