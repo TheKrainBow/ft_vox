@@ -1,5 +1,7 @@
 [next]
 
+[v1.13.0]
+
 Nether
 • Players standing on the Nether roof no longer sink into the bedrock.
 • Lavafalls meet the lake surface without gaps that show the rock underneath.
