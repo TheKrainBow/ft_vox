@@ -149,6 +149,7 @@ vec4 fireSample(vec2 coord, vec2 cell) {
 	return vec4(1.,clamp(heat*.83,.13,.98),max(0.,heat-.91),1.);
 }
 
+#include "plant_effect.glsl"
 #include "portal.glsl"
 
 uniform int windowIndex;
@@ -161,19 +162,20 @@ void main() {
 	if (dot(exitClip,vec4(vWorldPos,1.))<0.) discard;
 	const int dryGrass = 256;
 	int layer = vType & 255;
-	if (layer==40) {
+	int effect = plantEffect(vType);
+	if (effect==EFFECT_FIRE) {
 		FragColor=fireSample(vUV,floor(vWorldPos.xz));
 		if (FragColor.a==0.) discard;
 		return;
 	}
-	if (layer==41 || layer==42) {
+	if (effect==EFFECT_PORTAL_X || effect==EFFECT_PORTAL_Z) {
 		if (drawingExit) discard;
 		vec3 destination;
-		if (portalWindow(layer, destination)) {
+		if (portalWindow(effect, destination)) {
 			FragColor = vec4(destination,1.);
 			return;
 		}
-		vec2 p=floor(vec2(layer==41?vWorldPos.x:vWorldPos.z,vWorldPos.y)*16.)/16.;
+		vec2 p=floor(vec2(effect==EFFECT_PORTAL_X ? vWorldPos.x:vWorldPos.z,vWorldPos.y)*16.)/16.;
 		p=mod(p,4.)-2.;
 		float t=time*1.7;
 		float swirl=sin(8.*length(p)-t+sin(atan(p.y,p.x+.001)*3.+t));

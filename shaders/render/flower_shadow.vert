@@ -14,9 +14,15 @@ out vec2 vUV;
 flat out int vType;
 
 #include "torch.glsl"
+#include "plant_effect.glsl"
 
 void main()
 {
+	// Only fire and portal surfaces have no cutout texture or shadow.
+	if (plantEffect(iType)!=0) {
+		gl_Position=vec4(2.,2.,2.,1.);
+		return;
+	}
 	float scale = iScaleHeights.x;
 	float hscale = iScaleHeights.y;
 	if ((iType & 256) != 0) hscale *= 1.35;

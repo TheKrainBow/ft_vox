@@ -98,11 +98,11 @@ vec3 throughPortal(int slot, vec3 offset) {
 	return haze;
 }
 
-bool portalWindow(int layer, out vec3 color) {
+bool portalWindow(int effect, out vec3 color) {
 	for (int i=0; i<3; ++i) {
-		if (sizes[i].x==0. || int(entrances[i].w)!=layer) continue;
+		if (sizes[i].x==0. || int(entrances[i].w)!=effect) continue;
 		vec3 p=vWorldPos-entrances[i].xyz;
-		vec3 local=layer==41 ? p : p.zyx;
+		vec3 local=effect==EFFECT_PORTAL_X ? p : p.zyx;
 		if (abs(local.z)>.01 || abs(local.x)>sizes[i].x+.001 || local.y<-.001 || local.y>sizes[i].y+.001) continue;
 		if ((liveViews & (1<<i)) != 0) discard;
 		color=throughPortal(i,p);

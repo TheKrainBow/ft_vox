@@ -3948,11 +3948,18 @@ void StoneEngine::initFlowerResources()
 	glBindBuffer(GL_ARRAY_BUFFER, flowerInstanceVBO);
 	glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_DYNAMIC_DRAW);
 }
+
+// The low byte indexes the plant texture array, including wall fans 39..48.
+// Procedural surfaces use bits 14..15 instead (plant_effect.glsl).
+static constexpr int plantEffect(char block)
+{
+	return block==FIRE ? 1 : block==PORTAL_X ? 2 : block==PORTAL_Z ? 3 : 0;
+}
+
 int StoneEngine::plantLayer(BlockType block, ivec3 cell) const
 {
 	if (isTorch(block)) return 49 | (torchFace(block)<<16);
-	if (block==FIRE) return 40;
-	if (isPortal(block)) return block==PORTAL_X ? 41 : 42;
+	if (int effect = plantEffect(block)) return effect << 14;
 	if (block >= SEAGRASS && block <= KELP_TIP) return 10 + block - SEAGRASS;
 	if (pickle(block) || dryPickle(block)) return 15 + oceanItem(block) - PICKLE;
 	if (wetCoral(block) || dryCoral(block)) {
@@ -4355,7 +4362,7 @@ void StoneEngine::bindPortalViews()
 	glm::vec2 sizes[3];
 	for (int i = 0; i < 3; ++i) {
 		const auto &v = renderGate(i);
-		entrances[i] = glm::vec4(glm::vec3(v.entrance - glm::dvec3(_renderOrigin)), v.axis == PORTAL_X ? 41 : 42);
+		entrances[i] = glm::vec4(glm::vec3(v.entrance - glm::dvec3(_renderOrigin)), plantEffect(v.axis));
 		exits[i] = glm::vec4(glm::vec3(v.exit), v.axis == v.exitAxis ? 0 : v.axis == PORTAL_X ? 1 : -1);
 		sizes[i] = {v.width * .5f, float(v.height)};
 		// The provisional link has no snapshot. Slot zero still contains

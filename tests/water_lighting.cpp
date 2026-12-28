@@ -67,6 +67,10 @@ uniform bool screenUV;
 uniform int testTextureID;
 uniform vec3 testNormal;
 flat out int TextureID;
+flat out int vType;
+out vec2 vUV;
+out float vHeightMask;
+out vec3 vWorldPos;
 out vec3 Normal;
 out vec3 FragPos;
 void main() {
@@ -74,7 +78,10 @@ void main() {
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
     TexCoord = texCoords = screenUV ? p : vec2(0.5);
     UV = celestialUV;
-    TextureID = testTextureID;
+    TextureID = vType = testTextureID;
+    vUV = vec2(.5,.75);
+    vHeightMask = 1.;
+    vWorldPos = vec3(0);
     Normal = testNormal;
     FragPos = vec3(0);
 })GLSL";
@@ -95,6 +102,7 @@ void main() {
 	};
 	GLuint water = programFor("shaders/render/water.frag");
 	GLuint terrain = programFor("shaders/render/terrain.frag");
+	GLuint plants = programFor("shaders/render/flower.frag");
 	GLuint leaves = programFor("shaders/render/alpha.frag");
 	GLuint fog = programFor("shaders/postProcess/fog.frag");
 	GLuint filter = programFor("shaders/postProcess/underwater.frag");
@@ -149,7 +157,7 @@ void main() {
 	GLuint active = water;
 	auto loc = [&](const char* name) { return glGetUniformLocation(active,name); };
 	const float identity[] = {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-	for (GLuint program : {water,fog,filter,celestial,skyGradient,terrain,leaves}) {
+	for (GLuint program : {water,fog,filter,celestial,skyGradient,terrain,leaves,plants}) {
 		active = program;
 		glUseProgram(active);
 		glUniform2f(loc("celestialUV"),0.5f,0.5f);
@@ -196,6 +204,28 @@ void main() {
 		require(glGetError()==GL_NO_ERROR,"GPU render error");
 		return lastPixel[1];
 	};
+	// Wall fans occupy layers 39..48. Their attachment bits must not select
+	// the procedural fire or portal paths, even for the old IDs 40..42.
+	active = plants;
+	glUseProgram(active);
+	glUniform1i(loc("flowerTex"),5);
+	glUniform1i(loc("portalScene"),5);
+	glUniform1i(loc("portalAtlas"),5);
+	glUniform1i(loc("portalVolume"),10);
+	glUniform1i(loc("fullBright"),1);
+	for (int face=1; face<=4; ++face) for (int layer=39; layer<=48; ++layer) {
+		glClear(GL_COLOR_BUFFER_BIT);
+		glUniform1i(loc("testTextureID"),layer | (face<<9));
+		render(plants,false,false,false);
+		require(lastPixel[0]==1 && lastPixel[1]==1 && lastPixel[2]==1,"Wall fan lost its texture");
+	}
+	for (int effect : {1,2,3}) {
+		glClear(GL_COLOR_BUFFER_BIT);
+		glUniform1i(loc("testTextureID"),effect<<14);
+		render(plants,false,false,false);
+		require(lastPixel[0]>0 && (lastPixel[1]<1 || lastPixel[2]<1),"Missing fire or portal");
+	}
+	glDeleteProgram(plants);
 	// White texels isolate the lighting from the material's own colour.
 	for (auto material : {T_ICE,T_SNOW_LAYER,T_SNOW,T_PACKED_ICE,T_BLUE_ICE,T_LEAF,T_SAVANNAH_LEAF,T_JUNGLE_LEAF}) {
 		const bool leaf = material == T_LEAF || material == T_SAVANNAH_LEAF || material == T_JUNGLE_LEAF;

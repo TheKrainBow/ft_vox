@@ -40,6 +40,7 @@ uniform vec2 sizes[3];
 uniform int liveViews;
 
 #include "torch.glsl"
+#include "plant_effect.glsl"
 
 void main() {
 	if (windowIndex>0) {
@@ -47,7 +48,7 @@ void main() {
 		vec3 p=entrances[i].xyz;
 		vType=int(entrances[i].w);
 		p.y+=aUV.y*sizes[i].y;
-		p[vType==41 ? 0 : 2]+=(2.*aUV.x-1.)*sizes[i].x;
+		p[vType==EFFECT_PORTAL_X ? 0 : 2]+=(2.*aUV.x-1.)*sizes[i].x;
 		vWorldPos=p;
 		vUV=aUV;
 		vHeightMask=0.;
@@ -81,10 +82,11 @@ void main() {
 	vec3 base = iPosRot.xyz - renderOrigin;
 	vec3 worldP = base + rotY * (p + swayOffset);
 	int layer=iType & 255;
-	if (layer>=10) {
+	int effect=plantEffect(iType);
+	if (layer>=10 || effect!=0) {
 		// Connected segments share their edges, no per-instance wind/jitter.
 		worldP=base+aPos;
-		if (foliageSway && layer <= 14) {
+		if (foliageSway && layer >= 10 && layer <= 14) {
 			// Tall seagrass and kelp share the same current and joint displacement.
 			float phase = time * 1.15 + dot(iPosRot.xz, vec2(.37, .23)) - worldP.y * .55;
 			float amplitude = .04; // kelp stem
@@ -125,13 +127,13 @@ void main() {
 		}
 	}
 
-	if (layer==41 || layer==42) {
+	if (effect==EFFECT_PORTAL_X || effect==EFFECT_PORTAL_Z) {
 		// Live gates are drawn once, independently of per-column plant
 		// visibility, chunk seams and the near plane.
 		for (int i=0; i<3; ++i) {
-			if ((liveViews & (1<<i))==0 || layer!=int(entrances[i].w)) continue;
+			if ((liveViews & (1<<i))==0 || effect!=int(entrances[i].w)) continue;
 			vec3 d=base-entrances[i].xyz;
-			if (layer==42) d=d.zyx;
+			if (effect==EFFECT_PORTAL_Z) d=d.zyx;
 			if (abs(d.z)<.01 && abs(d.x)<sizes[i].x && d.y>=0. && d.y<sizes[i].y) {
 				gl_Position=vec4(2.,2.,2.,1.);
 				return;
@@ -140,7 +142,7 @@ void main() {
 		worldP=base;
 		if (gl_VertexID<6) {
 			worldP.y+=aUV.y;
-			worldP.xz+=(layer==41 ? vec2(1,0) : vec2(0,1))*(aUV.x-.5);
+			worldP.xz+=(effect==EFFECT_PORTAL_X ? vec2(1,0) : vec2(0,1))*(aUV.x-.5);
 		}
 	}
 	// Camera-relative to match terrain path
@@ -150,7 +152,7 @@ void main() {
 	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * (view * (model * vec4(relP, 1.0)));
 	// Keep the opening visible through the last fraction of a step.
 	// Ordinary cutouts retain the terrain near plane.
-	if (layer==41 || layer==42) gl_Position.z=max(gl_Position.z,-gl_Position.w);
+	if (effect==EFFECT_PORTAL_X || effect==EFFECT_PORTAL_Z) gl_Position.z=max(gl_Position.z,-gl_Position.w);
 	// Flip V to match texture orientation (image origin at top-left)
 	vUV = layer==49 ? torchUV : vec2(aUV.x, 1.0 - aUV.y);
 	vType = iType;

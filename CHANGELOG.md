@@ -1,5 +1,8 @@
 [next]
 
+Fixes
+• Wall coral fans no longer appear as fire or Nether portals underwater.
+
 Torches
 • Craft four torches with coal or charcoal above a stick, or find them in Creative.
 • Place torches on solid ground or walls for warm light, flickering flames and wisps of smoke. Break the support to drop the torch.
