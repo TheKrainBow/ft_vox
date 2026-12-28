@@ -224,14 +224,13 @@ void main() {
 	diffuse *= cloudSunLight(vWorldPos);
 	// A little scattered daylight softens surface shadows. Probe above low
 	// occluders; a cave roof still blocks this fill. Direct sun stays shadowed.
-	float bounce = 0.0;
-	float mapWeight = shadowsEnabled ? checkRoof(vWorldPos, vec3(0,1,0), lightDir, playerLightPos, visibility, bounce) : 1.0;
+	float mapWeight = shadowsEnabled ? checkRoof(vWorldPos, vec3(0,1,0), lightDir, playerLightPos, visibility) : 1.0;
 	float surfaceFill = 0.0;
-	if (visibility < 0.999 && sunPhase > 0.0) {
-		float openSky = mapWeight > 0.0 ? 1.0 - computeShadow(vWorldPos + vec3(0,12,0),vec3(0,1,0),lightDir) : 0.0;
-		surfaceFill = mix(bounce, 0.18 * openSky, mapWeight) * sunPhase * (1.0-visibility) * weatherSkyLight();
+	if (mapWeight > 0.0 && visibility < 0.999 && sunPhase > 0.0) {
+		float openSky = 1.0 - computeShadow(vWorldPos + vec3(0,12,0),vec3(0,1,0),lightDir);
+		surfaceFill = 0.075 * openSky * mapWeight * sunPhase * (1.0-visibility) * weatherSkyLight();
 	}
-	float total = fullBright ? 1.0 : clamp(0.015 + surfaceFill + visibility * (skyFill + diffuse * 0.9),0.0,1.0) + calculatePlayerLight(vWorldPos);
+	float total = fullBright ? 1.0 : clamp(ambientFloor(vec3(0,1,0), visibility) + surfaceFill + visibility * (skyFill + diffuse * 0.9),0.0,1.0) + calculatePlayerLight(vWorldPos);
 
 	float ao = mix(0.9, 1.0, vHeightMask);
 	vec3 rgb = col.rgb * ao * (lightColor * total + (fullBright ? 0.0 : visibility) * auroraLight + lavaRadiance(vWorldPos)

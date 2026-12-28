@@ -64,6 +64,7 @@ int main()
 	const char* vertex = R"GLSL(#version 430 core
 out vec2 TexCoord;
 uniform int layer;
+uniform vec3 testNormal;
 flat out int TextureID;
 out vec3 Normal;
 out vec3 FragPos;
@@ -72,7 +73,7 @@ void main() {
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
     TexCoord = vec2(0.5);
     TextureID = layer;
-    Normal = vec3(0, 1, 0);
+    Normal = testNormal;
     FragPos = vec3(0);
 })GLSL";
 	// Loaded like the game does (ShaderSource.hpp): terrain.frag includes lighting.glsl.
@@ -89,6 +90,7 @@ void main() {
 	require(linked, "Terrain shader link failed");
 	glUseProgram(program);
 	auto loc = [program](const char* name) { return glGetUniformLocation(program, name); };
+	glUniform3f(loc("testNormal"), 0, 1, 0);
 	glUniform3f(loc("lightColor"), 1, 1, 1);
 	glUniform3f(loc("sunDir"), 0, 1, 0);
 	glUniform3f(loc("cameraPos"), 0, 1, 2);
@@ -170,7 +172,7 @@ void main() {
 	// A low surface occluder blocks the sun but leaves the raised sky sample
 	// exposed. A thick cave roof blocks both samples and keeps its old darkness.
 	const float surfaceShade = render(0,false,true,0.40f);
-	require(surfaceShade > dark+0.02f && surfaceShade < sun,
+	require(surfaceShade > dark+0.01f && surfaceShade < sun,
 		"Surface shadows must receive gentle sky fill while caves remain dark");
 	// One-block wall at x=4 and roof at y=9, with air at their shared
 	// diagonal. Force the coarse map to miss both, even at the exact seam.
@@ -191,7 +193,7 @@ void main() {
 	glUniform3f(loc("sunDir"), -1, 1, 0);
 	glUniform3f(loc("localShadowCorner"), -5.5f, -8.499f, -3.5f);
 	const float covered = render(0,false,true);
-	require(covered > sun*0.2f && covered < surfaceShade, "Covered blocks need soft indirect daylight");
+	require(covered == dark && covered < surfaceShade, "An air pocket above a roof must not add daylight");
 	for (int row = 0; row < 3; ++row)
 	for (float offset : {-0.1f, 0.f, 0.1f}) {
 		glUniform3f(loc("localShadowCorner"), -5.5f-row-offset, -8.499f+row, -3.5f);
@@ -218,12 +220,19 @@ void main() {
 	std::fill(cells.begin()+9*16*16, cells.end(), 0);
 	glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, 0, 16, 16, 32, GL_RED_INTEGER, GL_UNSIGNED_BYTE, cells.data());
 	require(render(0,false,true) == dark, "Deep cave received surface daylight");
+	glUniform3f(loc("testNormal"), 0, 0, 1);
+	const float wall = render(0,false,true);
+	glUniform3f(loc("testNormal"), 0, -1, 0);
+	const float ceiling = render(0,false,true);
+	require(ceiling > sun*0.14f && ceiling < wall && wall < dark,
+		"Cave floors, walls and ceilings should be visible and distinct");
+	glUniform3f(loc("testNormal"), 0, 1, 0);
 	glUniform1i(loc("localShadows"), 0);
 	glDeleteTextures(1, &blocks);
 	const float peak = render(0, true, true);
 	require(std::abs((peak - dark) - 0.1f) < 0.0001f,
 		"Peak player intensity must be half a unit of texture brightness");
-	require(dark < sun * 0.1f, "Unlit caves must lose the daytime ambient fill");
+	require(dark > sun * 0.18f && dark < sun * 0.3f, "Cave surfaces must stay visible and clearly shaded");
 	float previousBrightness = peak;
 	for (float distance : {2.0f, 4.0f, 5.0f, 6.0f, 8.0f, 9.0f, 9.9f}) {
 		float bright = render(distance, true, true);

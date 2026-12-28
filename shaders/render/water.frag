@@ -251,8 +251,7 @@ void main() {
 	vec3 lightDir = normalize(sunDir.y >= 0.0 ? sunDir : -sunDir);
 	float shadow = max(computeShadow(FragPos, Normal, lightDir), computeEntityShadow(FragPos));
 	float visibility = 1.0 - shadow;
-	float bounce;
-	if (shadowsEnabled) checkRoof(FragPos, Normal, lightDir, playerLightPos, visibility, bounce);
+	if (shadowsEnabled) checkRoof(FragPos, Normal, lightDir, playerLightPos, visibility);
 	float exposure = fullBright ? 1.0 : (sunAmount + moonAmount) * visibility;
 	float diffuse = max(dot(normalize(Normal), lightDir), 0.0);
 	float waterLight = fullBright ? 1.0 : 0.025 + exposure * (0.55 + 0.37 * diffuse) + calculatePlayerLight(FragPos);

@@ -4,12 +4,18 @@ layout(binding = 14) uniform usampler3D localBlocks; // X,Z,Y, see updateLocalSh
 uniform vec3 localShadowCorner;
 uniform bool localShadows;
 
-// Block direct rays separately from scattered daylight. Under a low roof,
-// use vertical clearance for a soft fill independent of the sun angle.
-// The return value blends back to the distant shadow map.
-float checkRoof(vec3 pos, vec3 normal, vec3 lightDir, vec3 eye, inout float visibility, out float bounce)
+// Give unlit faces a stable minimum, independent of cavities above them.
+// Exposed surfaces already receive ambient light from the sky.
+float ambientFloor(vec3 normal, float visibility)
 {
-	bounce = 0.0;
+	float face = 0.105 + 0.015 * normal.y + 0.008 * abs(normal.x);
+	return mix(face, 0.015, visibility);
+}
+
+// Return the weight of the distant sky probe. A nearby roof blocks that
+// probe even if there is another pocket of air above the ceiling.
+float checkRoof(vec3 pos, vec3 normal, vec3 lightDir, vec3 eye, inout float visibility)
+{
 	if (!localShadows) return 1.0;
 	float fade = smoothstep(10.0, 15.0, distance(pos, eye));
 	if (fade >= 1.0) return 1.0;
@@ -19,11 +25,6 @@ float checkRoof(vec3 pos, vec3 normal, vec3 lightDir, vec3 eye, inout float visi
 	if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, size))) return 1.0;
 	uint roof = texelFetch(localBlocks, cell.xzy, 0).r;
 	if (roof > 12u) return 1.0;
-	// A solid ceiling extending through the raised probe stays cave-dark.
-	if (cell.y + 12 < size.y) {
-		uint clearance = texelFetch(localBlocks, cell.xzy + ivec3(0,0,12), 0).r;
-		bounce = 0.13 * smoothstep(0.0, 5.0, float(clearance));
-	}
 	if (visibility <= 0.0) return fade;
 
 	// Walk to the next grid plane. At a tie visit one side before the

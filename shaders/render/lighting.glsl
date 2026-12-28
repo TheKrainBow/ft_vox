@@ -158,7 +158,6 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStren
 	float playerLight = calculatePlayerLight(fragPos);
 	float shadow = max(computeShadow(fragPos, norm, lightDir), computeEntityShadow(fragPos));
 	// Occlusion affects the sky fill as well as diffuse/specular sunlight.
-	// The remaining ambient floor is deliberately faint in caves and at night.
 	float visibility = 1.0 - shadow;
 	float skyFill = (mix(0.008, ambient * 0.6 + 0.1, sunAmt) + 0.15 * moonAmt) * weatherSkyLight();
 	float cloudLight = cloudSunLight(fragPos);
@@ -166,14 +165,13 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStren
 	specular *= cloudLight;
 	// A little scattered daylight softens surface shadows. Probe above low
 	// occluders; a cave roof still blocks this fill. Direct sun stays shadowed.
-	float bounce = 0.0;
-	float mapWeight = shadowsEnabled ? checkRoof(fragPos, norm, lightDir, playerLightPos, visibility, bounce) : 1.0;
+	float mapWeight = shadowsEnabled ? checkRoof(fragPos, norm, lightDir, playerLightPos, visibility) : 1.0;
 	float surfaceFill = 0.0;
-	if (visibility < 0.999 && sunAmt > 0.0) {
-		float openSky = mapWeight > 0.0 ? 1.0 - computeShadow(fragPos + vec3(0,12,0),vec3(0,1,0),lightDir) : 0.0;
-		surfaceFill = mix(bounce, 0.18 * openSky, mapWeight) * sunAmt * (1.0-visibility) * weatherSkyLight();
+	if (mapWeight > 0.0 && visibility < 0.999 && sunAmt > 0.0) {
+		float openSky = 1.0 - computeShadow(fragPos + vec3(0,12,0),vec3(0,1,0),lightDir);
+		surfaceFill = 0.075 * openSky * mapWeight * sunAmt * (1.0-visibility) * weatherSkyLight();
 	}
-	float totalLight = clamp(0.015 + surfaceFill + visibility * (skyFill +
+	float totalLight = clamp(ambientFloor(norm, visibility) + surfaceFill + visibility * (skyFill +
 		diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
 
 	return totalLight * lightColor + visibility * auroraLight + lavaRadiance(fragPos) + lightningLight(fragPos, norm);

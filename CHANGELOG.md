@@ -1,6 +1,7 @@
 [next]
 
 Fixes
+• Cave walls are easier to see, and hollow spaces above ceilings no longer cause bright patches.
 • Softened daytime shadows and fixed streaks of sunlight leaking through corners where walls meet roofs.
 • Wall coral fans no longer appear as fire or Nether portals underwater.
 
