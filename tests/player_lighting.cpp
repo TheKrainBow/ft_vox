@@ -211,15 +211,6 @@ void main() {
 	glUniform3f(loc("localShadowCorner"), -11.5f, -7.5f, -3.5f);
 	require(render(0,false,false) == sun, "Open column lost sunlight");
 	require(render(0,false,true,0.40f) == surfaceShade, "Open column lost sky fill");
-	// Ground height distinguishes deep caves from outdoor night shadows.
-	GLuint ground;
-	glGenTextures(1,&ground);
-	glActiveTexture(GL_TEXTURE11);
-	glBindTexture(GL_TEXTURE_2D,ground);
-	float terrainHeight = 32.f;
-	glTexImage2D(GL_TEXTURE_2D,0,GL_R32F,1,1,0,GL_RED,GL_FLOAT,&terrainHeight);
-	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-	glUniform1f(loc("lightningGroundExtent"),1.f);
 	// A deep ceiling also covers the raised probe, unlike the thin roof.
 	glUniform3f(loc("localShadowCorner"), -5.5f, -8.499f, -3.5f);
 	glUniform1i(loc("timeValue"), 0);
@@ -233,15 +224,21 @@ void main() {
 	const float wall = render(0,false,true);
 	glUniform3f(loc("testNormal"), 0, -1, 0);
 	const float ceiling = render(0,false,true);
-	require(ceiling > sun*0.14f && ceiling < wall && wall < dark,
-		"Cave floors, walls and ceilings should be visible and distinct");
+	// The atlas texel is 0.2. Check the same reduction for each orientation.
+	auto checkAmbient = [](float measured, float original) {
+		require(std::abs(measured - .2f * original * .6f) < .0001f,
+			"Fully shaded ambient light must be 40% lower");
+	};
+	checkAmbient(dark, .120f);
+	checkAmbient(wall, .105f);
+	checkAmbient(ceiling, .090f);
 	glUniform3f(loc("testNormal"), 0, 1, 0);
 	glUniform1i(loc("localShadows"), 0);
 	glDeleteTextures(1, &blocks);
 	const float peak = render(0, true, true);
 	require(std::abs((peak - dark) - 0.1f) < 0.0001f,
 		"Peak player intensity must be half a unit of texture brightness");
-	require(dark > sun * 0.18f && dark < sun * 0.3f, "Cave surfaces must stay visible and clearly shaded");
+	require(dark < sun * .15f, "Fully shaded surfaces must stay much darker than sunlight");
 	float previousBrightness = peak;
 	for (float distance : {2.0f, 4.0f, 5.0f, 6.0f, 8.0f, 9.0f, 9.9f}) {
 		float bright = render(distance, true, true);
@@ -267,15 +264,14 @@ void main() {
 	const float night = render(12,false,false);
 	glUniform1f(loc("moonLightStrength"),0.06f);
 	const float moonlit = render(12,false,false);
-	require(moonlit > night+0.003f && moonlit < sun*0.12f,
+	require(moonlit > night+0.003f && moonlit-dark < (sun-dark)*0.06f,
 		"The opposite moon must illuminate terrain much less strongly than the sun");
 	require(std::abs(render(12,false,true)-dark)<0.0001f,
 		"Moonlight must not illuminate caves through their roofs");
-	glUniform1f(loc("lightningGroundExtent"),0.f);
 	require(render(12,false,true,0.40f)<moonlit,
 		"Outdoor shadows must stay darker than moonlit ground");
-	glUniform1f(loc("lightningGroundExtent"),1.f);
-	require(night < sun*0.1f, "Surface terrain at night must be substantially darker than daylight");
+	require(night > dark && night-dark < (sun-dark)*0.01f,
+		"Moonless sky should add only a little light above the shared baseline");
 	glUniform1i(loc("fullBright"),true);
 	for (bool shadowed : {false,true})
 		require(std::abs(render(12,false,shadowed)-0.2f)<0.0001f,
@@ -475,7 +471,6 @@ void main() {
 	glDeleteVertexArrays(1, &vao);
 	glDeleteFramebuffers(1, &fbo);
 	glDeleteTextures(1, &output);
-	glDeleteTextures(1, &ground);
 	glDeleteTextures(1, &shadowMap);
 	glDeleteTextures(1, &atlas);
 	glDeleteProgram(program);

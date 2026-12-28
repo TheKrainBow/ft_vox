@@ -230,7 +230,7 @@ void main() {
 		float openSky = 1.0 - computeShadow(vWorldPos + vec3(0,12,0),vec3(0,1,0),lightDir);
 		surfaceFill = 0.075 * openSky * mapWeight * sunPhase * weatherSkyLight();
 	}
-	float total = fullBright ? 1.0 : clamp(ambientFloor(vWorldPos, vec3(0,1,0), visibility, skyFill, surfaceFill) + visibility * (skyFill + diffuse * 0.9),0.0,1.0) + calculatePlayerLight(vWorldPos);
+	float total = fullBright ? 1.0 : clamp(ambientLight(vec3(0,1,0), visibility, visibility, skyFill, surfaceFill) + visibility * diffuse * 0.9,0.0,1.0) + calculatePlayerLight(vWorldPos);
 
 	float ao = mix(0.9, 1.0, vHeightMask);
 	vec3 rgb = col.rgb * ao * (lightColor * total + (fullBright ? 0.0 : visibility) * auroraLight + lavaRadiance(vWorldPos)

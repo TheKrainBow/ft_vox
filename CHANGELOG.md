@@ -6,7 +6,7 @@ Weather
 Fixes
 • Fixed tree and player shadows that could look like patches of light at dusk, at night or during storms.
 • Puddles reflect the moonlit sky and dry gradually when fog or snow moves in.
-• Cave walls are easier to see, and hollow spaces above ceilings no longer cause bright patches.
+• Fully shaded surfaces receive 40% less ambient light. Caves and enclosed rooms are darker, and hollow spaces above ceilings no longer cause bright patches.
 • Softened daytime shadows and fixed streaks of sunlight leaking through corners where walls meet roofs.
 • Wall coral fans no longer appear as fire or Nether portals underwater.
 

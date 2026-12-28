@@ -157,8 +157,7 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStren
 	float diffuseFactor = 0.2 * (sunAmt+moonAmt);
 
 	float playerLight = calculatePlayerLight(fragPos);
-	// Only terrain can put a surface indoors. Applying the cave ambient
-	// floor to a passing player would brighten their silhouette at night.
+	// Terrain blocks diffuse sky light. A passing entity only obscures part of it.
 	float visibility = 1.0 - computeShadow(fragPos, norm, lightDir);
 	float entityVisibility = 1.0 - computeEntityShadow(fragPos);
 	float skyFill = (mix(0.008, ambient * 0.6 + 0.1, sunAmt) + 0.15 * moonAmt) * weatherSkyLight();
@@ -176,7 +175,7 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStren
 	// The player blocks direct light but some diffuse sky light remains.
 	directVisibility = min(visibility, entityVisibility);
 	float skyVisibility = mix(visibility, directVisibility, 0.6);
-	float totalLight = clamp(ambientFloor(fragPos, norm, visibility, skyFill, surfaceFill) + skyVisibility * skyFill +
+	float totalLight = clamp(ambientLight(norm, visibility, skyVisibility, skyFill, surfaceFill) +
 		directVisibility * (diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
 
 	return totalLight * lightColor + skyVisibility * auroraLight + lavaRadiance(fragPos) + lightningLight(fragPos, norm);
