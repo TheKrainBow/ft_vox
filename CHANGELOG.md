@@ -1,6 +1,10 @@
 [next]
 
+Weather
+• Rain splashes on exposed blocks and sends ripples across water. Shallow puddles reflect the sky and plants, then slowly dry after the rain. Nearby walls stay reflected at the edges of the view and where they meet the ground.
+
 Fixes
+• Fixed player shadows that could look like patches of light on wet ground or in dim weather.
 • Cave walls are easier to see, and hollow spaces above ceilings no longer cause bright patches.
 • Softened daytime shadows and fixed streaks of sunlight leaking through corners where walls meet roofs.
 • Wall coral fans no longer appear as fire or Nether portals underwater.

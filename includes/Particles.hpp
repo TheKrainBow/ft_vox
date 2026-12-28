@@ -5,7 +5,7 @@
 
 namespace particles {
 // Sprite indices are shared with particles.frag.
-enum Kind { Chip, Dust, Bubble, Splash, Drip, Flame, Smoke, Ember, Magma, Foam, Steam, Portal, Wind, Count };
+enum Kind { Chip, Dust, Bubble, Splash, Drip, Flame, Smoke, Ember, Magma, Foam, Steam, Portal, Wind, Ripple, Count };
 
 struct Material {
 	char block;
@@ -66,7 +66,7 @@ public:
 	void move(float dt, Motion motion, Material floor, char liquid);
 	void falling(dvec3 bottom, char block, bool impact);
 	void steam(ivec3 cell);
-	void rain(dvec3 at);
+	void rain(dvec3 at, float intensity, bool water);
 	void drip(dvec3 at);
 	void torch(dvec3 tip, float scale = 1);
 	void source(ivec3 cell, char block, bool nether);

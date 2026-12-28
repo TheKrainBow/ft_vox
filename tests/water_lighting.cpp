@@ -204,6 +204,141 @@ void main() {
 		require(glGetError()==GL_NO_ERROR,"GPU render error");
 		return lastPixel[1];
 	};
+	// A single exposed column at the origin. Change the roof, region and
+	// history independently while drawing the same white terrain texel.
+	active = terrain;
+	glUseProgram(active);
+	glUniform1i(loc("testTextureID"),T_STONE);
+	glUniform3f(loc("rainGrid"),-128,-128,256);
+	const float dryStone = render(terrain,false,false,false);
+	GLuint maps[3];
+	glGenTextures(3,maps);
+	auto rainPixel = [&](float height, float biome, float rain, float history, float ease) {
+		const float values[][4] = {{height,biome,0,0},{0,rain,100,0},{0,0,0,history}};
+		for (int i=0; i<3; ++i) {
+			glActiveTexture(GL_TEXTURE0+(i==0 ? 1 : i==1 ? 3 : 9));
+			glBindTexture(GL_TEXTURE_2D,maps[i]);
+			glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,1,1,0,GL_RGBA,GL_FLOAT,values[i]);
+			glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+		}
+		glUniform1i(loc("rainEnabled"),1);
+		glUniform2f(loc("rainEase"),ease,ease);
+		return render(terrain,false,false,false);
+	};
+	// A player crossing the ground must never switch on the cave light
+	// floor. Check overcast night, dusk and day, with and without a film.
+	for (int time : {21000,42000,64200}) {
+		glUniform1i(loc("timeValue"),time);
+		glUniform3f(loc("sunDir"),time==42000 ? 1.f : 0.f,time==21000 ? -1.f : time==42000 ? 0.f : 1.f,0);
+		glUniform1f(loc("weatherDimming"),.8f);
+		for (float rain : {0.f,1.f}) {
+			float exposed = rainPixel(0,1,rain,0,1);
+			float covered = render(terrain,true,false,false);
+			glUniform1i(loc("entityShadowsEnabled"),1);
+			require(render(terrain,false,false,false)<exposed,
+				"Player shadow brightened exposed terrain");
+			require(render(terrain,true,false,false)<=covered,
+				"Overlapping player and terrain shadows added light");
+			glUniform1i(loc("entityShadowsEnabled"),0);
+		}
+	}
+	glUniform1f(loc("weatherDimming"),0);
+	float stone = rainPixel(0,1,1,0,1);
+	require(stone<dryStone*.94f && stone>dryStone*.7f,"Exposed stone should darken subtly");
+	require(rainPixel(2,1,1,0,1)==dryStone && rainPixel(0,0,1,0,1)==dryStone,"Shelter and desert must stay dry");
+	require(rainPixel(0,1,-1,0,1)==dryStone && rainPixel(0,1,1,0,0)==dryStone,"Snow and first rain frame must stay dry");
+	require(rainPixel(0,100,0,1,0)==dryStone,"Newly uncovered terrain inherited rain history");
+	float drying = rainPixel(0,1,0,1,.5f);
+	require(drying>stone && drying<dryStone && rainPixel(0,1,0,1,1)==dryStone,"Residual rain must dry gradually");
+	glUniform1i(loc("testTextureID"),T_SAND);
+	require(rainPixel(0,1,1,0,1)>stone,"Sand should retain less water than stone");
+	// A grass blade in the reflected direction, just beyond the ground
+	// at view depth 2. Its dark colour should replace some of the sky.
+	glUniform1i(loc("testTextureID"),T_GRASS_TOP);
+	float skyFilm = rainPixel(0,1,1,0,1);
+	const float rainProjection[] = {1,0,0,0, 0,1,0,0, 0,0,-1,-1, 0,0,1.8f,2};
+	glUniformMatrix4fv(loc("rainViewProj"),1,GL_FALSE,rainProjection);
+	glUniform1i(loc("rainSceneValid"),1);
+	glActiveTexture(GL_TEXTURE12);
+	glBindTexture(GL_TEXTURE_2D,textures[0]);
+	glActiveTexture(GL_TEXTURE13);
+	glBindTexture(GL_TEXTURE_2D,textures[1]);
+	glUniform2f(loc("rainDepthParams"),-.226f,-1.1f); // depth 1 maps to distance 2.26
+	float blade = render(terrain,false,false,false);
+	require(blade<skyFilm-.01f && blade>skyFilm*.6f,"Wet grass must reflect nearby foliage through a clear film");
+	glUniform2f(loc("rainDepthParams"),-.1f,-1.1f); // in front of the reflecting surface
+	require(render(terrain,false,false,false)==skyFilm,"Foreground objects must not smear into puddles");
+	// Sweep an oblique wall past the reflection point. Reciprocal depth
+	// varies linearly across each projected plane. The nearer of the ground
+	// and wall changes within the sample interval at the foot of the wall.
+	GLuint wallDepth;
+	glGenTextures(1,&wallDepth);
+	glActiveTexture(GL_TEXTURE13);
+	glBindTexture(GL_TEXTURE_2D,wallDepth);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+	glUniform2f(loc("rainDepthParams"),-.2f,-1.f);
+	for (int step=0; step<64; ++step) {
+		float depths[512];
+		for (int j=0; j<512; ++j) {
+			float y = (j+.5f)/512-.5f;
+			float wall = .46f-.005f*step+.55f*y;
+			depths[j] = 1.f-.1f*std::max(.5f-3.2f*y,wall);
+		}
+		glActiveTexture(GL_TEXTURE13);
+		glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,1,512,0,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
+		require(std::abs(render(terrain,false,false,false)-blade)<.002f,
+			"A continuous wall reflection broke into bands");
+	}
+	glDeleteTextures(1,&wallDepth);
+
+	// A dark wall in the -Z neighbour. Move its projection beyond both
+	// sides of the previous view, with clip W decreasing along the ray.
+	GLuint blocks;
+	glGenTextures(1,&blocks);
+	glActiveTexture(GL_TEXTURE14);
+	glBindTexture(GL_TEXTURE_3D,blocks);
+	unsigned char cells[2][2][2][2]{};
+	cells[1][0][0][1] = T_DIRT+1; // Y,Z,X,material channel
+	glTexImage3D(GL_TEXTURE_3D,0,GL_RG8UI,2,2,2,0,GL_RG_INTEGER,GL_UNSIGNED_BYTE,cells);
+	glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_3D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+	glActiveTexture(GL_TEXTURE5);
+	const float dirt[] = {.1f,.1f,.1f,1};
+	glTexSubImage3D(GL_TEXTURE_2D_ARRAY,0,0,0,T_DIRT,1,1,1,GL_RGBA,GL_FLOAT,dirt);
+	glUniform1i(loc("fullBright"),1);
+	glUniform1i(loc("rainSceneValid"),0);
+	float openSky = render(terrain,false,false,false);
+	glUniform1i(loc("rainSceneValid"),1);
+	glUniform1i(loc("localShadows"),1);
+	glUniform3f(loc("localShadowCorner"),-.5f,-1,-1.45f);
+	glActiveTexture(GL_TEXTURE13);
+	glBindTexture(GL_TEXTURE_2D,textures[1]);
+	for (float side : {-1.f,1.f}) {
+		const float down[] = {1,0,0,0, 0,1,0,-1, 0,0,-1,0, side*1.95f,0,1.8f,2};
+		glUniformMatrix4fv(loc("rainViewProj"),1,GL_FALSE,down);
+		require(render(terrain,false,false,false)<openSky-.01f,"Wall vanished at the screen edge looking down");
+	}
+	glUniformMatrix4fv(loc("rainViewProj"),1,GL_FALSE,rainProjection);
+	glUniform3f(loc("localShadowCorner"),-.5f,-1,-1.02f);
+	float contact = render(terrain,false,false,false);
+	require(contact<openSky-.01f,"Missing reflection at wall contact");
+	for (float w : {1.97f,2.f,2.025f,2.09f,3.f}) {
+		glUniform2f(loc("rainDepthParams"),-.1f*w,-1.1f);
+		require(render(terrain,false,false,false)==contact,"Previous depth caused flicker at wall contact");
+	}
+	glUniform1i(loc("localShadows"),0);
+	glUniform1i(loc("fullBright"),0);
+	glDeleteTextures(1,&blocks);
+	glActiveTexture(GL_TEXTURE5);
+	glTexSubImage3D(GL_TEXTURE_2D_ARRAY,0,0,0,T_DIRT,1,1,1,GL_RGBA,GL_FLOAT,atlas[T_DIRT]);
+	glUniform1i(loc("rainSceneValid"),0);
+	glUniform1i(loc("rainEnabled"),0);
+	glDeleteTextures(3,maps);
+	for (int unit : {1,3}) {
+		glActiveTexture(GL_TEXTURE0+unit);
+		glBindTexture(GL_TEXTURE_2D,textures[unit]);
+	}
 	// Wall fans occupy layers 39..48. Their attachment bits must not select
 	// the procedural fire or portal paths, even for the old IDs 40..42.
 	active = plants;

@@ -136,7 +136,8 @@ vec3 lavaRadiance(vec3 worldPos) {
 }
 
 // Light reaching a surface at fragPos with normal norm: multiply the albedo by it.
-vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStrength) {
+vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStrength, out float directVisibility) {
+	directVisibility = 1.0;
 	if (netherAmbient>0.) {
 		float face=.84+.16*norm.y+.06*abs(norm.x);
 		return vec3(netherAmbient*face+calculatePlayerLight(fragPos)) + lavaRadiance(fragPos);
@@ -156,9 +157,10 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStren
 	float diffuseFactor = 0.2 * (sunAmt+moonAmt);
 
 	float playerLight = calculatePlayerLight(fragPos);
-	float shadow = max(computeShadow(fragPos, norm, lightDir), computeEntityShadow(fragPos));
-	// Occlusion affects the sky fill as well as diffuse/specular sunlight.
-	float visibility = 1.0 - shadow;
+	// Only terrain can put a surface indoors. Applying the cave ambient
+	// floor to a passing player would brighten their silhouette at night.
+	float visibility = 1.0 - computeShadow(fragPos, norm, lightDir);
+	float entityVisibility = 1.0 - computeEntityShadow(fragPos);
 	float skyFill = (mix(0.008, ambient * 0.6 + 0.1, sunAmt) + 0.15 * moonAmt) * weatherSkyLight();
 	float cloudLight = cloudSunLight(fragPos);
 	diffuse *= cloudLight;
@@ -171,20 +173,30 @@ vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength, float moonStren
 		float openSky = 1.0 - computeShadow(fragPos + vec3(0,12,0),vec3(0,1,0),lightDir);
 		surfaceFill = 0.075 * openSky * mapWeight * sunAmt * (1.0-visibility) * weatherSkyLight();
 	}
-	float totalLight = clamp(ambientFloor(norm, visibility) + surfaceFill + visibility * (skyFill +
-		diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
+	// The player blocks direct light but some diffuse sky light remains.
+	directVisibility = min(visibility, entityVisibility);
+	float skyVisibility = mix(visibility, directVisibility, 0.6);
+	float totalLight = clamp(ambientFloor(norm, visibility) + surfaceFill + skyVisibility * skyFill +
+		directVisibility * (diffuse * 0.9 * diffuseFactor + specular * 0.5 * (sunAmt+moonAmt)),0.0,1.0) + playerLight;
 
-	return totalLight * lightColor + visibility * auroraLight + lavaRadiance(fragPos) + lightningLight(fragPos, norm);
+	return totalLight * lightColor + skyVisibility * auroraLight + lavaRadiance(fragPos) + lightningLight(fragPos, norm);
 }
 
 vec3 sceneLight(vec3 fragPos, vec3 norm, float specularStrength) {
-	return sceneLight(fragPos, norm, specularStrength, moonLightStrength);
+	float directVisibility;
+	return sceneLight(fragPos, norm, specularStrength, moonLightStrength, directVisibility);
 }
 
-vec3 blockLight(vec3 fragPos, vec3 norm, int layer) {
+vec3 blockLight(vec3 fragPos, vec3 norm, int layer, out float directVisibility) {
+	directVisibility = 1.0;
 	if (fullBright) return lightColor;
 	// Snow and ice have very pale albedos. Soften their moonlight without
 	// dimming nearby light sources or changing the rest of the landscape.
 	bool frozen = layer == 7 || (layer >= 39 && layer <= 42);
-	return sceneLight(fragPos, norm, 0.2, moonLightStrength * (frozen ? 0.4 : 1.0));
+	return sceneLight(fragPos, norm, 0.2, moonLightStrength * (frozen ? 0.4 : 1.0), directVisibility);
+}
+
+vec3 blockLight(vec3 fragPos, vec3 norm, int layer) {
+	float directVisibility;
+	return blockLight(fragPos, norm, layer, directVisibility);
 }

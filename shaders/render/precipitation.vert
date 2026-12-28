@@ -18,8 +18,9 @@ uniform sampler2D weatherB; // type, precipitation (< 0 snow), base y, inverse t
 uniform sampler2D weatherA; // cover, density, cloud base, cloud top
 uniform vec2 weatherOrigin;
 uniform float weatherExtent;
-uniform sampler2D roofMap;  // the highest solid or liquid block + 1, per column (64 wrap)
+uniform sampler2D roofMap;  // surface height, rain eligibility, absolute column X/Z
 uniform int roofSize;
+uniform vec3 renderOrigin;
 
 vec4 hash4(uint n)
 {
@@ -49,8 +50,9 @@ void main()
 	float y = cameraPos.y + (fract((h.y * boxSize.y - time * speed - cameraPos.y) / boxSize.y + 0.5) - 0.5) * boxSize.y;
 	if (vSnow == 1) // flakes sway
 		xz += vec2(sin(time * 1.3 + h.x * 40.0), cos(time * 1.1 + h.z * 40.0)) * 0.4;
-	float roof = texelFetch(roofMap, ivec2(mod(floor(xz), float(roofSize))), 0).r;
-	if (y < roof) return; // under a roof, or under the ground
+	vec2 column = floor(xz) + renderOrigin.xz;
+	vec4 roof = texelFetch(roofMap, ivec2(mod(column, float(roofSize))), 0);
+	if (roof.zw != column || (vSnow == 0 && roof.y == 0.0) || y < roof.x) return; // under a roof, or under the ground
 	if (y > texture(weatherA, uv).z) return; // it falls from the cloud base: none above the clouds
 	vec3 rel = vec3(xz.x, y, xz.y) - cameraPos;
 	float distance = length(rel);

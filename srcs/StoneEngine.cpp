@@ -1189,6 +1189,10 @@ void StoneEngine::destroyWorld()
 	if (!_world)
 		return;
 	discardStandby();
+	_localShadowDirty = true;
+	_rainScene = 0;
+	std::fill(_roofColumns.begin(), _roofColumns.end(), glm::vec4(1e9f,0,1e9f,1e9f));
+	if (_roofTex) glClearTexImage(_roofTex, 0, GL_RGBA, GL_FLOAT, _roofColumns.data());
 	_expandAfter = 0;
 	_crossing = false;
 	_views = {};
@@ -1271,6 +1275,7 @@ StoneEngine::~StoneEngine()
 		glDeleteVertexArrays(1, &sunVAO);
 	if (sunVBO)
 		glDeleteBuffers(1, &sunVBO);
+	if (_roofTex) glDeleteTextures(1, &_roofTex);
 	if (waterNormalMap)
 		glDeleteTextures(1, &waterNormalMap);
 
@@ -2091,10 +2096,10 @@ void StoneEngine::initFboShaders()
 	glGenVertexArrays(1, &_emptyVao); // empty: the vertex shader makes everything
 	glGenTextures(1, &_roofTex);
 	glBindTexture(GL_TEXTURE_2D, _roofTex);
-	_roofHeights.assign(size_t(ROOF_SIZE * ROOF_SIZE), 1e9f); // unknown: no drops until scanned
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, ROOF_SIZE, ROOF_SIZE, 0, GL_RED, GL_FLOAT, _roofHeights.data());
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	_roofColumns.assign(ROOF_SIZE * ROOF_SIZE, glm::vec4(1e9f,0,1e9f,1e9f));
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, ROOF_SIZE, ROOF_SIZE, 0, GL_RGBA, GL_FLOAT, _roofColumns.data());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	createPostProcessShader(
 		postProcessShaders[CROSSHAIR],
@@ -3112,6 +3117,24 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	const glm::vec3 position = _drawingExit ? _renderEye :
 		glm::vec3(_world->camera.getWorldPosition() - glm::dvec3(_renderOrigin));
 	glUniform4fv(glGetUniformLocation(program, "exitClip"), 1, glm::value_ptr(_exitClip));
+	if (program == shaderProgram) {
+		const bool rain = _nearRain && !_drawingExit && !_menuWorld && !_world->inNether() && _settings.precipitation;
+		glUniform1i(glGetUniformLocation(program, "rainEnabled"), rain);
+		// Only the main view can reuse the previous scene. The ocean mirror
+		// and portal exits have different cameras and clipping planes.
+		glUniform1i(glGetUniformLocation(program, "rainSceneValid"), 0);
+		if (rain) {
+			glBindTextureUnit(1, _roofTex);
+			glBindTextureUnit(2, waterNormalMap);
+			glBindTextureUnit(3, _weatherTex[1]);
+			glBindTextureUnit(9, _weatherTex[2]);
+			glUniform2fv(glGetUniformLocation(program, "rainEase"), 1, glm::value_ptr(_rainEase));
+			glUniform1f(glGetUniformLocation(program, "rainTime"), float(glfwGetTime()));
+			glUniform3f(glGetUniformLocation(program, "rainGrid"),
+				float(_world->weatherOriginX * weather::REGION_SIZE) - _renderOrigin.x,
+				float(_world->weatherOriginZ * weather::REGION_SIZE) - _renderOrigin.z, weather::REGION_SIZE);
+		}
+	}
 	if (program == alphaShaderProgram) glUniform1f(glGetUniformLocation(program, "leafPhase"), leafPhase(_renderOrigin));
 	glUniform3fv(glGetUniformLocation(program, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glUniform3fv(glGetUniformLocation(program, "playerLightPos"), 1, glm::value_ptr(position));
@@ -3219,6 +3242,15 @@ void StoneEngine::activateRenderShader()
 
 	glUseProgram(shaderProgram);
 	setLightingUniforms(shaderProgram);
+	if (_rainScene && _nearRain && _settings.precipitation && _settings.waterEffects &&
+		!_drawingExit && !_liveViews && !_world->inNether() && !showTriangleMesh) {
+		const auto previous = glm::translate(_rainViewProj, _renderOrigin - _rainOrigin);
+		glBindTextureUnit(12, _rainScene);
+		glBindTextureUnit(13, _rainDepth);
+		glUniform1i(glGetUniformLocation(shaderProgram, "rainSceneValid"), 1);
+		glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "rainViewProj"), 1, GL_FALSE, glm::value_ptr(previous));
+		glUniform2fv(glGetUniformLocation(shaderProgram, "rainDepthParams"), 1, glm::value_ptr(_rainDepthParams));
+	}
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, value_ptr(modelMatrix));
 	// Pass rotation-only view to terrain shader (camera-relative positions in VS)
@@ -3255,20 +3287,27 @@ void StoneEngine::updateLocalShadows()
 		if (SubChunk *layer = _world->chunkMgr.loader().getSubChunk(pos))
 			layer->copyRows(cells.data() + CHUNK_SIZE * ((y * n + z) * n + x), n);
 	}
-	// In X,Z,Y order, store zero for a full blocker and the distance to
-	// the next one above otherwise. The sky fill probes twelve blocks up.
+	// The same X,Z,Y snapshot serves roof shadows (R) and nearby wall
+	// reflections (G, atlas layer + 1). Translate block IDs once per palette.
+	static const auto materials = [] {
+		std::array<uint8_t,256> table{};
+		for (int i=0; i<256; ++i)
+			if (!isTransparent(char(i)) && i!=SNOW_LAYER) table[i] = portalMaterial(char(i));
+		return table;
+	}();
+	std::vector<glm::u8vec2> grid(cells.size());
 	for (int i = n*n*n - 1; i >= 0; --i) {
-		const char block = cells[i];
-		const int above = i < n*n*(n-1) ? cells[i+n*n] : n;
-		cells[i] = isTransparent(block) || block == SNOW_LAYER ? above + 1 : 0;
+		const int above = i < n*n*(n-1) ? grid[i+n*n].r : n;
+		const auto material = materials[cells[i]];
+		grid[i] = {material ? 0 : above + 1, material};
 	}
 	if (!_localShadowTex) {
 		glCreateTextures(GL_TEXTURE_3D, 1, &_localShadowTex);
-		glTextureStorage3D(_localShadowTex, 1, GL_R8UI, n, n, n);
+		glTextureStorage3D(_localShadowTex, 1, GL_RG8UI, n, n, n);
 		glTextureParameteri(_localShadowTex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTextureParameteri(_localShadowTex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	}
-	glTextureSubImage3D(_localShadowTex, 0, 0, 0, 0, n, n, n, GL_RED_INTEGER, GL_UNSIGNED_BYTE, cells.data());
+	glTextureSubImage3D(_localShadowTex, 0, 0, 0, 0, n, n, n, GL_RG_INTEGER, GL_UNSIGNED_BYTE, grid.data());
 }
 
 void StoneEngine::renderShadowMap(World &world, glm::vec3 origin)
@@ -4591,6 +4630,15 @@ void StoneEngine::display()
 	// Pass 0: shadow map
 	if (!_world->inNether()) renderShadowMap(*_world, _renderOrigin);
 	else _world->chunkMgr.updateDrawData();
+	if (!_world->inNether() && !_settings.shadows && _nearRain && _settings.waterEffects &&
+		_settings.precipitation && !_menuWorld) {
+		// With the shadow pass disabled, consume edit notifications here.
+		std::vector<glm::ivec2> dirty;
+		bool all = false;
+		_world->chunkMgr.takeShadowDirty(dirty, all);
+		if (all || !dirty.empty()) _localShadowDirty = true;
+		updateLocalShadows();
+	}
 	if (!_world->inNether() && _settings.shadows)
 	{
 		updateLocalShadows();
@@ -4707,6 +4755,18 @@ void StoneEngine::display()
 	if (_viewImmersion.immersed() && !showTriangleMesh) {
 		postProcessUnderwaterFilter();
 		std::swap(readFBO, writeFBO);
+	}
+
+	// Both post-process targets still have the corrected terrain depth.
+	// Keep the pre-HUD target by name, even if the crosshair swaps the pair.
+	_rainScene = 0;
+	if (_nearRain && _settings.precipitation && _settings.waterEffects && env.sky &&
+		!_menuWorld && !showTriangleMesh && !_viewImmersion.immersed() && glfwGetTime() >= _impactUntil) {
+		_rainScene = readFBO.texture;
+		_rainDepth = readFBO.depth;
+		_rainViewProj = projectionMatrix * viewMatrix;
+		_rainOrigin = _renderOrigin;
+		_rainDepthParams = {projectionMatrix[3][2], projectionMatrix[2][2]};
 	}
 
 	if (showUI && _screen == SCREEN_GAME && !showTriangleMesh)
@@ -5441,8 +5501,25 @@ void StoneEngine::updateWeather()
 	const uint64_t step = w.weatherClock.ticks / weather::RECOMPUTE_TICKS;
 	const bool rebuild = ox != w.weatherOriginX || oz != w.weatherOriginZ || step != w.weatherBuiltStep
 		|| w.weatherClock.force != w.weatherBuiltForce || w.weatherRegions.empty();
+	// The shader interpolates from the last weather snapshot. Only checkpoint
+	// the regional values when replacing that snapshot, preserving world coordinates.
+	const float elapsed = float(now - w.rainEpoch);
+	_rainEase = {1.f - std::exp(-elapsed/6.f), 1.f - std::exp(-elapsed/42.f)};
 	if (rebuild)
 	{
+		constexpr int n = weather::MAP_SIZE;
+		std::vector<float> history(n*n);
+		for (int i = 0; i < int(w.rainHistory.size()); ++i) {
+			const int x = i%n + int(w.weatherOriginX - ox);
+			const int z = i/n + int(w.weatherOriginZ - oz);
+			if (x < 0 || z < 0 || x >= n || z >= n) continue;
+			const auto &old = w.weatherRegions[i];
+			const float rain = old.precip == weather::Precip::RAINS ? old.precipitation : 0.f;
+			history[z*n+x] = glm::mix(w.rainHistory[i], rain, rain > 0 ? _rainEase.x : _rainEase.y);
+		}
+		w.rainHistory.swap(history);
+		w.rainEpoch = now;
+		_rainEase = glm::vec2(0);
 		weather::Clock clock = w.weatherClock;
 		clock.ticks = step * weather::RECOMPUTE_TICKS;
 		w.weatherMap->build(ox, oz, clock, w.weatherRegions);
@@ -5468,6 +5545,12 @@ void StoneEngine::updateWeather()
 	_dimTarget = std::clamp(0.55f * cover / float(counted) + 0.25f * _rainTarget, 0.0f, 0.8f);
 	if (!rebuild)
 		return;
+	_nearRain = false;
+	for (int z = -1; z <= 1; ++z) for (int x = -1; x <= 1; ++x) {
+		const int i = (weather::MAP_SIZE/2 + z)*weather::MAP_SIZE + weather::MAP_SIZE/2 + x;
+		if (w.weatherRegions[i].precip == weather::Precip::RAINS || w.rainHistory[i] >= .002f)
+			_nearRain = true;
+	}
 	_cloudLayerMin = _fogLayerMin = 1e9f, _cloudLayerMax = _fogLayerMax = -1e9f;
 	for (const weather::Region &r : w.weatherRegions)
 	{
@@ -5485,7 +5568,7 @@ void StoneEngine::updateWeather()
 		// still supplies interpolated heights for detail erosion.
 		b.push_back({float(r.type), r.precip == weather::Precip::SNOWS ? -r.precipitation : r.precipitation,
 			r.base, 1.0f / std::max(r.top - r.base, 1.0f)});
-		c.push_back({r.fog, r.fogDepth, r.ground, 0.0f});
+		c.push_back({r.fog, r.fogDepth, r.ground, w.rainHistory[c.size()]});
 	}
 	std::vector<glm::vec4> d, e;
 	for (const weather::HeightBounds &h : weather::heightBounds(w.weatherRegions))
@@ -5974,8 +6057,9 @@ void StoneEngine::postProcessGlare()
 // camera whose x and z match it modulo ROOF_SIZE.
 void StoneEngine::updateRoofMap()
 {
-	const glm::ivec3 eye = glm::ivec3(glm::floor(_viewPos));
+	const glm::ivec3 eye = glm::ivec3(_renderOrigin) + glm::ivec3(glm::floor(_renderEye));
 	const auto wrap = [](int v) { return ((v % ROOF_SIZE) + ROOF_SIZE) % ROOF_SIZE; };
+	const float now = float(glfwGetTime());
 	const int x0 = eye.x - ROOF_SIZE / 2, z0 = eye.z - ROOF_SIZE / 2;
 	for (int r = 0; r < ROOF_ROWS_PER_FRAME; ++r, _roofRow = (_roofRow + 1) % ROOF_SIZE)
 	{
@@ -5985,10 +6069,27 @@ void StoneEngine::updateRoofMap()
 			const int x = x0 + i;
 			const glm::ivec2 chunk(int(std::floor(float(x) / CHUNK_SIZE)), int(std::floor(float(z) / CHUNK_SIZE)));
 			const TopBlock top = _world->chunkMgr.loader().findTopBlockY(chunk, {x, z}, true);
-			_roofHeights[size_t(_roofRow * ROOF_SIZE + wrap(x))] = top.type ? float(top.height + 1) : 1e9f;
+			auto &column = _roofColumns[_roofRow * ROOF_SIZE + wrap(x)];
+			if (column.z != x || column.w != z) {
+				const glm::ivec2 pos(x,z);
+				const auto biome = _world->noise.getBiome(pos, _world->noise.getHeight(pos));
+				const bool rain = biome == RIVER || BIOME_WEATHER[biome].precipitation == 1;
+				column = glm::vec4(1e9f, rain, x, z);
+			}
+			const float height = isWater(top.type) ? waterHeight(top.type)/15.f : top.type == SNOW_LAYER ? .125f : 1.f;
+			const float surface = top.type ? top.height + height : 1e9f;
+			// A newly placed or uncovered top cannot inherit its predecessor's film.
+			// Wait for its first rain, then let the fragment shader age it.
+			if (column.y && column.x != 1e9f && column.x != surface) column.y = 1e9f;
+			if (column.y == 1e9f) {
+				const auto *r = weatherAt({x,surface,z});
+				if (r && r->precip == weather::Precip::RAINS && surface < r->base)
+					column.y = now + 2;
+			}
+			column.x = surface;
 		}
 		glBindTexture(GL_TEXTURE_2D, _roofTex);
-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, _roofRow, ROOF_SIZE, 1, GL_RED, GL_FLOAT, &_roofHeights[size_t(_roofRow * ROOF_SIZE)]);
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, _roofRow, ROOF_SIZE, 1, GL_RGBA, GL_FLOAT, &_roofColumns[size_t(_roofRow * ROOF_SIZE)]);
 	}
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
@@ -6138,18 +6239,25 @@ void StoneEngine::updateParticles(float dt)
 		if (isWater(block(cell+ivec3(0,1,0))) && !playerPassable(block(cell)) && block(cell-ivec3(0,1,0))==AIR)
 			fx.drip({p.x,cell.y-.04,p.z});
 	}
-	if (!_settings.precipitation || _roofHeights.empty()) return;
+	if (!_settings.precipitation || _roofColumns.empty()) return;
 	for (int i=0; i<16; ++i) {
 		dvec3 p = eye + dvec3((fx.random()-.5)*21,0,(fx.random()-.5)*21);
-		auto *r = weatherAt(vec3(p));
-		if (!r || r->precip==weather::Precip::SNOWS || fx.random()>=r->precipitation) continue;
-		auto wrap = [](double x) { return (int(std::floor(x))%ROOF_SIZE+ROOF_SIZE)%ROOF_SIZE; };
-		p.y = _roofHeights[wrap(p.z)*ROOF_SIZE+wrap(p.x)];
-		if (std::abs(p.y-eye.y)>14) continue;
-		char surface = block(ivec3(floor(p))-ivec3(0,1,0));
+		const ivec3 cell(floor(p));
+		auto *r = weatherAt(vec3(cell));
+		if (!r || r->precip!=weather::Precip::RAINS || fx.random()>=r->precipitation) continue;
+		auto wrap = [](int x) { return (x%ROOF_SIZE+ROOF_SIZE)%ROOF_SIZE; };
+		const auto &roof = _roofColumns[wrap(cell.z)*ROOF_SIZE+wrap(cell.x)];
+		if (!roof.y || roof.z!=cell.x || roof.w!=cell.z || roof.x>=r->base) continue;
+		p.y = roof.x;
+		if (distance(p,eye)>15) continue;
+		const ivec3 hit(cell.x,int(std::ceil(p.y))-1,cell.z);
+		char surface = block(hit);
 		if (!surface || isLava(surface)) continue;
-		if (isWater(surface)) p.y += waterHeight(surface)/15.-1.;
-		fx.rain(p);
+		if (isWater(surface)) {
+			auto corners = waterSurfaceCorners([&](int x,int y,int z) { return block(hit+ivec3(x,y,z)); });
+			p.y = hit.y + waterSurfaceHeight(corners,fract(p.x),fract(p.z));
+		}
+		fx.rain(p,r->precipitation,isWater(surface));
 	}
 }
 
@@ -6201,7 +6309,6 @@ void StoneEngine::renderParticles()
 // Rain and snow over the frame (readFBO, depth-tested against the scene).
 void StoneEngine::renderPrecipitation()
 {
-	updateRoofMap();
 	const weather::Region *here = weatherAt(_viewPos);
 	bool any = false;
 	for (const weather::Region &r : _world->weatherRegions)
@@ -6229,6 +6336,7 @@ void StoneEngine::renderPrecipitation()
 	glUniform2f(glGetUniformLocation(_precipProgram, "weatherOrigin"), float(_world->weatherOriginX * weather::REGION_SIZE) - _renderOrigin.x,
 		float(_world->weatherOriginZ * weather::REGION_SIZE) - _renderOrigin.z);
 	glUniform1f(glGetUniformLocation(_precipProgram, "weatherExtent"), float(weather::REGION_SIZE * weather::MAP_SIZE));
+	glUniform3fv(glGetUniformLocation(_precipProgram, "renderOrigin"), 1, glm::value_ptr(_renderOrigin));
 	glUniform1i(glGetUniformLocation(_precipProgram, "roofSize"), ROOF_SIZE);
 	glUniform1f(glGetUniformLocation(_precipProgram, "lightLevel"), light);
 	glActiveTexture(GL_TEXTURE0);
@@ -7486,6 +7594,7 @@ void StoneEngine::update()
 	perf::mark("biome");
 	updateBlockBreaking();
 	perf::mark("breaking");
+	if (!_world->inNether() && !_menuWorld && _settings.precipitation && !showTriangleMesh) updateRoofMap();
 	if (!_menuWorld && _world->shown) updateParticles(particleDt);
 	perf::mark("particle-step");
 	display();
@@ -7493,6 +7602,7 @@ void StoneEngine::update()
 
 void StoneEngine::resetFrameBuffers()
 {
+	_rainScene = 0;
 	// Read/Write/Tmp framebuffers memory free
 	glDeleteFramebuffers(1, &readFBO.fbo);
 	glDeleteTextures(1, &readFBO.texture);

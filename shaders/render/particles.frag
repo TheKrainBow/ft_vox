@@ -111,6 +111,13 @@ vec4 smallSprite(int kind, float age) {
 }
 
 vec4 spriteColor(int kind, float age) {
+	if (kind==13) {
+		float radius = length(uv-.5);
+		float edge = max(.005, .5*fwidth(radius));
+		float width = mix(.085,.018,age);
+		float ring = 1.-smoothstep(width-edge,width+edge,abs(radius-.39));
+		return vec4(.77,.91,1.,.38*ring*min(1.,width/edge)*(1.-age));
+	}
 	if (kind==12) {
 		// A short, tapered line with a slight bow and soft edges.
 		float t = uv.x*(1.-uv.x)*4.;

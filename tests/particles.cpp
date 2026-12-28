@@ -169,7 +169,31 @@ static void portalDrift() {
 	}
 }
 
+static void rainImpacts() {
+	Manager fx;
+	fx.configure(dvec3(0),0);
+	fx.rain({0,0,-40},1,true);
+	assert(!fx.size());
+	fx.rain({0,0,-4},1,false);
+	assert(fx.size()==1 && fx.visible(view,projection)[0].sprite.x==Splash);
+	fx.reset();
+	fx.rain({0,0,-4},1,true);
+	assert(fx.size()==2);
+	auto ring = [&]() {
+		for (auto &p : fx.visible(view,projection)) if (p.sprite.x==Ripple) return p.centerSize;
+		assert(false);
+		return vec4(0);
+	};
+	auto start = ring();
+	fx.step(.1f,nullptr,floorAtZero);
+	auto later = ring();
+	assert(vec3(start)==vec3(later) && later.w>start.w);
+	for (int i=0; i<6; ++i) fx.step(.1f,nullptr,floorAtZero);
+	assert(!fx.size());
+}
+
 int main() {
+	rainImpacts();
 	materials();
 	movement();
 	assert(impact(4,AIR)==0);

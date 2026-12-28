@@ -349,7 +349,16 @@ class StoneEngine {
 		float _strikeTop = 0.0f;       // its top
 		GLuint _boltProgram = 0, _boltVao = 0, _boltVbo = 0;
 		std::vector<float> _boltVertices;
-		std::vector<float> _roofHeights;
+		// Height, rain exposure (0 blocked, 1 established, otherwise first
+		// rain time + 2 after an edit), absolute X/Z to reject wrapped rows.
+		std::vector<glm::vec4> _roofColumns;
+		glm::vec2 _rainEase{};
+		bool _nearRain = false;
+		// Borrow the resolved scene before the crosshair pass, until the next resolve.
+		GLuint _rainScene = 0, _rainDepth = 0;
+		glm::mat4 _rainViewProj{1.f};
+		glm::vec3 _rainOrigin{};
+		glm::vec2 _rainDepthParams{};
 		int _roofRow = 0;
 		static constexpr double DAY_UNITS_PER_WEATHER_SECOND = 6.0 * weather::TICKS_PER_SECOND; // timeValue += 6 per tick
 		double _cloudTime = -1.0, _cloudFrameTime = 0.0; // smoothed weather seconds, for the drift

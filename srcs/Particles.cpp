@@ -23,7 +23,8 @@ constexpr Profile profiles[] = {
 	{0, 3, .35, .15, 0, .4, false, true}, // lava bubble
 	{1, 1, .95, .22, .6, 1, true, false}, // steam
 	{.16, .6, 1.35, .095, 1, -.4, true, true}, // portal
-	{0, 0, .235, .62, 0, .2, false, false} // sprint flight
+	{0, 0, .235, .62, 0, .2, false, false}, // sprint flight
+	{0, 0, .42, .11, 0, 3.5, false, false} // rain ring
 };
 static_assert(std::size(profiles) == Count);
 constexpr size_t budgets[] = {Manager::capacity, 768, 192};
@@ -102,7 +103,9 @@ void Manager::emit(Kind kind, dvec3 pos, vec3 v, float scale, Material mat, ivec
 	if (isOre(mat.block)) scale *= .88f;
 	if (kind==Chip && isFlower(mat.block)) tile = (tile & 12) + 1 + (tile & 1);
 	const int8_t gateAxis = mat.block==PORTAL_X ? 2 : 0;
-	pool.push_back({pos,v,0,p.life*(.72f+.56f*random()),p.width*scale*(.7f+.6f*random()),
+	float life = p.life*(.72f+.56f*random());
+	if (kind==Ripple) life *= scale;
+	pool.push_back({pos,v,0,life,p.width*scale*(.7f+.6f*random()),
 		p.spin > 1 ? random()*6.28f : 0, spin, mat.layer(normal), tile, kind,
 		p.luminous || mat.block == GLOWSTONE, false, kind==Chip && (isLeaf(mat.block) || isFlower(mat.block)),
 		gateAxis, kind==Portal ? int(std::floor(pos[gateAxis])) : 0});
@@ -265,10 +268,12 @@ void Manager::steam(ivec3 cell) {
 			spread()*.5f+vec3(0,1.2,0));
 }
 
-void Manager::rain(dvec3 at) {
-	vec3 v = spread()*1.5f;
-	v.y = 1.1f+random()*1.8f;
-	emit(Splash,at+dvec3(v)*.04,v);
+void Manager::rain(dvec3 at, float intensity, bool water) {
+	const float scale = .65f + .55f*intensity;
+	if (water) emit(Ripple,at+dvec3(0,.008,0),vec3(0),scale);
+	vec3 v = spread()*.75f;
+	v.y = (.9f+random()*1.2f)*scale;
+	emit(Splash,at+dvec3(0,.025,0),v,scale);
 }
 
 void Manager::drip(dvec3 at) { emit(Drip,at,{0,-.3,0}); }

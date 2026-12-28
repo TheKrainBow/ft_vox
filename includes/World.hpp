@@ -95,6 +95,9 @@ public:
 	weather::Clock weatherClock;
 	std::unique_ptr<weather::RegionMap> weatherMap;
 	std::vector<weather::Region> weatherRegions;
+	// Regional film at the last weather map rebuild, in the same grid order.
+	std::vector<float> rainHistory;
+	double rainEpoch = 0;
 	int64_t weatherOriginX = 0, weatherOriginZ = 0; // first region of weatherRegions
 	uint64_t weatherBuiltStep = ~0ull;              // clock / RECOMPUTE_TICKS it was built for
 	weather::Force weatherBuiltForce = weather::Force::AUTO;

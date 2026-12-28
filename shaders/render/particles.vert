@@ -27,7 +27,9 @@ void main() {
 	vec4 clip = projection*at;
 	span = .5*viewportSize.y*projection[1][1]*centerSize.w/max(.001,clip.w);
 	filterRadius = 0.;
-	if (kind==12) {
+	if (kind==13) {
+		at.xyz += mat3(view)*vec3(uv.x-.5,0.,uv.y-.5)*centerSize.w;
+	} else if (kind==12) {
 		// Project the flight path onto the billboard, including perspective
 		// convergence when flying straight into or away from the screen.
 		vec3 path = mat3(view)*sprite.yzw;

@@ -3,9 +3,11 @@
 #include "weather_light.glsl"
 #include "local_shadow.glsl"
 #include "lighting.glsl"
+#include "fresnel.glsl"
 
 uniform mat4 view;
 uniform sampler2DArray textureArray;
+#include "rain_film.glsl"
 
 in vec2 TexCoord;
 flat in int TextureID;
@@ -27,7 +29,12 @@ void main() {
 		vec3 fill = 0.7 * mean.rgb / max(mean.a, 0.01);
 		texColor = vec4(texColor.rgb + fill * (1.0 - texColor.a), 1.0);
 	}
-	FragColor = vec4(blockLight(FragPos, normalize(Normal), TextureID) * texColor.rgb, texColor.a);
+	float directVisibility;
+	vec3 light = blockLight(FragPos, normalize(Normal), TextureID, directVisibility);
+	vec3 color = light * texColor.rgb;
+	if (rainEnabled && Normal.y > .99)
+		color = rainFilm(texColor.rgb, light, FragPos, TextureID, directVisibility);
+	FragColor = vec4(color, texColor.a);
 	if (TextureID == 65) FragColor.rgb = texColor.rgb; // glowstone
 	if (TextureID == 57 && texColor.r > texColor.b * 1.5)
 		FragColor.rgb = max(FragColor.rgb, texColor.rgb);
