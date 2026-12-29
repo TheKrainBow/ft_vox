@@ -914,9 +914,9 @@ void ServerCore::stepBreaks()
 	}
 }
 
-void ServerCore::syncInventory(Client &client)
+void ServerCore::syncInventory(Client &client, bool pickup)
 {
-	client.conn->send(encode(InventorySync{client.inventory, client.clickSequence}));
+	client.conn->send(encode(InventorySync{client.inventory, client.clickSequence, pickup}));
 }
 
 void ServerCore::setGameMode(Client &who, GameMode mode)
@@ -1029,7 +1029,8 @@ void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cel
 void ServerCore::syncDrops()
 {
 	for (auto &c : _clients)
-		if (c->dimension==_realm->id && c->joined && c->hasState && _realm->_drops.collect(c->state.position, c->inventory)) syncInventory(*c);
+		if (c->dimension == _realm->id && c->joined && c->hasState && _realm->_drops.collect(c->state.position, c->inventory))
+			syncInventory(*c, true);
 	for (auto &c : _clients) {
 		if (c->dimension!=_realm->id || !c->joined || !c->hasState) continue;
 		auto visible = _realm->_drops.visible(c->state.position);

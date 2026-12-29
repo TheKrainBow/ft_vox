@@ -1,5 +1,8 @@
 [next]
 
+Sound
+• Every item toss makes a pop, even when you hold Q. Picking up several items at once plays the same sound once.
+
 Weather
 • Rain splashes on exposed blocks and sends ripples across water. Shallow puddles reflect the sky and plants, then slowly dry after the rain. Nearby walls stay reflected at the edges of the view and where they meet the ground.
 

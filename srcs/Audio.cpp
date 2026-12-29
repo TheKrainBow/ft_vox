@@ -129,6 +129,7 @@ struct Audio::Impl {
 	std::unordered_map<uint32_t, Tracked> entities;
 	std::vector<std::pair<glm::vec3, double>> blockActions; // recent hits, breaks and places
 	double now = 0.0;
+	double lastPickup = -1.0;
 	std::minstd_rand random{std::random_device{}()};
 	// Voice chat
 	ma_sound_group voice{};
@@ -302,7 +303,7 @@ bool Audio::init(bool nullDevice)
 	for (const char *kind : {"step", "break", "place", "hit"})
 		for (const char *family : FAMILY_NAMES)
 			a.loadFolder(std::string(kind) + "/" + family);
-	for (const char *folder : {"nether/bubbles", "nether/crackle", "nether/rumble", "nether/portal", "extinguish", "swing", "splash", "stroke", "wind", "click", "toolbreak", "thunder/buzz", "thunder/crack", "thunder/near", "thunder/far", "thunder/blast", "rain"})
+	for (const char *folder : {"nether/bubbles", "nether/crackle", "nether/rumble", "nether/portal", "extinguish", "swing", "splash", "stroke", "wind", "click", "pickup", "toolbreak", "thunder/buzz", "thunder/crack", "thunder/near", "thunder/far", "thunder/blast", "rain"})
 		a.loadFolder(folder);
 	std::error_code error;
 	for (const auto &entry : std::filesystem::directory_iterator("sounds/music", error))
@@ -384,6 +385,19 @@ void Audio::blockHit(const glm::ivec3 &cell, BlockType block)
 void Audio::click()
 {
 	_impl->play({"click"}, nullptr, 1.5f, 0.05f);
+}
+
+void Audio::pickup()
+{
+	// Coalesce bursts when walking through a pile or receiving several ticks at once.
+	if (_impl->now - _impl->lastPickup < 0.065) return;
+	_impl->lastPickup = _impl->now;
+	itemPop();
+}
+
+void Audio::itemPop()
+{
+	_impl->play({"pickup"}, nullptr, 0.52f, 0.09f);
 }
 
 void Audio::swing(const glm::vec3 &at)

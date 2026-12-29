@@ -16,6 +16,7 @@ Footsteps and short action sounds have been trimmed and levelled for playback. M
 | `break/stone`, `break/wood`, `place/stone`, `place/wood` | `bfh1_*.ogg` | [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) (rubberduck) |
 | `break/grass`, `break/sand` | `shovel.ogg` | [Shovel Sound](https://opengameart.org/content/shovel-sound) |
 | `click` | `click1.wav` | [UI SFX Set](https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks) (Kenney) |
+| `pickup` | `pop.wav` | User-provided pop for pickups and throws, with silent padding trimmed |
 | `swing` | `swish-*.wav` | [Swishes Sound Pack](https://opengameart.org/content/swishes-sound-pack) (artisticdude) |
 | `splash`, `stroke` | `splash_*.ogg` | [40 CC0 water / splash / slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) (rubberduck) |
 | `wind` | `wind_woosh_loop.ogg` | [wind whoosh loop](https://opengameart.org/content/wind-whoosh-loop) (SketchMan3) |

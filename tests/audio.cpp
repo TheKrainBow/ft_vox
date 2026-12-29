@@ -82,6 +82,8 @@ int main()
 
 	{
 		Audio silent; // never initialized: every call is a no-op
+		silent.pickup();
+		silent.itemPop();
 		silent.blockBroken({0, 0, 0}, STONE);
 		silent.setMusic(0, 0.0);
 		silent.update(0.0);
@@ -95,6 +97,10 @@ int main()
 	audio.blockBroken({1, 70, 1}, STONE);
 	audio.blockPlaced({1, 70, 1}, LEAF); // no place/leaves folder: falls back to step/leaves
 	audio.swing({0, 71, 0});
+	audio.pickup();
+	audio.pickup();
+	audio.itemPop();
+	audio.itemPop();
 	audio.setListener({0, 70, 0}, {0, 0, -1}, {0, 0, 0}, true); // muffled
 	audio.setMusic(Audio::MENU_TRACK, 0.0);
 	audio.setMusic(0, 1.0);  // from the menu: at once

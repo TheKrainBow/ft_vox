@@ -1006,6 +1006,8 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::InventorySync && net::decode(payload, sync))
 		{
+			// A later click can supersede the slot snapshot while the pickup still happened.
+			if (sync.pickup) _audio.pickup();
 			// Older than our last click: a later sync carries this change too.
 			if (sync.sequence != _world->clickSequence)
 				continue;
@@ -8919,7 +8921,10 @@ void StoneEngine::inventoryAction(uint8_t slot, uint8_t action, uint64_t visited
 	net::InventoryClick m{slot, action, _world->clickSequence + 1, visited, match};
 	net::Slot dropped;
 	if (!screen.apply(m, dropped)) return;
-	if (dropped.count) startThrow(_world->entities[0], glfwGetTime());
+	if (dropped.count) {
+		startThrow(_world->entities[0], glfwGetTime());
+		_audio.itemPop();
+	}
 	_world->clickSequence = m.sequence;
 	_world->link->send(net::encode(m));
 	toolbarChanged();

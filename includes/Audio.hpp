@@ -41,6 +41,8 @@ public:
 	// its family every HIT_INTERVAL, and their swings are hits, not punches.
 	void blockHit(const glm::ivec3 &cell, BlockType block);
 	void click(); // a menu button, slider or list entry
+	void pickup(); // local collection of one or more world items
+	void itemPop(); // immediate, once per throw or pickup burst
 	void swing(const glm::vec3 &at); // a punch into the air
 	void toolBroken(); // the held tool wore out
 	// Thunderstorms (Lightning.hpp): the charge buzzing where a bolt is about to strike

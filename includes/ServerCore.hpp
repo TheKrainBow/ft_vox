@@ -261,7 +261,7 @@ private:
 	void saveOps() const;
 	void onEdit(Client &client, const net::EditRequest &request);
 	void stepBreaks();
-	void syncInventory(Client &client);
+	void syncInventory(Client &client, bool pickup = false);
 	void setGameMode(Client &who, net::GameMode mode);
 	void sendToColumn(ivec2 column, const std::vector<uint8_t> &bytes);
 	void retryDeferred(Client &client);

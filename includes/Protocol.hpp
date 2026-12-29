@@ -297,6 +297,7 @@ struct InventorySync {
 	static constexpr Msg TYPE = Msg::InventorySync;
 	Inventory inventory;
 	uint32_t sequence = 0; // the last click applied
+	bool pickup = false; // at least one world item entered this inventory this tick
 };
 // Server -> client: the player's gamemode changed (the gamemode command).
 struct GameModeSet {
@@ -423,7 +424,7 @@ template <class IO> void io(IO &x, DebugLog &m) { x(m.lines); }
 template <class IO> void io(IO &x, DebugInfo &m) { x(m.lines); }
 template <class IO> void io(IO &x, SelectSlot &m) { x(m.slot); }
 template <class IO> void io(IO &x, InventoryClick &m) { x(m.slot); x(m.action); x(m.sequence); x(m.visited); io(x, m.match); }
-template <class IO> void io(IO &x, InventorySync &m) { io(x, m.inventory); x(m.sequence); }
+template <class IO> void io(IO &x, InventorySync &m) { io(x, m.inventory); x(m.sequence); x(m.pickup); }
 template <class IO> void io(IO &x, GameModeSet &m) { x(m.mode); }
 template <class IO> void io(IO &x, BreakStart &m) { x(m.x); x(m.y); x(m.z); }
 template <class IO> void io(IO &x, OpenTable &m) { x(m.x); x(m.y); x(m.z); }

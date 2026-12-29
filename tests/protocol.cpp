@@ -38,7 +38,10 @@ int main() {
 	assert(w2.gamemode == uint8_t(GameMode::SURVIVAL));
 	InventorySync inv; inv.inventory.slots[35] = {'S', 64}; inv.inventory.craft[3] = {'l', 2};
 	inv.inventory.cursor = {'D', 5}; inv.inventory.selected = 8; inv.sequence = 77;
+	assert(!roundTrip(inv).pickup);
+	inv.pickup = true;
 	InventorySync inv2 = roundTrip(inv);
+	assert(inv2.pickup);
 	assert(inv2.inventory.slots[35] == inv.inventory.slots[35] && inv2.inventory.slots[0] == Slot{}
 		&& inv2.inventory.craft[3] == inv.inventory.craft[3] && inv2.inventory.cursor == inv.inventory.cursor
 		&& inv2.inventory.selected == 8 && inv2.sequence == 77);

@@ -275,6 +275,7 @@ int main() {
 		}));
 		assert(!dave.holds(0, Slot{drop, 1}, 200));
 		assert(dave.holds(0, Slot{drop, 1}));
+		assert(dave.last<InventorySync>([](const InventorySync &m) { return m.pickup; }));
 		assert(erin.last<BreakProgress>([](const BreakProgress &m) { return m.stage == BreakProgress::NONE; }));
 
 		// Erin steps into the hole. A refused survival placement returns the
@@ -286,6 +287,7 @@ int main() {
 		dave.got.clear();
 		dave.send(request(ground, BlockType(drop)));
 		assert(dave.gets(ground, AIR) && dave.holds(0, Slot{drop, 1}));
+		assert(dave.last<InventorySync>([](const InventorySync &m) { return !m.pickup; }));
 		erin.send(s);
 		assert(dave.last<EntityState>([&](const EntityState &e) { return e.position == s.position; }));
 
