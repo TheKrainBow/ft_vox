@@ -1,20 +1,19 @@
 # Sound credits
 
-Every file here is CC0 (public domain) from OpenGameArt.org, except our own (marked below).
-The others are placeholders until our own sounds replace them: drop files into a folder and the game picks one at random per play
-(`srcs/Audio.cpp`); a missing `break/`, `place/` or `hit/` family falls back to `step/`.
+Third-party recordings are CC0 from OpenGameArt.org unless otherwise noted.
+The game picks a random take from each effect folder (`srcs/Audio.cpp`). Missing mining sounds fall back to the broader material family, then to footsteps.
 
 Footsteps and short action sounds have been trimmed and levelled for playback. Music gains in `Audio.cpp` match the bundled recordings to the menu track.
 
 | Folder | Files | Source (author) |
 |---|---|---|
-| `step/stone` | `footstep00-04.ogg` | [50 RPG sound effects](https://opengameart.org/content/50-rpg-sound-effects) (Kenney) |
+| `step/stone`, `hit/stone`, `break/stone` | `footstep00-04.ogg` and edited `stone1-3.ogg` | [50 RPG sound effects](https://opengameart.org/content/50-rpg-sound-effects) (Kenney) |
 | `step/stone`, `step/wood`, `step/leaves` | `kdd_*.ogg` | [Different steps on wood, stone, leaves, gravel and mud](https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud) (TinyWorlds) |
 | `step/wood`, `step/water` | `sfx100v2_footstep_*.ogg` | [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2) (rubberduck) |
 | `step/grass` | `grass1-4.ogg` | Original synthesized footsteps for ft_vox, made from filtered noise with a soft heel impact and light brushing sound |
 | `step/sand` | `sand_1-4.wav` (cut from `sand_footsteps.mp3`) | [Water Splash and sand footsteps](https://opengameart.org/content/water-splash-and-sand-footsteps) (Peludo) |
-| `break/stone`, `break/wood`, `place/stone`, `place/wood` | `bfh1_*.ogg` | [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) (rubberduck) |
-| `break/grass`, `break/sand` | `shovel.ogg` | [Shovel Sound](https://opengameart.org/content/shovel-sound) |
+| `place/stone`, `place/wood` | `bfh1_*.ogg` | [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx) (rubberduck) |
+| `break/*`, `hit/*` | Three takes per material | Other materials use original mixes for ft_vox. Stone, wood, glass, soil and snow foley generated with OpenAI Sound, layered with the stone and wood impacts and stone, wood, grass, leaf and sand footsteps credited above. |
 | `click` | `click1.wav` | [UI SFX Set](https://opengameart.org/content/51-ui-sound-effects-buttons-switches-and-clicks) (Kenney) |
 | `pickup` | `pop.wav` | User-provided pop for pickups and throws, with silent padding trimmed |
 | `swing` | `swish-*.wav` | [Swishes Sound Pack](https://opengameart.org/content/swishes-sound-pack) (artisticdude) |

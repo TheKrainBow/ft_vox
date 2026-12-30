@@ -112,7 +112,6 @@ public:
 
 	BlockType getSelectedBlock() const;
 	void setSelectedBlock(BlockType block);
-	bool isPlacing() const;
 	void setPlaceCd();
 	void setPlacing(bool placing);
 	void setFlyForward(bool on) { _flyForward = on; }

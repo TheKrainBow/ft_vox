@@ -72,6 +72,18 @@ int main()
 	assert(Audio::familyOf(SAND) == Audio::SAND_F && Audio::familyOf(LEAF) == Audio::LEAVES_F);
 	assert(Audio::familyOf(FLOWER_POPPY) == Audio::LEAVES_F && Audio::familyOf(WATER) == Audio::WATER_F);
 
+	// Mining distinguishes materials that share footsteps.
+	assert(Audio::miningFamily(STONE) == Audio::STONE_F);
+	assert(Audio::miningFamily(DIAMOND_ORE) == Audio::ORE_F);
+	assert(Audio::miningFamily(GLASS) == Audio::GLASS_F && Audio::miningFamily(GLOWSTONE) == Audio::GLASS_F);
+	assert(Audio::miningFamily(PACKED_ICE) == Audio::ICE_F);
+	assert(Audio::miningFamily(SNOW_LAYER) == Audio::SNOW_F && Audio::miningFamily(SNOW) == Audio::SNOW_F);
+	assert(Audio::miningFamily(SAND) == Audio::SAND_F && Audio::miningFamily(GRAVEL) == Audio::GRAVEL_F);
+	assert(Audio::miningFamily(DIRT) == Audio::DIRT_F && Audio::miningFamily(GRASS) == Audio::GRASS_F);
+	assert(Audio::miningFamily(SAVANNAH_LOG_X) == Audio::WOOD_F && Audio::miningFamily(ACACIA_PLANKS) == Audio::PLANK_F);
+	assert(Audio::miningFamily(char(byteId(TORCH) + 2)) == Audio::PLANK_F);
+	assert(Audio::miningFamily(VINE) == Audio::LEAVES_F);
+
 	// A step each half stride, the wrap at 2 pi included.
 	assert(Audio::stepCrossed(3.0f, 3.2f) && Audio::stepCrossed(6.2f, 0.1f));
 	assert(!Audio::stepCrossed(0.2f, 0.5f) && !Audio::stepCrossed(3.2f, 3.5f));
@@ -94,7 +106,12 @@ int main()
 	assert(audio.init(true) && audio.ready());
 	audio.setVolumes(1.0f, 0.5f, 1.0f);
 	audio.setListener({0, 70, 0}, {0, 0, -1}, {0, 0, 0}, false);
-	audio.blockBroken({1, 70, 1}, STONE);
+	int cell = 1;
+	for (BlockType block : {STONE, IRON_ORE, GLASS, ICE, LOG, PLANKS, LEAF, GRASS, DIRT, SAND, GRAVEL, SNOW}) {
+		audio.blockHit({cell, 70, 1}, block);
+		audio.blockBroken({cell, 70, 1}, block);
+		++cell;
+	}
 	audio.blockPlaced({1, 70, 1}, LEAF); // no place/leaves folder: falls back to step/leaves
 	audio.swing({0, 71, 0});
 	audio.pickup();

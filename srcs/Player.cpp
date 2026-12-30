@@ -642,7 +642,6 @@ void Player::setSelectedBlock(BlockType block) { _selectedBlock = block; }
 bool Player::isSprinting() const { return _sprinting; }
 bool Player::isUnderWater() const { return _eyeImmersion.underwater; }
 BlockType Player::getSelectedBlock() const { return _selectedBlock; }
-bool Player::isPlacing() const { return _placing; }
 
 // Toggles
 void Player::toggleSprint() {

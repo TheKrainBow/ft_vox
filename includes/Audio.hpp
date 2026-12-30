@@ -15,8 +15,9 @@
 // without code changes.
 class Audio {
 public:
-	// Material families: sounds/<step|break|place>/<family>/.
-	enum Family { STONE_F, WOOD_F, GRASS_F, SAND_F, LEAVES_F, WATER_F, FAMILY_COUNT };
+	// Material families: sounds/<step|break|place|hit>/<family>/.
+	enum Family { STONE_F, WOOD_F, GRASS_F, SAND_F, LEAVES_F, WATER_F,
+		DIRT_F, GRAVEL_F, SNOW_F, GLASS_F, ICE_F, ORE_F, PLANK_F, FAMILY_COUNT };
 	// Music: one track per biome (NoiseGenerator.hpp's Biome order), then the menu's.
 	static constexpr int JUNGLE_TRACK = 7, MENU_TRACK = 8;
 	static constexpr double HIT_INTERVAL = 0.25; // seconds between hit sounds on a block being broken
@@ -83,6 +84,7 @@ public:
 	void clearVoices();
 
 	static Family familyOf(BlockType block);
+	static Family miningFamily(BlockType block);
 	// One contact at most per frame. AIR means silence, a positive drop means a landing.
 	struct Contact { BlockType surface = AIR; float drop = 0.0f; };
 	struct Footsteps {

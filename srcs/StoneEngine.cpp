@@ -7579,9 +7579,8 @@ void StoneEngine::update()
 	{
 		_audio.blockPlaced(placedAt, _world->player.getSelectedBlock());
 		consumeHeld();
+		startSwing(_world->entities[0], false);
 	}
-	if (_world->player.isPlacing())
-		startSwing(_world->entities[0], false); // keeps swinging while held
 	if (canMove) _world->player.updatePlayerDirection();
 	// Sprint flight: Ctrl held while flying goes where you look, fast.
 	_world->player.setFlyForward(!_world->player.hasGravity() && !_menuWorld && wantCapture() && glfwGetWindowAttrib(_window, GLFW_FOCUSED)
@@ -7701,8 +7700,6 @@ void StoneEngine::updateBlockBreaking()
 		_breakingBlocks = false;
 		return;
 	}
-	if (_breakingBlocks)
-		startSwing(_world->entities[0], false); // keeps swinging while held
 	if (_breakingBlocks && now >= _nextBlockBreakTime)
 	{
 		_nextBlockBreakTime = now + BLOCK_BREAK_INTERVAL;
@@ -7727,6 +7724,7 @@ void StoneEngine::breakTargetedBlock()
 	bool deleted = _world->chunkMgr.raycastDeleteOne(origin, dir, 5.0f);
 	if (deleted)
 	{
+		startSwing(_world->entities[0], false);
 		_audio.blockBroken(peek, toDelete);
 		_world->particles.destroy(peek,particleMaterial(toDelete,peek));
 		if (affectedByGravity(aboveBefore)) _world->particles.falling(dvec3(abovePeek)+dvec3(.5,0,.5),aboveBefore,false);
@@ -7751,6 +7749,8 @@ void StoneEngine::mouseButtonAction(int button, int action, int)
 
 void StoneEngine::blockAction(controls::Action control, int action)
 {
+	if (control == controls::Use && action == GLFW_RELEASE && _world)
+		_world->player.setPlacing(false);
 	if (control == controls::Break && action == GLFW_RELEASE)
 		_breakingBlocks = false;
 	// Only when mouse is captured (so clicks aren't for UI)
@@ -7769,16 +7769,19 @@ void StoneEngine::blockAction(controls::Action control, int action)
 		_nextBlockBreakTime = glfwGetTime() + BLOCK_BREAK_INTERVAL;
 		glm::ivec3 target;
 		if (_world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, target) == AIR)
-			_audio.swing(glm::vec3(_world->camera.getWorldPosition()) + _world->camera.getDirection() * 0.6f); // a punch into the air
-		if (!survival) // survival hits until the server breaks it (updateBlockBreaking)
+		{
+			_audio.swing(glm::vec3(_world->camera.getWorldPosition()) + _world->camera.getDirection() * 0.6f);
+			startSwing(_world->entities[0]); // a deliberate punch into the air
+		}
+		else if (survival)
+			startSwing(_world->entities[0]); // updateBlockBreaking continues the hit
+		else
 			breakTargetedBlock();
-		startSwing(_world->entities[0]);
 	}
 	else if (control == controls::Use && action == GLFW_PRESS && !controlHeld(controls::Sneak)
 		&& ((station = _world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, tableHit)) == CRAFTING_TABLE
 			|| isFurnace(station)))
 	{
-		startSwing(_world->entities[0]);
 		openTable(tableHit, isFurnace(station)); // shift + right click places against it instead
 	}
 	else if (control==controls::Use && action==GLFW_PRESS && inv.slots[inv.selected].block==items::FLINT_STEEL)
@@ -7789,7 +7792,6 @@ void StoneEngine::blockAction(controls::Action control, int action)
 	else if (control == controls::Use && action == GLFW_PRESS && piece != items::NO_PIECE)
 	{
 		inventoryAction(inventory::ARMOR_SLOT + piece, inventory::KEY_1 + inv.selected);
-		startSwing(_world->entities[0]);
 	}
 	else if (control == controls::Use && action == GLFW_PRESS && selectedBlock != AIR)
 	{
@@ -7800,8 +7802,10 @@ void StoneEngine::blockAction(controls::Action control, int action)
 		// Place block 5 block range
 		glm::ivec3 placedAt{0};
 		bool placed = _world->chunkMgr.raycastPlaceOne(origin, dir, 5.0f, selectedBlock, placedAt);
+		_world->player.setPlacing(true); // consumeHeld stops repeats when the stack runs out
 		if (placed)
 		{
+			startSwing(_world->entities[0]);
 			_audio.blockPlaced(placedAt, selectedBlock);
 			consumeHeld();
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed
@@ -7821,14 +7825,10 @@ void StoneEngine::blockAction(controls::Action control, int action)
 				addFlower(center, typeId, rotD(rng), scaD(rng), 1.0f);
 			}
 		}
-		_world->player.setPlacing(true);
-		startSwing(_world->entities[0]);
 
 		// Start cooldown immediately to avoid a second place on the same frame
 		_world->player.setPlaceCd();
 	}
-	else if (control == controls::Use && action == GLFW_RELEASE)
-		_world->player.setPlacing(false); // even with an empty hand: the last block may have just gone
 	else if (control == controls::Pick && action == GLFW_PRESS && !survival)
 	{
 		// Ray origin and direction in WORLD space

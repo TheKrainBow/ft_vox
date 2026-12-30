@@ -15,7 +15,9 @@
 #include <unordered_map>
 
 namespace {
-const char *const FAMILY_NAMES[Audio::FAMILY_COUNT] = {"stone", "wood", "grass", "sand", "leaves", "water"};
+const char *const FAMILY_NAMES[] = {"stone", "wood", "grass", "sand", "leaves", "water",
+	"dirt", "gravel", "snow", "glass", "ice", "ore", "plank"};
+static_assert(std::size(FAMILY_NAMES) == Audio::FAMILY_COUNT);
 const char *const TRACK_NAMES[Audio::MENU_TRACK + 1] = {"plains", "desert", "snowy", "mountains", "forest", "ocean", "beach", "jungle", "menu"};
 // Gains for the bundled tracks in TRACK_NAMES order, matched to the menu (~-24 LUFS).
 constexpr float TRACK_GAIN[] = {2.11f, 2.21f, 0.26f, 0.43f, 0.94f, 0.51f, 0.29f, 0.32f, 1.0f};
@@ -358,7 +360,7 @@ void Audio::blockBroken(const glm::ivec3 &cell, BlockType block)
 	const std::string family = FAMILY_NAMES[familyOf(block)];
 	const glm::vec3 at = glm::vec3(cell) + 0.5f;
 	_impl->blockActions.push_back({at, _impl->now});
-	_impl->play({"break/" + family, "step/" + family}, &at, 0.9f);
+	_impl->play({"break/" + std::string(FAMILY_NAMES[miningFamily(block)]), "break/" + family, "step/" + family}, &at, 0.9f, 0.055f);
 }
 
 void Audio::blockPlaced(const glm::ivec3 &cell, BlockType block)
@@ -379,7 +381,7 @@ void Audio::blockHit(const glm::ivec3 &cell, BlockType block)
 		if (p == at && a.now - t < HIT_INTERVAL) return;
 	a.blockActions.push_back({at, a.now});
 	const std::string family = FAMILY_NAMES[familyOf(block)];
-	a.play({"hit/" + family, "step/" + family}, &at, 0.4f);
+	a.play({"hit/" + std::string(FAMILY_NAMES[miningFamily(block)]), "hit/" + family, "step/" + family}, &at, 0.4f, 0.055f);
 }
 
 void Audio::click()
@@ -626,6 +628,22 @@ Audio::Family Audio::familyOf(BlockType block)
 	case GRAVEL: case SAND: case SNOW: return SAND_F;
 	case LEAF: case SAVANNAH_LEAF: case JUNGLE_LEAF: return LEAVES_F;
 	default: return STONE_F; // stone, cobble, ores, bedrock, lava
+	}
+}
+
+// Mining needs finer distinctions than walking and placing.
+Audio::Family Audio::miningFamily(BlockType block)
+{
+	if (isOre(block)) return ORE_F;
+	if (isPlank(block) || block == CRAFTING_TABLE || isTorch(block)) return PLANK_F;
+	switch (block) {
+	case DIRT: case CLAY: case SOUL_SAND: return DIRT_F;
+	case GRAVEL: case NETHERRACK: return GRAVEL_F;
+	case SNOW: case SNOW_LAYER: return SNOW_F;
+	case GLASS: case GLOWSTONE: return GLASS_F;
+	case ICE: case PACKED_ICE: case BLUE_ICE: return ICE_F;
+	case CACTUS: return LEAVES_F;
+	default: return familyOf(block);
 	}
 }
 
