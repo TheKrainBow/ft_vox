@@ -32,7 +32,12 @@ struct LiquidScanTest {
 			}
 		}
 		Result result;
-		result.lava = loader._lavaBlocks;
+		for (const auto& [key, lights] : loader._layerLights)
+			for (auto i : lights.blocks) {
+				WaterPos p{key[0]*32+i%32, key[2]*32+i/1024, key[1]*32+i/32%32};
+				assert(loader.hasLightBlock(p));
+				result.lava.insert(p);
+			}
 		while (loader._waterQueue.size()) {
 			auto batch = loader._waterQueue.advance(SIZE_MAX);
 			result.scheduled.insert(result.scheduled.end(), batch.begin(), batch.end());

@@ -56,7 +56,17 @@ class ChunkLoader final : public GenerationHost
 	friend struct HostWorldTest;
 	friend class HostWorld;
 private:
-	std::set<WaterPos> _lavaBlocks;
+	// Key order X,Z,Y keeps a column contiguous. Local indices are sorted
+	// in the same X-fastest order as SubChunk::scanLiquids.
+	using LightLayer = std::array<int,3>;
+	struct LayerLights {
+		std::vector<uint16_t> blocks;
+		std::optional<std::vector<LavaEmitter>> faces;
+	};
+	std::map<LightLayer,LayerLights> _layerLights;
+	bool hasLightBlock(WaterPos p) const;
+	void invalidateLights(ivec2 column, int layer);
+	std::vector<LavaEmitter> collectLights(LightLayer key, const std::vector<uint16_t>& blocks);
 	std::atomic_uint64_t _lavaLightRevision{1};
 	// Short-lived lights for edits newer than the renderer's grid. Never hold
 	// this mutex while reading chunks or building the field.

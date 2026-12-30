@@ -106,7 +106,6 @@ class StoneEngine {
 		GLuint waterNormalMap = 0;
 		struct LavaBuffers {
 			GLuint cells=0, emitters=0;
-			GLsizeiptr cellsCapacity=0, emittersCapacity=0;
 			int mask=0;
 			std::vector<LavaEmitter> pending;
 		} _lights, _exitLights;

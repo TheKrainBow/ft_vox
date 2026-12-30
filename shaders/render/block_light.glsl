@@ -8,15 +8,15 @@ uint lavaHash(ivec3 p) {
 	h^=h>>16; h*=0x7feb352du; h^=h>>15;
 	return h;
 }
-int lavaEmitterAt(ivec3 p) {
+int lavaTileAt(ivec3 p) {
 	uint index=lavaHash(p)&uint(lavaLightMask);
 	for (int probe=0;probe<16;++probe) {
 		ivec4 cell=lavaCells[index];
-		if (cell.w==0) return -1;
-		if (all(equal(cell.xyz,p))) return cell.w-1;
+		if (cell.w==0) return 0;
+		if (all(equal(cell.xyz,p))) return cell.w;
 		index=(index+1u)&uint(lavaLightMask);
 	}
-	return -1;
+	return 0;
 }
 uniform float netherAmbient;
 uniform vec3 renderOrigin;
@@ -60,8 +60,22 @@ vec3 lavaRadiance(vec3 worldPos) {
 		if (pendingLights[i].w!=-16.0) light=max(light,blockRadiance(worldPos,pendingLights[i]));
 	if (lavaLightMask<=0) return light;
 	ivec3 base=ivec3(floor(worldPos-vec3(0.5))) + ivec3(renderOrigin);
+	ivec3 first=base>>3;
+	int firstTile=lavaTileAt(first);
+	if (firstTile==0 && all(equal((base+1)>>3,first))) return light;
 	for (int z=0;z<2;++z) for (int y=0;y<2;++y) for (int x=0;x<2;++x) {
-		int emitter=lavaEmitterAt(base+ivec3(x,y,z));
+		ivec3 p=base+ivec3(x,y,z);
+		int tile=all(equal(p>>3,first)) ? firstTile : lavaTileAt(p>>3);
+		if (tile==0) continue;
+		ivec3 local=p&7;
+		int k=local.z*64+local.y*8+local.x;
+		int emitter;
+		if (tile>0) {
+			int word=lavaCells[tile+k/16][(k/4)%4];
+			int id=(word>>(8*(k%4)))&255;
+			if (id==0) continue;
+			emitter=lavaCells[tile+32+id/4][id%4]-1;
+		} else emitter=lavaCells[-tile+k/4][k%4]-1;
 		if (emitter<0) continue;
 		vec4 source=lavaFaces[emitter];
 		if (!superseded(source.xyz)) light=max(light,blockRadiance(worldPos,source));

@@ -99,13 +99,37 @@ int main() {
         assert(light<last); last=light;
     }
     assert(lavaLightAtDistance(4)==0 && lavaLightAtDistance(5)==0);
-    auto grid=buildLavaLightGrid({{-1.0f,32.8667f,-1.0f,0},{-2.0f,31.5f,-1.0f,0}});
+    // Match the shader's tile lookup against the closest face at every cell,
+    // including negative tile boundaries, ties and the interpolation margin.
+    auto grid=buildLavaLightGrid({{-1.f,32.8667f,-1.f,0},{-2.f,31.5f,-1.f,0},
+        {7.5f,32.5f,-8.5f,-14},{9.5f,32.5f,-8.5f,-15}});
     assert(grid.mask>0);
-    for (auto cell:grid.cells) if (cell[3]) {
-        size_t index=lavaLightHash(cell[0],cell[1],cell[2])&grid.mask;
-        int probe=0;
-        while (grid.cells[index]!=cell && probe++<16) index=(index+1)&grid.mask;
-        assert(probe<16 && cell[3]<=int(grid.emitters.size()));
+    for (int z=-16;z<=8;++z) for (int y=24;y<=40;++y) for (int x=-10;x<=16;++x) {
+        int expected=0, actual=0;
+        float best=25;
+        for (size_t i=0;i<grid.emitters.size();++i) {
+            const auto& e=grid.emitters[i];
+            float dx=x+.5f-e[0],dy=y+.5f-e[1],dz=z+.5f-e[2];
+            float d=dx*dx+dy*dy+dz*dz;
+            if (d<=4.9f*4.9f && d<best) { best=d; expected=int(i)+1; }
+        }
+        int tx=x>>3,ty=y>>3,tz=z>>3;
+        size_t slot=lavaLightHash(tx,ty,tz)&grid.mask;
+        for (int probe=0;probe<16;++probe) {
+            auto cell=grid.cells[slot];
+            if (!cell[3]) break;
+            if (cell[0]==tx && cell[1]==ty && cell[2]==tz) {
+                int k=(z&7)*64+(y&7)*8+(x&7);
+                if (cell[3]>0) {
+                    int word=grid.cells.at(cell[3]+k/16)[(k/4)%4];
+                    int id=(word>>(8*(k%4)))&255;
+                    actual=grid.cells.at(cell[3]+32+id/4)[id%4];
+                } else actual=grid.cells.at(-cell[3]+k/4)[k%4];
+                break;
+            }
+            slot=(slot+1)&grid.mask;
+        }
+        assert(actual==expected);
     }
     assert(buildLavaLightGrid({}).mask==0);
     auto step=[](int x,int y,int) { return y==0 || (x==1 && y==1) ? char(LAVA) : char(AIR); };

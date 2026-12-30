@@ -152,7 +152,7 @@ public:
 	// Declared after chunkMgr: destroyed first, it reads the world.
 	std::unique_ptr<LavaLightWorker> lavaLightWorker;
 	std::shared_ptr<const LavaLightGrid> uploadedLavaGrid;
-	// Lava light follows the player in steps of 2 chunks (StoneEngine::updateLavaLighting).
+	// Lava light follows the player every chunk in the Nether, every two elsewhere (StoneEngine::updateLavaLighting).
 	glm::ivec2 lavaLightCenter{0};
 	uint64_t lavaLightRecenters = 0;
 	std::atomic_int lavaLightChunks{LAVA_LIGHT_CHUNKS}; // ClientSettings::lavaLightDistance; read by the worker

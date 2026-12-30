@@ -293,6 +293,14 @@ void main() {
 	const float lavaLit=render(12,false,true);
 	require(lavaLit > dark+0.1f && lastPixel[0] > lastPixel[1]*2 && lastPixel[1]>lastPixel[2],
 		"An exposed lava face must cast orange light on dark cave terrain");
+	// Exercise the last byte-sized palette index and the full-width path
+	// used by dense lava lakes. Only the last candidate is close enough.
+	for (int count : {255,256}) {
+		std::vector<LavaEmitter> dense(count,{4.1f,0,0,0});
+		dense.back()={1,0,0,0};
+		lavaLights(dense);
+		require(std::abs(render(12,false,true)-lavaLit)<.0001f, "Dense tiles must retain the nearest face");
+	}
 	lavaLights({{4.1f,0,0,0}});
 	require(std::abs(render(12,false,true)-dark)<0.0001f,
 		"Lava face emission must stop beyond four world blocks");

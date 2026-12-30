@@ -162,7 +162,7 @@ struct WaterIntegrationTest {
         settle(loader);
         assert(read(-1,1152,16)==OBSIDIAN && read(0,1152,16)==WATER);
         assert(loader.lavaLightRevision()>beforeCooling);
-        assert(!loader._lavaBlocks.count({-1,1152,16}));
+        assert(!loader.hasLightBlock({-1,1152,16}));
         // A worker-scanned layer checks the block below it at installation.
         // The enclosed source has no other reason to tick.
         for (int x=4;x<=6;++x) for (int z=15;z<=17;++z)
@@ -190,8 +190,20 @@ struct WaterIntegrationTest {
         assert(loader.lavaLightRevision()>revision && loader.lavaEmitters().size()==baseEmitters+4);
         set(8,1088,16,AIR);
         assert(loader.lavaEmitters().size()==baseEmitters);
-        // A stale worker result cannot retire a more recent placement.
+        // Editing a neighbor across a layer boundary must invalidate the
+        // cached faces even when the edited layer is outside the light radius.
+        set(-1,1088,16,AIR);
+        set(0,1087,16,AIR);
+        set(0,1088,16,LAVA);
+        auto seamCount=loader.lavaEmitters({0,0},0).size();
+        set(-1,1088,16,STONE);
+        assert(loader.lavaEmitters({0,0},0).size()+1==seamCount);
+        set(0,1087,16,STONE);
+        assert(loader.lavaEmitters({0,0},0).size()+2==seamCount);
+        set(0,1088,16,AIR);
         std::vector<LavaEmitter> pending;
+        loader.pendingLights(loader.lavaLightRevision(),pending);
+        // A stale worker result cannot retire a more recent placement.
         revision=loader.lavaLightRevision();
         set(8,1088,16,TORCH);
         loader.pendingLights(revision,pending);

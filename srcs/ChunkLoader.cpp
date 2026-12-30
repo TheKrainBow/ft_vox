@@ -1491,13 +1491,19 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
 		_leaves.changed(worldPos, [this](ivec3 q) { return leafBlock(q); });
 	WaterPos lavaPos{worldPos.x,worldPos.y,worldPos.z};
 	bool lightingChanged = isLava(previous) || isLava(value) || blockEmission(previous) || blockEmission(value);
-	if (isLava(value) || blockEmission(value))
-		_lavaBlocks.insert(lavaPos);
-	else
-		_lavaBlocks.erase(lavaPos);
-	for (auto d:{WaterPos{1,0,0},WaterPos{-1,0,0},WaterPos{0,1,0},WaterPos{0,-1,0},WaterPos{0,0,1},WaterPos{0,0,-1}})
-		lightingChanged=lightingChanged || _lavaBlocks.count({worldPos.x+d[0],worldPos.y+d[1],worldPos.z+d[2]});
 	if (lightingChanged) {
+		auto& blocks = _layerLights[{chunkPos.x,chunkPos.y,subY}].blocks;
+		uint16_t index = lx + CHUNK_SIZE*(lz + CHUNK_SIZE*ly);
+		auto it = std::lower_bound(blocks.begin(),blocks.end(),index);
+		bool present = it!=blocks.end() && *it==index;
+		if (isLava(value) || blockEmission(value)) {
+			if (!present) blocks.insert(it,index);
+		} else if (present) blocks.erase(it);
+	}
+	for (auto d:{WaterPos{1,0,0},WaterPos{-1,0,0},WaterPos{0,1,0},WaterPos{0,-1,0},WaterPos{0,0,1},WaterPos{0,0,-1}})
+		lightingChanged=lightingChanged || hasLightBlock({worldPos.x+d[0],worldPos.y+d[1],worldPos.z+d[2]});
+	if (lightingChanged) {
+		invalidateLights(chunkPos,subY);
 		uint64_t revision = ++_lavaLightRevision;
 		auto fixture = [](char b) { return blockEmission(b) && (!isLava(b) || b == LAVA); };
 		if (fixture(previous) || fixture(value)) {
@@ -1974,19 +1980,36 @@ void ChunkLoader::queueWater(const glm::ivec3& p) {
     schedule({p.x,p.y-1,p.z});
 }
 
-// Erases the lava blocks of a column (one layer, or all of them). The set orders
-// by x then y: visit the column's 32 x slices, not the whole loaded world.
-void ChunkLoader::eraseColumnLava(ivec2 column, int layer) {
-    const bool all = layer == std::numeric_limits<int>::min();
-    const int low = std::numeric_limits<int>::min();
-    for (int x = column.x*CHUNK_SIZE; x < (column.x+1)*CHUNK_SIZE; ++x) {
-        auto it = _lavaBlocks.lower_bound({x, all ? low : layer*CHUNK_SIZE, low});
-        auto end = _lavaBlocks.lower_bound(all ? WaterPos{x+1, low, low} : WaterPos{x, (layer+1)*CHUNK_SIZE, low});
-        while (it != end) {
-            if (floor_div((*it)[2],CHUNK_SIZE)==column.y) it=_lavaBlocks.erase(it);
-            else ++it;
+bool ChunkLoader::hasLightBlock(WaterPos p) const {
+    auto it = _layerLights.find({floor_div(p[0],32),floor_div(p[2],32),floor_div(p[1],32)});
+    if (it==_layerLights.end()) return false;
+    const auto& blocks = it->second.blocks;
+    return std::binary_search(blocks.begin(),blocks.end(),mod_floor(p[0],32)+32*mod_floor(p[2],32)+1024*mod_floor(p[1],32));
+}
+
+// Face exposure also depends on the six adjacent layers, even if the
+// changed layer has no lights of its own.
+void ChunkLoader::invalidateLights(ivec2 column, int layer) {
+    constexpr int low = std::numeric_limits<int>::min();
+    for (ivec2 d : {ivec2(0),ivec2(1,0),ivec2(-1,0),ivec2(0,1),ivec2(0,-1)}) {
+        auto cp = column+d;
+        bool all = layer==low;
+        int pad = d==ivec2(0) ? 1 : 0;
+        auto it = _layerLights.lower_bound({cp.x,cp.y,all ? low : layer-pad});
+        while (it!=_layerLights.end() && it->first[0]==cp.x && it->first[1]==cp.y &&
+               (all || it->first[2]<=layer+pad)) {
+            it->second.faces.reset();
+            ++it;
         }
     }
+}
+
+void ChunkLoader::eraseColumnLava(ivec2 column, int layer) {
+    invalidateLights(column,layer);
+    auto first = _layerLights.lower_bound({column.x,column.y,layer});
+    auto last = _layerLights.upper_bound({column.x,column.y,layer==std::numeric_limits<int>::min()
+        ? std::numeric_limits<int>::max() : layer});
+    _layerLights.erase(first,last);
 }
 
 void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
@@ -2025,8 +2048,8 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
         auto* sc = chunk.getSubChunk(sy);
         if (singleLayer && sc->liquidsScanned) {
             // Scanned on the generation worker; only the layer below is read here.
-            for (auto i : sc->lavaCells)
-                _lavaBlocks.insert({cp.x*32+i%32, sy*32+i/1024, cp.y*32+i/32%32});
+            if (!sc->lavaCells.empty())
+                _layerLights[{cp.x,cp.y,sy}].blocks = std::move(sc->lavaCells);
             for (auto cell : sc->liquidCells) {
                 int x = cell.index%32, y = cell.index/1024, z = cell.index/32%32;
                 glm::ivec3 p(cp.x*CHUNK_SIZE+x, sy*CHUNK_SIZE+y, cp.y*CHUNK_SIZE+z);
@@ -2050,7 +2073,7 @@ void ChunkLoader::waterChunkLoaded(Chunk& chunk, int layer) {
         for (int z = 0; z < CHUNK_SIZE; ++z)
         for (int x = 0; x < CHUNK_SIZE; ++x) {
             char b = sc->getBlock({x,y,z});
-            if (isLava(b) || blockEmission(b)) _lavaBlocks.insert({cp.x*32+x,sy*32+y,cp.y*32+z});
+            if (isLava(b) || blockEmission(b)) _layerLights[{cp.x,cp.y,sy}].blocks.push_back(x+32*z+1024*y);
             if (!isLiquid(b)) continue;
             glm::ivec3 p(cp.x*CHUNK_SIZE+x, sy*CHUNK_SIZE+y, cp.y*CHUNK_SIZE+z);
             bool active = (!waterlogged(b) && b != (isLava(b) ? LAVA : WATER)) || x == 0 || z == 0 ||
@@ -2200,17 +2223,48 @@ void ChunkLoader::waterDebugSlice(glm::ivec3 center, std::array<std::string,17>&
 }
 
 std::vector<LavaEmitter> ChunkLoader::lavaEmitters(glm::ivec2 center, int radius) {
-    std::lock_guard<std::recursive_mutex> lock(_blockEditMutex);
+    std::vector<LightLayer> layers;
+    {
+        std::lock_guard<std::recursive_mutex> lock(_blockEditMutex);
+        for (const auto& entry : _layerLights) {
+            auto k = entry.first;
+            if (std::max(std::abs(k[0]-center.x),std::abs(k[1]-center.y))<=radius)
+                layers.push_back(k);
+        }
+    }
+    // Release the edit lock between layers. Changes during collection
+    // have a newer revision and will trigger another snapshot.
     std::vector<LavaEmitter> emitters;
+    for (auto k : layers) {
+        std::lock_guard<std::recursive_mutex> lock(_blockEditMutex);
+        auto it = _layerLights.find(k);
+        if (it==_layerLights.end()) continue;
+        auto& lights = it->second;
+        if (!lights.faces) lights.faces = collectLights(k,lights.blocks);
+        emitters.insert(emitters.end(),lights.faces->begin(),lights.faces->end());
+    }
+    return emitters;
+}
+
+std::vector<LavaEmitter> ChunkLoader::collectLights(LightLayer key, const std::vector<uint16_t>& blocks) {
+    std::vector<LavaEmitter> emitters;
+    auto* owner = getChunk({key[0],key[1]});
+    if (!owner || !owner->hasBlockData() || owner->getResolution()!=1 || blocks.empty()) return emitters;
+    auto* sub = owner->getSubChunk(key[2]);
+    if (!sub) return emitters;
+    std::array<uint8_t,32*32*32> data;
+    sub->copyRows(data.data(),32);
+    const int ox=key[0]*32, oy=key[2]*32, oz=key[1]*32;
     auto read=[&](WaterPos p) {
+        int x=p[0]-ox, y=p[1]-oy, z=p[2]-oz;
+        if (unsigned(x|y|z)<32) return char(data[x+32*z+1024*y]);
         ivec2 cp{floor_div(p[0],32),floor_div(p[2],32)};
         auto* chunk=getChunk(cp);
         if (!chunk || !chunk->hasBlockData() || chunk->getResolution()!=1) return char(WATER_UNKNOWN);
         return getBlock(cp,{p[0],p[1],p[2]});
     };
-    for (auto p:_lavaBlocks) {
-        // Far lava is skipped before any block read: the scan holds the edit lock.
-        if (std::max(std::abs(floor_div(p[0],CHUNK_SIZE)-center.x),std::abs(floor_div(p[2],CHUNK_SIZE)-center.y))>radius) continue;
+    for (auto i:blocks) {
+        WaterPos p{ox+i%32,oy+i/1024,oz+i/32%32};
         char block=read(p);
 		if (!isLava(block)) {
 			if (blockEmission(block)) emitters.push_back(blockLight(p, block));

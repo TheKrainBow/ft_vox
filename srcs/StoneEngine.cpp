@@ -3069,18 +3069,31 @@ void StoneEngine::calculateFps()
 
 void StoneEngine::updateLavaLighting(World &world, LavaBuffers &buffers)
 {
-	// Only lava near the player lights blocks. The worker gathers 2 chunks more
-	// than the Lava light setting around the player, so it re-gathers after 2 chunks of walking.
+	// Keep two extra rings in the Overworld. In the Nether the fog limits
+	// visibility, so follow each chunk crossing with a smaller field.
 	const glm::ivec2 here = world.camera.getChunkPosition(CHUNK_SIZE);
 	const glm::ivec2 moved = glm::abs(here - world.lavaLightCenter);
-	if (world.lavaLightRecenters == 0 || std::max(moved.x, moved.y) >= 2)
+	if (world.lavaLightRecenters == 0 || std::max(moved.x, moved.y) >= (world.inNether() ? 1 : 2))
 	{
 		world.lavaLightCenter = here;
 		++world.lavaLightRecenters;
 	}
 	if (!world.lavaLightWorker)
 		world.lavaLightWorker=std::make_unique<LavaLightWorker>([&world] {
-			return world.chunkMgr.lavaEmitters(world.camera.getChunkPosition(CHUNK_SIZE), world.lavaLightChunks + 2);
+			const auto center = world.camera.getChunkPosition(CHUNK_SIZE);
+			int radius = world.lavaLightChunks + 2;
+			if (!world.inNether()) return world.chunkMgr.lavaEmitters(center, radius);
+			// Cover the whole current chunk (half diagonal), the light falloff
+			// and another half chunk of flight while the next field is built.
+			constexpr float reach = nether.fogEnd + .71f*CHUNK_SIZE + 5 + CHUNK_SIZE/2;
+			radius = std::min(radius, int(reach/CHUNK_SIZE + .5f));
+			auto lights = world.chunkMgr.lavaEmitters(center, radius);
+			lights.erase(std::remove_if(lights.begin(), lights.end(), [center](const LavaEmitter& e) {
+				float x = e[0] - (center.x*CHUNK_SIZE + CHUNK_SIZE/2);
+				float z = e[2] - (center.y*CHUNK_SIZE + CHUNK_SIZE/2);
+				return x*x+z*z > reach*reach;
+			}), lights.end());
+			return lights;
 		});
 	world.lavaLightWorker->request(world.chunkMgr.lavaLightRevision() + (world.lavaLightRecenters << 40));
 	auto ready=world.lavaLightWorker->takeReady();
@@ -3102,14 +3115,14 @@ void StoneEngine::updateLavaLighting(World &world, LavaBuffers &buffers)
 		glGenBuffers(1,&buffers.cells);
 		glGenBuffers(1,&buffers.emitters);
 	}
-	// Reuse the storage while it is big enough: no reallocation per change.
-	auto upload=[](GLuint buffer, GLsizeiptr& capacity, GLsizeiptr bytes, const void* data) {
+	// Replace the whole store so the driver can finish drawing the previous
+	// field without making this frame wait for it.
+	auto upload=[](GLuint buffer, GLsizeiptr bytes, const void* data) {
 		glBindBuffer(GL_SHADER_STORAGE_BUFFER,buffer);
-		if (bytes>capacity) { glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,data,GL_DYNAMIC_DRAW); capacity=bytes; }
-		else glBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bytes,data);
+		glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,data,GL_STREAM_DRAW);
 	};
-	upload(buffers.cells,buffers.cellsCapacity,GLsizeiptr(grid.cells.size()*sizeof(LavaLightCell)),grid.cells.data());
-	upload(buffers.emitters,buffers.emittersCapacity,GLsizeiptr(grid.emitters.size()*sizeof(LavaEmitter)),grid.emitters.data());
+	upload(buffers.cells,GLsizeiptr(grid.cells.size()*sizeof(LavaLightCell)),grid.cells.data());
+	upload(buffers.emitters,GLsizeiptr(grid.emitters.size()*sizeof(LavaEmitter)),grid.emitters.data());
 	glBindBuffer(GL_SHADER_STORAGE_BUFFER,0);
 	buffers.mask=grid.mask;
 	world.uploadedLavaGrid=std::move(nextGrid);
