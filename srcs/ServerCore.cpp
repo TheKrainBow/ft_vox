@@ -1014,11 +1014,10 @@ void ServerCore::recordChange(ivec3 p, BlockType block)
 		});
 }
 
-void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cell> &cells)
+void ServerCore::sendEdits(Client &client, ivec2 c, const std::vector<Edits::Cell> &cells, uint32_t version)
 {
 	// A column can hold more edits than one message carries.
 	constexpr size_t PER_MESSAGE = 100000;
-	const uint32_t version = _realm->_world->version(c);
 	for (size_t i = 0; i < cells.size(); i += PER_MESSAGE) {
 		Edits m{c.x, c.y, version, {}, uint8_t(_realm->id)};
 		m.cells.assign(cells.begin() + i, cells.begin() + std::min(cells.size(), i + PER_MESSAGE));
@@ -1077,7 +1076,7 @@ void ServerCore::flushEdits()
 	for (auto &[c, cells] : _realm->_outbox)
 		for (auto &client : _clients)
 			if (client->joined && (client->dimension == _realm->id ? client->subscribed : client->standby).count(c))
-				sendEdits(*client, c, cells);
+				sendEdits(*client, c, cells, std::max(1u, _realm->_world->version(c)));
 	_realm->_outbox.clear();
 }
 

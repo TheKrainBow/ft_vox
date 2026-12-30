@@ -966,13 +966,17 @@ void StoneEngine::pollServer()
 								{edits.x*CHUNK_SIZE+cell.x,cell.y,edits.z*CHUNK_SIZE+cell.z}, BlockType(cell.block));
 				continue;
 			}
+			// Restoring terrain must not replay old breaks or placements.
+			const bool effects = _world->shown && edits.live();
 			for (const net::Edits::Cell &cell : edits.cells)
 				if (cell.x < CHUNK_SIZE && cell.z < CHUNK_SIZE)
 				{
 					const ivec3 p{edits.x * CHUNK_SIZE + cell.x, cell.y, edits.z * CHUNK_SIZE + cell.z};
-					const BlockType block = BlockType(cell.block), before = _world->chunkMgr.getBlock({edits.x, edits.z}, p);
+					const BlockType block = BlockType(cell.block);
+					const BlockType before = effects ? _world->chunkMgr.getBlock({edits.x, edits.z}, p) : block;
 					_world->chunkMgr.applyServerEdit({edits.x, edits.z}, p, block);
-					if (before != block && (block==AIR || (isFlower(before) && isWater(block))) &&
+					if (before == block) continue;
+					if ((block==AIR || (isFlower(before) && isWater(block))) &&
 						distance(dvec3(p),_world->camera.getWorldPosition())<33) {
 						const ivec3 below = p-ivec3(0,1,0);
 						if (affectedByGravity(before) && playerPassable(_world->chunkMgr.getBlock({edits.x, edits.z},below)))
@@ -986,7 +990,7 @@ void StoneEngine::pollServer()
 						}
 					}
 					// Others' breaks and places (ours already changed the block); liquids flowing make no sound.
-					if (before != block && !(isFurnace(before) && isFurnace(block)) && !isLiquid(block) && !(block == AIR && isLiquid(before)))
+					if (!(isFurnace(before) && isFurnace(block)) && !isLiquid(block) && !(block == AIR && isLiquid(before)))
 					{
 						if ((isLava(before) && (block == OBSIDIAN || block == COBBLE)) || (isWater(before) && block == STONE))
 							continue; // live reactions have their own sound

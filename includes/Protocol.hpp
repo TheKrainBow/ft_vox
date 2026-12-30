@@ -214,7 +214,9 @@ struct Edits {
 		uint8_t block = 0;
 	};
 	int32_t x = 0, z = 0;
+	// On the wire, zero marks snapshots and corrections that have no live effects.
 	uint32_t version = 0;
+	bool live() const { return version != 0; }
 	std::vector<Cell> cells;
 	uint8_t dimension = 0;
 };

@@ -267,7 +267,7 @@ private:
 	void retryDeferred(Client &client);
 	void edit(ivec3 pos, BlockType block); // applies it and queues it for subscribers
 	void dropUnsupported(ivec3 broken, bool survival = false);
-	void sendEdits(Client &client, ivec2 column, const std::vector<net::Edits::Cell> &cells);
+	void sendEdits(Client &client, ivec2 column, const std::vector<net::Edits::Cell> &cells, uint32_t version = 0);
 	void updateCenters();
 	void flushEdits();
 	void load();

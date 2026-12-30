@@ -11,6 +11,7 @@
 #include <chrono>
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <thread>
 
 using namespace net;
@@ -48,13 +49,13 @@ struct TestClient {
 		return last<InventorySync>([&](const InventorySync &m) { return m.inventory.slots[slot] == s; }, ms);
 	}
 	// An Edits message holding `cell` (world position) with `block`, waiting up to 5 s.
-	bool gets(ivec3 p, BlockType block, int ms = 5000) {
+	bool gets(ivec3 p, BlockType block, int ms = 5000, std::optional<bool> live = {}) {
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
 		do {
 			pump();
 			Edits e;
 			for (auto &g : got)
-				if (g.first == Msg::Edits && decode(g.second, e))
+				if (g.first == Msg::Edits && decode(g.second, e) && (!live || *live == e.live()))
 					for (auto &c : e.cells)
 						if (e.x * CHUNK_SIZE + c.x == p.x && c.y == p.y && e.z * CHUNK_SIZE + c.z == p.z && BlockType(c.block) == block)
 							return true;
@@ -140,13 +141,13 @@ int main() {
 			alice.send(request(target, AIR));
 			if (alice.gets(target, AIR, 200)) break;
 		}
-		assert(bob.gets(target, AIR));                         // pushed to subscribers
+		assert(bob.gets(target, AIR, 5000, true));             // live break
 		assert(!carol.gets(target, AIR, 300));                 // not to others
 
 		// Refused: the real block comes back to the sender only.
 		const ivec3 deep = ground - ivec3(0, 8, 0);            // out of reach
 		alice.send(request(deep, AIR));
-		assert(alice.gets(deep, probe.getBlock(deep)));
+		assert(alice.gets(deep, probe.getBlock(deep), 5000, false));
 		const ivec3 floating = ground + ivec3(0, 3, 0);        // touches only air
 		alice.send(request(floating, STONE));
 		assert(alice.gets(floating, AIR));
@@ -222,10 +223,10 @@ int main() {
 		assert(bob.gets(sand, AIR) && bob.gets(shelf, SAND));
 		assert(bob.last<FallingBlocks>([](const FallingBlocks &f) { return f.first && f.instances.empty(); }));
 
-		// A late subscriber gets the column's edits at once.
+		// A late subscriber gets the same terrain without replaying sounds or particles.
 		carol.send(Unsubscribe{column.x + 5, column.y});
 		carol.send(Subscribe{column.x, column.y});
-		assert(carol.gets(sand, AIR) && carol.gets(placed, COBBLE));
+		assert(carol.gets(sand, AIR, 5000, false) && carol.gets(placed, COBBLE, 5000, false));
 
 		// A live reaction reaches the nearby host even without a subscription.
 		alice.send(request(bedrock, LAVA));

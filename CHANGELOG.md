@@ -7,6 +7,7 @@ Weather
 • Rain splashes on exposed blocks and sends ripples across water. Shallow puddles reflect the sky and plants, then slowly dry after the rain. Nearby walls stay reflected at the edges of the view and where they meet the ground.
 
 Fixes
+• Loading a world no longer replays sounds and debris from earlier block breaks and placements.
 • Lighting updates immediately when you place or remove torches, fire and other light sources.
 • Fixed tree and player shadows that could look like patches of light at dusk, at night or during storms.
 • Puddles reflect the moonlit sky and dry gradually when fog or snow moves in.
