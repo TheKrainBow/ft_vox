@@ -1174,7 +1174,8 @@ void StoneEngine::releaseControls()
 	if (_world) _world->player.releaseKeys();
 	accelPlus = accelMinus = _zoomHeld = _breakingBlocks = false;
 	_debugCombo = true;
-	_lastJumpPress = -1.0;
+	_jumpTap = {};
+	_forwardTap = {};
 }
 
 void StoneEngine::setScreen(Screen screen)
@@ -8065,17 +8066,13 @@ void StoneEngine::controlAction(int input, int action)
 		else r.pauseTime = !r.pauseTime;
 		changeRules(r);
 	}
-	if (a == Jump && _world->gamemode == net::GameMode::CREATIVE)
+	if (a == Jump && _world->gamemode == net::GameMode::CREATIVE && _jumpTap.press(glfwGetTime()))
 	{
-		const double now = glfwGetTime();
-		if (now - _lastJumpPress < 0.3)
-		{
-			_world->player.toggleGravity();
-			_ui.toast(_world->player.hasGravity() ? "You stopped flying" : "You are now flying");
-			_lastJumpPress = -1.0;
-		}
-		else _lastJumpPress = now;
+		_world->player.toggleGravity();
+		_ui.toast(_world->player.hasGravity() ? "You stopped flying" : "You are now flying");
 	}
+	if (_world->player.hasGravity() && (a == Sprint || (a == Forward && _forwardTap.press(glfwGetTime()))))
+		_world->player.toggleSprint();
 	if (a >= Slot1 && a <= Slot9) selectSlot(a - Slot1);
 	if (a == Previous || a == Next)
 		selectSlot((_world->inventory.selected + (a == Previous ? -1 : 1) + net::TOOLBAR_SLOTS) % net::TOOLBAR_SLOTS);
@@ -8107,7 +8104,6 @@ void StoneEngine::controlAction(int input, int action)
 		_thirdPerson = _frontView || !_thirdPerson;
 	}
 	if (a == Grid) _gridMode = static_cast<GridDebugMode>((int(_gridMode) + 1) % 4);
-	if (a == Sprint && _world->player.hasGravity()) _world->player.toggleSprint();
 }
 
 void StoneEngine::keyPress(GLFWwindow *window, int key, int scancode, int action, int mods)

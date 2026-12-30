@@ -10,6 +10,13 @@ static void testControls()
 	using namespace controls;
 	Bindings b;
 	assert(b.find(GLFW_KEY_Q, false) == Drop);
+	DoubleTap forward, jump;
+	assert(!forward.press(0.0) && !jump.press(0.1));
+	assert(!forward.press(0.3) && jump.press(0.35));
+	assert(forward.press(0.59) && !forward.press(0.6));
+	forward = {};
+	assert(!forward.press(0.7));
+
 	DropRepeat repeat;
 	repeat.start(2, 5, 0);
 	assert(!repeat.due(2, 5, 0.21) && repeat.due(2, 5, 0.22));

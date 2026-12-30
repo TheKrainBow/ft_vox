@@ -1,5 +1,8 @@
 [next]
 
+Movement
+• Toggle sprint with Ctrl or by double-tapping Forward. Sprint ends when you stop moving.
+
 Sound
 • Mining hits and block breaks now have distinct sounds for 12 materials, with stone breaks pitched 30% lower than before.
 • Every item toss makes a pop, even when you hold Q. Picking up several items at once plays the same sound once.

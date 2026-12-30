@@ -564,12 +564,20 @@ void Player::updateMovement()
 		glm::vec3 moveZ(0.0f, 0.0f, moveVec.z);
 		glm::vec3 moveY(0.0f, moveVec.y, 0.0f);
 
+		const glm::dvec3 start = _position;
 		if (moveX.x != 0.0f)
 			tryMoveStepwise(moveX, stepSize);
 		if (moveZ.z != 0.0f)
 			tryMoveStepwise(moveZ, stepSize);
 		if (moveY.y != 0.0f)
 			tryMoveStepwise(moveY, stepSize);
+
+		// Stop sprinting on idle input or when a wall blocks all movement.
+		if (_sprinting && _deltaTime > 0.0f) {
+			const glm::dvec3 travel = _position - start;
+			if ((!_playerDir.forward && !_playerDir.strafe) || glm::dot(travel, travel) < 1e-12)
+				_sprinting = false;
+		}
 	}
 	else
 	{

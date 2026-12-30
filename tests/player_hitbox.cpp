@@ -91,6 +91,39 @@ struct PlayerHitboxTest {
 		assert(after.position()==glm::dvec3(-4.5,31.2,-4.5));
 	}
 
+	static void sprintStop(ChunkManager &world, Camera &camera) {
+		room(world._chunkLoader);
+		camera.rotate(-camera.getAngles().x, -camera.getAngles().y, 1.0);
+		Player p(camera, world);
+		p.setPosition({-5.5, 31, -5.5});
+		p.keyAction(GLFW_KEY_W, 0, GLFW_PRESS, 0);
+		p.toggleSprint();
+		frames(p, 2);
+		p.keyAction(GLFW_KEY_D, 0, GLFW_PRESS, 0);
+		p.keyAction(GLFW_KEY_W, 0, GLFW_RELEASE, 0);
+		frames(p, 1);
+		assert(p.isSprinting());
+		p.keyAction(GLFW_KEY_D, 0, GLFW_RELEASE, 0);
+		frames(p, 1);
+		assert(!p.isSprinting());
+		p.keyAction(GLFW_KEY_W, 0, GLFW_PRESS, 0);
+		frames(p, 1);
+		assert(!p.isSprinting());
+		p.toggleSprint();
+		frames(p, 1);
+		assert(p.isSprinting());
+		p.keyAction(GLFW_KEY_S, 0, GLFW_PRESS, 0);
+		frames(p, 1);
+		assert(!p.isSprinting());
+		p.keyAction(GLFW_KEY_S, 0, GLFW_RELEASE, 0);
+		assert(world._chunkLoader.setBlock({-1,-1}, {-6,31,-8}, STONE, true));
+		p.toggleSprint();
+		frames(p, 30);
+		assert(!p.isSprinting());
+		p.toggleSprint();
+		p.releaseKeys();
+		assert(!p.isSprinting());
+	}
 	// Holding Space at sprint speed starts the next jump in the landing frame.
 	static void sprintJumps(ChunkManager &world, Camera &camera) {
 		room(world._chunkLoader);
@@ -331,7 +364,7 @@ struct PlayerHitboxTest {
 			for (float distance : {0.34f, 0.36f, 0.5f}) {
 				Player p(camera,world);
 				p.setPosition(glm::vec3(-5.5f,32,-5.5f) + glm::vec3(n) * (distance - 0.5f));
-				p.keyStates[GLFW_KEY_SPACE] = true;
+				p.keyStates[GLFW_KEY_SPACE] = p.keyStates[keys[face]] = true;
 				p.toggleSprint();
 				frames(p,1);
 				assert(p._climbing == (distance < .35f));
@@ -565,6 +598,7 @@ int main() {
 	PlayerHitboxTest::run(world, camera);
 	PlayerHitboxTest::soulSand(world, camera);
 	PlayerHitboxTest::portalMotion(world, camera);
+	PlayerHitboxTest::sprintStop(world, camera);
 	PlayerHitboxTest::sprintJumps(world, camera);
 	PlayerHitboxTest::walking(world, camera);
 	PlayerHitboxTest::sneaking(world, camera);

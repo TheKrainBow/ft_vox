@@ -270,7 +270,7 @@ class StoneEngine {
 		double _beltUntil = 0.0; // ...until then (put back a moment after the last hit)
 		GLuint _previewFbo = 0, _previewTex = 0, _previewDepth = 0; // the player preview
 		int _previewW = 0, _previewH = 0;
-		double _lastJumpPress = -1.0;   // double jump: creative flight
+		controls::DoubleTap _jumpTap, _forwardTap;
 		bool _debugCombo = false;           // Debug was used with another key: its release keeps the overlay
 		// Physical sky: the sky for every direction, drawn each frame into a small texture
 		// (shaders/postProcess/skyView.frag) that the sky and the fog sample.

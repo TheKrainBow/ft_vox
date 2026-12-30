@@ -97,6 +97,16 @@ inline bool valid(int a, int key)
 		|| (key >= GLFW_KEY_LEFT_SHIFT && key <= GLFW_KEY_LAST);
 }
 
+struct DoubleTap {
+	double last = -1.0;
+
+	bool press(double now) {
+		const bool matched = now - last < 0.3;
+		last = matched ? -1.0 : now;
+		return matched;
+	}
+};
+
 // A tap is handled immediately. Only repeat while pointing at the same stack.
 struct DropRepeat {
 	int slot = -1, item = 0;

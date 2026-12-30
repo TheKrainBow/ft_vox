@@ -53,7 +53,7 @@ Open Settings > Controls to change gameplay bindings. Click a binding, then pres
 - Jump: Space (with gravity on) 
 - Hold Left Shift to sneak and stop at ledges. Jump to leave an edge. In Settings > Controls, set Sneaking FOV to 100% to keep the normal view while sneaking, or Movement FOV effects to 0% to disable both sprint and sneak effects.
 - Fly up/down: Space / Left Shift (with gravity off) 
-- Sprint: Left Ctrl (toggle when gravity on; hold for fast fly when off) 
+- Toggle sprint with Left Ctrl or double-tap Forward within 0.3 seconds. Stopping ends your sprint. While flying, hold Left Ctrl for fast flight.
 - Swim: Space to rise; with sprint on, forward swims a front crawl that follows the mouse (dive or climb where you look)
 - Break / Place / Pick block: Mouse Left / Right / Middle (pick block in creative)
 - Zoom: hold Z (a quarter of the FOV setting, like a spyglass)
