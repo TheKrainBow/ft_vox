@@ -320,6 +320,19 @@ void main() {
 	glUniform1i(loc("pendingLightCount"),0);
 	lavaLights({});
 
+	// Moving sources have the same falloff as placed torches, with no grid rebuild.
+	glUniform3f(loc("heldTorches"), .5f, .5f, .5f);
+	glUniform1i(loc("heldTorchCount"), 1);
+	require(std::abs(render(12,false,true)-immediate)<.0001f, "Held torch brightness differs from placed torch");
+	require(lastPixel[0]>lastPixel[1] && lastPixel[1]>lastPixel[2], "Held torch must cast warm light");
+	glUniform3f(loc("heldTorches"), 4.f, 0, 0);
+	require(std::abs(render(12,false,true)-dark)<.0001f, "Held torch left light behind after moving");
+	glUniform3f(loc("heldTorches[1]"), .5f, .5f, .5f);
+	glUniform1i(loc("heldTorchCount"), 2);
+	require(std::abs(render(12,false,true)-immediate)<.0001f, "A nearby player's torch must light terrain");
+	glUniform1i(loc("heldTorchCount"), 0);
+	require(std::abs(render(12,false,true)-dark)<.0001f, "Putting away a torch must remove its light");
+
 	glClearColor(0.75f, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glUniform1i(loc("layer"), blockTextureLayer(T_GLASS));

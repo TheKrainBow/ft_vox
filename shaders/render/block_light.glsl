@@ -22,13 +22,17 @@ uniform float netherAmbient;
 uniform vec3 renderOrigin;
 uniform int pendingLightCount;
 uniform vec4 pendingLights[16];
+uniform int heldTorchCount;
+uniform vec3 heldTorches[8]; // relative to renderOrigin
 
-vec3 blockRadiance(vec3 worldPos, vec4 source) {
-	float d=distance(worldPos,source.xyz - renderOrigin);
-	float level=source.w;
+vec3 blockRadiance(float d, float level) {
 	vec3 color=level==-11.0 ? vec3(.45,.08,.72) :
 		level<0.0 ? vec3(1.,.53,.14) : level>0.0 ? vec3(.64,1.0,.38)*(level/15.0) : vec3(1.0,.28,.04);
 	return color*0.85*(1.0-smoothstep(0.0,4.0,d));
+}
+
+vec3 blockRadiance(vec3 worldPos, vec4 source) {
+	return blockRadiance(distance(worldPos,source.xyz - renderOrigin), source.w);
 }
 
 // An edit supersedes any older source in that voxel, including lava faces
@@ -43,6 +47,15 @@ bool superseded(vec3 source) {
 
 vec3 lavaRadiance(vec3 worldPos) {
 	vec3 light=vec3(0.0);
+	// Equal sources combine by maximum brightness, so only the closest matters.
+	if (heldTorchCount>0) {
+		float nearest=16.0;
+		for (int i=0; i<heldTorchCount; ++i) {
+			vec3 delta=worldPos-heldTorches[i];
+			nearest=min(nearest,dot(delta,delta));
+		}
+		light=blockRadiance(sqrt(nearest),-14.0);
+	}
 	for (int i=0; i<pendingLightCount; ++i)
 		if (pendingLights[i].w!=-16.0) light=max(light,blockRadiance(worldPos,pendingLights[i]));
 	if (lavaLightMask<=0) return light;

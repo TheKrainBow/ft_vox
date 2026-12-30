@@ -111,6 +111,7 @@ class StoneEngine {
 			int mask=0;
 			std::vector<LavaEmitter> pending;
 		} _lights, _exitLights;
+		std::vector<glm::vec3> _heldTorches;
 
 		// Masked alpha pass (leaves)
 		GLuint alphaShaderProgram = 0;

@@ -1,5 +1,6 @@
 #include "BlockMaterial.hpp"
 #include "StoneEngine.hpp"
+#include "HeldTorches.hpp"
 #include "Placement.hpp"
 #include "PlayerFootprint.hpp"
 #include "WorldPosition.hpp"
@@ -3159,6 +3160,10 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glBindTextureUnit(14, _localShadowTex);
 	glUniform1i(glGetUniformLocation(program, "fullBright"), fullBright ? 1 : 0);
 	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lights.mask);
+	const int torchCount = _drawingExit || _menuWorld ? 0 : int(_heldTorches.size());
+	glUniform1i(glGetUniformLocation(program, "heldTorchCount"), torchCount);
+	if (torchCount)
+		glUniform3fv(glGetUniformLocation(program, "heldTorches"), torchCount, glm::value_ptr(_heldTorches.front()));
 	glUniform1i(glGetUniformLocation(program, "pendingLightCount"), int(_lights.pending.size()));
 	if (!_lights.pending.empty())
 		glUniform4fv(glGetUniformLocation(program, "pendingLights"), int(_lights.pending.size()), _lights.pending.front().data());
@@ -7603,6 +7608,7 @@ void StoneEngine::update()
 	updateBreath(float(delta.count()) / 1000.0f);
 	_world->entities.resize(1);
 	_world->remotes.update(glfwGetTime(), float(delta.count()) / 1000.0f, _world->entities);
+	collectHeldTorches(_world->entities, _renderOrigin, _renderEye, _heldTorches);
 	updateAudio();
 	sendPlayerState();
 	sendDebugLogs();

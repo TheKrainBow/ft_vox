@@ -2,6 +2,7 @@
 // files without crashing; posing (Entity.hpp) turns the head and swings the limbs.
 // Optional argument: the .ftm to load (default models/player.ftm).
 #include "Entity.hpp"
+#include "HeldTorches.hpp"
 #include "ThirdPerson.hpp"
 #include <cassert>
 #include <iostream>
@@ -19,6 +20,47 @@ static bool near(const glm::vec3 &a, const glm::vec3 &b) { return glm::length(a 
 
 int main(int argc, char **argv)
 {
+	// A held torch follows the player, even when the camera hides the local body.
+	{
+		std::vector<Entity> players(2);
+		std::vector<glm::vec3> lights;
+		const glm::dvec3 origin(5000000, 0, -5000000);
+		auto update = [&] { collectHeldTorches(players, origin, glm::vec3(0), lights); };
+		players[0].visible = false;
+		players[0].position = origin + glm::dvec3(.125, 0, 0);
+		players[0].held = uint8_t(TORCH);
+		update();
+		assert(lights.size() == 1 && near(lights[0], {.465f, 1.15f, -.25f}));
+		players[0].beltShown = 1;
+		players[0].beltDraw = .8f;
+		update();
+		assert(lights.empty());
+		players[0].held = 0;
+		players[0].beltShown = 0;
+		players[1].held = uint8_t(TORCH);
+		players[1].position = origin;
+		update();
+		assert(lights.size() == 1);
+		const auto before = lights[0];
+		players[1].position.x += 2;
+		update();
+		assert(near(lights[0], before + glm::vec3(2,0,0)));
+		players[1].held = 0;
+		update();
+		assert(lights.empty());
+
+		players.resize(12);
+		for (auto &p : players) {
+			p.position = origin;
+			p.held = uint8_t(TORCH);
+		}
+		players[0].position.z += 4;
+		players[1].position.z += 20;
+		update();
+		assert(lights.size() == 8 && near(lights.front(), {.34f, 1.15f, 3.75f}));
+		for (auto light : lights) assert(light.z < 5);
+	}
+
 	const std::string path = argc > 1 ? argv[1] : "models/player.ftm";
 	EntityModel player;
 	std::string error;
