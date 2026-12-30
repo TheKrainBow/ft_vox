@@ -1,5 +1,9 @@
 [next]
 
+World
+• Overworld caves have more ore veins exposed on walls, floors and ceilings.
+• Glowstone clusters are much rarer in the Nether and keep their irregular, branching shapes.
+
 Movement
 • Toggle sprint with Ctrl or by double-tapping Forward. Sprint ends when you stop moving.
 

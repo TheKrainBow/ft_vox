@@ -101,6 +101,7 @@ inline void generate(uint64_t seed, glm::ivec3 origin, int stride, uint8_t *bloc
 			if (inside(p) && at(p) == NETHERRACK) at(p) = QUARTZ_ORE;
 		}
 	});
+	// Keep one in six of the original anchors and preserve their branch shapes.
 	// Four downward random walks from each ceiling anchor. Each step
 	// touches its predecessor and the maximum reach fits the lattice halo.
 	const ivec3 dirs[] = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
@@ -108,7 +109,7 @@ inline void generate(uint64_t seed, glm::ivec3 origin, int stride, uint8_t *bloc
 		for (int x = -6; x < CHUNK_SIZE + 6; ++x)
 			for (int y = 0; y < CHUNK_SIZE + 6; ++y) {
 				ivec3 root = origin + ivec3(x, y, z);
-				if (hash(seed + 7, root) % 179 || base(root) != AIR || base(root + up) != NETHERRACK ||
+				if (hash(seed + 7, root) % (179 * 6) || base(root) != AIR || base(root + up) != NETHERRACK ||
 					spring(root + up))
 					continue;
 				for (int branch = 0; branch < 4; ++branch) {

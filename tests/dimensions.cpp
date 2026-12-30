@@ -77,6 +77,7 @@ static void terrain()
 				for (int i = 0; i < 32768; ++i) {
 					int h = origin.y + i / 1024;
 					if (h == 0 || h == 127) assert(a[i] == BEDROCK);
+					if (a[i] == GLOWSTONE) assert(h >= nether.sea);
 					if (a[i] == QUARTZ_ORE) assert(h >= 10 && h <= 117);
 					if (a[i] == GRAVEL && h % 32) assert(a[i - 1024] != AIR && a[i - 1024] != LAVA);
 					++count[a[i]];
@@ -84,9 +85,10 @@ static void terrain()
 				}
 			}
 	std::cout << "Nether terrain " << std::hex << hash << std::dec << std::endl;
-	assert(hash == 0x40d1a9d682d866adULL);
+	assert(hash == 0xdcc9a2a545f2e84dULL);
 	for (char b : {NETHERRACK, QUARTZ_ORE, GLOWSTONE, SOUL_SAND, GRAVEL, FIRE, char(LAVA), char(AIR)})
 		assert(count[byteId(b)] > 0);
+	assert(count[byteId(GLOWSTONE)] < 250);
 	assert(count[WATER] == 0 && count[STONE] == 0);
 	assert(!inventory::isItem(PORTAL_X) && !inventory::isItem(PORTAL_Z));
 	assert(inventory::dropOf(QUARTZ_ORE) == items::QUARTZ);

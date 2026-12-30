@@ -141,6 +141,31 @@ static void checkSeams() {
 	assert(xSeam && ySeam && zSeam && distant);
 }
 
+static void checkCaveVeins() {
+	// Disable buried veins and carve a room spanning several generation boxes.
+	OreGenerationConfig config;
+	config.ores = {{IRON_ORE, 1, 96, 4, 12, 0, 0, {48, 100}, 7, 100, 0, 1000}};
+	const OreGenerator generator(42, config);
+	const Position min{-32, 16, -32}, max{32, 80, 32};
+	const auto room = [](Position p) {
+		return inside(p, {-19, 29, -19}, {19, 67, 19}) ? OreTerrain::Cave : OreTerrain::Stone;
+	};
+	Map whole, split, solid;
+	populate(generator, min, max, solid, [](Position) { return OreTerrain::Stone; });
+	assert(solid.empty());
+	populate(generator, min, max, whole, room);
+	assert(!whole.empty());
+	for (int z = -32; z < 32; z += 16)
+	for (int y = 16; y < 80; y += 16)
+	for (int x = -32; x < 32; x += 16)
+		populate(generator, {x, y, z}, {x + 16, y + 16, z + 16}, split, room);
+	assert(whole == split);
+	generator.forEachVein(min, max, [&](const OreVein& vein) {
+		checkVein(vein, config.ores.front());
+		for (int i = 0; i < vein.size; ++i) assert(room(vein.cells[i]) == OreTerrain::Stone);
+	}, room);
+}
+
 static void checkCaveExposure() {
 	OreGenerationConfig config;
 	config.regionSize = 12;
@@ -181,6 +206,7 @@ static void checkCaveExposure() {
 int main() {
 	checkDefaultDistribution();
 	checkSeams();
+	checkCaveVeins();
 	checkCaveExposure();
 	std::cout << "Ore vein geometry, seeds, split generation, conflicts and cave exposure passed\n";
 }

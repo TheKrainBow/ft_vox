@@ -64,6 +64,7 @@ int main() {
 	NoiseGenerator terrain(42);
 	struct Counts { size_t total = 0, sumY = 0; };
 	std::map<char, Counts> counts;
+	size_t walls = 0, floors = 0, ceilings = 0;
 	size_t exposed = 0, connectsBehindWall = 0, preservedLiquids = 0, preservedAir = 0;
 
 	for (int cz = -3; cz <= 3; ++cz) for (int cx = -3; cx <= 3; ++cx) {
@@ -100,7 +101,12 @@ int main() {
 					const auto n = p + delta;
 					if (n.x < 0 || n.y < 0 || n.z < 0 || n.x >= CHUNK_SIZE || n.y >= CHUNK_SIZE || n.z >= CHUNK_SIZE) continue;
 					const char neighbor = actual->getBlock(n);
-					open |= neighbor == AIR;
+					if (neighbor == AIR) {
+						open = true;
+						if (delta.y > 0) ++floors;
+						else if (delta.y < 0) ++ceilings;
+						else ++walls;
+					}
 					companion |= neighbor == ore;
 				}
 				exposed += open;
@@ -110,7 +116,9 @@ int main() {
 		if (cx == 0 && cz == 0) checkMesh(forward, map, serial);
 	}
 	assert(preservedLiquids > 0 && preservedAir > 0);
-	assert(exposed > 0 && connectsBehindWall * 4 > exposed * 3);
+	std::cout << walls << " wall, " << floors << " floor, " << ceilings << " ceiling ore faces" << std::endl;
+	assert(walls > 1000 && floors > 500 && ceilings > 500);
+	assert(connectsBehindWall * 4 > exposed * 3);
 	size_t lastCount = 0;
 	double lastY = 0;
 	const OreGenerationConfig config;

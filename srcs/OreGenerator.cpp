@@ -1,5 +1,6 @@
 #include "OreGenerator.hpp"
 #include "DetMath.hpp"
+#include <glm/common.hpp>
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
@@ -45,13 +46,19 @@ namespace {
 			std::abs(peak - edge));
 	}
 
+	uint64_t regionHash(uint64_t seed, int x, int y, int z) {
+		return detmath::splitmix64(seed ^ uint32_t(x) * 0x9e3779b185ebca87ULL ^
+			uint32_t(y) * 0xc2b2ae3d27d4eb4fULL ^ uint32_t(z) * 0x165667b19e3779f9ULL);
+	}
+
 	int targetSize(const OreDefinition& ore, VeinRandom& random) {
 		if (ore.minSize == 1 && ore.maxSize > 1)
 			return random.below(100) < ore.singleBlockChance ? 1 : 2 + random.below(ore.maxSize - 1);
 		return ore.minSize + random.below(ore.maxSize - ore.minSize + 1);
 	}
 
-	void generateVein(OreVein& vein, const OreDefinition& ore, int target, int extent, VeinRandom& random) {
+	void generateVein(OreVein& vein, const OreDefinition& ore, int target, int extent, VeinRandom& random,
+		const OreGenerator::Sample& host = {}) {
 		std::array<int, OreVein::capacity> active;
 		std::array<unsigned, OreVein::capacity> untried;
 		vein.cells[0] = vein.origin;
@@ -80,6 +87,7 @@ namespace {
 			if (next.y < ore.minY || next.y > ore.maxY || distance(next, vein.origin) > extent) continue;
 			const auto end = vein.cells.begin() + vein.size;
 			if (std::find(vein.cells.begin(), end, next) != end) continue;
+			if (host && host(next) != OreTerrain::Stone) continue;
 			*end = next;
 			active[count++] = vein.size;
 			untried[vein.size++] = 0x3f;
@@ -137,7 +145,7 @@ OreGenerator::OreGenerator(uint64_t seed, OreGenerationConfig config) : _seed(se
 			ore.maxExtent < 1 || ore.attemptsPerRegion < 0 || ore.attemptChance < 0 || ore.attemptChance > 100 ||
 			ore.depth.edgeWeight < 0 || ore.depth.edgeWeight > 100 ||
 			ore.caveExposureChance < 0 || ore.caveExposureChance > 100 ||
-			ore.singleBlockChance < 0 || ore.singleBlockChance > 100)
+			ore.singleBlockChance < 0 || ore.singleBlockChance > 100 || ore.caveWeight < 0 || ore.caveWeight > 1000)
 			throw std::invalid_argument("invalid ore definition");
 	}
 }
@@ -155,8 +163,7 @@ void OreGenerator::forEachVein(glm::ivec3 min, glm::ivec3 max, const Visit& visi
 		for (int rz = floorDiv(min.z - halo, size); rz <= zMax; ++rz)
 		for (int ry = yMin; ry <= yMax; ++ry)
 		for (int rx = floorDiv(min.x - halo, size); rx <= xMax; ++rx) {
-			const uint64_t regionSeed = detmath::splitmix64(oreSeed ^ uint32_t(rx) * 0x9e3779b185ebca87ULL ^
-				uint32_t(ry) * 0xc2b2ae3d27d4eb4fULL ^ uint32_t(rz) * 0x165667b19e3779f9ULL);
+			const uint64_t regionSeed = regionHash(oreSeed, rx, ry, rz);
 			for (int i = 0; i < ore.attemptsPerRegion; ++i) {
 				VeinRandom random(regionSeed ^ uint64_t(i));
 				const int y = ry * size + random.below(size);
@@ -181,6 +188,46 @@ void OreGenerator::forEachVein(glm::ivec3 min, glm::ivec3 max, const Visit& visi
 				}
 				visit(vein);
 			}
+		}
+	}
+	if (sample) caveVeins(min, max, visit, sample);
+}
+
+// Probe from the carved side so enclosed rock keeps its original distribution.
+// Each world-space cell supplies one probe. Replay a halo for the step onto
+// the cave surface and the short vein growing from there into solid rock.
+void OreGenerator::caveVeins(glm::ivec3 min, glm::ivec3 max, const Visit& visit, const Sample& sample) const {
+	constexpr int step = 5, extent = 3, halo = extent + 1;
+	if (std::none_of(_config.ores.begin(), _config.ores.end(), [&](const OreDefinition& ore) {
+		return ore.caveWeight && ore.maxY >= min.y && ore.minY < max.y;
+	})) return;
+	for (int z = floorDiv(min.z - halo, step); z <= floorDiv(max.z - 1 + halo, step); ++z)
+	for (int y = floorDiv(min.y - halo, step); y <= floorDiv(max.y - 1 + halo, step); ++y)
+	for (int x = floorDiv(min.x - halo, step); x <= floorDiv(max.x - 1 + halo, step); ++x) {
+		VeinRandom probes(regionHash(_seed, x, y, z));
+		const int offset = probes.below(step * step * step);
+		const glm::ivec3 air = glm::ivec3(x, y, z) * step +
+			glm::ivec3(offset % step, offset / step % step, offset / (step * step));
+		const auto nearest = glm::clamp(air, min, max - 1);
+		if (distance(air, nearest) > halo || sample(air) != OreTerrain::Cave) continue;
+		const int first = probes.below(6);
+		for (int j = 0; j < 6; ++j) {
+			const auto root = air + directions[(first + j) % 6];
+			if (sample(root) != OreTerrain::Stone) continue;
+			int roll = probes.below(1000);
+			for (const auto& ore : _config.ores) {
+				if (root.y < ore.minY || root.y > ore.maxY) continue;
+				roll -= ore.caveWeight * depthWeight(ore, root.y) * ore.caveExposureChance / 10000;
+				if (roll >= 0) continue;
+				OreVein vein;
+				vein.block = ore.block;
+				vein.origin = root;
+				const int target = targetSize(ore, probes);
+				generateVein(vein, ore, target, std::min(extent, ore.maxExtent), probes, sample);
+				if (vein.size >= (target == 1 ? 1 : std::max(2, ore.minSize)) && touchesBox(vein, min, max)) visit(vein);
+				break;
+			}
+			break;
 		}
 	}
 }

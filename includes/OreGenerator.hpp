@@ -22,16 +22,17 @@ struct OreDefinition {
 	int maxExtent; // Maximum Manhattan distance from the origin, in blocks.
 	int caveExposureChance; // Percent of veins allowed to touch carved cave air.
 	int singleBlockChance = 0; // Percent of targets of size one when the range also allows larger veins.
+	int caveWeight = 0; // Share per thousand of cave probes at peak depth.
 };
 
 struct OreGenerationConfig {
 	int regionSize = CHUNK_SIZE; // Cubic generation regions, in blocks.
 	// Earlier definitions claim overlapping stone first. Rarer ores take priority.
 	std::vector<OreDefinition> ores = {
-		{DIAMOND_ORE,  2,  50, 1,  8,  5, 35, { 15, 10}, 5, 55, 4},
-		{GOLD_ORE,     5,  68, 3,  8,  5, 46, { 23, 20}, 5, 75},
-		{IRON_ORE,    10, 224, 4, 12,  9, 78, { 80, 55}, 7, 95},
-		{COAL_ORE,    35, 300, 8, 24, 14, 85, {116, 35}, 9, 100},
+		{DIAMOND_ORE,  2,  50, 1,  8,  5, 35, { 15, 10}, 5, 55, 4, 45},
+		{GOLD_ORE,     5,  68, 3,  8,  5, 46, { 23, 20}, 5, 75, 0, 160},
+		{IRON_ORE,    10, 224, 4, 12,  9, 78, { 80, 55}, 7, 95, 0, 490},
+		{COAL_ORE,    35, 300, 8, 24, 14, 85, {116, 35}, 9, 100, 0, 510},
 	};
 };
 
@@ -59,6 +60,7 @@ public:
 	void forEachVein(glm::ivec3 min, glm::ivec3 max, const Visit& visit, const Sample& sample = {}) const;
 
 private:
+	void caveVeins(glm::ivec3 min, glm::ivec3 max, const Visit& visit, const Sample& sample) const;
 	uint64_t _seed;
 	OreGenerationConfig _config;
 };
