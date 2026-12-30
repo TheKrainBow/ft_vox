@@ -537,8 +537,8 @@ test: test-sky-shaders
 
 .PHONY: test-water-lighting
 test-water-lighting:
-	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes tests/water_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-water-lighting-test
-	/tmp/ft_vox-water-lighting-test
+	$(CC) -std=c++17 -Wall -Wextra -Werror -Iincludes -Iglm tests/water_lighting.cpp -lEGL -lGL -o /tmp/ft_vox-water-lighting-test
+	MESA_GL_VERSION_OVERRIDE=4.6 MESA_GLSL_VERSION_OVERRIDE=460 /tmp/ft_vox-water-lighting-test
 	$(call expand_glsl,shaders/render/water.frag,/tmp/ft_vox-$@.frag)
 	glslangValidator -l shaders/render/water.vert /tmp/ft_vox-$@.frag
 	glslangValidator -l shaders/ui/ui.vert shaders/ui/ui.frag

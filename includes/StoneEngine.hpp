@@ -48,7 +48,6 @@ class StoneEngine {
 	} FBODatas;
 
 		typedef enum {
-			GREEDYFIX = 0,
 			FOG = 1,
 			GODRAYS = 2,
 			CROSSHAIR = 3,
@@ -628,7 +627,6 @@ class StoneEngine {
 		void setShadowResolution(int newSize);
 		void rebuildShadowResources(int effectiveRender);
 
-		void postProcessGreedyFix();
 		void postProcessFog();
 		void postProcessUnderwaterFilter();
 		void postProcessImpactFrame();

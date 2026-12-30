@@ -5,6 +5,7 @@
 #include <EGL/eglext.h>
 #include <algorithm>
 #include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 #include <cstdlib>
 #include "ShaderSource.hpp"
 #include "TextureType.hpp"
@@ -34,6 +35,77 @@ static GLuint compile(GLenum type, const std::string& source)
 	}
 	require(ok, "Shader compilation failed");
 	return shader;
+}
+
+// Look down at one long edge meeting 32 shorter ones. Rotate the seam through
+// pixel centres, then leave a real one-block opening along the same edge.
+static void checkTerrainSeams()
+{
+	std::string source;
+	require(loadShaderSource("shaders/render/terrain.vert",source),"Missing terrain shader");
+	GLuint program = glCreateProgram();
+	GLuint vs = compile(GL_VERTEX_SHADER,source);
+	GLuint fs = compile(GL_FRAGMENT_SHADER,"#version 460 core\nout vec4 color; void main(){color=vec4(1);}");
+	glAttachShader(program,vs);
+	glAttachShader(program,fs);
+	glLinkProgram(program);
+	GLint ok;
+	glGetProgramiv(program,GL_LINK_STATUS,&ok);
+	require(ok,"Terrain seam test link failed");
+	glUseProgram(program);
+	const int size = 256;
+	GLuint target, buffers[4];
+	glGenRenderbuffers(1,&target);
+	glBindRenderbuffer(GL_RENDERBUFFER,target);
+	glRenderbufferStorage(GL_RENDERBUFFER,GL_R8,size,size);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,target);
+	glViewport(0,0,size,size);
+	glClearColor(0,0,0,0);
+	glGenBuffers(4,buffers);
+	auto bind = [&](int slot, int binding, const void *data, size_t bytes) {
+		glBindBufferBase(GL_SHADER_STORAGE_BUFFER,binding,buffers[slot]);
+		glBufferData(GL_SHADER_STORAGE_BUFFER,bytes,data,GL_STATIC_DRAW);
+	};
+	const float origin[] = {0,0,0,1};
+	const unsigned meta = 0;
+	bind(0,3,origin,sizeof(origin));
+	bind(1,7,&meta,sizeof(meta));
+	unsigned indices[33*6];
+	for (int i=0;i<33;++i) {
+		int j=6*i;
+		for (unsigned k : {0,1,2,2,1,3}) indices[j++]=4*(5+i)+k;
+	}
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,buffers[2]);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER,sizeof(indices),indices,GL_STATIC_DRAW);
+	auto matrix = [&](const char *name, glm::mat4 m) {
+		glUniformMatrix4fv(glGetUniformLocation(program,name),1,GL_FALSE,&m[0][0]);
+	};
+	matrix("model",glm::mat4(1));
+	auto proj = glm::perspective(glm::radians(60.f),1.f,.1f,100.f);
+	matrix("projection",proj);
+	glUniform1f(glGetUniformLocation(program,"edgeScale"),1.f/(size*proj[1][1]));
+	glUniform3f(glGetUniformLocation(program,"cameraPos"),16,11,18);
+	unsigned char pixels[size*size];
+	for (int gap : {0,1}) {
+		int faces[5+33] = {}; // all faces point up
+		faces[5] = ((15-gap)<<15) | (31<<20);
+		for (int z=0;z<32;++z) faces[6+z] = 16 | (z<<10) | (15<<15);
+		bind(3,4,faces,sizeof(faces));
+		for (int i=0;i<24;++i) {
+			auto view = glm::lookAt(glm::vec3(0),glm::vec3(0,-10,-2),glm::vec3(0,0,-1));
+			matrix("view",glm::rotate(glm::mat4(1),.061f*i,glm::vec3(0,0,1))*view);
+			glClear(GL_COLOR_BUFFER_BIT);
+			glDrawElementsInstancedBaseInstance(GL_TRIANGLES,33*6,GL_UNSIGNED_INT,nullptr,1,5);
+			glReadPixels(0,0,size,size,GL_RED,GL_UNSIGNED_BYTE,pixels);
+			int holes = std::count(pixels,pixels+size*size,0);
+			require(gap ? holes > 1000 : holes == 0,"Terrain seam leaked or a real opening was filled");
+		}
+	}
+	glDeleteBuffers(4,buffers);
+	glDeleteRenderbuffers(1,&target);
+	glDeleteShader(vs);
+	glDeleteShader(fs);
+	glDeleteProgram(program);
 }
 
 int main()
@@ -395,7 +467,7 @@ void main() {
 		glUniform1i(loc("timeValue"),64200);
 		glUniform3f(loc("sunDir"),0,1,0);
 		float noon = render(active,false,false,false);
-		require(std::abs(lastPixel[3] - (material == T_ICE ? .68f : leaf ? 0.f : 1.f)) < .001f,
+		require(std::abs(lastPixel[3] - (material == T_ICE ? .68f : 1.f)) < .001f,
 			"Lighting must preserve ice transparency, leaf cutouts and solid snow");
 		require(render(active,true,false,false) < noon * .4f,"Ice, snow and leaves must receive shadows");
 		glUniform1i(loc("entityShadowsEnabled"),1);
@@ -560,14 +632,6 @@ void main() {
 	render(filter,true,false,false);
 	require(lastPixel[0]>0.50f && lastPixel[1]<0.08f && lastPixel[2]<0.02f,
 		"The final lava immersion filter must remain very opaque after sky/sun compositing");
-	// One sky pixel between two faces. Only solid terrain should close the gap.
-	GLuint repair = programFor("shaders/postProcess/greedyMeshing.frag");
-	glUseProgram(repair);
-	glUniform1i(glGetUniformLocation(repair,"depthTexture"),1);
-	glUniform2f(glGetUniformLocation(repair,"texelSize"),1.f/3,1);
-	const float depths[] = {.5f,1,.5f};
-	glActiveTexture(GL_TEXTURE1);
-	glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,3,1,0,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
 	GLuint resultDepth;
 	glGenRenderbuffers(1,&resultDepth);
 	glBindRenderbuffer(GL_RENDERBUFFER,resultDepth);
@@ -575,17 +639,6 @@ void main() {
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,resultDepth);
 	glEnable(GL_DEPTH_TEST);
 	glDepthFunc(GL_ALWAYS);
-	for (float coverage : {0.f,.5f,1.f}) {
-		const float pixels[] = {0,1,0,coverage, .2f,.2f,.2f,1, 0,1,0,1};
-		glActiveTexture(GL_TEXTURE0);
-		glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,3,1,0,GL_RGBA,GL_FLOAT,pixels);
-		render(repair,false,false,false);
-		float depth = 0;
-		glReadPixels(0,0,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
-		require(depth == (coverage == 1 ? .5f : 1.f),"Crack repair must preserve gaps beside cutouts");
-	}
-	glDeleteProgram(repair);
-
 	// A foreground block covers some samples of a pixel with water behind
 	// it. Only a fully covered pixel can reject the water before compositing.
 	GLuint liquidDepth = programFor("shaders/postProcess/liquidDepth.frag");
@@ -622,6 +675,12 @@ void main() {
 	glDeleteRenderbuffers(1,&resultDepth);
 
 	// A white cloud sample spans both a nearby sprite and the sky behind it.
+	const float depths[] = {.5f,1,.5f};
+	const float pixels[] = {0,1,0,1, .2f,.2f,.2f,1, 0,1,0,1};
+	glActiveTexture(GL_TEXTURE1);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,3,1,0,GL_DEPTH_COMPONENT,GL_FLOAT,depths);
+	glActiveTexture(GL_TEXTURE0);
+	glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,3,1,0,GL_RGBA,GL_FLOAT,pixels);
 	GLuint composite = programFor("shaders/postProcess/cloudComposite.frag");
 	glUseProgram(composite);
 	glUniform1i(glGetUniformLocation(composite,"cloudTexture"),3);
@@ -725,7 +784,8 @@ void main() {
 	}
 	glDeleteTextures(1,&noise);
 	glDeleteProgram(active);
-	std::cout << "Ice, snow, leaves, lava, celestial halos, sky, god rays, ground fog, sprite and block edges and water GPU regressions passed\n";
+	checkTerrainSeams();
+	std::cout << "Terrain seams, ice, snow, leaves, lava, celestial halos, sky, god rays, ground fog, sprite and block edges and water GPU regressions passed\n";
 	glDeleteVertexArrays(1,&vao);
 	glDeleteFramebuffers(1,&fbo);
 	glDeleteTextures(8,textures);

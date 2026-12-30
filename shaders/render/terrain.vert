@@ -11,6 +11,7 @@
 uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
+uniform float edgeScale; // half a pixel in world units at unit view depth
 uniform vec3 cameraPos; // world-space camera position
 
 layout(std430, binding = 3) readonly buffer ssbo1 {
@@ -100,7 +101,8 @@ void main() {
 	if (direction == 5) { basePos.y += res; normal = vec3(0,1,0); }
 
 	// Shrink logs and cactus to look less boxy (same inset)
-	if (textureID == 10 || textureID == 9 || textureID == 12 || textureID == 13) {
+	bool inset = textureID == 10 || textureID == 9 || textureID == 12 || textureID == 13;
+	if (inset) {
 		float sx = max(1 - 2.0 * LOG_INSET, 0.0) / 1;
 		float sz = max(1 - 2.0 * LOG_INSET, 0.0) / 1;
 
@@ -127,6 +129,21 @@ void main() {
 	// FragPos stays unanimated: lighting and shadows match the final place, no flash when the rise ends.
 	vec2 rise = revealRise(drawMeta[gl_DrawID]);
 	relPos.y -= rise.x;
+	// Overlap T-junctions where a long greedy edge meets shorter edges.
+	// Stay in the face plane so depth, lighting and texture density agree.
+	// Limit distant overhang to half a block texel and leave cutouts alone.
+	if (!inset && textureID != 40 && textureID != 55 &&
+		textureID != 11 && textureID != 26 && textureID != 31) {
+		float depth = -(view * (model * vec4(relPos, 1.0))).z;
+		// An eighth of a pixel covers raster rounding without a visible rim.
+		float pad = clamp(depth * edgeScale * 0.25, 0.0, 1.0 / 32.0);
+		vec3 offset = sign(basePos - 0.5) * (1.0 - abs(normal)) * pad;
+		relPos += offset;
+		worldPosition += offset;
+		vec2 uvSign = vec2(aPos.xy) * 2.0 - 1.0;
+		if (direction != 2) uvSign.y = -uvSign.y;
+		finalUV += uvSign * (pad / res);
+	}
 	gl_Position = rise.y > 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projection * (view * (model * vec4(relPos, 1.0)));
 	TexCoord = finalUV;
 	TextureID = textureID;

@@ -1928,7 +1928,6 @@ void StoneEngine::initMsaaFramebuffers(FBODatas &fboData, int width, int height)
 	glGenFramebuffers(1, &fboData.fbo);
 	glBindFramebuffer(GL_FRAMEBUFFER, fboData.fbo);
 
-	// Alpha carries the cutout mask through MSAA resolve and light shafts to greedyMeshing.frag.
 	glGenRenderbuffers(1, &fboData.texture);
 	glBindRenderbuffer(GL_RENDERBUFFER, fboData.texture);
 	glRenderbufferStorageMultisample(GL_RENDERBUFFER, msaaSamples(), GL_RGBA8, width, height);
@@ -2049,7 +2048,6 @@ void StoneEngine::initFboShaders()
 	initLiquidFramebuffers();
 	createPostProcessShader(postProcessShaders[LIQUID_COMPOSITE], "shaders/postProcess/postProcess.vert", "shaders/postProcess/liquidComposite.frag");
 	createPostProcessShader(postProcessShaders[LIQUID_DEPTH], "shaders/postProcess/postProcess.vert", "shaders/postProcess/liquidDepth.frag");
-	createPostProcessShader(postProcessShaders[GREEDYFIX], "shaders/postProcess/postProcess.vert", "shaders/postProcess/greedyMeshing.frag");
 	createPostProcessShader(postProcessShaders[FOG], "shaders/postProcess/postProcess.vert", "shaders/postProcess/fog.frag");
 	createPostProcessShader(postProcessShaders[UNDERWATER_FILTER], "shaders/postProcess/postProcess.vert", "shaders/postProcess/underwater.frag");
 	createPostProcessShader(postProcessShaders[IMPACT], "shaders/postProcess/postProcess.vert", "shaders/postProcess/impact.frag");
@@ -3272,6 +3270,7 @@ void StoneEngine::activateRenderShader()
 		glUniform2fv(glGetUniformLocation(shaderProgram, "rainDepthParams"), 1, glm::value_ptr(_rainDepthParams));
 	}
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, value_ptr(projectionMatrix));
+	glUniform1f(glGetUniformLocation(shaderProgram, "edgeScale"), 1.f / (windowHeight * projectionMatrix[1][1]));
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "model"), 1, GL_FALSE, value_ptr(modelMatrix));
 	// Pass rotation-only view to terrain shader (camera-relative positions in VS)
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, value_ptr(viewRot));
@@ -4424,8 +4423,6 @@ void StoneEngine::renderPortalViews()
 		}
 		renderTransparentObjects();
 		resolveScene();
-		postProcessGreedyFix();
-		std::swap(readFBO,writeFBO);
 		postProcessFog();
 		if (env.sky) {
 			glBlitNamedFramebuffer(readFBO.fbo,writeFBO.fbo,r.x,r.y,r.x+r.z,r.y+r.w,
@@ -4731,15 +4728,13 @@ void StoneEngine::display()
 		if (env.sky && _settings.godRays)
 		{
 			postProcessGodRays();
-			// Greedy fix needs the new colour but the original scene depth.
+			// Fog needs the new colour but the original scene depth.
 			std::swap(readFBO.texture, writeFBO.texture);
 			glNamedFramebufferTexture(readFBO.fbo, GL_COLOR_ATTACHMENT0, readFBO.texture, 0);
 			glNamedFramebufferTexture(writeFBO.fbo, GL_COLOR_ATTACHMENT0, writeFBO.texture, 0);
 		}
 		perf::mark("rays");
-		postProcessGreedyFix();
-		std::swap(readFBO, writeFBO);
-		// Keep corrected depth on both targets. Rain uses hardware depth testing,
+		// Keep scene depth on both targets. Rain uses hardware depth testing,
 		// while the moon and lightning sample the other target to avoid feedback.
 		glBlitNamedFramebuffer(readFBO.fbo, writeFBO.fbo, 0, 0, windowWidth, windowHeight,
 			0, 0, windowWidth, windowHeight, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
@@ -5215,33 +5210,6 @@ void StoneEngine::postProcessFog()
 	glCleanupTextureState();
 }
 
-void StoneEngine::postProcessGreedyFix()
-{
-	PostProcessShader &shader = postProcessShaders[GREEDYFIX];
-
-	glBindFramebuffer(GL_FRAMEBUFFER, writeFBO.fbo);
-	glUseProgram(shader.program);
-	glBindVertexArray(shader.vao);
-	glEnable(GL_DEPTH_TEST);
-	glDepthMask(GL_TRUE);
-	glDepthFunc(GL_ALWAYS);
-
-	// Bind screen texture (color)
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, readFBO.texture);
-	glUniform1i(glGetUniformLocation(shader.program, "screenTexture"), 0);
-
-	// Bind depth texture
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, readFBO.depth); // If shared, keep using dboTexture
-	glUniform1i(glGetUniformLocation(shader.program, "depthTexture"), 1);
-
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-	glDrawArrays(GL_TRIANGLES, 0, 6);
-	glDepthFunc(GL_LESS);
-	glCleanupTextureState();
-}
-
 void StoneEngine::postProcessGodRays()
 {
 	PostProcessShader &shader = postProcessShaders[GODRAYS];
@@ -5355,6 +5323,7 @@ void StoneEngine::renderPlanarReflection()
 	glUseProgram(shaderProgram);
 	setLightingUniforms(shaderProgram);
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projOblique));
+	glUniform1f(glGetUniformLocation(shaderProgram, "edgeScale"), 1.f / (reflectionHeight() * projOblique[1][1]));
 	glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(viewRotMirror));
 	glUniform3fv(glGetUniformLocation(shaderProgram, "cameraPos"), 1, glm::value_ptr(camMir));
 
@@ -6783,8 +6752,6 @@ void StoneEngine::renderEntities()
 	setLightingUniforms(program);
 	glUniform3fv(glGetUniformLocation(program, "lightColor"), 1, value_ptr(vec3(1.0f, 0.95f, 0.95f)));
 	// As for plants, keep sky colour out of pixels that resolve to entity depth.
-	const GLint worldPass = glGetUniformLocation(program, "worldPass");
-	glUniform1i(worldPass, GL_TRUE);
 	glDisable(GL_MULTISAMPLE);
 	_entityRenderer.render(_world->entities, viewRotation(), projectionMatrix, _renderEye, _renderOrigin, glfwGetTime());
 	const float fraction = _world->fallingFraction(glfwGetTime());
@@ -6794,7 +6761,6 @@ void StoneEngine::renderEntities()
 	if (!_thirdPerson)
 		_entityRenderer.renderFirstPerson(_world->entities[0], viewRotation(), projectionMatrix, _renderEye);
 	glEnable(GL_MULTISAMPLE);
-	glUniform1i(worldPass, GL_FALSE);
 }
 
 void StoneEngine::sendPostProcessFBOToDispay(const FBODatas &sourceFBO)
@@ -7391,8 +7357,6 @@ void StoneEngine::updateGameTick()
 	_world->timeValue = (cycleTime%86400+86400)%86400;
 	glUseProgram(shaderProgram);
 	glUniform1i(glGetUniformLocation(shaderProgram, "timeValue"), _world->timeValue);
-	glUseProgram(postProcessShaders[GREEDYFIX].program);
-	glUniform1i(glGetUniformLocation(postProcessShaders[GREEDYFIX].program, "timeValue"), _world->timeValue);
 	_world->player.updateSwimSpeed();
 }
 

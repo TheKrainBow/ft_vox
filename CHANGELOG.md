@@ -11,6 +11,7 @@ Weather
 • Rain splashes on exposed blocks and sends ripples across water. Shallow puddles reflect the sky and plants, then slowly dry after the rain. Nearby walls stay reflected at the edges of the view and where they meet the ground.
 
 Fixes
+• Fixed tiny gaps where the sky could show through the ground.
 • In first person, your arm now chops when mining, reaches forward to place blocks and swings across when attacking. Bare-handed punches follow your aim.
 • Right-clicking without placing a block or lighting a fire no longer swings your arm, even if you hold the button.
 • Loading a world no longer replays sounds and debris from earlier block breaks and placements.

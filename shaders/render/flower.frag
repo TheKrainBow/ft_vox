@@ -199,6 +199,5 @@ void main() {
 	float ao = mix(0.9, 1.0, vHeightMask);
 	vec3 rgb = col.rgb * ao * (lightColor * total + (fullBright ? 0.0 : visibility) * auroraLight + lavaRadiance(vWorldPos)
 		+ (fullBright ? vec3(0.0) : lightningLight(vWorldPos, vec3(0.0, 1.0, 0.0))));
-	// Blending is off. Zero alpha excludes cutouts from terrain crack repair.
 	FragColor = vec4(rgb, 1.0);
 }

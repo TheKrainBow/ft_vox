@@ -28,7 +28,6 @@ void main() {
 		if (texColor.a < 0.5) discard;
 	}
 
-	// As in flower.frag, mark cutouts for greedyMeshing.frag.
 	vec3 light = fullBright ? lightColor : sceneLight(FragPos, normalize(Normal), 0.2);
-	FragColor = vec4(light * texColor.rgb, 0.0);
+	FragColor = vec4(light * texColor.rgb, 1.0);
 }
