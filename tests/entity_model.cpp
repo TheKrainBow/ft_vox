@@ -210,6 +210,44 @@ int main(int argc, char **argv)
 	poseEntity(player, hitter, pose);
 	assert(near(apply(pose[size_t(player.partIndex("arm_r"))], hand), hand));
 
+	// First-person actions share the swing clock, with distinct paths and a
+	// continuous hand position even when a click interrupts the previous stroke.
+	{
+		Entity e;
+		auto advance = [&](int percent) {
+			for (int i = 0; i < percent; ++i) animateEntity(e, SWING_SECONDS / 100);
+		};
+		e.held = uint8_t(STONE);
+		startSwing(e, SwingAction::Break);
+		advance(24);
+		const ArmMotion raisedTool = firstPersonMotion(e);
+		advance(30);
+		const ArmMotion impact = firstPersonMotion(e);
+		assert(raisedTool.wrist > 0 && impact.wrist < 0);
+		startSwing(e, SwingAction::Break, false);
+		assert(e.swing > .5f);
+		startSwing(e, SwingAction::Attack);
+		const ArmMotion restart = firstPersonMotion(e);
+		assert(near(restart.offset, impact.offset) && restart.wrist == impact.wrist);
+		advance(53);
+		assert(firstPersonMotion(e).yaw > impact.yaw);
+		startSwing(e, SwingAction::Place);
+		advance(28);
+		const ArmMotion push = firstPersonMotion(e);
+		assert(push.offset.z < 0 && push.yaw < impact.yaw);
+		advance(71);
+		assert(near(firstPersonMotion(e).offset, glm::vec3(0)));
+		advance(2);
+		e.held = 0;
+		startSwing(e, SwingAction::Attack);
+		const ArmMotion low = firstPersonMotion(e);
+		advance(40);
+		const ArmMotion punch = firstPersonMotion(e);
+		assert(low.offset.y < 0 && punch.offset.y > 0 && punch.offset.z < 0);
+		advance(59);
+		assert(glm::length(firstPersonMotion(e).offset - low.offset) < .01f);
+	}
+
 	// Flying (superman): the body lies along its motion, facing it, arms overhead.
 	Entity flyer;
 	flyer.flying = true;

@@ -7584,7 +7584,7 @@ void StoneEngine::update()
 	{
 		_audio.blockPlaced(placedAt, _world->player.getSelectedBlock());
 		consumeHeld();
-		startSwing(_world->entities[0], false);
+		startSwing(_world->entities[0], SwingAction::Place, false);
 	}
 	if (canMove) _world->player.updatePlayerDirection();
 	// Sprint flight: Ctrl held while flying goes where you look, fast.
@@ -7684,7 +7684,7 @@ void StoneEngine::updateBlockBreaking()
 			_breakingBlocks = held;
 			return stop();
 		}
-		startSwing(_world->entities[0], false);
+		startSwing(_world->entities[0], SwingAction::Break, false);
 		int belt;
 		inventory::toolFor(_world->inventory, block, belt);
 		if (belt >= 0)
@@ -7730,7 +7730,7 @@ void StoneEngine::breakTargetedBlock()
 	bool deleted = _world->chunkMgr.raycastDeleteOne(origin, dir, 5.0f);
 	if (deleted)
 	{
-		startSwing(_world->entities[0], false);
+		startSwing(_world->entities[0], SwingAction::Break, false);
 		_audio.blockBroken(peek, toDelete);
 		_world->particles.destroy(peek,particleMaterial(toDelete,peek));
 		if (affectedByGravity(aboveBefore)) _world->particles.falling(dvec3(abovePeek)+dvec3(.5,0,.5),aboveBefore,false);
@@ -7777,10 +7777,10 @@ void StoneEngine::blockAction(controls::Action control, int action)
 		if (_world->chunkMgr.raycastHitFetch(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.0f, target) == AIR)
 		{
 			_audio.swing(glm::vec3(_world->camera.getWorldPosition()) + _world->camera.getDirection() * 0.6f);
-			startSwing(_world->entities[0]); // a deliberate punch into the air
+			startSwing(_world->entities[0], SwingAction::Attack); // a deliberate punch into the air
 		}
 		else if (survival)
-			startSwing(_world->entities[0]); // updateBlockBreaking continues the hit
+			startSwing(_world->entities[0], SwingAction::Break); // updateBlockBreaking continues the hit
 		else
 			breakTargetedBlock();
 	}
@@ -7793,7 +7793,7 @@ void StoneEngine::blockAction(controls::Action control, int action)
 	else if (control==controls::Use && action==GLFW_PRESS && inv.slots[inv.selected].block==items::FLINT_STEEL)
 	{
 		if (_world->chunkMgr.raycastPlaceOne(_world->camera.getWorldPosition(), _world->camera.getDirection(), 5.f, FIRE))
-			startSwing(_world->entities[0]);
+			startSwing(_world->entities[0], SwingAction::Place);
 	}
 	else if (control == controls::Use && action == GLFW_PRESS && piece != items::NO_PIECE)
 	{
@@ -7811,7 +7811,7 @@ void StoneEngine::blockAction(controls::Action control, int action)
 		_world->player.setPlacing(true); // consumeHeld stops repeats when the stack runs out
 		if (placed)
 		{
-			startSwing(_world->entities[0]);
+			startSwing(_world->entities[0], SwingAction::Place);
 			_audio.blockPlaced(placedAt, selectedBlock);
 			consumeHeld();
 			// If a non-flower block was placed, ensure any existing flower instance at that cell is removed

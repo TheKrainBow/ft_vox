@@ -1,9 +1,10 @@
 #include "EntityRenderer.hpp"
 #include "Items.hpp"
+#include "FirstPersonArm.hpp"
 #include "stb_image.h"
 
-// First person: renderFirstPerson draws the right arm when it holds something, so the model leaves it out.
-static bool fpArm(const Entity &e, int part, int armR) { return e.hideHead && part == armR && handItem(e); }
+// Leave the arm and its sleeve to the first-person pass during bare punches too.
+static bool fpArm(const Entity &e, int part, int armR) { return e.hideHead && part == armR && (handItem(e) || e.swing >= 0.0f); }
 
 static const char *MODEL_PATHS[] = {"models/player.ftm"}; // indexed by ModelId
 
@@ -517,7 +518,7 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	const GpuModel *player = model(MODEL_PLAYER);
 	if (!_program || !player || _armR < 0) return;
 	const uint8_t item = handItem(e);
-	if (!item) return; // an empty hand: the model's own arm shows, nothing here
+	if (!item && e.swing < 0.0f) return;
 	glUniformMatrix4fv(glGetUniformLocation(_program, "view"), 1, GL_FALSE, glm::value_ptr(viewRot));
 	glUniformMatrix4fv(glGetUniformLocation(_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
 	glUniform3fv(glGetUniformLocation(_program, "cameraPos"), 1, glm::value_ptr(cameraPos));
@@ -526,17 +527,18 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 	// The right arm reaching forward from the bottom right of the view, the item in its
 	// hand as on the model. In view space (x right, y up, -z ahead), then back to
 	// camera-relative world.
-	const float swing = e.swing >= 0.0f ? std::sin(e.swing * float(M_PI)) : 0.0f;
+	const ArmMotion motion = firstPersonMotion(e);
+	// A cube extends past the knuckles. Keep its near edge clear of the crosshair.
+	const float turn = item && isCube(item) ? motion.yaw * .45f : motion.yaw;
 	const float bob = e.walkAmount * (1.0f - e.flyAmount) * (1.0f - 0.7f * e.sneakAmount);
 	// Changing to or from a belt tool: the arm dips out of view and comes back with the other.
 	const float dip = e.beltShown ? std::sin(e.beltDraw * float(M_PI)) * 0.5f : 0.0f;
-	glm::mat4 arm = glm::translate(glm::mat4(1.0f), glm::vec3(
-		FP_SHOULDER.x + std::sin(e.walkPhase) * 0.025f * bob - 0.1f * swing,
-		FP_SHOULDER.y - std::abs(std::cos(e.walkPhase)) * 0.035f * bob + 0.05f * swing - dip,
-		FP_SHOULDER.z - 0.1f * swing));
-	arm = glm::rotate(arm, glm::radians(FP_YAW + 20.0f * swing), glm::vec3(0, 1, 0)); // the swing comes in toward the middle
-	arm = glm::rotate(arm, glm::radians(FP_PITCH - 40.0f * swing), glm::vec3(1, 0, 0)); // and chops down
-	arm = glm::rotate(arm, glm::radians(FP_ROLL), glm::vec3(0, 0, 1));
+	const glm::vec3 sway(std::sin(e.walkPhase) * .025f * bob,
+		-std::abs(std::cos(e.walkPhase)) * .035f * bob - dip, 0.0f);
+	glm::mat4 arm = glm::translate(glm::mat4(1.0f), FP_SHOULDER + sway + motion.offset);
+	arm = glm::rotate(arm, glm::radians(FP_YAW + turn), glm::vec3(0, 1, 0));
+	arm = glm::rotate(arm, glm::radians(FP_PITCH + motion.pitch), glm::vec3(1, 0, 0));
+	arm = glm::rotate(arm, glm::radians(FP_ROLL + motion.roll), glm::vec3(0, 0, 1));
 	arm = glm::rotate(arm, glm::radians(180.0f), glm::vec3(0, 1, 0)); // the model's front (+Z) away from us
 	arm = glm::translate(arm, -_armJoint);
 	const glm::vec3 grip(arm * glm::vec4(_hand, 1.0f)); // the hand, in view space
@@ -556,8 +558,8 @@ void EntityRenderer::renderFirstPerson(const Entity &e, const glm::mat4 &viewRot
 		if (isCube(item))
 			drawHeld(item, glm::translate(arm, _hand) * inHand(item));
 		else { // at the hand but turned in view space: its tip ahead toward the middle, its thickness showing
-			glm::mat4 m = glm::rotate(glm::translate(glm::mat4(1.0f), grip), glm::radians(-55.0f * swing), glm::vec3(1, 0, 0));
-			m = glm::scale(glm::rotate(m, glm::radians(110.0f), glm::vec3(0, 1, 0)), glm::vec3(FP_TOOL_SCALE));
+			glm::mat4 m = glm::rotate(glm::translate(glm::mat4(1.0f), grip), glm::radians(motion.wrist), glm::vec3(1, 0, 0));
+			m = glm::scale(glm::rotate(m, glm::radians(110.0f + motion.wristYaw), glm::vec3(0, 1, 0)), glm::vec3(FP_TOOL_SCALE));
 			m = glm::rotate(m, glm::radians(FP_TOOL_TILT), glm::vec3(0, 0, 1)); // in its own plane, about the grip: the shaft nearer upright
 			drawHeld(item, glm::inverse(viewRot) * glm::translate(m, glm::vec3(0.3f, 0.3f, 0.0f)));
 		}

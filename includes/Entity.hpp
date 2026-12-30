@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EntityModel.hpp"
+#include "FirstPersonArm.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -34,6 +35,8 @@ struct Entity {
 	float walkPhase = 0.0f;
 	float walkAmount = 0.0f;  // 0 standing .. 1 full stride
 	float strideAmount = 0.0f; // 0 walking .. 1 sprinting: longer, wider strides
+	std::optional<ArmMotion> interruptedSwing;
+	SwingAction swingAction = SwingAction::Break; // local first-person motion
 	float swing = -1.0f;      // right arm hit/place swing: 0..1 while playing, -1 idle
 	float flyAmount = 0.0f;   // 0 upright .. 1 superman pose
 	float tilt = 0.0f;        // degrees the body leans forward toward its motion (0 up, 90 level, 180 head down)
@@ -68,6 +71,20 @@ constexpr float SWING_SECONDS = 0.45f; // long enough to see the arm come up
 inline void startSwing(Entity &e, bool restart = true)
 {
 	if (restart || e.swing < 0.0f) e.swing = 0.0f;
+}
+
+inline ArmMotion firstPersonMotion(const Entity &e)
+{
+	return firstPersonMotion(e.swingAction, e.swing, !handItem(e), e.interruptedSwing);
+}
+
+inline void startSwing(Entity &e, SwingAction action, bool restart = true)
+{
+	if (!restart && e.swing >= 0.0f && e.swingAction == action) return;
+	if (e.swing >= 0.0f) e.interruptedSwing = firstPersonMotion(e);
+	else e.interruptedSwing.reset();
+	e.swingAction = action;
+	startSwing(e);
 }
 
 inline float wrapDegrees(float a)
