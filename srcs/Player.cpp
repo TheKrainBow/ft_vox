@@ -216,6 +216,7 @@ std::optional<glm::dvec3> Player::updatePlayerStates()
 
 	const bool landed = updateFalling(groundBlock);
 	updateSwimming(inWater ? (_swimmingInLava ? LAVA : WATER) : AIR);
+	if (!sprintDirectionAllowed()) _sprinting = false; // Leaving the water while strafing.
 	updateJumping();
 	if (landed && !_swimming) return _position;
 	return std::nullopt;
@@ -638,6 +639,7 @@ void Player::keyAction(int key, int scancode, int action, int mods)
 	}
 	else if (action == GLFW_RELEASE)
 		keyStates[key] = false;
+	if (!sprintDirectionAllowed()) _sprinting = false;
 }
 
 // Game state setters
@@ -653,7 +655,8 @@ BlockType Player::getSelectedBlock() const { return _selectedBlock; }
 
 // Toggles
 void Player::toggleSprint() {
-	if (!_climbing && !_sneaking && !keyStates[GLFW_KEY_LEFT_SHIFT]) _sprinting = !_sprinting;
+	if (_gravity && sprintDirectionAllowed() && !_climbing && !_sneaking && !keyStates[GLFW_KEY_LEFT_SHIFT])
+		_sprinting = !_sprinting;
 }
 void Player::toggleGravity() {
 	_gravity = !_gravity;

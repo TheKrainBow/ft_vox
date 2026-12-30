@@ -1,6 +1,7 @@
 [next]
 
 Movement
+• On land, sprint straight ahead or diagonally forward. Releasing Forward ends the sprint immediately.
 • In first person, your body fades out when you start flying in Creative and fades back in when you stop. Your held item stays visible.
 
 [v1.14.0]

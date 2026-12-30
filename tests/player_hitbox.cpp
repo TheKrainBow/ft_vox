@@ -96,13 +96,23 @@ struct PlayerHitboxTest {
 		camera.rotate(-camera.getAngles().x, -camera.getAngles().y, 1.0);
 		Player p(camera, world);
 		p.setPosition({-5.5, 31, -5.5});
+		p.toggleSprint();
+		assert(!p.isSprinting());
+		for (int key : {GLFW_KEY_A, GLFW_KEY_D, GLFW_KEY_S}) {
+			p.keyAction(key, 0, GLFW_PRESS, 0);
+			p.toggleSprint();
+			assert(!p.isSprinting());
+			p.keyAction(key, 0, GLFW_RELEASE, 0);
+		}
+		p.keyAction(GLFW_KEY_D, 0, GLFW_PRESS, 0);
 		p.keyAction(GLFW_KEY_W, 0, GLFW_PRESS, 0);
 		p.toggleSprint();
 		frames(p, 2);
-		p.keyAction(GLFW_KEY_D, 0, GLFW_PRESS, 0);
-		p.keyAction(GLFW_KEY_W, 0, GLFW_RELEASE, 0);
-		frames(p, 1);
 		assert(p.isSprinting());
+		p.keyAction(GLFW_KEY_W, 0, GLFW_RELEASE, 0);
+		assert(!p.isSprinting());
+		p.toggleSprint();
+		assert(!p.isSprinting());
 		p.keyAction(GLFW_KEY_D, 0, GLFW_RELEASE, 0);
 		frames(p, 1);
 		assert(!p.isSprinting());
@@ -368,7 +378,7 @@ struct PlayerHitboxTest {
 				p.toggleSprint();
 				frames(p,1);
 				assert(p._climbing == (distance < .35f));
-				assert(p.isSprinting() == !p._climbing);
+				assert(p.isSprinting() == (keys[face] == GLFW_KEY_W && !p._climbing));
 			}
 			for (int fps : {10, 30, 60, 144, 0}) {
 				Player p(camera,world);
@@ -436,11 +446,13 @@ struct PlayerHitboxTest {
 		p.setGravity(gravity);
 		camera.rotate(-camera.getAngles().x, -camera.getAngles().y, 1.0);
 		p.setPosition({-1.5f, 31, -3.5f});
+		p.keyAction(GLFW_KEY_W, 0, GLFW_PRESS, 0);
 		p.toggleSprint();
 		assert(p.isSprinting());
 		p.keyAction(GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS, 0);
 		p.toggleSprint();
 		assert(!p.isSprinting());
+		p.keyAction(GLFW_KEY_W, 0, GLFW_RELEASE, 0);
 		frames(p, 1);
 		assert(p.isSneaking() && p.height() == 1.5f && p.position().y == 31);
 		assert(p.eyePosition().y < 31 + EYE_HEIGHT && p.eyePosition().y > 31 + EYE_HEIGHT - 0.35f);

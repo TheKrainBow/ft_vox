@@ -122,6 +122,7 @@ public:
 	void toggleSprint();
 	void toggleGravity();
 private:
+	bool sprintDirectionAllowed() const { return isSwimming() || (keyStates[GLFW_KEY_W] && !keyStates[GLFW_KEY_S]); }
 	// Movement check
 	bool liquidSurfaceAt(const glm::dvec3& worldPos, float& surface, glm::vec3* current = nullptr, bool columnSurface = false, char* fluid = nullptr);
 	void updateStance();
