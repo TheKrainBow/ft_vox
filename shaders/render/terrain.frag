@@ -2,6 +2,7 @@
 
 #include "weather_light.glsl"
 #include "local_shadow.glsl"
+#include "block_light.glsl"
 #include "lighting.glsl"
 #include "fresnel.glsl"
 

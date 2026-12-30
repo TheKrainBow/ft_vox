@@ -3080,6 +3080,9 @@ void StoneEngine::updateLavaLighting(World &world, LavaBuffers &buffers)
 		});
 	world.lavaLightWorker->request(world.chunkMgr.lavaLightRevision() + (world.lavaLightRecenters << 40));
 	auto ready=world.lavaLightWorker->takeReady();
+	// The high bits track camera recenters. Retire only edits covered by
+	// this result, even if its grid is reused or a newer request is pending.
+	world.chunkMgr.loader().pendingLights(ready ? ready->revision & ((1ULL << 40) - 1) : 0, buffers.pending);
 	auto nextGrid=ready ? std::move(ready->grid) : world.uploadedLavaGrid;
 	// Bind valid empty storage while the first background snapshot is pending.
 	if (!nextGrid) nextGrid=std::make_shared<LavaLightGrid>(buildLavaLightGrid({}));
@@ -3152,6 +3155,9 @@ void StoneEngine::setLightingUniforms(GLuint program)
 	glBindTextureUnit(14, _localShadowTex);
 	glUniform1i(glGetUniformLocation(program, "fullBright"), fullBright ? 1 : 0);
 	glUniform1i(glGetUniformLocation(program,"lavaLightMask"),_lights.mask);
+	glUniform1i(glGetUniformLocation(program, "pendingLightCount"), int(_lights.pending.size()));
+	if (!_lights.pending.empty())
+		glUniform4fv(glGetUniformLocation(program, "pendingLights"), int(_lights.pending.size()), _lights.pending.front().data());
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,13,_lights.cells);
 	glBindBufferBase(GL_SHADER_STORAGE_BUFFER,14,_lights.emitters);
 	glUniformMatrix4fv(glGetUniformLocation(program, "lightSpaceMatrix"), 1, GL_FALSE, glm::value_ptr(glm::translate(lightSpaceMatrix, _renderOrigin - _shadowCenter)));

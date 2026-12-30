@@ -299,6 +299,27 @@ void main() {
 	lavaLights({});
 	require(std::abs(render(12,false,true)-dark)<0.0001f,
 		"Removing the last lava face must remove its light");
+	const LavaEmitter torch{.5f,.5f,.5f,-14};
+	glUniform4fv(loc("pendingLights"),1,torch.data());
+	glUniform1i(loc("pendingLightCount"),1);
+	const float immediate=render(12,false,true);
+	require(immediate>dark+.1f, "A new torch must light terrain before the first grid arrives");
+	lavaLights({torch});
+	require(std::abs(render(12,false,true)-immediate)<.0001f, "Overlapping snapshots must not double the light");
+	glUniform1i(loc("pendingLightCount"),0);
+	require(std::abs(render(12,false,true)-immediate)<.0001f, "Torch brightness must survive handoff to the grid");
+	glUniform4f(loc("pendingLights"),.5f,.5f,.5f,-16);
+	glUniform1i(loc("pendingLightCount"),1);
+	require(std::abs(render(12,false,true)-dark)<.0001f, "Breaking a torch must suppress its stale grid light");
+	lavaLights({{.5f,.5f,.5f,-15}});
+	require(std::abs(render(12,false,true)-dark)<.0001f, "An older snapshot must not relight extinguished fire");
+	lavaLights({{.5f,.87f,.5f,0},{1,.44f,.5f,0}});
+	require(std::abs(render(12,false,true)-dark)<.0001f, "Removing a lava source must suppress its exposed faces");
+	lavaLights({{-.5f,.5f,.5f,-14}});
+	require(std::abs(render(12,false,true)-immediate)<.0001f, "A neighboring torch must keep shining");
+	glUniform1i(loc("pendingLightCount"),0);
+	lavaLights({});
+
 	glClearColor(0.75f, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glUniform1i(loc("layer"), blockTextureLayer(T_GLASS));

@@ -1446,6 +1446,24 @@ BlockType ChunkLoader::getBlock(ivec2 chunkPos, ivec3 worldPos) {
 }
 
 // Shared chunk setters
+// Match the worker's colors and positions. A newly placed lava source uses
+// its center until the worker has determined which faces are exposed.
+static LavaEmitter blockLight(WaterPos p, char block)
+{
+	int level = pickleLight(block);
+	return {p[0]+.5f, p[1]+(level ? .3f : .5f), p[2]+.5f,
+		level ? float(level) : isLitFurnace(block) || isLava(block) ? 0.f : -float(blockEmission(block))};
+}
+
+void ChunkLoader::pendingLights(uint64_t completed, std::vector<LavaEmitter>& out)
+{
+	std::lock_guard<std::mutex> lock(_pendingLightMutex);
+	out.clear();
+	_pendingLights.erase(std::remove_if(_pendingLights.begin(), _pendingLights.end(),
+		[completed](const PendingLight& light) { return light.revision <= completed; }), _pendingLights.end());
+	for (const auto& light : _pendingLights) out.push_back(light.emitter);
+}
+
 bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool byPlayer, bool spill) {
     std::lock_guard<std::recursive_mutex> editLock(_blockEditMutex);
 	auto chunk = getChunk(chunkPos);
@@ -1479,7 +1497,22 @@ bool ChunkLoader::setBlock(ivec2 chunkPos, ivec3 worldPos, BlockType value, bool
 		_lavaBlocks.erase(lavaPos);
 	for (auto d:{WaterPos{1,0,0},WaterPos{-1,0,0},WaterPos{0,1,0},WaterPos{0,-1,0},WaterPos{0,0,1},WaterPos{0,0,-1}})
 		lightingChanged=lightingChanged || _lavaBlocks.count({worldPos.x+d[0],worldPos.y+d[1],worldPos.z+d[2]});
-	if (lightingChanged) ++_lavaLightRevision;
+	if (lightingChanged) {
+		uint64_t revision = ++_lavaLightRevision;
+		auto fixture = [](char b) { return blockEmission(b) && (!isLava(b) || b == LAVA); };
+		if (fixture(previous) || fixture(value)) {
+			std::lock_guard<std::mutex> lock(_pendingLightMutex);
+			_pendingLights.erase(std::remove_if(_pendingLights.begin(), _pendingLights.end(),
+				[&](const PendingLight& light) { return light.pos == lavaPos; }), _pendingLights.end());
+			// Keep removals until the grid catches up, even if the light was
+			// placed and broken while the worker was building an older snapshot.
+			// -16 is outside the emission range (see block_light.glsl).
+			LavaEmitter light = fixture(value) ? blockLight(lavaPos, value) :
+				LavaEmitter{lavaPos[0]+.5f, lavaPos[1]+.5f, lavaPos[2]+.5f, -16.f};
+			if (_pendingLights.size() == 16) _pendingLights.erase(_pendingLights.begin());
+			_pendingLights.push_back({lavaPos, light, revision});
+		}
+	}
 
 
 	// Only player actions count as modifications for eviction protection UI
@@ -2179,19 +2212,10 @@ std::vector<LavaEmitter> ChunkLoader::lavaEmitters(glm::ivec2 center, int radius
         // Far lava is skipped before any block read: the scan holds the edit lock.
         if (std::max(std::abs(floor_div(p[0],CHUNK_SIZE)-center.x),std::abs(floor_div(p[2],CHUNK_SIZE)-center.y))>radius) continue;
         char block=read(p);
-		if (isTorch(block) || isPortal(block) || block==GLOWSTONE || block==FIRE) {
-			emitters.push_back({p[0]+.5f,p[1]+.5f,p[2]+.5f,-float(blockEmission(block))});
+		if (!isLava(block)) {
+			if (blockEmission(block)) emitters.push_back(blockLight(p, block));
 			continue;
 		}
-		if (isLitFurnace(block)) {
-			emitters.push_back({p[0] + .5f, p[1] + .5f, p[2] + .5f, 0}); // warm fire light
-			continue;
-		}
-		if (int level = pickleLight(block)) {
-			emitters.push_back({p[0] + .5f, p[1] + .3f, p[2] + .5f, float(level)});
-			continue;
-		}
-		if (!isLava(block)) continue;
         float height=isLava(read({p[0],p[1]+1,p[2]})) ? 1.0f : lavaHeight(block)/15.0f;
         for (auto d:{WaterPos{1,0,0},WaterPos{-1,0,0},WaterPos{0,1,0},WaterPos{0,-1,0},WaterPos{0,0,1},WaterPos{0,0,-1}}) {
             char adjacent=read({p[0]+d[0],p[1]+d[1],p[2]+d[2]});

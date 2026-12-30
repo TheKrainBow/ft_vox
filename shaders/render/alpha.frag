@@ -12,6 +12,7 @@ out vec4 FragColor;
 
 #include "weather_light.glsl"
 #include "local_shadow.glsl"
+#include "block_light.glsl"
 #include "lighting.glsl"
 
 uniform vec4 exitClip;

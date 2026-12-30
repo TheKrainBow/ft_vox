@@ -190,6 +190,29 @@ struct WaterIntegrationTest {
         assert(loader.lavaLightRevision()>revision && loader.lavaEmitters().size()==baseEmitters+4);
         set(8,1088,16,AIR);
         assert(loader.lavaEmitters().size()==baseEmitters);
+        // A stale worker result cannot retire a more recent placement.
+        std::vector<LavaEmitter> pending;
+        revision=loader.lavaLightRevision();
+        set(8,1088,16,TORCH);
+        loader.pendingLights(revision,pending);
+        assert((pending==std::vector<LavaEmitter>{{8.5f,1088.5f,16.5f,-14}}));
+        revision=loader.lavaLightRevision();
+        set(9,1088,16,FIRE);
+        loader.pendingLights(revision,pending);
+        assert((pending==std::vector<LavaEmitter>{{9.5f,1088.5f,16.5f,-15}}));
+        revision=loader.lavaLightRevision();
+        set(9,1088,16,AIR);
+        loader.pendingLights(revision,pending);
+        assert((pending==std::vector<LavaEmitter>{{9.5f,1088.5f,16.5f,-16}}));
+        set(8,1088,16,AIR);
+        loader.pendingLights(revision,pending);
+        assert(pending.size()==2 && pending.back()[3]==-16);
+        set(8,1088,16,TORCH);
+        loader.pendingLights(revision,pending);
+        assert(pending.size()==2 && pending.back()[3]==-14);
+        set(8,1088,16,AIR);
+        loader.pendingLights(loader.lavaLightRevision(),pending);
+        assert(pending.empty());
         // Horizontal diagonal dependencies dirty both columns at the seam.
         {
             std::lock_guard<std::mutex> displayLock(loader._displayBuildMutex);

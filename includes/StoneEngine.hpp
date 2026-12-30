@@ -109,6 +109,7 @@ class StoneEngine {
 			GLuint cells=0, emitters=0;
 			GLsizeiptr cellsCapacity=0, emittersCapacity=0;
 			int mask=0;
+			std::vector<LavaEmitter> pending;
 		} _lights, _exitLights;
 
 		// Masked alpha pass (leaves)

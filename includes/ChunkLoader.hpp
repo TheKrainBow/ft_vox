@@ -58,6 +58,11 @@ class ChunkLoader final : public GenerationHost
 private:
 	std::set<WaterPos> _lavaBlocks;
 	std::atomic_uint64_t _lavaLightRevision{1};
+	// Short-lived lights for edits newer than the renderer's grid. Never hold
+	// this mutex while reading chunks or building the field.
+	struct PendingLight { WaterPos pos; LavaEmitter emitter; uint64_t revision; };
+	std::mutex _pendingLightMutex;
+	std::vector<PendingLight> _pendingLights;
 	std::recursive_mutex _blockEditMutex; // Serialize simulation with edits and eviction.
 	std::mutex _waterMutex;
 	WaterUpdateQueue _waterQueue;
@@ -400,6 +405,7 @@ public:
 		setBlockOrQueue(chunkPos, worldPos, block, /*byPlayer=*/false, /*spill=*/true);
 		markChunkDirty(chunkPos);
 	}
+	void pendingLights(uint64_t completed, std::vector<LavaEmitter>& out);
 	uint64_t lavaLightRevision() const { return _lavaLightRevision.load(); }
 	bool firstPassPublished() const { return _firstPassPublished.load(); }
 	// Exposed lava faces of columns within `radius` chunks of `center` (all by default).
