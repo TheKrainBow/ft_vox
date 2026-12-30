@@ -1,5 +1,8 @@
 [next]
 
+Movement
+• In first person, your body fades out when you start flying in Creative and fades back in when you stop. Your held item stays visible.
+
 [v1.14.0]
 
 World

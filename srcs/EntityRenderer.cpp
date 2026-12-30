@@ -260,6 +260,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 	glUniform3fv(glGetUniformLocation(_program, "cameraPos"), 1, glm::value_ptr(cameraPos));
 	glUniform1i(glGetUniformLocation(_program, "skin"), 1);
 	const GLint locModel = glGetUniformLocation(_program, "model");
+	const GLint locFade = glGetUniformLocation(_program, "bodyFade");
 	const GLint locUvRect = glGetUniformLocation(_program, "uvRect");
 	glUniform4f(locUvRect, 0.0f, 0.0f, 1.0f, 1.0f);
 	glEnable(GL_CULL_FACE);
@@ -269,6 +270,9 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 	for (const Entity &e : entities) {
 		const GpuModel *m = model(e.model);
 		if (!m || !e.visible) continue;
+		const float fade = bodyFade(e);
+		if (fade >= 1.0f) continue;
+		if (fade > 0.0f) glUniform1f(locFade, fade);
 		poseEntity(m->data, e, _pose);
 		const glm::mat4 placement = entityMatrix(e, eye, true);
 		glBindTexture(GL_TEXTURE_2D, m->texture);
@@ -318,6 +322,7 @@ void EntityRenderer::render(const std::vector<Entity> &entities, const glm::mat4
 			}
 			glUniform4f(locUvRect, 0.0f, 0.0f, 1.0f, 1.0f);
 		}
+		if (fade > 0.0f) glUniform1f(locFade, 0.0f);
 	}
 	glBindVertexArray(0);
 	glCullFace(GL_FRONT); // the terrain passes' setting

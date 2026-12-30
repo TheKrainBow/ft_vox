@@ -7298,6 +7298,7 @@ void StoneEngine::updatePlayerEntity(float dt)
 	e.crawling = _world->player.isCrawling();
 	e.sneaking = _world->player.isSneaking();
 	e.hideHead = !_thirdPerson;
+	updateFirstPersonFade(e, _world->gamemode == net::GameMode::CREATIVE, dt);
 	e.drawBack = _thirdPerson ? 0.0f : FIRST_PERSON_BODY_BACK;
 	const net::Inventory &inv = _world->inventory;
 	e.held = inv.slots[inv.selected].block;

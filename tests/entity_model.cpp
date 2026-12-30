@@ -20,6 +20,25 @@ static bool near(const glm::vec3 &a, const glm::vec3 &b) { return glm::length(a 
 
 int main(int argc, char **argv)
 {
+	{
+		Entity e;
+		e.hideHead = e.flying = true;
+		updateFirstPersonFade(e, false, 1.0f);
+		assert(bodyFade(e) == 0.0f);
+		updateFirstPersonFade(e, true, 0.1f);
+		assert(bodyFade(e) == 0.5f);
+		e.hideHead = false;
+		assert(bodyFade(e) == 0.0f);
+		updateFirstPersonFade(e, true, 0.1f);
+		assert(bodyFade(e) == 0.0f);
+		e.hideHead = true;
+		assert(bodyFade(e) == 1.0f);
+		e.flying = false;
+		updateFirstPersonFade(e, true, 0.1f);
+		assert(bodyFade(e) == 0.5f);
+		updateFirstPersonFade(e, true, 0.1f);
+		assert(bodyFade(e) == 0.0f);
+	}
 	// A held torch follows the player, even when the camera hides the local body.
 	{
 		std::vector<Entity> players(2);

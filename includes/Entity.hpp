@@ -38,6 +38,7 @@ struct Entity {
 	std::optional<ArmMotion> interruptedSwing;
 	SwingAction swingAction = SwingAction::Break; // local first-person motion
 	float swing = -1.0f;      // right arm hit/place swing: 0..1 while playing, -1 idle
+	float firstPersonFade = 0.0f; // 0 solid .. 1 hidden during creative flight
 	float flyAmount = 0.0f;   // 0 upright .. 1 superman pose
 	float tilt = 0.0f;        // degrees the body leans forward toward its motion (0 up, 90 level, 180 head down)
 	float crawlAmount = 0.0f; // 0 upright .. 1 front crawl
@@ -53,6 +54,18 @@ struct Entity {
 	uint8_t beltShown = 0;    // 1 + the belt slot being drawn or put back (animateEntity)
 	float beltDraw = 0.0f;    // 0 on the belt .. 1 in the hand
 };
+
+inline void updateFirstPersonFade(Entity &e, bool creative, float dt)
+{
+	constexpr float seconds = 0.2f;
+	const float step = dt / seconds;
+	e.firstPersonFade = std::clamp(e.firstPersonFade + (creative && e.flying ? step : -step), 0.0f, 1.0f);
+}
+
+inline float bodyFade(const Entity &e)
+{
+	return e.hideHead ? glm::smoothstep(0.0f, 1.0f, e.firstPersonFade) : 0.0f;
+}
 
 constexpr float BELT_DRAW_SECONDS = 0.15f;
 
