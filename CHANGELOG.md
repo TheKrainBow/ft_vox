@@ -1,6 +1,7 @@
 [next]
 
 Creative inventory
+• Search and Saved Hotbars have new icons. Tab names appear above the hovered tab. Removed the Player Inventory label and the full-stack hint.
 • Right-dragging a stack now previews the item and quantity in each highlighted slot before you release the mouse.
 • Browse blocks and items by category and material. Search by name, identifier or tags such as #wood and #ores. Press Enter to use slot shortcuts again.
 • Take one item with a click, remove one with a right-click, or take a full stack with Shift or middle click. Drag items to the hotbar or over the Player Inventory tab to store them.
@@ -8,6 +9,7 @@ Creative inventory
 • Save nine hotbars across worlds with C + 1–9 and restore them with X + 1–9. Change the shortcuts in Toolbar controls. Restoring needs room in storage for displaced items.
 
 Movement
+• If you leave a world while flying, you’ll still be flying when you return. The “You can fly” message no longer appears.
 • On land, sprint straight ahead or diagonally forward. Releasing Forward ends the sprint immediately.
 • In first person, your body fades out when you start flying in Creative and fades back in when you stop. Your held item stays visible.
 

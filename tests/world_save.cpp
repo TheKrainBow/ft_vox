@@ -33,7 +33,9 @@ static bool receivesCell(Connection &conn, ivec3 p, BlockType block) {
 	return false;
 }
 
-static Welcome welcomeOf(Connection &conn) {
+static Welcome welcomeOf(Connection &conn, bool expectFlight = false) {
+	Welcome w;
+	bool welcomed = false, rules = false;
 	Framer framer;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	while (std::chrono::steady_clock::now() < deadline) {
@@ -41,12 +43,22 @@ static Welcome welcomeOf(Connection &conn) {
 		conn.receive(bytes);
 		framer.push(bytes.data(), bytes.size());
 		Msg type; std::vector<uint8_t> payload;
-		Welcome w;
-		while (framer.next(type, payload) == Framer::MESSAGE)
-			if (type == Msg::Welcome && decode(payload, w)) return w;
+		while (framer.next(type, payload) == Framer::MESSAGE) {
+			if (type == Msg::Welcome) welcomed = decode(payload, w);
+			if (type == Msg::Rules) rules = true;
+			if (type == Msg::Fly) {
+				Fly fly;
+				assert(welcomed && rules && expectFlight && decode(payload, fly) && fly.on);
+				return w;
+			}
+			if (type == Msg::Time) {
+				assert(welcomed && !expectFlight);
+				return w;
+			}
+		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 	}
-	assert(!"no Welcome");
+	assert(!"incomplete join");
 	return {};
 }
 
@@ -132,9 +144,12 @@ int main() {
 		config.simulationDistance = 0;
 		config.saveDir = world;
 		config.time = 777;
+		config.defaultGameMode = GameMode::CREATIVE;
 		ServerCore server(config);
 		auto alice = join(server, "alice");
+		assert(!welcomeOf(*alice).saved);
 		EntityState s; s.position = {100.5f, 91.0f, -39.5f}; s.headYaw = 45.0f; s.headPitch = 5.0f;
+		s.flags = EntityState::FLAG_FLYING;
 		alice->send(encode(s));
 		alice->send(encode(EditRequest{p.x, p.y, p.z, uint8_t(COBBLE)}));
 		alice->send(encode(Subscribe{c.x, c.y}));
@@ -144,7 +159,7 @@ int main() {
 	save::WorldInfo saved;
 	assert(save::readWorld(world, saved) && saved.seed == 42);
 	auto alice = save::readPlayer(world, "alice");
-	assert(alice && alice->position == glm::dvec3(100.5f, 91.0f, -39.5f) && alice->yaw == 45.0f);
+	assert(alice && alice->flying && alice->position == glm::dvec3(100.5f, 91.0f, -39.5f) && alice->yaw == 45.0f);
 	// Reopening a version 6 world with the new terrain keeps its edits.
 	saved.generator = 6;
 	assert(save::supportsGenerator(1) && save::supportsGenerator(saved.generator));
@@ -156,10 +171,15 @@ int main() {
 		config.simulationDistance = 0;
 		config.saveDir = world;
 		ServerCore server(config);
-		auto bob = join(server, "bob");
-		bob->send(encode(Subscribe{c.x, c.y}));
-		assert(receivesCell(*bob, p, COBBLE)); // the edit came back from disk
+		auto returning = join(server, "alice");
+		assert(welcomeOf(*returning, true).position == alice->position);
+		EntityState landed; landed.position = alice->position;
+		returning->send(encode(landed));
+		returning->send(encode(Subscribe{c.x, c.y}));
+		assert(receivesCell(*returning, p, COBBLE)); // the edit came back from disk
 	}
+	alice = save::readPlayer(world, "alice");
+	assert(alice && !alice->flying);
 	assert(save::readWorld(world, saved) && saved.generator == GENERATOR_VERSION);
 
 	// Gamemode and inventory: a new player starts in survival with nothing; a save older
@@ -168,7 +188,7 @@ int main() {
 	// are saved and sent back at the next join.
 	{ std::ofstream(fs::path(world) / "players" / "old.cfg") << "x=1\ny=80\nz=1\n"; }
 	auto old = save::readPlayer(world, "old");
-	assert(old && !old->hasInventory);
+	assert(old && !old->hasInventory && !old->flying);
 	{
 		ServerConfig config;
 		config.seed = 42;

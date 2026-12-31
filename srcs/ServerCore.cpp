@@ -204,6 +204,7 @@ void ServerCore::savePlayer(const Client &client)
 	p.position = state.position;
 	p.yaw = state.headYaw;
 	p.pitch = state.headPitch;
+	p.flying = (state.flags & EntityState::FLAG_FLYING) != 0;
 	p.gamemode = uint8_t(client.gamemode);
 	p.inventory = client.inventory;
 	inventory::close(p.inventory); // what the open screen holds is saved in the slots
@@ -669,6 +670,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.op = client.host || _ops.count(client.name);
 	++_playerCount;
 	Welcome welcome;
+	bool flying = false;
 	welcome.seed = _config.seed;
 	welcome.playerId = client.id;
 	client.gamemode = _config.defaultGameMode;
@@ -681,6 +683,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 			welcome.position = worldPosition::bounded(saved->position);
 			welcome.yaw = saved->yaw;
 			welcome.pitch = saved->pitch;
+			flying = saved->flying;
 			if (saved->hasInventory) client.inventory = inventory::sanitize(saved->inventory);
 			// shortcut: spectator loads as creative until it is played (docs/TODO.md)
 			client.gamemode = saved->gamemode == uint8_t(GameMode::SURVIVAL) ? GameMode::SURVIVAL : GameMode::CREATIVE;
@@ -690,6 +693,7 @@ bool ServerCore::join(Client &client, const Hello &hello)
 	client.conn->send(encode(welcome));
 	if (client.op) client.conn->send(encode(Op{true}));
 	client.conn->send(encode(_config.rules));
+	if (flying) client.conn->send(encode(Fly{true}));
 	client.conn->send(encode(timeMessage()));
 	std::random_device random;
 	client.voiceToken = (uint64_t(random()) << 32) ^ random();

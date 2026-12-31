@@ -208,6 +208,9 @@ std::optional<PlayerSave> readPlayer(const std::string &dir, const std::string &
 		if (v >= 0 && v <= 255) value = uint8_t(v);
 	};
 	byte("gamemode", p.gamemode);
+	int flying = 0;
+	readNumber(keys, "flying", flying);
+	p.flying = flying == 1;
 	byte("dimension", p.dimension);
 	if (p.dimension > 1) p.dimension = 0;
 	p.hasInventory = keys.count("slot0");
@@ -250,7 +253,8 @@ bool writePlayer(const std::string &dir, const std::string &username, const Play
 	std::ostringstream out;
 	out.precision(17);
 	out << "x=" << p.position.x << "\ny=" << p.position.y << "\nz=" << p.position.z
-		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode) << "\ndimension=" << int(p.dimension) << "\n";
+		<< "\nyaw=" << p.yaw << "\npitch=" << p.pitch << "\ngamemode=" << int(p.gamemode)
+		<< "\nflying=" << p.flying << "\ndimension=" << int(p.dimension) << "\n";
 	for (int i = 0; i < net::INVENTORY_SLOTS; ++i)
 		out << "slot" << i << "=" << int(p.inventory.slots[i].block) << "\ncount" << i << "=" << int(p.inventory.slots[i].count)
 			<< "\ndamage" << i << "=" << p.inventory.slots[i].damage << "\n";

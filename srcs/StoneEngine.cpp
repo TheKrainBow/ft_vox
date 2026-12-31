@@ -922,7 +922,7 @@ void StoneEngine::pollServer()
 		{
 			if (fly.on == _world->player.hasGravity())
 				_world->player.toggleGravity();
-			_ui.toast(fly.on ? "You can fly" : "You stopped flying");
+			if (!fly.on) _ui.toast("You stopped flying");
 		}
 		else if (type == net::Msg::PlayerList && net::decode(payload, list))
 		{
@@ -8596,6 +8596,8 @@ static std::vector<uint8_t> itemImage(uint8_t id, int face)
 
 void StoneEngine::loadItemIcons()
 {
+	_searchIcon = _ui.loadImage("textures/ui/search.png");
+	_hotbarsIcon = _ui.loadImage("textures/ui/hotbars.png");
 	_heartIcon = _ui.loadImage("textures/ui/heart.png");
 	_speakerIcon = _ui.loadImage("textures/ui/speaker.png");
 	_broadcastIcon = _ui.loadImage("textures/ui/broadcast.png");
@@ -8890,15 +8892,24 @@ void StoneEngine::drawCreative(InventoryLayout &l)
 		const float size = std::min(w, 54*s);
 		const float cx = left+w/2, cy = l.tabY+32*s;
 		if (tab.icon) drawItem(tab.icon, cx-size/2, cy-size/2, size);
-		else if (tab.category == creative::Search) {
-			_ui.frame(cx-15*s,cy-15*s,24*s,24*s,4*s,white);
-			for (int j = 0; j < 4; ++j) _ui.rect(cx+(6+3*j)*s,cy+(6+3*j)*s,5*s,5*s,white);
-		} else {
-			for (int j = 0; j < 3; ++j) _ui.frame(cx-18*s,cy+(j*11-15)*s,36*s,8*s,2*s,white);
+		else {
+			const float side = std::min(w, 44*s);
+			_ui.image(cx-side/2, cy-side/2, side, side, tab.category == creative::Search ? _searchIcon : _hotbarsIcon);
 		}
 	}
-	if (hovered >= 0)
-		_ui.text(tabs[hovered].name, l.x+l.w/2, l.tabY-20*s, UI::BOLD, 24*s, white, UI::CENTER);
+	if (hovered >= 0 && *tabs[hovered].name) {
+		const auto name = tabs[hovered].name;
+		const float cx = l.x + (hovered+0.5f)*l.tabW - 1.5f*s;
+		const float width = _ui.textWidth(name, UI::BOLD, 23*s) + 32*s;
+		const float left = std::clamp(cx-width/2, 4*s, _ui.width()-width-4*s);
+		const float top = l.tabY-60*s;
+		_ui.rect(left+3*s, top+4*s, width, 44*s, {0,0,0,0.5f});
+		_ui.rect(left, top, width, 44*s, {0.09f,0.08f,0.12f,0.98f});
+		_ui.frame(left, top, width, 44*s, 2*s, accent);
+		for (int j = 0; j < 3; ++j)
+			_ui.rect(cx-(9-3*j)*s, top+(44+3*j)*s, (18-6*j)*s, 3*s, accent);
+		_ui.text(name, left+width/2, top+22*s, UI::BOLD, 23*s, white, UI::CENTER);
+	}
 	const float footer = l.y + 680*s;
 	auto button = [&](const char *id, const std::string &name, float center, float width, bool enabled = true) {
 		return _ui.button(id, name, x+center*s, footer, width*s, 46*s, enabled);
@@ -8925,11 +8936,11 @@ void StoneEngine::drawCreative(InventoryLayout &l)
 		}
 		if (_browser.list().empty())
 			_ui.text("No matching items", x+288*s, l.gridY+l.trackH/2, UI::BOLD, 26*s, muted, UI::CENTER);
-	} else {
+	} else if (_browser.tab != creative::Player) {
 		_ui.text(title, x, y, UI::BOLD, 27*s, white);
 		if (_browser.tab == creative::Saved)
 			_ui.text("Select a row to save or restore", x+244*s, y, UI::REGULAR, 20*s, muted);
-		else if (_browser.tab != creative::Player)
+		else
 			_ui.text(std::to_string(_browser.list().size()) + " items", x+480*s, y, UI::REGULAR, 20*s, muted);
 	}
 	if (_browser.maxRow()) {
@@ -8959,8 +8970,8 @@ void StoneEngine::drawCreative(InventoryLayout &l)
 					_confirmClear = 0;
 				} else _confirmClear = now + 3;
 			}
-		} else _ui.text(searching() ? "Enter to use slot shortcuts" : "Shift or middle click for a stack",
-			x, footer, UI::REGULAR, 20*s, muted);
+		} else if (searching())
+			_ui.text("Enter to use slot shortcuts", x, footer, UI::REGULAR, 20*s, muted);
 	}
 }
 

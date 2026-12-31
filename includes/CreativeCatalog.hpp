@@ -18,7 +18,7 @@ inline constexpr Tab tabs[] = {
 	{Ingredients, "Ingredients", items::DIAMOND},
 	{Combat, "Combat", items::tool(items::IRON, items::SWORD)},
 	{Food, "Food & Drinks", 0}, {Redstone, "Redstone", 0}, {Eggs, "Spawn Eggs", 0},
-	{Search, "Search Items", 0}, {Saved, "Saved Hotbars", 0}, {Player, "Player Inventory", items::armor(2, items::CHESTPLATE)}
+	{Search, "Search Items", 0}, {Saved, "Saved Hotbars", 0}, {Player, "", items::armor(2, items::CHESTPLATE)}
 };
 
 inline Metadata oceanMetadata(int id)

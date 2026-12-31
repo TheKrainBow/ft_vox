@@ -376,6 +376,7 @@ class StoneEngine {
 		double _toolbarNameTime = -100.0; // the selected item's name shows for 2 s after this
 		double _scrollAccum = 0.0;
 		std::unordered_map<uint8_t, GLuint> _itemIcons; // block code -> UI image
+		GLuint _searchIcon = 0, _hotbarsIcon = 0;
 		GLuint _heartIcon = 0, _bubbleIcon = 0, _speakerIcon = 0, _broadcastIcon = 0;
 		struct SlotBox { float x, y; int id; }; // id: an InventoryClick slot (Inventory.hpp)
 		struct InventoryLayout {

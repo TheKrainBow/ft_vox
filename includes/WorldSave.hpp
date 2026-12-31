@@ -4,7 +4,7 @@
 //   <dir>/world.cfg                 seed, generator version, rules, time, weather clock (key=value)
 //   <dir>/regions/r.<rx>.<rz>.bin   the edits of the columns of 32x32 columns
 //   <dir>/furnaces.txt              slots and burn/cook timers by block position
-//   <dir>/players/<username>.cfg    last position and look, gamemode, inventory (key=value)
+//   <dir>/players/<username>.cfg    last position and look, flight, gamemode, inventory (key=value)
 // Every file is written to a temporary name, then renamed over the old one.
 #include "Protocol.hpp"
 #include <map>
@@ -42,6 +42,7 @@ struct PlayerSave {
 	net::Inventory inventory{}; // includes crafting and cursor overflow; as read: sanitize it (Inventory.hpp) before use
 	uint8_t dimension = 0;
 	bool hasInventory = false; // saves older than the inventory have none
+	bool flying = false;
 };
 
 // 1 to 32 letters, digits, spaces, '-' or '_', not only spaces: a folder name on Linux and Windows.
