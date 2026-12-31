@@ -935,3 +935,10 @@ test-particles: $(OBJ_PATH)Particles.o
 	/tmp/ft_vox-particles-test
 
 test: test-particles
+
+.PHONY: test-creative
+test-creative: | deps
+	$(CC) $(CFLAGS) $(INCLUDES) tests/creative.cpp -o /tmp/ft_vox-creative-test
+	/tmp/ft_vox-creative-test
+
+test: test-creative

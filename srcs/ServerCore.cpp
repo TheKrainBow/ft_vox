@@ -577,6 +577,14 @@ bool ServerCore::handle(Client &client, Msg type, const std::vector<uint8_t> &pa
 	case Msg::InventoryClick: {
 		InventoryClick m;
 		if (!decode(payload, m)) return false;
+		if (m.action == inventory::RESTORE) {
+			if (!client.pendingBar.receive(client.inventory, m, client.gamemode == GameMode::CREATIVE)) {
+				client.clickSequence = m.sequence;
+				syncInventory(client);
+			}
+			return true;
+		}
+		client.pendingBar.next = 0;
 		const auto station = openStation(client);
 		auto *oven = isFurnace(station) ? &_realm->_furnaces[*client.table] : nullptr;
 		inventory::Screen screen{client.inventory, client.gamemode == GameMode::CREATIVE, station == CRAFTING_TABLE, oven};
@@ -921,6 +929,7 @@ void ServerCore::syncInventory(Client &client, bool pickup)
 
 void ServerCore::setGameMode(Client &who, GameMode mode)
 {
+	who.pendingBar.next = 0;
 	who.gamemode = mode;
 	who.breaking.reset();
 	who.conn->send(encode(GameModeSet{uint8_t(mode)}));

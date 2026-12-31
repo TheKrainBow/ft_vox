@@ -65,7 +65,7 @@ static void updates() {
 		assert(waterSurfaceHeight(waterSurfaceCorners(ceiling), .5f, .5f) == 1.f);
 		assert(!faceDisplayCondition(WATER, ice, UP));
 	}
-	assert(inventory::gridItems().size() + inventory::GRID_SLOT < 256);
+	assert(inventory::gridItems().size() < 256); // one byte per item ID, excluding air
 	std::set<char> unique;
 	for (char b : inventory::creativeItems())
 		assert(unique.insert(b).second);

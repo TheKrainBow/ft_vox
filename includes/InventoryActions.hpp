@@ -80,7 +80,27 @@ private:
 		const int i = m.slot;
 		auto &c = inv.cursor;
 		auto s = slot(i);
+		if (i == CATALOG_ID) {
+			if (!creative || !isItem(m.match.block)) return false;
+			const auto id = m.match.block;
+			if (m.action == DROP_ONE || m.action == DROP_STACK) {
+				dropped = item(id, m.action == DROP_ONE ? 1 : stackOf(id));
+				return true;
+			}
+			return catalogClick(inv, id, m.action == CLONE ? uint8_t(SHIFT) : m.action);
+		}
 		switch (m.action) {
+		case TRASH:
+			if (!creative || oven || table || i != CURSOR || empty(c) || !(c == m.match)) return false;
+			c = {};
+			return true;
+		case CLEAR_ALL: {
+			if (!creative || oven || table) return false;
+			const auto selected = inv.selected;
+			inv = {};
+			inv.selected = selected;
+			return true;
+		}
 		case DRAG_LEFT: case DRAG_RIGHT: case FILL:
 			return distribute(m.visited, m.action);
 		case GATHER:

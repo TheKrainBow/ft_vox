@@ -348,6 +348,15 @@ int main() {
 			return uint8_t(inventory::GRID_SLOT + (std::find(grid.begin(), grid.end(), id) - grid.begin()));
 		};
 		const uint8_t pick = items::tool(items::STONE_TIER, items::PICKAXE);
+		auto restore = [&] {
+			++seq;
+			for (uint8_t i = 0; i < TOOLBAR_SLOTS; ++i)
+				fay.send(InventoryClick{i, inventory::RESTORE, seq, 0, i == 2 ? Slot{pick, 1, 7} : Slot{}});
+		};
+		restore();
+		assert(fay.last<InventorySync>([&](const InventorySync &m) {
+			return m.sequence == seq && m.inventory.slots[2] == Slot{pick, 1, 7}; }));
+		click(0, inventory::CLEAR_ALL);
 		click(cell(uint8_t(CRAFTING_TABLE)), inventory::KEY_1 + 0);
 		click(cell(uint8_t(IRON_ORE)), inventory::KEY_1 + 1);
 		click(cell(pick), inventory::KEY_1 + 2);
@@ -367,6 +376,11 @@ int main() {
 		server.command("gamemode survival fay");
 		assert(fay.last<GameModeSet>([](const GameModeSet &m) { return m.mode == uint8_t(GameMode::SURVIVAL); }));
 
+		restore();
+		click(0, inventory::CLEAR_ALL);
+		assert(fay.last<InventorySync>([&](const InventorySync &m) {
+			return m.sequence == seq && m.inventory.slots[2] == inventory::item(pick)
+				&& m.inventory.slots[8] == inventory::item(helm); }));
 		fay.send(SelectSlot{8});
 		click(inventory::ARMOR_SLOT + items::HELMET, inventory::KEY_1 + 8);
 		assert(fay.last<InventorySync>([&](const InventorySync &m) {

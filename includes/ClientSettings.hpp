@@ -153,6 +153,18 @@ struct ClientSettings {
 		}
 		renderDistance = clampRenderDistance(renderDistance);
 		// Validate the full set together so swaps are independent of file order.
+		// Older profiles may already use C or X. Keep their bindings and
+		// assign the new modifier an unused letter in that case.
+		for (int a : {controls::SaveBar, controls::LoadBar}) {
+			const auto other = bindingsRead.find(bindingsRead.keys[a], true);
+			if (other == controls::Count || other == controls::Generation) continue;
+			for (int key = GLFW_KEY_A; key <= GLFW_KEY_Z; ++key)
+				if (bindingsRead.find(key, true) == controls::Count
+					&& bindingsRead.find(key, true, controls::BarModifier) == controls::Count) {
+					bindingsRead.keys[a] = key;
+					break;
+				}
+		}
 		if (bindingsRead.consistent()) bindings = bindingsRead;
 	}
 

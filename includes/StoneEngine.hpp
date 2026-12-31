@@ -9,6 +9,8 @@
 #include "UI.hpp"
 #include "ChatInput.hpp"
 #include "ClientSettings.hpp"
+#include "CreativeCatalog.hpp"
+#include "SavedHotbars.hpp"
 #include "Atmosphere.hpp"
 #include "define.hpp"
 #include "Chrono.hpp"
@@ -261,7 +263,14 @@ class StoneEngine {
 			bool shift = false;
 			net::Slot stack{};
 		} _lastPress;
-		bool _survivalTab = false; // creative: the survival tab is shown
+		creative::Browser _browser;
+		creative::Presets _presets;
+		int _preset = 0;
+		double _confirmClear = 0;
+		bool _generationPending = false, _focusSearch = false;
+		void hotbarPreset(int index, bool save);
+		bool searching() const;
+		void dragScroll();
 		std::optional<glm::ivec3> _tableOpen; // open crafting table or furnace
 		std::optional<net::FurnaceState> _furnace;
 		int _beltSlot = -1;      // the belt tool last used to break, shown in the hand...
@@ -373,7 +382,7 @@ class StoneEngine {
 			float size, x, y, w, h;
 			std::vector<SlotBox> boxes;
 			float previewX, previewY, previewW, previewH; // survival
-			float tabY, tabW;                             // creative: the two tabs
+			float tabY, tabW, gridY, trackX, trackH, thumbY, thumbH, scale;
 		};
 
 		EntityRenderer _entityRenderer;
@@ -667,13 +676,14 @@ class StoneEngine {
 		void drawWear(const net::Slot &slot, float x, float y, float size);
 		void drawToolbar();
 		void drawInventory();
+		void drawCreative(InventoryLayout &l);
 		InventoryLayout inventoryLayout() const;
 		int inventoryHit() const;
 		int inventoryTabHit() const;
 		net::Slot inventorySlot(int id) const;
 		void inventoryClick(int button, bool shift, bool press);
 		void visitInventorySlot();
-		void inventoryAction(uint8_t slot, uint8_t action, uint64_t visited = 0, net::Slot match = {});
+		void inventoryAction(int slot, uint8_t action, uint64_t visited = 0, net::Slot match = {});
 		void inventoryNumberKey(int index);
 		void consumeHeld();
 		void drawCount(const net::Slot &slot, float x, float y, float size);

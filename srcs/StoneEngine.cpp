@@ -223,6 +223,7 @@ StoneEngine::StoneEngine(std::optional<int> seed, ThreadPool &pool) : _pool(pool
 {
 	initData();
 	_settings.loadFile(version::dataPath(SETTINGS_FILE));
+	_presets.load(version::dataPath("hotbars.cfg"));
 	_fov = _settings.fov;
 	_audio.init();
 	_audio.setVolumes(_settings.masterVolume, _settings.musicVolume, _settings.effectsVolume);
@@ -266,6 +267,8 @@ void StoneEngine::startWorld(int seed, bool menuBackground, const std::string &w
 	_drag = {};
 	_lastPress = {};
 	_inventoryOpen = false;
+	_browser.scrolling = _focusSearch = false;
+	_confirmClear = 0;
 	_tableOpen.reset();
 	_furnace.reset();
 	_breakTarget.reset();
@@ -627,6 +630,8 @@ void StoneEngine::switchDimension(const net::Travel &travel)
 	connectChunks(*_world);
 	_audio.stopEntities();
 	_inventoryOpen = _breakingBlocks = false;
+	_browser.scrolling = _focusSearch = false;
+	_confirmClear = 0;
 	_tableOpen.reset();
 	_furnace.reset();
 	_breakTarget.reset();
@@ -1037,6 +1042,11 @@ void StoneEngine::pollServer()
 		}
 		else if (type == net::Msg::GameModeSet && net::decode(payload, mode))
 		{
+			_drag = {};
+			_lastPress = {};
+			_confirmClear = 0;
+			_generationPending = _browser.scrolling = _focusSearch = false;
+			if (searching()) _ui.focus("");
 			_world->gamemode = mode.mode == uint8_t(net::GameMode::SURVIVAL) ? net::GameMode::SURVIVAL : net::GameMode::CREATIVE;
 			_breakTarget.reset();
 			if (_world->gamemode == net::GameMode::SURVIVAL && !_world->player.hasGravity())
@@ -1170,6 +1180,7 @@ void StoneEngine::applyMouseCapture()
 
 void StoneEngine::releaseControls()
 {
+	_generationPending = false;
 	_dropRepeat = {};
 	if (_world) _world->player.releaseKeys();
 	accelPlus = accelMinus = _zoomHeld = _breakingBlocks = false;
@@ -2115,13 +2126,6 @@ void StoneEngine::initFboShaders()
 
 }
 
-// Names shown by the debug overlay. Keep blockNames in sync with block_types (define.hpp).
-static const char *const blockNames[NB_BLOCKS] = {
-	"None", "Stone", "Cobble", "Bedrock", "Dirt", "Grass block", "Sand", "Water", "Snow",
-	"Spruce log", "Leaves", "Poppy", "Dandelion", "Blue orchid", "Short grass", "Dead bush",
-	"Cactus", "Lava", "Coal ore", "Iron ore", "Gold ore", "Diamond ore", "Oak planks", "Red mushroom", "Brown mushroom", "Snow bush", "Crafting Table", "Oak log", "Spruce planks", "Acacia log", "Acacia leaves", "Gravel", "Sandstone",
-	"Jungle log", "Jungle leaves", "Jungle planks", "Vines", "Fern", "Acacia planks", "Obsidian", "Furnace", "Glass",
-	"Netherrack", "Quartz Ore", "Quartz Block", "Nether Bricks", "Glowstone", "Soul Sand", "Torch"};
 static void carveBackground(unsigned char *data, int w, int h);
 
 // A block code's name (the toolbar, the inventory, the debug overlay).
@@ -2140,7 +2144,7 @@ static const char *itemName(uint8_t block)
 		return info->name;
 	for (int i = 0; i < NB_BLOCKS; ++i)
 		if (uint8_t(blockDebugTab[i].correspondance) == block)
-			return blockNames[blockDebugTab[i].block];
+			return blockDebugTab[i].name;
 	return "None";
 }
 static const char *const biomeNames[NB_BIOMES] = {"Plains",
@@ -2288,7 +2292,7 @@ static std::string inputName(int key)
 
 static std::string bindingName(const controls::Bindings &bindings, int a)
 {
-	const std::string prefix = controls::chord(a) ? inputName(bindings.keys[controls::Debug]) + " + " : "";
+	const std::string prefix = controls::chord(a) == controls::DebugCombo ? inputName(bindings.keys[controls::Debug]) + " + " : "";
 	return prefix + inputName(bindings.keys[a]);
 }
 
@@ -4833,7 +4837,7 @@ glm::vec2 StoneEngine::cursorPixels() const
 void StoneEngine::renderPlayerPreview()
 {
 	if (!_inventoryOpen || _menuWorld || _world->entities.empty()
-		|| (_world->gamemode == net::GameMode::CREATIVE && !_survivalTab))
+		|| (_world->gamemode == net::GameMode::CREATIVE && _browser.tab != creative::Player))
 		return;
 	const InventoryLayout l = inventoryLayout();
 	const int w = int(l.previewW), h = int(l.previewH);
@@ -6992,7 +6996,7 @@ void StoneEngine::renderOverlayAndUI()
 	}
 	if (!_menuWorld && _screen == SCREEN_GAME && _skyTuning)
 		drawSkyTuning();
-	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && controlHeld(controls::Players))
+	if (!_menuWorld && _screen == SCREEN_GAME && !_chatOpen && !searching() && controlHeld(controls::Players))
 		drawPlayerList();
 	drawLoadingCover();
 	drawMenus();
@@ -7906,6 +7910,10 @@ bool StoneEngine::captureBinding(int input, int action)
 void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 {
 	if (captureBinding(key, action)) return;
+	if (searching() && key != GLFW_KEY_ESCAPE) {
+		_ui.onKey(key, scancode, action, mods);
+		return;
+	}
 	_ui.onKey(key, scancode, action, mods);
 	if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
 	{
@@ -7937,7 +7945,7 @@ void StoneEngine::keyAction(int key, int scancode, int action, int mods)
 void StoneEngine::repeatDrop()
 {
 	if (!_world || !_world->shown || _menuWorld || _screen != SCREEN_GAME || _chatOpen
-		|| !glfwGetWindowAttrib(_window, GLFW_FOCUSED) || !controlHeld(controls::Drop)
+		|| !glfwGetWindowAttrib(_window, GLFW_FOCUSED) || searching() || !controlHeld(controls::Drop)
 		|| glfwGetKey(_window, GLFW_KEY_LEFT_CONTROL) || glfwGetKey(_window, GLFW_KEY_RIGHT_CONTROL)) {
 		_dropRepeat = {};
 		return;
@@ -7983,6 +7991,23 @@ void StoneEngine::controlAction(int input, int action)
 		return;
 	}
 	if (_screen != SCREEN_GAME || _chatOpen || !_world) return;
+	if (_world->gamemode == net::GameMode::CREATIVE && _world->shown && !_menuWorld) {
+		if (press && a >= Slot1 && a <= Slot9 && (controlHeld(SaveBar) || controlHeld(LoadBar))) {
+			_generationPending = false;
+			return hotbarPreset(a - Slot1, controlHeld(SaveBar));
+		}
+		// The host's C also toggles generation. Only a standalone tap should do that.
+		if (!_inventoryOpen && a == Generation && bindings.find(input, true, BarModifier) != Count) {
+			if (press) _generationPending = true;
+			else if (_generationPending) {
+				_generationPending = false;
+				net::Rules r = rules();
+				r.generation = !r.generation;
+				changeRules(r);
+			}
+			return;
+		}
+	}
 	if (a == Drop)
 	{
 		_dropRepeat = {};
@@ -8120,6 +8145,7 @@ void StoneEngine::updateMouseLook()
 
 void StoneEngine::mouseAction(double x, double y)
 {
+	if (_inventoryOpen && _browser.scrolling) return dragScroll();
 	if (_inventoryOpen && _drag.button >= 0) return visitInventorySlot();
 	if (!wantCapture() || !glfwGetWindowAttrib(_window, GLFW_FOCUSED))
 		return;
@@ -8469,13 +8495,8 @@ static void carveBackground(unsigned char *data, int w, int h)
 }
 
 namespace {
-const int GRID_ROWS = int(inventory::gridItems().size() + net::TOOLBAR_SLOTS - 1) / net::TOOLBAR_SLOTS;
-
-net::Slot gridSlot(int cell)
-{
-	const auto &items = inventory::gridItems();
-	return cell >= 0 && cell < int(items.size()) ? inventory::item(items[size_t(cell)]) : net::Slot{};
-}
+constexpr int PRESET_SLOT = 500; // display-only, outside the click address space
+constexpr const char *SEARCH_FIELD = "inventory.search";
 }
 
 // The UI icon of a block or item (its side for blocks); null: none (lava is painted).
@@ -8696,24 +8717,30 @@ void StoneEngine::updateBreath(float dt)
 	_world->air = std::clamp(_world->air + (under ? -20.0f : 80.0f) * dt, 0.0f, 300.0f);
 }
 
-// Creative: two tabs over the panel. Survival screen: armor and the player on the left,
-// the 2x2 craft and its result on the right, then the storage and the toolbar.
+// Keep the tabs and toolbar stationary across all Creative pages.
 StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 {
 	InventoryLayout l{};
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
-	const bool survivalScreen = !creative || _survivalTab || _tableOpen;
-	const float s = _ui.scale(), pad = 20.0f * s, title = 40.0f * s, gap = 24.0f * s;
-	l.size = (survivalScreen ? 64.0f : std::min(64.f,850.f/(GRID_ROWS+1))) * s;
-	const float top = survivalScreen ? 4.0f * l.size + gap : title + GRID_ROWS * l.size + gap;
-	const float rows = survivalScreen ? 3.0f * l.size + 10.0f * s : 0.0f; // storage
-	l.w = net::TOOLBAR_SLOTS * l.size + 2.0f * pad;
-	l.h = pad + top + rows + l.size + pad;
-	l.x = std::floor(_ui.width() * 0.5f - l.w * 0.5f);
-	l.y = std::floor(_ui.height() * 0.5f - l.h * 0.5f);
-	l.tabW = 200.0f * s;
-	l.tabY = l.y - 44.0f * s;
-	const float x0 = l.x + pad, y0 = l.y + pad;
+	const bool catalog = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
+	const bool survivalScreen = !catalog || _browser.tab == creative::Player;
+	const float s = l.scale = catalog ? std::min(_ui.scale(), _ui.width()/720.f) : _ui.scale();
+	const float pad = (catalog ? 38.f : 20.f)*s;
+	l.size = 64*s;
+	const float top = 4*l.size + 24*s;
+	const float rows = 3*l.size + 10*s;
+	l.w = 9*l.size + 2*pad;
+	l.h = (catalog ? 720.f : 586.f)*s;
+	l.x = std::floor((_ui.width() - l.w)/2);
+	l.y = std::floor((_ui.height() - l.h)/2);
+	l.tabW = l.w / creative::catalog().visible.size();
+	l.tabY = l.y - 62*s;
+	const float x0 = l.x + pad, y0 = l.gridY = l.y + (catalog ? 78.f : 20.f)*s;
+	l.trackX = x0 + 9*l.size + 8*s;
+	l.trackH = creative::Browser::rows*l.size;
+	const int maxRow = _browser.maxRow();
+	l.thumbH = l.trackH*creative::Browser::rows/(creative::Browser::rows + maxRow);
+	l.thumbY = y0 + (maxRow ? (l.trackH-l.thumbH)*_browser.row/maxRow : 0);
+	l.boxes.reserve(72);
 	auto box = [&](float col, float row, int id) { l.boxes.push_back({x0 + col * l.size, y0 + row * l.size, id}); };
 	if (_tableOpen)
 	{
@@ -8746,10 +8773,18 @@ StoneEngine::InventoryLayout StoneEngine::inventoryLayout() const
 			box(float(i % net::TOOLBAR_SLOTS), top / l.size + float(i / net::TOOLBAR_SLOTS - 1), i);
 	}
 	else
-		for (int cell = 0; cell < GRID_ROWS * net::TOOLBAR_SLOTS; ++cell)
-			box(float(cell % net::TOOLBAR_SLOTS), title / l.size + float(cell / net::TOOLBAR_SLOTS), inventory::GRID_SLOT + cell);
+	{
+		const auto &ids = _browser.list();
+		for (int cell = 0; cell < creative::Browser::rows*9; ++cell) {
+			const int index = _browser.row*9 + cell;
+			if (_browser.tab == creative::Saved)
+				box(cell%9, cell/9, PRESET_SLOT + index);
+			else if (index < int(ids.size()))
+				box(cell%9, cell/9, inventory::GRID_SLOT + ids[index]);
+		}
+	}
 	for (int i = 0; i < net::TOOLBAR_SLOTS; ++i)
-		box(float(i), (top + rows) / l.size, i);
+		box(i, catalog ? 500*s/l.size : (top + rows)/l.size, i);
 	return l;
 }
 
@@ -8764,23 +8799,23 @@ int StoneEngine::inventoryHit() const
 	return -1;
 }
 
-// Creative: 0 the creative tab, 1 the survival tab, -1 neither.
+// Index in the visible tab strip.
 int StoneEngine::inventoryTabHit() const
 {
 	if (_world->gamemode != net::GameMode::CREATIVE || _tableOpen)
 		return -1;
 	const glm::vec2 c = cursorPixels();
 	const InventoryLayout l = inventoryLayout();
-	if (c.y < l.tabY || c.y >= l.y || c.x < l.x || c.x >= l.x + 2.0f * l.tabW)
+	if (c.y < l.tabY || c.y >= l.y || c.x < l.x || c.x >= l.x + l.w)
 		return -1;
-	return int((c.x - l.x) / l.tabW);
+	return std::min(int(creative::catalog().visible.size()) - 1, int((c.x - l.x) / l.tabW));
 }
 
 net::Slot StoneEngine::inventorySlot(int id) const
 {
 	const net::Inventory &inv = _world->inventory;
-	if (id >= inventory::GRID_SLOT)
-		return gridSlot(id - inventory::GRID_SLOT);
+	if (id >= PRESET_SLOT) return _presets.bars[(id-PRESET_SLOT)/9][(id-PRESET_SLOT)%9];
+	if (id >= inventory::GRID_SLOT) return inventory::item(id - inventory::GRID_SLOT);
 	if (_furnace && id >= furnace::INPUT && id <= furnace::OUTPUT)
 		return _furnace->slots[id - furnace::INPUT];
 	if (id == inventory::CRAFT_OUTPUT)
@@ -8796,29 +8831,152 @@ net::Slot StoneEngine::inventorySlot(int id) const
 	return {};
 }
 
-void StoneEngine::drawInventory()
+bool StoneEngine::searching() const
 {
-	if (_drag.button >= 0) visitInventorySlot();
-	const InventoryLayout l = inventoryLayout();
-	const float s = _ui.scale(), pad = 20.0f * s;
-	const int hit = inventoryHit();
-	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
-	const bool survivalScreen = !creative || _survivalTab;
-	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
-	if (creative)
-	{
-		const char *names[2] = {"Creative", "Storage"};
-		for (int i = 0; i < 2; ++i)
-		{
-			const bool active = (i == 1) == _survivalTab;
-			const float x = l.x + i * l.tabW, h = l.y - l.tabY;
-			_ui.rect(x, l.tabY, l.tabW - 4.0f * s, h, active ? glm::vec4(0.16f, 0.16f, 0.18f, 0.95f) : glm::vec4(0.1f, 0.1f, 0.12f, 0.85f));
-			_ui.text(names[i], x + (l.tabW - 4.0f * s) * 0.5f, l.tabY + h * 0.5f, UI::BOLD, 24.0f * s,
-				active ? glm::vec4(1.0f) : glm::vec4(0.6f, 0.6f, 0.6f, 1.0f), UI::CENTER);
+	return _inventoryOpen && !_tableOpen && _world && _world->gamemode == net::GameMode::CREATIVE
+		&& _browser.tab == creative::Search && _ui.focused(SEARCH_FIELD);
+}
+
+void StoneEngine::hotbarPreset(int index, bool save)
+{
+	if (!_world || !_world->link || _world->gamemode != net::GameMode::CREATIVE) return;
+	_drag = {};
+	_lastPress = {};
+	_preset = index;
+	const auto number = std::to_string(index + 1);
+	auto &inv = _world->inventory;
+	if (save) {
+		auto next = _presets;
+		std::copy_n(inv.slots, net::TOOLBAR_SLOTS, next.bars[index].begin());
+		next.used[index] = true;
+		if (!next.save(version::dataPath("hotbars.cfg"))) return _ui.toast("Could not save hotbars.cfg");
+		_presets = next;
+		return _ui.toast("Saved hotbar " + number);
+	}
+	if (!_presets.used[index]) return _ui.toast("Hotbar " + number + " is empty");
+	const auto &bar = _presets.bars[index];
+	if (!inventory::restore(inv, bar, true)) return _ui.toast("Make room in storage to restore this hotbar");
+	const auto sequence = ++_world->clickSequence;
+	for (uint8_t i = 0; i < bar.size(); ++i)
+		_world->link->send(net::encode(net::InventoryClick{i, inventory::RESTORE, sequence, 0, bar[i]}));
+	toolbarChanged();
+	_ui.toast("Restored hotbar " + number);
+}
+
+void StoneEngine::dragScroll()
+{
+	const auto l = inventoryLayout();
+	const int maxRow = _browser.maxRow();
+	if (!maxRow) return;
+	const float fraction = (cursorPixels().y - l.gridY - _browser.grab)/(l.trackH - l.thumbH);
+	_browser.row = std::clamp(int(std::round(fraction*maxRow)), 0, maxRow);
+}
+
+void StoneEngine::drawCreative(InventoryLayout &l)
+{
+	const float s = l.scale, x = l.x + 38*s, y = l.y + 39*s;
+	const auto &tabs = creative::catalog().visible;
+	const int hovered = inventoryTabHit();
+	const glm::vec4 white(1), muted(0.75f,0.75f,0.8f,1), accent(1,0.83f,0.44f,1);
+	const char *title = "";
+	for (int i = 0; i < int(tabs.size()); ++i) {
+		const auto tab = tabs[i];
+		const bool active = _browser.tab == tab.category;
+		if (active) title = tab.name;
+		const float left = l.x + i*l.tabW, w = l.tabW - 3*s;
+		const float shade = active ? 0.26f : i == hovered ? 0.2f : 0.11f;
+		_ui.rect(left, l.tabY, w, 62*s, {shade, shade, shade+0.02f, 0.97f});
+		if (active) _ui.rect(left, l.tabY, w, 4*s, accent);
+		const float size = std::min(w, 54*s);
+		const float cx = left+w/2, cy = l.tabY+32*s;
+		if (tab.icon) drawItem(tab.icon, cx-size/2, cy-size/2, size);
+		else if (tab.category == creative::Search) {
+			_ui.frame(cx-15*s,cy-15*s,24*s,24*s,4*s,white);
+			for (int j = 0; j < 4; ++j) _ui.rect(cx+(6+3*j)*s,cy+(6+3*j)*s,5*s,5*s,white);
+		} else {
+			for (int j = 0; j < 3; ++j) _ui.frame(cx-18*s,cy+(j*11-15)*s,36*s,8*s,2*s,white);
 		}
 	}
+	if (hovered >= 0)
+		_ui.text(tabs[hovered].name, l.x+l.w/2, l.tabY-20*s, UI::BOLD, 24*s, white, UI::CENTER);
+	const float footer = l.y + 680*s;
+	auto button = [&](const char *id, const std::string &name, float center, float width, bool enabled = true) {
+		return _ui.button(id, name, x+center*s, footer, width*s, 46*s, enabled);
+	};
+	if (_browser.tab == creative::Search) {
+		std::string query = _browser.query;
+		const bool done = _ui.textField(SEARCH_FIELD, query, x+262*s, y, 524*s, 48*s, 40,
+			[](char c) { return c >= ' ' && c <= '~'; },
+			[&](const textedit::Input &, bool edited) {
+				if (!edited || _ui.textWidth(query, UI::REGULAR, 21.6f*s) <= 488*s) return false;
+				while (!query.empty() && _ui.textWidth(query, UI::REGULAR, 21.6f*s) > 488*s) query.pop_back();
+				return true;
+			});
+		if (_focusSearch) { _ui.focus(SEARCH_FIELD); _focusSearch = false; }
+		if (done) _ui.focus("");
+		if (query.empty()) _ui.text("Search items or #tags", x+22*s, y, UI::REGULAR, 21*s, muted);
+		if (_ui.button("search.clear", "X", x+554*s, y, 44*s, 46*s)) {
+			query.clear();
+			_ui.focus(SEARCH_FIELD);
+		}
+		if (query != _browser.query) {
+			_browser.search(query);
+			l = inventoryLayout();
+		}
+		if (_browser.list().empty())
+			_ui.text("No matching items", x+288*s, l.gridY+l.trackH/2, UI::BOLD, 26*s, muted, UI::CENTER);
+	} else {
+		_ui.text(title, x, y, UI::BOLD, 27*s, white);
+		if (_browser.tab == creative::Saved)
+			_ui.text("Select a row to save or restore", x+244*s, y, UI::REGULAR, 20*s, muted);
+		else if (_browser.tab != creative::Player)
+			_ui.text(std::to_string(_browser.list().size()) + " items", x+480*s, y, UI::REGULAR, 20*s, muted);
+	}
+	if (_browser.maxRow()) {
+		_ui.rect(l.trackX, l.gridY, 20*s, l.trackH, {0,0,0,0.5f});
+		_ui.rect(l.trackX+2*s, l.thumbY, 16*s, l.thumbH, _browser.scrolling ? accent : muted);
+	}
+	if (_browser.tab == creative::Saved) {
+		for (int row = 0; row < creative::Browser::rows; ++row) {
+			const int index = row + _browser.row;
+			const float top = l.gridY + row*l.size;
+			_ui.text(std::to_string(index+1), x-19*s, top+l.size/2, UI::BOLD, 22*s,
+				index == _preset ? accent : muted, UI::CENTER);
+			if (index == _preset) _ui.frame(x-3*s, top-2*s, 9*l.size+6*s, l.size+4*s, 3*s, accent);
+		}
+		const auto n = std::to_string(_preset+1);
+		if (button("bar.save", "Save to " + n, 136, 262)) hotbarPreset(_preset, true);
+		if (button("bar.load", "Restore " + n, 440, 262, _presets.used[_preset])) hotbarPreset(_preset, false);
+	} else {
+		const auto cursor = _world->inventory.cursor;
+		if (button("inventory.trash", "Trash held stack", 466, 220, !inventory::empty(cursor)))
+			inventoryAction(inventory::CURSOR, inventory::TRASH, 0, cursor);
+		if (_browser.tab == creative::Player) {
+			const double now = glfwGetTime();
+			if (button("inventory.clear", _confirmClear > now ? "Confirm clear all" : "Clear inventory", 118, 236)) {
+				if (_confirmClear > now) {
+					inventoryAction(0, inventory::CLEAR_ALL);
+					_confirmClear = 0;
+				} else _confirmClear = now + 3;
+			}
+		} else _ui.text(searching() ? "Enter to use slot shortcuts" : "Shift or middle click for a stack",
+			x, footer, UI::REGULAR, 20*s, muted);
+	}
+}
+
+void StoneEngine::drawInventory()
+{
+	if (_browser.scrolling) dragScroll();
+	if (_drag.button >= 0) visitInventorySlot();
+	InventoryLayout l = inventoryLayout();
+	const float s = l.scale, pad = l.gridY - l.y;
+	const bool creative = _world->gamemode == net::GameMode::CREATIVE && !_tableOpen;
+	const bool survivalScreen = !creative || _browser.tab == creative::Player;
+	_ui.rect(0.0f, 0.0f, float(_ui.width()), float(_ui.height()), glm::vec4(0.0f, 0.0f, 0.0f, 0.45f));
 	_ui.rect(l.x, l.y, l.w, l.h, glm::vec4(0.16f, 0.16f, 0.18f, 0.95f));
 	_ui.frame(l.x, l.y, l.w, l.h, 3.0f * s, glm::vec4(0.45f, 0.45f, 0.5f, 1.0f));
+	if (creative) drawCreative(l);
+	const int hit = inventoryHit();
 	if (_furnace)
 	{
 		const float x = l.x + pad, y = l.y + pad, u = l.size;
@@ -8840,24 +8998,34 @@ void StoneEngine::drawInventory()
 	else if (_tableOpen)
 	{
 		_ui.text("Crafting Table", l.x + pad, l.y + pad + 0.25f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
-		_ui.text("->", l.x + pad + 5.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
+		_ui.text("->", l.x + (l.w - 9*l.size)/2 + 5.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
 	}
 	else if (survivalScreen)
 	{
 		_ui.rect(l.previewX, l.previewY, l.previewW, l.previewH, glm::vec4(0.0f, 0.0f, 0.0f, 0.6f));
 		if (_previewTex)
 			_ui.image(l.previewX, l.previewY, l.previewW, l.previewH, _previewTex);
-		_ui.text("Crafting", l.x + pad + 5.0f * l.size, l.y + pad + 0.6f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
-		_ui.text("Tools", l.x + pad + 8.15f * l.size, l.y + pad + 3.5f * l.size, UI::BOLD, 20.0f * s, glm::vec4(0.85f));
-		_ui.text("->", l.x + pad + 7.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
+		_ui.text("Crafting", l.x + (l.w - 9*l.size)/2 + 5.0f * l.size, l.y + pad + 0.6f * l.size, UI::BOLD, 24.0f * s, glm::vec4(1.0f));
+		_ui.text("Tools", l.x + (l.w - 9*l.size)/2 + 8.15f * l.size, l.y + pad + 3.5f * l.size, UI::BOLD, 20.0f * s, glm::vec4(0.85f));
+		_ui.text("->", l.x + (l.w - 9*l.size)/2 + 7.5f * l.size, l.y + pad + 2.0f * l.size, UI::BOLD, 32.0f * s, glm::vec4(0.8f), UI::CENTER);
 	}
-	else
-		_ui.text("Creative inventory", l.x + pad, l.y + pad + 18.0f * s, UI::BOLD, 26.0f * s, glm::vec4(1.0f));
+	// Batch the visible grid backgrounds before binding any icon textures.
+	for (const auto &b : l.boxes) {
+		_ui.rect(b.x, b.y, l.size, l.size, {0,0,0,0.45f});
+		_ui.frame(b.x, b.y, l.size, l.size, std::max(1.f, 2*s), {0.55f,0.55f,0.55f,0.9f});
+	}
+	// Preview right-drag placements on copies. Only release commits the gesture.
+	net::Slot held = _world->inventory.cursor;
+	const bool previewRight = _drag.button == GLFW_MOUSE_BUTTON_RIGHT && held == _drag.cursor;
 	for (const SlotBox &b : l.boxes)
 	{
-		const net::Slot slot = inventorySlot(b.id);
+		net::Slot slot = inventorySlot(b.id);
 		const bool visited = b.id < inventory::SLOT_END && (_drag.visited & (uint64_t(1) << b.id));
-		drawSlot(slot, b.x, b.y, l.size, hit == b.id || visited);
+		if (previewRight && visited && !inventory::empty(held))
+			inventory::cursorClick(slot, held, inventory::RIGHT);
+		drawItem(slot.block, b.x, b.y, l.size);
+		drawWear(slot, b.x, b.y, l.size);
+		if (b.id == hit || visited) _ui.rect(b.x, b.y, l.size, l.size, {1,1,1,0.25f});
 		if (b.id >= inventory::BELT_SLOT && b.id < inventory::BELT_SLOT + net::BELT_SLOTS && inventory::empty(slot))
 		{
 			// An empty belt slot shows a faint outline of the tool it takes.
@@ -8866,17 +9034,16 @@ void StoneEngine::drawInventory()
 			if (icon != _itemIcons.end())
 				_ui.image(b.x + pad, b.y + pad, l.size - 2.0f * pad, l.size - 2.0f * pad, icon->second, glm::vec4(0.0f, 0.0f, 0.0f, 0.35f));
 		}
-		if (b.id < inventory::GRID_SLOT)
+		if (b.id < inventory::GRID_SLOT || b.id >= PRESET_SLOT)
 			drawCount(slot, b.x, b.y, l.size);
 	}
 	const glm::vec2 c = cursorPixels();
-	const net::Slot &held = _world->inventory.cursor;
 	if (!inventory::empty(held))
 	{
 		drawItem(held.block, c.x - l.size * 0.5f, c.y - l.size * 0.5f, l.size);
 		drawCount(held, c.x - l.size * 0.5f, c.y - l.size * 0.5f, l.size);
 	}
-	else if (hit >= 0)
+	else if (hit >= 0 && !previewRight)
 	{
 		const net::Slot slot = inventorySlot(hit);
 		if (!inventory::empty(slot))
@@ -8884,11 +9051,15 @@ void StoneEngine::drawInventory()
 			// The name, and for a worn tool or armour piece its uses left.
 			const std::string name = itemName(slot.block);
 			const uint16_t max = items::maxDamage(slot.block);
-			const std::string uses = max && slot.damage ? "Durability: " + std::to_string(max - slot.damage) + " / " + std::to_string(max) : "";
+			std::string uses = max && slot.damage ? "Durability: " + std::to_string(max - slot.damage) + " / " + std::to_string(max) : "";
+			if (creative) {
+				if (!uses.empty()) uses += "  /  ";
+				uses += creative::catalog().entries[slot.block].categories;
+			}
 			const float px = 24.0f * s, line = 30.0f * s;
 			const float w = std::max(_ui.textWidth(name, UI::REGULAR, px), _ui.textWidth(uses, UI::REGULAR, px * 0.85f)) + 16.0f * s;
 			const float h = 36.0f * s + (uses.empty() ? 0.0f : line);
-			const float x = c.x + 16.0f * s, y = c.y - h - 4.0f * s;
+			const float x = std::min(c.x + 16*s, _ui.width() - w - 4*s), y = std::max(0.f, c.y - h - 4*s);
 			_ui.rect(x, y, w, h, glm::vec4(0.08f, 0.02f, 0.12f, 0.92f));
 			_ui.frame(x, y, w, h, 2.0f * s, glm::vec4(0.3f, 0.1f, 0.6f, 1.0f));
 			_ui.text(name, x + 8.0f * s, y + 18.0f * s, UI::REGULAR, px, glm::vec4(1.0f));
@@ -8900,7 +9071,7 @@ void StoneEngine::drawInventory()
 
 // Applied at once, and sent: the server replays it (Inventory.hpp) and answers with
 // the inventory it gets.
-void StoneEngine::inventoryAction(uint8_t slot, uint8_t action, uint64_t visited, net::Slot match)
+void StoneEngine::inventoryAction(int slot, uint8_t action, uint64_t visited, net::Slot match)
 {
 	if (!_world->link) return;
 	inventory::Screen screen{_world->inventory, _world->gamemode == net::GameMode::CREATIVE,
@@ -8908,7 +9079,18 @@ void StoneEngine::inventoryAction(uint8_t slot, uint8_t action, uint64_t visited
 	// A second player may have changed a shared slot during the round trip.
 	if ((action == inventory::DROP_ONE || action == inventory::DROP_STACK) && slot < inventory::GRID_SLOT)
 		match = slot == inventory::CURSOR ? _world->inventory.cursor : inventorySlot(slot);
-	net::InventoryClick m{slot, action, _world->clickSequence + 1, visited, match};
+	if (slot < 0 || slot >= PRESET_SLOT) return;
+	if (slot >= inventory::GRID_SLOT) {
+		const auto &ids = inventory::gridItems();
+		const auto it = std::find(ids.begin(), ids.end(), slot - inventory::GRID_SLOT);
+		if (it == ids.end()) return;
+		slot = inventory::GRID_SLOT + int(it - ids.begin());
+		if (slot > UINT8_MAX) {
+			slot = inventory::CATALOG_ID;
+			match = inventory::item(*it);
+		}
+	}
+	net::InventoryClick m{uint8_t(slot), action, _world->clickSequence + 1, visited, match};
 	net::Slot dropped;
 	if (!screen.apply(m, dropped)) return;
 	if (dropped.count) {
@@ -8922,6 +9104,16 @@ void StoneEngine::inventoryAction(uint8_t slot, uint8_t action, uint64_t visited
 
 void StoneEngine::visitInventorySlot()
 {
+	if (_drag.start >= inventory::GRID_SLOT) {
+		const int tab = inventoryTabHit();
+		if (tab >= 0 && creative::catalog().visible[tab].category == creative::Player) {
+			_browser.select(creative::Player);
+			_ui.focus("");
+		}
+		// A single item follows the pointer to the release target, even
+		// when the path to storage crosses the crafting grid.
+		if (_drag.cursor.count == 1 && _drag.button != GLFW_MOUSE_BUTTON_MIDDLE) return;
+	}
 	const int hit = inventoryHit();
 	if (_drag.cloned && hit == _drag.start) return;
 	inventory::Screen screen{_world->inventory, _world->gamemode == net::GameMode::CREATIVE,
@@ -8940,11 +9132,22 @@ void StoneEngine::inventoryClick(int button, bool shift, bool press)
 	const bool right = button == GLFW_MOUSE_BUTTON_RIGHT;
 	auto &cursor = _world->inventory.cursor;
 	if (!press) {
+		if (_browser.scrolling && button == GLFW_MOUSE_BUTTON_LEFT) {
+			dragScroll();
+			_browser.scrolling = false;
+			return;
+		}
 		if (_drag.button != button) return;
 		visitInventorySlot();
 		const auto drag = _drag;
 		_drag = {};
 		if (!(cursor == drag.cursor)) return; // resync during a drag
+		if (drag.start >= GRID_SLOT) {
+			if (drag.count) inventoryAction(0, middle ? FILL : right ? DRAG_RIGHT : DRAG_LEFT, drag.visited);
+			else if (const int hit = inventoryHit(); !middle && hit >= 0 && hit < SLOT_END && hit != CRAFT_OUTPUT)
+				inventoryAction(hit, right ? RIGHT : LEFT);
+			return;
+		}
 		if (middle) {
 			if (drag.count) inventoryAction(drag.start, FILL, drag.visited);
 			else if (!drag.cloned) inventoryAction(drag.start, CLONE);
@@ -8956,14 +9159,31 @@ void StoneEngine::inventoryClick(int button, bool shift, bool press)
 			inventoryAction(drag.start, right ? RIGHT : LEFT);
 		return;
 	}
-	if (_drag.button >= 0) return;
+	if (_browser.scrolling) return;
 	const int tab = inventoryTabHit();
+	if (_drag.button >= 0) return;
 	const int hit = inventoryHit();
 	const auto last = _lastPress;
 	_lastPress = {};
 	if (tab >= 0) {
-		_survivalTab = tab == 1;
+		_browser.select(creative::catalog().visible[tab].category);
+		_focusSearch = _browser.tab == creative::Search;
+		_ui.focus(_focusSearch ? SEARCH_FIELD : "");
+		_confirmClear = 0;
 		return;
+	}
+	if (hit >= PRESET_SLOT) {
+		_preset = (hit - PRESET_SLOT)/9;
+		return;
+	}
+	if (_world->gamemode == net::GameMode::CREATIVE && !_tableOpen && _browser.maxRow() && !middle && !right) {
+		const auto l = inventoryLayout();
+		const auto p = cursorPixels();
+		if (p.x >= l.trackX && p.x < l.trackX+24*l.scale && p.y >= l.gridY && p.y < l.gridY+l.trackH) {
+			_browser.scrolling = true;
+			_browser.grab = p.y >= l.thumbY && p.y < l.thumbY+l.thumbH ? p.y-l.thumbY : l.thumbH/2;
+			return dragScroll();
+		}
 	}
 	if (hit < 0) {
 		const auto l = inventoryLayout();
@@ -8973,7 +9193,13 @@ void StoneEngine::inventoryClick(int button, bool shift, bool press)
 		return;
 	}
 	const auto stack = inventorySlot(hit);
-	const bool clone = middle && (empty(cursor) || hit >= GRID_SLOT);
+	if (hit >= GRID_SLOT) {
+		inventoryAction(hit, middle ? CLONE : shift ? SHIFT : right ? RIGHT : LEFT);
+		if (!empty(cursor) && same(stack, cursor))
+			_drag = {button, hit, 0, 0, cursor, true};
+		return;
+	}
+	const bool clone = middle && empty(cursor);
 	if (middle) {
 		if (_world->gamemode != net::GameMode::CREATIVE) return;
 		if (clone) {
@@ -8981,7 +9207,7 @@ void StoneEngine::inventoryClick(int button, bool shift, bool press)
 			if (empty(cursor) || !same(stack, cursor)) return;
 		}
 	} else {
-		if (!right && hit < GRID_SLOT) {
+		if (!right) {
 			const auto now = glfwGetTime();
 			if (last.slot == hit && last.shift == shift && now - last.time <= 0.3
 				&& (shift ? !empty(last.stack) : !empty(cursor))) {
@@ -8991,7 +9217,7 @@ void StoneEngine::inventoryClick(int button, bool shift, bool press)
 			_lastPress = {now, hit, shift, stack};
 		}
 		if (shift) return inventoryAction(hit, SHIFT);
-		if (empty(cursor) || hit >= GRID_SLOT || hit == CRAFT_OUTPUT || hit == furnace::OUTPUT)
+		if (empty(cursor) || hit == CRAFT_OUTPUT || hit == furnace::OUTPUT)
 			return inventoryAction(hit, right ? RIGHT : LEFT);
 	}
 	// Delay placement until release, when the number of destinations is known.
@@ -9006,12 +9232,15 @@ void StoneEngine::inventoryNumberKey(int index)
 	_lastPress = {};
 	const int hit = inventoryHit();
 	if (hit >= 0)
-		inventoryAction(uint8_t(hit), uint8_t(inventory::KEY_1 + index));
+		inventoryAction(hit, uint8_t(inventory::KEY_1 + index));
 }
 
 // The craft grid and the held item go back into the slots (the server does the same).
 void StoneEngine::closeInventory()
 {
+	if (searching()) _ui.focus("");
+	_confirmClear = 0;
+	_focusSearch = _browser.scrolling = false;
 	_drag = {};
 	_lastPress = {};
 	inventoryAction(0, inventory::CLOSE);
@@ -9090,7 +9319,7 @@ void StoneEngine::pickItem(BlockType block)
 	const auto &items = inventory::creativeItems();
 	const auto it = std::find(items.begin(), items.end(), block);
 	if (it != items.end())
-		inventoryAction(uint8_t(inventory::GRID_SLOT + (it - items.begin())), uint8_t(inventory::KEY_1 + inv.selected));
+		inventoryAction(inventory::GRID_SLOT + uint8_t(*it), uint8_t(inventory::KEY_1 + inv.selected));
 	selectSlot(inv.selected);
 }
 
@@ -9105,6 +9334,13 @@ void StoneEngine::applyWelcome(const net::Welcome &welcome)
 
 void StoneEngine::scrollAction(double yoffset)
 {
+	if (_inventoryOpen && !_tableOpen && _world && _world->gamemode == net::GameMode::CREATIVE) {
+		_browser.wheel += yoffset;
+		const int steps = int(_browser.wheel);
+		_browser.wheel -= steps;
+		_browser.row = std::clamp(_browser.row - steps, 0, _browser.maxRow());
+		return;
+	}
 	if (yoffset && captureBinding(yoffset > 0 ? controls::WheelUp : controls::WheelDown, GLFW_PRESS)) return;
 	if (_screen != SCREEN_GAME || !_world || !_world->shown || _menuWorld || _chatOpen || _inventoryOpen)
 		return;

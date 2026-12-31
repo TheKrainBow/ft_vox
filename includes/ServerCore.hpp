@@ -5,6 +5,7 @@
 // entity states to players in range. Runs inside ft_vox (single-player, through a
 // memory pipe, or TCP once opened to others) and in ft_vox_server. GL-free.
 #include "Commands.hpp"
+#include "Hotbar.hpp"
 #include "Portal.hpp"
 #include "Connection.hpp"
 #include "Net.hpp"
@@ -138,6 +139,7 @@ private:
 		Clock::time_point stateTime;
 		net::GameMode gamemode = net::GameMode::SURVIVAL;
 		net::Inventory inventory;   // from the save at join, then InventoryClick, breaks and placements
+		inventory::PendingHotbar pendingBar;
 		uint32_t clickSequence = 0; // the last InventoryClick applied
 		std::optional<ivec3> breaking; // survival: the block it hits (BreakStart), until BreakStop
 		uint64_t breakingSince = 0;    // tick of that BreakStart: the first hitter gets the drop

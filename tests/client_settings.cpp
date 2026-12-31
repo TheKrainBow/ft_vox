@@ -9,6 +9,12 @@ static void testControls()
 {
 	using namespace controls;
 	Bindings b;
+	assert(b.find(GLFW_KEY_C, false, BarModifier) == SaveBar);
+	assert(b.find(GLFW_KEY_X, false, BarModifier) == LoadBar);
+	std::istringstream legacy("bind.jump=88\n");
+	ClientSettings profile;
+	profile.load(legacy);
+	assert(profile.bindings.keys[Jump] == GLFW_KEY_X && profile.bindings.keys[LoadBar] != GLFW_KEY_X);
 	assert(b.find(GLFW_KEY_Q, false) == Drop);
 	DoubleTap forward, jump;
 	assert(!forward.press(0.0) && !jump.press(0.1));
@@ -32,6 +38,7 @@ static void testControls()
 	}
 	assert(b.find(GLFW_KEY_C, false) == Count && b.find(GLFW_KEY_P, false) == Count);
 	assert(b.find(GLFW_KEY_KP_ADD, false) == Count && b.find(GLFW_KEY_KP_SUBTRACT, false) == Count);
+	assert(b.bind(LoadBar, GLFW_KEY_Y) && !b.bind(SaveBar, GLFW_KEY_Q));
 	assert(b.bind(PauseTime, GLFW_KEY_B));
 	assert(b.find(GLFW_KEY_B, false) == Count && b.find(GLFW_KEY_B, true) == PauseTime);
 	assert(b.bind(Jump, GLFW_MOUSE_BUTTON_MIDDLE));

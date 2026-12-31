@@ -18,6 +18,7 @@ constexpr uint8_t CRAFT_SLOT = 36;   // 36..44 the 3x3 grid; the inventory scree
 constexpr uint8_t CRAFT_OUTPUT = 45;
 constexpr uint8_t ARMOR_SLOT = 46;   // 46..49 helmet to boots
 constexpr uint8_t BELT_SLOT = 50;    // 50..52 the belt: pickaxe, axe, shovel
+constexpr uint8_t CATALOG_ID = 98; // match.block addresses entries beyond the legacy cell range
 constexpr uint8_t GRID_SLOT = 100;   // 100 + cell: the creative grid (creative only)
 
 enum Action : uint8_t {
@@ -27,7 +28,7 @@ enum Action : uint8_t {
 	DELETE, // explicit creative deletion only
 	CLOSE,  // screen closed: the craft grid and the mouse go back into the slots
 	KEY_1,  // KEY_1 + n (0..8): swap with toolbar slot n
-	DROP_ONE = KEY_1 + net::TOOLBAR_SLOTS, DROP_STACK, CLONE, DRAG_LEFT, DRAG_RIGHT, FILL, GATHER, TRANSFER_ALL
+	DROP_ONE = KEY_1 + net::TOOLBAR_SLOTS, DROP_STACK, CLONE, DRAG_LEFT, DRAG_RIGHT, FILL, GATHER, TRANSFER_ALL, TRASH, CLEAR_ALL, RESTORE
 };
 
 // Every block but air, in block_types order.
@@ -231,6 +232,26 @@ inline bool creativeStack(net::Inventory &inv, net::Slot &dest, net::Slot source
 	return true;
 }
 
+inline bool catalogClick(net::Inventory &inv, uint8_t id, uint8_t action)
+{
+	auto &cursor = inv.cursor;
+	if (action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS)
+		return creativeStack(inv, inv.slots[action - KEY_1], item(id));
+	else if (action == SHIFT)
+		return creativeStack(inv, cursor, item(id));
+	else if (action != LEFT && action != RIGHT) return false;
+	else if (empty(cursor))
+		cursor = item(id);
+	else if (action == RIGHT && same(cursor, item(id))) {
+		if (!--cursor.count) cursor = {};
+	}
+	else if (same(cursor, item(id)))
+		cursor.count = uint8_t(std::min(stackOf(id), cursor.count + 1));
+	else
+		return false; // a catalog cell cannot take the held stack
+	return true;
+}
+
 // One click of the inventory screen (slot and action above). False: not allowed
 // (nothing changed), for instance a creative-only action in survival. `table`: the
 // crafting table's 3x3 grid is open.
@@ -245,17 +266,7 @@ inline bool click(net::Inventory &inv, uint8_t slot, uint8_t action, bool creati
 		const int cell = slot - GRID_SLOT;
 		if (!creative || action == DELETE || cell >= int(gridItems().size())) return false;
 		const uint8_t id = gridItems()[size_t(cell)];
-		if (action >= KEY_1 && action < KEY_1 + net::TOOLBAR_SLOTS)
-			return creativeStack(inv, inv.slots[action - KEY_1], item(id));
-		else if (action == SHIFT)
-			return creativeStack(inv, cursor, item(id));
-		else if (empty(cursor))
-			cursor = item(id);
-		else if (same(cursor, item(id)))
-			cursor.count = uint8_t(std::min(stackOf(id), cursor.count + 1));
-		else
-			return false; // a catalog cell cannot take the held stack
-		return true;
+		return catalogClick(inv, id, action);
 	}
 	if (slot == CRAFT_OUTPUT) {
 		net::Slot result = craftResult(inv, table);

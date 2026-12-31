@@ -21,7 +21,7 @@ enum Action {
 	Slot1, Slot2, Slot3, Slot4, Slot5, Slot6, Slot7, Slot8, Slot9, Previous, Next,
 	Pause, Chat, ChatAlt, Players, Talk, Camera, Light, Hud, Help, Fullscreen, Capture, CaptureAlt,
 	Debug, Reload, Sky, Mesh, Grid, Water, Ores, Lighting,
-	Generation, PauseTime, Advance, Rewind, Count
+	Generation, PauseTime, Advance, Rewind, SaveBar, LoadBar, Count
 };
 struct Control {
 	Page page;
@@ -77,10 +77,15 @@ inline constexpr Control list[] = {
 	{Operator, "pauseTime", "Pause time", GLFW_KEY_P},
 	{Operator, "advance", "Advance time", GLFW_KEY_KP_ADD},
 	{Operator, "rewind", "Rewind time", GLFW_KEY_KP_SUBTRACT},
+	{Toolbar, "saveBar", "Save hotbar (+ slot)", GLFW_KEY_C},
+	{Toolbar, "loadBar", "Restore hotbar (+ slot)", GLFW_KEY_X},
 };
 static_assert(std::size(list) == Count);
 
-inline bool chord(int a) { return a == Reload || a == Sky; }
+enum BindingGroup { Plain, DebugCombo, BarModifier };
+inline BindingGroup chord(int a) {
+	return a == SaveBar || a == LoadBar ? BarModifier : a == Reload || a == Sky ? DebugCombo : Plain;
+}
 inline bool allowed(int a, bool op) { return a >= 0 && a < Count && (list[a].page != Operator || op); }
 inline bool wheel(int key) { return key == WheelUp || key == WheelDown; }
 inline bool valid(int a, int key)
@@ -133,13 +138,17 @@ struct Bindings {
 	std::array<int, Count> keys{};
 	Bindings() { for (int i = 0; i < Count; ++i) keys[i] = list[i].key; }
 
-	Action find(int key, bool op, bool combo = false) const {
+	Action find(int key, bool op, int combo = Plain) const {
 		for (int i = 0; i < Count; ++i)
 			if (keys[i] == key && chord(i) == combo && allowed(i, op)) return Action(i);
 		return Count;
 	}
 
 	bool consistent() const {
+		for (int a : {SaveBar, LoadBar}) {
+			const Action other = find(keys[a], true);
+			if (other != Count && other != Generation) return false;
+		}
 		if (keys[Debug] == keys[Reload] || keys[Debug] == keys[Sky]) return false;
 		for (int i = 0; i < Count; ++i)
 			if (!valid(i, keys[i]) || find(keys[i], true, chord(i)) != i) return false;
