@@ -582,9 +582,10 @@ void Player::updateMovement()
 	}
 	else
 	{
-		// Ctrl flies along the look direction. S reverses only that axis (legacy offsets are sign-flipped).
+		// Ctrl defaults to forward flight unless strafing. Legacy offsets are sign-flipped.
 		if (_flyForward) {
-			const float alongLook = _playerDir.forward < 0.0f ? _moveSpeed : -_moveSpeed;
+			float alongLook = _playerDir.forward < 0.0f ? _moveSpeed : -_moveSpeed;
+			if (_playerDir.strafe && !_playerDir.forward) alongLook = 0.0f;
 			moveVec = glm::normalize(_cam.getDirection() * alongLook + _cam.getStrafeVector() * _playerDir.strafe
 				+ glm::vec3(0, 1, 0) * _playerDir.up) * _moveSpeed;
 		}

@@ -236,8 +236,18 @@ struct PlayerHitboxTest {
 		p.setFlyForward(false);
 		const float fast = MOVEMENT_SPEED * 20.0f * 10.0f * p._deltaTime; // Ctrl fast fly, legacy units x10
 		assert(p._deltaTime >= 0.05f && std::abs(glm::length(p.position() - glm::dvec3(-5.5f, 31.0f, -3.5f)) - fast) < 1e-3f * fast);
-		// S reverses the full look vector, including pitch. Releasing it resumes forward flight.
+		// Ctrl + strafe alone stays level even when looking up.
 		p.setFlyForward(true);
+		for (int key : {GLFW_KEY_A, GLFW_KEY_D}) {
+			const glm::dvec3 before = p.position();
+			p.keyStates[key] = true;
+			p.updatePlayerDirection();
+			p.updateMovement();
+			p.keyStates[key] = false;
+			const glm::vec3 expected = camera.getStrafeVector() * (key == GLFW_KEY_A ? -fast : fast);
+			assert(glm::length(p.position() - before - glm::dvec3(expected)) < 1e-3f);
+		}
+		// S reverses the full look vector, including pitch. Releasing it resumes forward flight.
 		const glm::dvec3 start = p.position();
 		p.keyStates[GLFW_KEY_S] = true;
 		p.updatePlayerDirection();

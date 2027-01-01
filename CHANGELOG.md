@@ -9,6 +9,7 @@ Creative inventory
 • Save nine hotbars across worlds with C + 1–9 and restore them with X + 1–9. Change the shortcuts in Toolbar controls. Restoring needs room in storage for displaced items.
 
 Movement
+• While flying, hold Ctrl with Left or Right to fly straight sideways without drifting forward.
 • If you leave a world while flying, you’ll still be flying when you return. The “You can fly” message no longer appears.
 • On land, sprint straight ahead or diagonally forward. Releasing Forward ends the sprint immediately.
 • In first person, your body fades out when you start flying in Creative and fades back in when you stop. Your held item stays visible.
