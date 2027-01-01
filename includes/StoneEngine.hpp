@@ -467,20 +467,20 @@ class StoneEngine {
 		bool _chatJustOpened = false;              // the Enter that opened it is not a send
 		ChatInput _chatInput;
 
-		// Client settings: applied, and edited on the Settings screen until Apply.
+		// Client settings.
 		static constexpr const char *SETTINGS_FILE = "settings.cfg";
 		ClientSettings _settings;
+		bool _settingsDirty = false;
 		Audio _audio;
 		VoiceChat _voiceChat;
 		std::vector<std::string> _microphones; // Settings > Audio, listed when Settings opens
-		ClientSettings _pendingSettings;
 		int _settingsTab = TAB_VIDEO;
 		int _controlPage = controls::Movement;
 		int _binding = controls::Count;
 		bool operatorControls() const { return !_menuWorld && _world && (_world->server || _world->isOp); }
-		std::string _distanceText; // render distance typed in Settings, applied on Enter or focus loss
-		// Settings > Server: the host's world rules, edited until Apply.
-		net::Rules _pendingServer{};
+		std::string _distanceText;
+		// Keep rapid edits together until the server echoes the latest rules.
+		std::optional<net::Rules> _pendingServer;
 		bool serverTabVisible() const { return _settingsReturn == SCREEN_PAUSE && operatorControls(); }
 		Screen _settingsReturn = SCREEN_MAIN;
 
@@ -662,8 +662,8 @@ class StoneEngine {
 		void switchDimension(const net::Travel &travel);
 		void drawPlayerList();
 		void drawNameTags();
-		void drawSettingsButtons();
-		void drawControls();
+		void drawSettingsOptions(ClientSettings &p);
+		void drawControls(ClientSettings &p);
 		bool captureBinding(int input, int action);
 		bool controlHeld(controls::Action a) const;
 		void controlAction(int input, int action);

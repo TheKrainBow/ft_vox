@@ -1,5 +1,10 @@
 [next]
 
+Settings
+• Settings take effect as you change them. You can hear volume changes while dragging a slider. Back and Esc keep your changes.
+• Sliders follow the mouse smoothly. Adjust volume, mouse sensitivity and movement FOV effects in 1% steps.
+• Clouds and See-through leaves now have separate sliders in Simulation.
+
 Creative inventory
 • Search and Saved Hotbars have new icons. Tab names appear above the hovered tab. Removed the Player Inventory label and the full-stack hint.
 • Right-dragging a stack now previews the item and quantity in each highlighted slot before you release the mouse.

@@ -37,6 +37,7 @@ public:
 	// Column coordinates of the players. Columns no center needs are evicted.
 	void setPreviewCenters(const std::vector<ivec2> &centers) override;
 	bool copyPreview(ivec3 corner, std::vector<uint8_t> &blocks) override;
+	void setSimulationDistance(int distance);
 	void setCenters(const std::vector<ivec2> &centers) override;
 	std::optional<int> surfaceY(ivec2 xz) override;
 	bool isReady(ivec2 column) override;
@@ -74,7 +75,7 @@ private:
 		uint32_t version = 0;
 	};
 	ThreadPool &_pool;
-	const int _distance;
+	int _distance;
 	NoiseGenerator _noise;
 	CaveGenerator _caves;
 	CaveWaterGenerator _water;

@@ -237,6 +237,12 @@ bool ServerCore::listen(uint16_t port, std::string &error)
 	return true;
 }
 
+void ServerCore::setSimulationDistance(int distance)
+{
+	if (_ownWorld) _ownWorld->setSimulationDistance(distance);
+	_nether->setSimulationDistance(std::min(distance, 4));
+}
+
 void ServerCore::reload(const ServerConfig &next)
 {
 	std::lock_guard<std::mutex> lock(_pendingMutex);

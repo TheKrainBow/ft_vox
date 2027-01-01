@@ -89,6 +89,8 @@ public:
 	// Thread-safe: takes the live settings of `next` (rules, max players, player
 	// distance) at the next tick; rules go to every player.
 	void reload(const ServerConfig &next);
+	// Thread-safe. The host can adjust liquid simulation while playing.
+	void setSimulationDistance(int distance);
 	// Thread-safe: sets the time of day at the next tick and sends it to everyone.
 	void setTime(int32_t time);
 	// Thread-safe: at the next tick, moves player `name` to `to`, or to player

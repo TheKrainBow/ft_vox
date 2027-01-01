@@ -87,7 +87,7 @@ public:
 private:
 	struct Vertex { float x, y, u, v, r, g, b, a; };
 	struct BakedFont { GLuint texture = 0; int size = 0; std::vector<stbtt_packedchar> chars; };
-	struct WidgetState { float hover = 0.0f; float press = 0.0f; };
+	struct WidgetState { float hover = 0.0f; float press = 0.0f; float sliderPos = -1.0f; };
 
 	GLuint _program = 0, _vao = 0, _vbo = 0;
 	std::vector<unsigned char> _fontFiles[FONT_COUNT];
@@ -102,6 +102,7 @@ private:
 	bool _interactive = true;
 	double _time = 0.0, _dt = 0.0;
 
+	float _sliderGrab = 0.0f; // cursor offset from the handle center
 	double _mouseX = 0.0, _mouseY = 0.0;
 	bool _mouseDown = false, _mousePressed = false, _mouseReleased = false;
 	std::vector<textedit::Input> _input; // keys and typed text of this frame, in order

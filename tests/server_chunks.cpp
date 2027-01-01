@@ -48,6 +48,13 @@ int main() {
 	std::cout << std::hex << "server hash " << h << std::dec << " (" << wantedCount << " columns in " << seconds << " s)" << std::endl;
 	assert(h == golden);
 
+	// Changing simulation distance wakes the worker even with a stationary player.
+	world.setSimulationDistance(RADIUS - 1);
+	waitFor([&] { return world.generatedCount() == (2 * RADIUS + 1) * (2 * RADIUS + 1); }, "shrink distance");
+	world.setSimulationDistance(RADIUS);
+	waitReady(world, center);
+	assert(world.areaHash(center, RADIUS) == golden);
+
 	// Shift by 2 each way: an edge strip of the hashed area is evicted while the
 	// strip next to it stays, then comes back.
 	for (ivec2 dir : {ivec2{1, 0}, ivec2{-1, 0}, ivec2{0, 1}, ivec2{0, -1}}) {

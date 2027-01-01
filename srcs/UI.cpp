@@ -441,27 +441,36 @@ bool UI::slider(const std::string &id, float &value, float min, float max, float
 	const std::function<std::string(float)> &label, float cx, float cy, float w, float h)
 {
 	const float x = cx - w * 0.5f, y = cy - h * 0.5f;
+	const float handleW = std::round(16.0f * scale()), travel = std::max(1.0f, w - handleW);
+	const float cursor = float(_mouseX - x) - handleW * 0.5f;
 	const bool over = hovered(id, x, y, w, h);
+	const float before = value;
+	value = std::clamp(value, min, max);
+	auto fraction = [&] { return max > min ? (value - min) / (max - min) : 0.0f; };
+	WidgetState &s = animate(id, over || (_interactive && _activeId == id), false);
+	if (s.sliderPos < 0.0f) s.sliderPos = fraction();
 	if (over && _mousePressed)
 	{
 		_activeId = id;
+		const float offset = cursor - s.sliderPos * travel;
+		_sliderGrab = std::abs(offset) <= handleW * 0.5f ? offset : 0.0f;
 		if (onClick) onClick();
 	}
-	const bool dragging = _activeId == id && _interactive && (_mouseDown || _mouseReleased);
-	const float before = value;
-	if (dragging)
+	if (_activeId == id && _interactive && (_mouseDown || _mouseReleased))
 	{
-		const float t = std::clamp(float((_mouseX - x) / w), 0.0f, 1.0f);
-		value = min + std::round(t * (max - min) / step) * step;
+		// Track the pointer continuously, even when the setting only accepts whole steps.
+		s.sliderPos = std::clamp((cursor - _sliderGrab) / travel, 0.0f, 1.0f);
+		value = std::clamp(min + std::round(s.sliderPos * (max - min) / step) * step, min, max);
 	}
-	value = std::clamp(value, min, max);
-	WidgetState &s = animate(id, over || dragging, false);
+	else
+	{
+		// Settle onto the selected step after release, independent of frame rate.
+		s.sliderPos += (fraction() - s.sliderPos) * float(1.0 - std::exp(-35.0 * _dt));
+	}
 	const float hover = smooth(s.hover), t = std::max(1.0f, std::round(2.0f * scale()));
 	rect(x, y, w, h, glm::mix(glm::vec4(0.0f, 0.0f, 0.0f, 0.55f), glm::vec4(0.12f, 0.12f, 0.12f, 0.65f), hover));
 	frame(x, y, w, h, t, glm::mix(glm::vec4(1.0f, 1.0f, 1.0f, 0.25f), glm::vec4(1.0f, 1.0f, 1.0f, 0.90f), hover));
-	// Handle: a flat block at the value's position.
-	const float handleW = std::round(16.0f * scale()), frac = max > min ? (value - min) / (max - min) : 0.0f;
-	const float hx = x + frac * (w - handleW);
+	const float hx = x + s.sliderPos * travel;
 	rect(hx, y, handleW, h, glm::mix(glm::vec4(0.55f, 0.55f, 0.55f, 0.95f), glm::vec4(0.85f, 0.85f, 0.85f, 1.0f), hover));
 	text(label(value), cx, cy, REGULAR, h * 0.42f, glm::vec4(1.0f), CENTER);
 	return value != before;

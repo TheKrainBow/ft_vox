@@ -26,6 +26,14 @@ ServerChunks::~ServerChunks()
 	_worker.join();
 }
 
+void ServerChunks::setSimulationDistance(int distance)
+{
+	std::lock_guard<std::mutex> lock(_mutex);
+	if (_distance == distance) return;
+	_distance = distance;
+	_wake.notify_all();
+}
+
 void ServerChunks::setCenters(const std::vector<ivec2> &centers)
 {
 	{

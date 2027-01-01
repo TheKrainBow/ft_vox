@@ -838,8 +838,16 @@ void StoneEngine::changeRules(const net::Rules &r)
 	else applyRules(r);
 }
 
+static bool sameRules(const net::Rules &a, const net::Rules &b)
+{
+	return a.pauseTime == b.pauseTime && a.gravity == b.gravity
+		&& a.generation == b.generation && a.tickRate == b.tickRate;
+}
+
 void StoneEngine::applyRules(const net::Rules &r)
 {
+	if (_pendingServer && sameRules(*_pendingServer, r))
+		_pendingServer.reset();
 	_world->pauseTime = r.pauseTime;
 	_world->generationEnabled = r.generation;
 	_world->tickRate = r.tickRate;
@@ -1423,6 +1431,9 @@ void StoneEngine::run()
 		glClear(GL_COLOR_BUFFER_BIT);
 		perf::mark("clear"); // the driver may block here on a full frame queue
 		update();
+		// The game already uses the new value. Write one settings snapshot per drag.
+		if (_settingsDirty && (_screen != SCREEN_SETTINGS || glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_RELEASE))
+			saveSettings();
 		perf::frame();
 		// World swaps wait for the end of the frame: the frame used the old world.
 		if (_pendingAction == ACTION_PLAY)
@@ -1452,6 +1463,7 @@ void StoneEngine::run()
 		}
 		hasPresentedFrame = true;
 	}
+	if (_settingsDirty) saveSettings();
 	// Before the pool stops: world threads wait on pool tasks.
 	quitStep("main loop left");
 	destroyWorld();
@@ -2332,10 +2344,9 @@ std::vector<std::string> StoneEngine::helpLines()
 	return lines;
 }
 
-void StoneEngine::drawControls()
+void StoneEngine::drawControls(ClientSettings &p)
 {
 	using namespace controls;
-	ClientSettings &p = _pendingSettings;
 	const float s = _ui.scale(), cx = _ui.width() * 0.5f;
 	auto y = [&](float pos) { return _ui.height() * 0.5f + (pos - 540.0f) * s; };
 	const float width = std::min(1340.0f * s, _ui.width() * 0.95f);
@@ -2360,14 +2371,14 @@ void StoneEngine::drawControls()
 		const float col = width / 3;
 		float percent = p.mouseSensitivity * 100.0f;
 		if (_ui.slider("settings.sensitivity", percent, ClientSettings::MIN_SENSITIVITY * 100.0f,
-			ClientSettings::MAX_SENSITIVITY * 100.0f, 5.0f,
+			ClientSettings::MAX_SENSITIVITY * 100.0f, 1.0f,
 			[](float v) { return "Mouse sensitivity: " + std::to_string(int(std::lround(v))) + "%"; }, cx - col, y(443), col - 12*s, 48*s))
 			p.mouseSensitivity = percent / 100.0f;
-		_ui.slider("settings.fovEffects", p.fovEffects, 0.0f, 1.0f, 0.05f,
+		_ui.slider("settings.fovEffects", p.fovEffects, 0.0f, 1.0f, 0.01f,
 			[](float v) { return "Movement FOV effects: " + std::to_string(int(std::lround(100 * v))) + "%"; },
 			cx, y(443), col - 12*s, 48*s);
-		_ui.slider("settings.sneakFov", p.sneakFov, 0.95f, 1.0f, 0.01f,
-			[](float v) { return "Sneaking FOV: " + std::to_string(int(std::lround(100 * v))) + "%"; },
+		_ui.slider("settings.sneakFov", p.sneakFov, 0.95f, 1.0f, 0.001f,
+			[](float v) { char t[48]; std::snprintf(t, sizeof t, "Sneaking FOV: %.1f%%", 100 * v); return std::string(t); },
 			cx + col, y(443), col - 12*s, 48*s);
 	}
 	else
@@ -2703,8 +2714,8 @@ void StoneEngine::drawScreen(Screen screen, float alpha)
 
 void StoneEngine::openSettings()
 {
-	_pendingSettings = _settings;
-	_pendingServer = rules();
+	_distanceText = std::to_string(_settings.renderDistance);
+	_pendingServer.reset();
 	_settingsReturn = _screen;
 	_settingsTab = TAB_VIDEO;
 	_controlPage = controls::Movement;
@@ -2712,14 +2723,23 @@ void StoneEngine::openSettings()
 	setScreen(SCREEN_SETTINGS);
 }
 
-// Tabs on top, the selected tab's options in the middle, Apply and Cancel at the
-// bottom. Edits stay in _pendingSettings across tabs until Apply.
 void StoneEngine::drawSettings()
+{
+	ClientSettings next = _settings;
+	drawSettingsOptions(next);
+	if (next != _settings)
+		applySettings(next);
+
+	const float s = _ui.scale();
+	if (_ui.button("settings.back", "Back", _ui.width() * 0.5f, _ui.height() * 0.5f + 390.0f * s, 320.0f * s, 70.0f * s))
+		setScreen(_settingsReturn);
+}
+
+void StoneEngine::drawSettingsOptions(ClientSettings &p)
 {
 	const float s = _ui.scale(), h = float(_ui.height()), cx = _ui.width() * 0.5f;
 	auto y = [&](float at1080) { return h * 0.5f + (at1080 - 540.0f) * s; };
 	auto onoff = [](bool v) { return std::string(v ? "ON" : "OFF"); };
-	ClientSettings &p = _pendingSettings;
 	drawTitle("Settings", y(170.0f), 80.0f * s);
 
 	static const char *TAB_NAMES[TAB_COUNT] = {"Video", "Controls", "Shaders", "Sky", "Simulation", "Audio", "Server"};
@@ -2742,10 +2762,10 @@ void StoneEngine::drawSettings()
 	{
 		// Slider, or a typed value (an even one rounds down: render distances are odd).
 		const float fieldW = 120.0f * s, sliderW = rowW - fieldW - 20.0f * s;
-		const bool wasTyping = _ui.focused("settings.distanceText");
+		const std::string before = _distanceText;
 		const bool typed = _ui.textField("settings.distanceText", _distanceText, cx + rowW * 0.5f - fieldW * 0.5f, row(0),
 			fieldW, rowH, 3, [](char c) { return c >= '0' && c <= '9'; });
-		if ((typed || (wasTyping && !_ui.focused("settings.distanceText"))) && !_distanceText.empty())
+		if (_distanceText != before && !_distanceText.empty())
 			p.renderDistance = ClientSettings::clampRenderDistance(std::stoi(_distanceText));
 		float distance = float(p.renderDistance);
 		_ui.slider("settings.distance", distance, float(ClientSettings::MIN_RENDER_DISTANCE),
@@ -2774,7 +2794,7 @@ void StoneEngine::drawSettings()
 		}
 	}
 	else if (_settingsTab == TAB_CONTROLS)
-		drawControls();
+		drawControls(p);
 	else if (_settingsTab == TAB_SHADERS)
 	{
 		// Two columns of toggles, then MSAA: its list opens downward over the free space.
@@ -2858,10 +2878,10 @@ void StoneEngine::drawSettings()
 		float clouds = float(p.cloudDistance);
 		_ui.slider("settings.cloudDistance", clouds, 0.0f, float(ClientSettings::MAX_CLOUD_DISTANCE), 1.0f,
 			[](float v) { return v < 0.5f ? std::string("Clouds: farthest") : "Clouds: " + std::to_string(int(std::lround(v))) + " chunks"; },
-			cx, row(3), rowW, rowH);
+			cx, row(4), rowW, rowH);
 		p.cloudDistance = int(std::lround(clouds));
 		if (perf::enabled()) // started with log: ft_voxDebug.exe or FT_VOX_PERF=1
-			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(4), rowW, rowH))
+			if (_ui.button("settings.sendDebugLogs", "Send debug logs to the server: " + onoff(p.sendDebugLogs), cx, row(5), rowW, rowH))
 				p.sendDebugLogs = !p.sendDebugLogs;
 	}
 	else if (_settingsTab == TAB_AUDIO)
@@ -2879,7 +2899,7 @@ void StoneEngine::drawSettings()
 		{
 			float percent = volumes[i].value * 100.0f;
 			const std::string name = volumes[i].name;
-			_ui.slider(volumes[i].id, percent, 0.0f, 100.0f, 5.0f,
+			_ui.slider(volumes[i].id, percent, 0.0f, 100.0f, 1.0f,
 				[&name](float v) { return name + ": " + std::to_string(int(std::lround(v))) + "%"; },
 				i % 2 ? right : left, row(i / 2), colW, rowH);
 			volumes[i].value = percent / 100.0f;
@@ -2888,7 +2908,7 @@ void StoneEngine::drawSettings()
 		if (!_audio.ready())
 		{
 			_ui.text("No audio device: the game is silent.", cx, row(2), UI::REGULAR, 24.0f * s, note, UI::CENTER);
-			return drawSettingsButtons();
+			return;
 		}
 		if (_ui.button("settings.mic", std::string("Microphone: ") + (p.micEnabled ? "ON" : "OFF"), left, row(3), colW, rowH))
 			p.micEnabled = !p.micEnabled;
@@ -2905,7 +2925,7 @@ void StoneEngine::drawSettings()
 		if (!p.pushToTalk)
 		{
 			float percent = p.micThreshold * 100.0f;
-			_ui.slider("settings.micThreshold", percent, 0.0f, 30.0f, 0.5f,
+			_ui.slider("settings.micThreshold", percent, 0.0f, 30.0f, 0.1f,
 				[](float v) { char t[48]; std::snprintf(t, sizeof t, "Open mic above %.1f%%", v); return std::string(t); },
 				right, row(4), colW, rowH);
 			p.micThreshold = percent / 100.0f;
@@ -2927,7 +2947,8 @@ void StoneEngine::drawSettings()
 	}
 	else if (_settingsTab == TAB_SERVER)
 	{
-		net::Rules &server = _pendingServer;
+		const net::Rules before = _pendingServer.value_or(rules());
+		net::Rules server = before;
 		const float colW = 420.0f * s, colGap = 20.0f * s;
 		const float left = cx - (colW + colGap) * 0.5f, right = cx + (colW + colGap) * 0.5f;
 		if (_ui.button("settings.pausetime", "Pause time: " + onoff(server.pauseTime), left, row(0), colW, rowH))
@@ -2941,35 +2962,21 @@ void StoneEngine::drawSettings()
 			[](float v) { return "Tick rate: " + std::to_string(int(std::lround(v))) + " ticks/s"; },
 			cx, row(2), colW * 2 + colGap, rowH);
 		server.tickRate = uint16_t(std::lround(rate));
+		if (!sameRules(server, before))
+		{
+			_pendingServer = server;
+			changeRules(server);
+		}
 		_ui.text("Rules of this world, saved with it.",
 			cx, row(3), UI::REGULAR, 24.0f * s, glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), UI::CENTER);
 	}
-
-	drawSettingsButtons();
-}
-
-void StoneEngine::drawSettingsButtons()
-{
-	const float s = _ui.scale(), h = float(_ui.height()), cx = _ui.width() * 0.5f;
-	auto y = [&](float at1080) { return h * 0.5f + (at1080 - 540.0f) * s; };
-	const float bw = 320.0f * s, bh = 70.0f * s;
-	if (_ui.button("settings.apply", "Apply", cx - bw * 0.5f - 10.0f * s, y(930.0f), bw, bh))
-	{
-		if (serverTabVisible())
-			changeRules(_pendingServer);
-		applySettings(_pendingSettings);
-		setScreen(_settingsReturn);
-	}
-	if (_ui.button("settings.cancel", "Cancel", cx + bw * 0.5f + 10.0f * s, y(930.0f), bw, bh))
-		setScreen(_settingsReturn);
 }
 
 void StoneEngine::applySettings(const ClientSettings &next)
 {
 	const ClientSettings old = _settings;
 	_settings = next;
-	if (_world && next != old)
-		_world->debugInfoSent = false; // the debug log gets the new settings
+	_settingsDirty = true;
 	const bool lodChanged = next.lod != old.lod || (next.lod && next.lodDistance != old.lodDistance);
 	if ((next.renderDistance != old.renderDistance || lodChanged) && _world)
 	{
@@ -2983,7 +2990,11 @@ void StoneEngine::applySettings(const ClientSettings &next)
 		_standby->passRequested = true;
 	}
 	if (next.simulationDistance != old.simulationDistance && _world)
+	{
 		_world->chunkMgr.setSimulationDistance(next.simulationDistance);
+		if (_world->server)
+			_world->server->setSimulationDistance(next.simulationDistance);
+	}
 	if (next.leafDistance != old.leafDistance && _world)
 		_world->chunkMgr.loader().setLeafDistance(next.leafDistance);
 	if (next.lavaLightDistance != old.lavaLightDistance && _world)
@@ -3015,11 +3026,13 @@ void StoneEngine::applySettings(const ClientSettings &next)
 	{
 		resetFrameBuffers();
 	}
-	saveSettings();
 }
 
 void StoneEngine::saveSettings()
 {
+	if (_settingsDirty && _world)
+		_world->debugInfoSent = false;
+	_settingsDirty = false;
 	if (!_settings.saveFile(version::dataPath(SETTINGS_FILE)))
 		_ui.toast("Could not save settings.cfg");
 }
@@ -7896,12 +7909,15 @@ bool StoneEngine::captureBinding(int input, int action)
 	if (action != GLFW_PRESS) return true;
 	if (input != GLFW_KEY_ESCAPE && controls::allowed(_binding, serverTabVisible()))
 	{
-		auto &bindings = _pendingSettings.bindings;
+		ClientSettings next = _settings;
+		auto &bindings = next.bindings;
 		const auto other = bindings.find(input, true, controls::chord(_binding));
 		if (!bindings.bind(_binding, input))
 			_ui.toast("Cannot use that input here. Try a different key.");
 		else if (other != _binding && controls::allowed(other, serverTabVisible()))
 			_ui.toast(std::string("Swapped with ") + controls::list[other].label);
+		if (next != _settings)
+			applySettings(next);
 	}
 	_binding = controls::Count;
 	return true;
@@ -7986,7 +8002,7 @@ void StoneEngine::controlAction(int input, int action)
 	if (a == Fullscreen && press && (!menu || input == GLFW_KEY_F11))
 	{
 		setFullscreen(!_isFullscreen);
-		_settings.fullscreen = _pendingSettings.fullscreen = _isFullscreen;
+		_settings.fullscreen = _isFullscreen;
 		saveSettings();
 		return;
 	}

@@ -46,7 +46,7 @@ Run
  
 Default controls
 
-Open Settings > Controls to change gameplay bindings. Click a binding, then press a key or mouse button. Toolbar actions also accept the mouse wheel. Choosing an occupied input swaps the two actions when possible. Esc cancels input capture. Apply saves the changes, and H opens Help with the current bindings.
+Open Settings > Controls to change gameplay bindings. Click a binding, then press a key or mouse button. Toolbar actions also accept the mouse wheel. Choosing an occupied input swaps the two actions when possible. Esc cancels input capture. H opens Help with the current bindings.
 
 - Move: W / A / S / D 
 - Look: Mouse (toggle capture with M or ;) 
@@ -78,7 +78,9 @@ Only operators and hosts see the Operator only section while playing.
 - P pauses or resumes the day/night cycle.
 - Hold Numpad + or − to advance or rewind time.
 
-Settings (main menu or pause menu; Apply saves to settings.cfg, Cancel or Esc drops the changes) 
+Settings (main menu or pause menu)
+
+Changes take effect immediately. Client settings save automatically to `settings.cfg`. Use Back or Esc to return.
 - Video: render distance (5-63 chunks), FOV, fullscreen, vsync, level of detail on/off and the distance (4-32 chunks) at which far blocks start doubling in size
 - Controls includes gameplay bindings, mouse sensitivity, and movement and sneak FOV effects.
 - Shaders: shadows, god rays, fog, water waves & reflection, foliage sway, chunk rise animation, MSAA 
