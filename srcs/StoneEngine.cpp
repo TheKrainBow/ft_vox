@@ -5600,7 +5600,7 @@ void StoneEngine::updateWeather()
 		e.push_back({h.midMin, h.midMax, h.highMin, h.highMax});
 	}
 	const std::vector<glm::vec4> *data[] = {&a, &b, &c, &d, &e, &film};
-	static_assert(std::size(data) == std::size(_weatherTex));
+	static_assert(std::size(data) == std::extent_v<decltype(_weatherTex)>);
 	for (size_t i = 0; i < std::size(data); ++i)
 	{
 		if (!_weatherTex[i])
